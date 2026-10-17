@@ -19,7 +19,7 @@ extension executes tools: chrome.tabs / scripting / debugger / history / tabGrou
 
 ## Phases and parallel workstreams
 
-### Phase 0: Scaffold and contract (me, alone; ~1–2 h)
+### Phase 0: Scaffold and contract (me, alone; ~1–2 h) — DONE 2026-10-17
 Set up the repo, `shared/protocol.ts`, the extension manifest, the helper skeleton, and a Windows native-messaging install script (registry key + host manifest).
 
 ### Phase 1: Panel chat MVP (3 agents in parallel; ~0.5–1 day)

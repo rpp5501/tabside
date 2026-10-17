@@ -1,0 +1,41 @@
+param(
+    [Parameter(Mandatory = $true)][string]$ExtensionId
+)
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+
+if ($ExtensionId -notmatch '^[a-p]{32}$') {
+    throw "Invalid -ExtensionId '$ExtensionId'. Expected exactly 32 lowercase letters a-p (copy the ID from chrome://extensions)."
+}
+
+$hostName     = 'com.aisidepanel.helper'
+$repoRoot     = Split-Path -Parent $PSScriptRoot
+$launcher     = Join-Path $repoRoot 'helper\host.cmd'
+$manifestDir  = Join-Path $env:LOCALAPPDATA 'ai-side-panel'
+$manifestPath = Join-Path $manifestDir "$hostName.json"
+if (-not (Test-Path -LiteralPath $launcher)) { Write-Warning "Launcher not found: $launcher" }
+
+$manifest = [ordered]@{
+    name            = $hostName
+    description     = 'AI Side Panel native messaging helper'
+    path            = $launcher
+    type            = 'stdio'
+    allowed_origins = @("chrome-extension://$ExtensionId/")
+}
+New-Item -ItemType Directory -Force -Path $manifestDir | Out-Null
+$json = $manifest | ConvertTo-Json -Depth 3
+[System.IO.File]::WriteAllText($manifestPath, $json + "`n", (New-Object System.Text.UTF8Encoding($false)))
+Write-Host "Wrote manifest: $manifestPath"
+
+$keys = @(
+    "HKCU:\Software\Google\Chrome\NativeMessagingHosts\$hostName",
+    "HKCU:\Software\Microsoft\Edge\NativeMessagingHosts\$hostName",
+    # Thorium reads the Chromium key (unverified).
+    "HKCU:\Software\Chromium\NativeMessagingHosts\$hostName"
+)
+foreach ($key in $keys) {
+    New-Item -Path $key -Force | Out-Null
+    Set-Item -Path $key -Value $manifestPath
+    Write-Host "Set $key (default) = $manifestPath"
+}
+Write-Host "Done. Extension ID: $ExtensionId"
