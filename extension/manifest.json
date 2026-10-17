@@ -1,0 +1,12 @@
+{
+  "manifest_version": 3,
+  "name": "AI Side Panel",
+  "version": "0.0.1",
+  "description": "Chat with Claude, ChatGPT or Gemini about the current page, using your own subscription.",
+  "minimum_chrome_version": "114",
+  "permissions": ["sidePanel", "nativeMessaging", "tabs", "activeTab", "scripting", "history", "tabGroups", "debugger", "storage"],
+  "host_permissions": ["<all_urls>"],
+  "background": { "service_worker": "background.js", "type": "module" },
+  "side_panel": { "default_path": "panel.html" },
+  "action": { "default_title": "AI Side Panel" }
+}

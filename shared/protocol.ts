@@ -1,0 +1,85 @@
+// Contract between side panel, helper and browser tools. Read-only for workers.
+// Transport: native messaging, one JSON object per frame (see helper/src/nm.ts).
+
+export const HOST_NAME = "com.aisidepanel.helper";
+export const PROTOCOL_VERSION = 1;
+
+export type ProviderId = "claude" | "codex" | "gemini";
+
+export type SignInState = "signed_in" | "signed_out" | "unknown";
+
+export interface ProviderStatus {
+  id: ProviderId;
+  installed: boolean; // adapter binary found on PATH
+  signIn: SignInState;
+}
+
+// ---- panel -> helper ----
+export type PanelToHelper =
+  | { type: "hello"; version: number }
+  | { type: "list_providers" }
+  | { type: "new_session"; provider: ProviderId }
+  | { type: "prompt"; sessionId: string; text: string; contextTabIds?: number[] }
+  | { type: "cancel"; sessionId: string } // Stop button: abort the current turn
+  | { type: "permission_response"; requestId: string; allow: boolean }
+  | { type: "tool_result"; callId: string; ok: true; result: unknown }
+  | { type: "tool_result"; callId: string; ok: false; error: string };
+
+// ---- helper -> panel ----
+export type HelperToPanel =
+  | { type: "hello_ack"; version: number }
+  | { type: "providers"; providers: ProviderStatus[] }
+  | { type: "session_started"; sessionId: string; provider: ProviderId }
+  | { type: "text_delta"; sessionId: string; text: string }
+  | { type: "thought_delta"; sessionId: string; text: string }
+  | { type: "tool_status"; sessionId: string; callId: string; title: string; status: "running" | "done" | "failed" }
+  | { type: "permission_request"; requestId: string; sessionId: string; title: string; detail?: string }
+  | { type: "tool_call"; callId: string; tool: BrowserToolName; args: Record<string, unknown> } // extension must answer with tool_result
+  | { type: "turn_done"; sessionId: string; stopReason: "end_turn" | "cancelled" | "error" }
+  | { type: "error"; sessionId?: string; message: string };
+
+// ---- browser tools (MCP server "browser" in the helper; executed by the extension) ----
+export interface ToolSpec {
+  name: BrowserToolName;
+  description: string;
+  inputSchema: { type: "object"; properties: Record<string, unknown>; required?: string[] };
+  phase: 1 | 2;
+  mutating: boolean; // mutating tools need an Allow unless the user trusts the session
+}
+
+export type BrowserToolName =
+  | "list_tabs"
+  | "get_page_text"
+  | "get_selection"
+  | "get_accessibility_tree"
+  | "search_history"
+  | "navigate"
+  | "click"
+  | "type"
+  | "scroll"
+  | "screenshot";
+
+const tabId = { type: "integer", description: "Chrome tab id; omit for the active tab" };
+
+export const BROWSER_TOOLS: ToolSpec[] = [
+  { name: "list_tabs", phase: 1, mutating: false, description: "List open tabs (id, title, url).",
+    inputSchema: { type: "object", properties: {} } },
+  { name: "get_page_text", phase: 1, mutating: false, description: "Readable text of a tab.",
+    inputSchema: { type: "object", properties: { tabId } } },
+  { name: "get_selection", phase: 1, mutating: false, description: "Currently selected text in a tab.",
+    inputSchema: { type: "object", properties: { tabId } } },
+  { name: "get_accessibility_tree", phase: 1, mutating: false, description: "Accessibility tree of a tab, with element refs.",
+    inputSchema: { type: "object", properties: { tabId } } },
+  { name: "search_history", phase: 1, mutating: false, description: "Search browser history.",
+    inputSchema: { type: "object", properties: { query: { type: "string" }, maxResults: { type: "integer" } }, required: ["query"] } },
+  { name: "navigate", phase: 2, mutating: true, description: "Load a URL in the agent tab group.",
+    inputSchema: { type: "object", properties: { url: { type: "string" }, tabId }, required: ["url"] } },
+  { name: "click", phase: 2, mutating: true, description: "Click an element by accessibility ref.",
+    inputSchema: { type: "object", properties: { ref: { type: "string" }, tabId }, required: ["ref"] } },
+  { name: "type", phase: 2, mutating: true, description: "Type text into an element by ref.",
+    inputSchema: { type: "object", properties: { ref: { type: "string" }, text: { type: "string" }, tabId }, required: ["ref", "text"] } },
+  { name: "scroll", phase: 2, mutating: false, description: "Scroll a tab.",
+    inputSchema: { type: "object", properties: { dy: { type: "integer" }, tabId }, required: ["dy"] } },
+  { name: "screenshot", phase: 2, mutating: false, description: "PNG screenshot of a tab (base64).",
+    inputSchema: { type: "object", properties: { tabId } } },
+];
