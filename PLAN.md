@@ -1,0 +1,62 @@
+# AI Side Panel: build plan
+
+## Goal
+A Chrome/Thorium/Edge extension that offers most of what Gemini in Chrome does, using the user's own **Claude, ChatGPT or Gemini** subscription login (no API keys). The same helper program will later power PdfCraft's chat panel.
+
+## What's already proven (2026-10-17, on this machine)
+- `claude-agent-acp`, `codex-acp` and Google's `agy-acp-server` all speak ACP (Agent Client Protocol).
+- Claude and ChatGPT completed a full ACP session that included calling a stand-in MCP tool. Gemini is waiting on its one-time Google sign-in.
+
+## Architecture
+```
+side panel (extension, MV3) ⇄ native messaging ⇄ helper (Node/TypeScript)
+                                                 ├─ ACP client → claude-agent-acp / codex-acp / agy-acp-server
+                                                 └─ MCP server "browser" → tool calls forwarded back to the extension
+extension executes tools: chrome.tabs / scripting / debugger / history / tabGroups
+```
+- **Helper language: TypeScript.** The official ACP TS SDK exists and the Claude and Codex adapters already need Node. PdfCraft can reuse the helper later, or use the Rust ACP crate.
+- **Contract first:** `shared/protocol.ts` defines every message (panel ⇄ helper) and every browser-tool schema. It is written before any parallel work starts, so the workstreams can't drift apart.
+
+## Phases and parallel workstreams
+
+### Phase 0: Scaffold and contract (me, alone; ~1–2 h)
+Set up the repo, `shared/protocol.ts`, the extension manifest, the helper skeleton, and a Windows native-messaging install script (registry key + host manifest).
+
+### Phase 1: Panel chat MVP (3 agents in parallel; ~0.5–1 day)
+| Agent | Builds | Done when |
+|---|---|---|
+| A: Helper | Native-messaging I/O, ACP client (spawn the adapter, initialize/auth/session/prompt, stream updates, handle permission requests), provider switching, sign-in status | Unit tests pass against the stub agent; a manual run works with Claude and Codex |
+| B: Panel UI | Side panel: chat with streamed markdown, provider picker with sign-in dot, Allow/Deny cards, Stop button, @-mention tabs | Renders and drives the helper through the contract, using a mock helper |
+| C: Page context | Content extraction (readable text, selection, accessibility tree), multi-tab context, history search tool | Tools return correct results on fixture pages |
+| Me: integrate | Wire A+B+C together, end-to-end test with all 3 providers, fix the seams | Ask about the current page and get a correct answer from Claude, ChatGPT and Gemini |
+
+### Phase 2: Auto browse (2 agents + me; ~2–4 days, mostly tuning)
+- **D, browser tools:** `chrome.debugger`-based navigate / click / type / scroll / screenshot / read page, all confined to a dedicated colored tab group.
+- **E, safety:** confirmations before purchase, post, send or delete; a blocklist of sensitive domains; a prompt-injection test page; a Stop button that kills the agent session.
+- **Me:** task evals on ~10 real tasks for each provider, then iterate. This part doesn't parallelize well.
+
+### Phase 3: Extras (up to 3 agents; ~3–5 days)
+Skills (saved prompts), help-me-write on text fields, point-at-element prompting, the `ai` address-bar keyword, a local memory file, tab grouping, Chrome on-device Summarizer/Prompt API, voice dictation, and later WebMCP.
+
+## Estimate (wall-clock)
+| Milestone | Time |
+|---|---|
+| Phase 1 demo (chat about pages, 3 providers) | **~1 day** |
+| Phase 2 usable auto browse | **+2–4 days** |
+| Phase 3 most extras | **+3–5 days** |
+| **Total** | **~1–2 weeks** to something solid |
+
+What parallel agents can't speed up:
+- Steps only the user can do: sign-ins, loading the unpacked extension, clicking Chrome permission prompts, judging results on real sites.
+- Auto-browse reliability tuning, which is a serial try-and-fix loop.
+- Integration seams, which the shared contract shrinks but doesn't remove.
+- Cost: each parallel agent uses the user's Claude plan quota.
+
+## Verification
+- **Automated:** helper unit tests against a stub ACP agent, and tool tests on local fixture HTML pages.
+- **Manual each phase:** load the unpacked extension in Chrome, then ask the same 5 questions through each provider.
+- **Phase 2:** the task eval list, plus the prompt-injection page must not cause any action without an Allow.
+
+## Open decisions
+- Repo location and name, and whether it goes on GitHub (default: local `C:\Users\you\ai-side-panel`, private).
+- Gemini: finish the one-time sign-in before Phase 1 integration.
