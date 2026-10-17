@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "test": "node --test dist/helper/test"
+    "test": "node --test \"dist/helper/test/**/*.test.js\""
   },
   "devDependencies": {
     "@types/node": "^22.0.0",

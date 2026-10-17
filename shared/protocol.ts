@@ -18,6 +18,7 @@ export interface ProviderStatus {
 export type PanelToHelper =
   | { type: "hello"; version: number }
   | { type: "list_providers" }
+  | { type: "sign_in"; provider: ProviderId } // run the vendor's own sign-in flow (e.g. Gemini oauth-personal)
   | { type: "new_session"; provider: ProviderId }
   | { type: "prompt"; sessionId: string; text: string; contextTabIds?: number[] }
   | { type: "cancel"; sessionId: string } // Stop button: abort the current turn
@@ -29,12 +30,13 @@ export type PanelToHelper =
 export type HelperToPanel =
   | { type: "hello_ack"; version: number }
   | { type: "providers"; providers: ProviderStatus[] }
+  | { type: "sign_in_required"; provider: ProviderId; url?: string } // url: vendor sign-in page the panel opens in a tab
   | { type: "session_started"; sessionId: string; provider: ProviderId }
   | { type: "text_delta"; sessionId: string; text: string }
   | { type: "thought_delta"; sessionId: string; text: string }
   | { type: "tool_status"; sessionId: string; callId: string; title: string; status: "running" | "done" | "failed" }
   | { type: "permission_request"; requestId: string; sessionId: string; title: string; detail?: string }
-  | { type: "tool_call"; callId: string; tool: BrowserToolName; args: Record<string, unknown> } // extension must answer with tool_result
+  | { type: "tool_call"; sessionId: string; callId: string; tool: BrowserToolName; args: Record<string, unknown> } // extension must answer with tool_result
   | { type: "turn_done"; sessionId: string; stopReason: "end_turn" | "cancelled" | "error" }
   | { type: "error"; sessionId?: string; message: string };
 
