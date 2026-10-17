@@ -7,6 +7,8 @@ $ErrorActionPreference = 'Stop'
 if ($ExtensionId -notmatch '^[a-p]{32}$') {
     throw "Invalid -ExtensionId '$ExtensionId'. Expected exactly 32 lowercase letters a-p (copy the ID from chrome://extensions)."
 }
+. (Join-Path $PSScriptRoot 'outside-package.ps1')
+if (Invoke-OutsidePackage $PSCommandPath "-ExtensionId '$ExtensionId'") { exit }
 
 $hostName     = 'com.aisidepanel.helper'
 $repoRoot     = Split-Path -Parent $PSScriptRoot
@@ -30,7 +32,7 @@ Write-Host "Wrote manifest: $manifestPath"
 $keys = @(
     "HKCU:\Software\Google\Chrome\NativeMessagingHosts\$hostName",
     "HKCU:\Software\Microsoft\Edge\NativeMessagingHosts\$hostName",
-    # Thorium reads the Chromium key (unverified).
+    # Thorium reads the Chromium key (verified with Thorium 138).
     "HKCU:\Software\Chromium\NativeMessagingHosts\$hostName"
 )
 foreach ($key in $keys) {

@@ -1,6 +1,42 @@
 <!doctype html>
-<meta charset="utf-8">
-<title>AI Side Panel</title>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AI Side Panel</title>
+  <link rel="stylesheet" href="panel.css">
+  <script type="module" src="panel.js"></script>
+</head>
 <body>
-  <div id="app">AI Side Panel (phase 0 stub)</div>
+  <header>
+    <div id="providers" role="group" aria-label="Provider"></div>
+    <button id="new-chat" type="button">New chat</button>
+  </header>
+
+  <div id="signin" class="bar" role="status" hidden>
+    <span id="signin-text"></span>
+    <button id="signin-btn" type="button">Sign in</button>
+  </div>
+
+  <div id="banner" class="bar error" role="alert" hidden>
+    <span id="banner-text"></span>
+    <button id="banner-close" type="button" aria-label="Dismiss error">&times;</button>
+  </div>
+
+  <main id="messages" role="log" aria-live="polite" aria-label="Conversation" tabindex="0"></main>
+
+  <form id="composer" autocomplete="off">
+    <ul id="chips" aria-label="Tabs included as context"></ul>
+    <div class="field">
+      <ul id="mentions" role="listbox" aria-label="Open tabs" hidden></ul>
+      <textarea id="input" rows="1" aria-label="Message" placeholder="Ask about this page. Type @ to add tabs."
+        role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="mentions"></textarea>
+    </div>
+    <div class="actions">
+      <span class="hint">Enter to send, Shift+Enter for a new line</span>
+      <button id="send" type="submit">Send</button>
+      <button id="stop" type="button" hidden>Stop</button>
+    </div>
+  </form>
 </body>
+</html>

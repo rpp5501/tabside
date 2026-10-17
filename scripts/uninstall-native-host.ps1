@@ -1,12 +1,14 @@
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'outside-package.ps1')
+if (Invoke-OutsidePackage $PSCommandPath '') { exit }
 
 $hostName     = 'com.aisidepanel.helper'
 $manifestPath = Join-Path $env:LOCALAPPDATA "ai-side-panel\$hostName.json"
 $keys = @(
     "HKCU:\Software\Google\Chrome\NativeMessagingHosts\$hostName",
     "HKCU:\Software\Microsoft\Edge\NativeMessagingHosts\$hostName",
-    # Thorium reads the Chromium key (unverified).
+    # Thorium reads the Chromium key (verified with Thorium 138).
     "HKCU:\Software\Chromium\NativeMessagingHosts\$hostName"
 )
 

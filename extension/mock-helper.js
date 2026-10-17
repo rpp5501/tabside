@@ -1,0 +1,132 @@
+// Simulates the native helper (as relayed by the background worker) so panel.html?mock=1
+// can be exercised in a normal browser. Speaks the messages in shared/protocol.ts.
+
+export const MOCK_TABS = [
+  { id: 1, title: "Example Domain", url: "https://example.com/", active: true },
+  { id: 2, title: "MDN Web Docs: Side panel API", url: "https://developer.mozilla.org/docs/Web/API" },
+  { id: 3, title: "Hacker News", url: "https://news.ycombinator.com/" },
+  { id: 4, title: "Local notes", url: "http://localhost:3000/notes" },
+];
+
+const REPLY = `Here is a **summary** with *some* emphasis and \`inline code\`.
+
+## Key points
+
+- First point with a [safe link](https://example.com/docs)
+- A [bad link](javascript:alert(1)) renders as plain text
+- Raw HTML like <img src=x onerror=alert(1)> stays inert text
+
+1. Numbered one
+2. Numbered two
+
+> A quoted line
+
+\`\`\`js
+function greet(name) {
+  return "hello " + name;
+}
+\`\`\`
+
+That is all.`;
+
+export function connectMock() {
+  const listeners = [];
+  const disconnectListeners = [];
+  const providers = [
+    { id: "claude", installed: true, signIn: "signed_in" },
+    { id: "codex", installed: true, signIn: "signed_out" },
+    { id: "gemini", installed: true, signIn: "signed_out" },
+  ];
+  const sessions = new Map(); // sessionId -> provider
+  const turns = new Map(); // sessionId -> { cancelled, permResolve }
+  let n = 0;
+
+  const emit = (m) => setTimeout(() => listeners.forEach((l) => l(JSON.parse(JSON.stringify(m)))), 0);
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  async function runTurn(sessionId, text, ids) {
+    const turn = { cancelled: false, permResolve: null };
+    turns.set(sessionId, turn);
+    const wait = async (ms) => {
+      await sleep(ms);
+      if (turn.cancelled) throw turn;
+    };
+    const stream = async (kind, s) => {
+      for (let i = 0; i < s.length; i += 6) {
+        emit({ type: kind, sessionId, text: s.slice(i, i + 6) });
+        await wait(25);
+      }
+    };
+    try {
+      await wait(200);
+      if (/error/i.test(text)) {
+        emit({ type: "error", sessionId, message: "Mock error: the helper failed this turn." });
+        emit({ type: "turn_done", sessionId, stopReason: "error" });
+        return;
+      }
+      if (providers.find((p) => p.id === sessions.get(sessionId)).signIn !== "signed_in") {
+        emit({ type: "sign_in_required", provider: sessions.get(sessionId) });
+        emit({ type: "turn_done", sessionId, stopReason: "error" });
+        return;
+      }
+      await stream("thought_delta", "The user wants a summary. I should read the page first.");
+      emit({ type: "tool_status", sessionId, callId: "c1", title: "Reading page text", status: "running" });
+      await wait(600);
+      emit({ type: "tool_status", sessionId, callId: "c1", title: "Reading page text", status: "done" });
+      emit({ type: "permission_request", requestId: `r${++n}`, sessionId, title: "Open https://example.com/docs?", detail: "The assistant wants to navigate the agent tab." });
+      const allow = await new Promise((res) => (turn.permResolve = res));
+      if (turn.cancelled) throw turn;
+      emit({ type: "tool_status", sessionId, callId: "c2", title: "Navigate to example.com/docs", status: allow ? "done" : "failed" });
+      await wait(300);
+      await stream("text_delta", `Using ${ids?.length ?? 0} tab(s) of context.${allow ? "" : " (Navigation was denied.)"}\n\n${REPLY}`);
+      emit({ type: "turn_done", sessionId, stopReason: "end_turn" });
+    } catch (e) {
+      if (e !== turn) throw e; // cancelled: turn_done already sent by the cancel handler
+    } finally {
+      turns.delete(sessionId);
+    }
+  }
+
+  function handle(msg) {
+    switch (msg.type) {
+      case "hello":
+        return emit({ type: "hello_ack", version: msg.version });
+      case "list_providers":
+        return emit({ type: "providers", providers });
+      case "sign_in": {
+        // codex gets a vendor URL, gemini does not (exercises both panel paths)
+        emit({ type: "sign_in_required", provider: msg.provider, url: msg.provider === "codex" ? "https://example.com/mock-sign-in" : undefined });
+        setTimeout(() => {
+          providers.find((p) => p.id === msg.provider).signIn = "signed_in";
+          emit({ type: "providers", providers });
+        }, 3000);
+        return;
+      }
+      case "new_session": {
+        const sessionId = `mock-${++n}`;
+        sessions.set(sessionId, msg.provider);
+        return emit({ type: "session_started", sessionId, provider: msg.provider });
+      }
+      case "prompt":
+        return void runTurn(msg.sessionId, msg.text, msg.contextTabIds);
+      case "cancel": {
+        const t = turns.get(msg.sessionId);
+        if (!t) return;
+        t.cancelled = true;
+        t.permResolve?.(false);
+        return emit({ type: "turn_done", sessionId: msg.sessionId, stopReason: "cancelled" });
+      }
+      case "permission_response":
+        for (const t of turns.values()) t.permResolve?.(msg.allow);
+        return;
+    }
+  }
+
+  return {
+    name: "panel",
+    postMessage: (msg) => setTimeout(() => handle(JSON.parse(JSON.stringify(msg))), 0),
+    onMessage: { addListener: (f) => listeners.push(f) },
+    onDisconnect: { addListener: (f) => disconnectListeners.push(f) },
+    disconnect: () => disconnectListeners.forEach((f) => f()),
+  };
+}
