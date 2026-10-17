@@ -1,7 +1,21 @@
-import { PROTOCOL_VERSION } from "../../shared/protocol.js";
 import { onMessage, send } from "./nm.js";
+import { Helper } from "./helper.js";
+import { runMcp } from "./browser-mcp.js";
 
-// Phase 0 skeleton: answers hello only. Phase 1 (agent A) adds the ACP client and providers.
-onMessage((msg) => {
-  if (msg.type === "hello") send({ type: "hello_ack", version: PROTOCOL_VERSION });
-});
+if (process.argv.includes("--mcp")) {
+  await runMcp();
+} else {
+  const helper = new Helper(send);
+  onMessage(msg => { void helper.handle(msg); }, error => send({ type: "error", message: error.message }));
+  let closing = false;
+  const close = () => {
+    if (closing) return;
+    closing = true;
+    void helper.close().finally(() => process.exit(0));
+  };
+  process.stdin.on("end", close);
+  process.stdin.on("close", close);
+  process.on("SIGTERM", close);
+  process.on("SIGINT", close);
+  process.stdout.on("error", close);
+}
