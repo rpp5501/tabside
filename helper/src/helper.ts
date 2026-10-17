@@ -111,7 +111,8 @@ export class Helper {
     this.sessions.set(id, session);
     try {
       const request: NewSessionRequest = { cwd, mcpServers: [{
-        name: "browser", command: process.execPath, args: [fileURLToPath(new URL("./index.js", import.meta.url)), "--mcp"], env: this.bridge.env(id),
+        // Not "browser": Codex ships its own browser plugin, which shadows an MCP server of that name.
+        name: "aisp_browser", command: process.execPath, args: [fileURLToPath(new URL("./index.js", import.meta.url)), "--mcp"], env: this.bridge.env(id),
       }] };
       const reply = await adapter.connection.agent.request("session/new", request);
       if (this.closing || adapter.connection.signal.aborted) throw new Error("Adapter disconnected; start a new session.");
