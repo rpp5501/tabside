@@ -14,13 +14,33 @@ export interface ProviderStatus {
   signIn: SignInState;
 }
 
+// A setting the agent exposes (ACP session configOptions): model, reasoning effort, mode, ...
+// Rendered generically by the panel; values come from the agent, never hard-coded.
+export interface ConfigOption {
+  id: string; // e.g. "model", "reasoning_effort" (Codex), "effort" (Claude), "mode"
+  name: string;
+  category?: string; // ACP category, e.g. "model" | "thought_level" | "mode"
+  currentValue: string;
+  options: { value: string; name: string }[];
+}
+
+// What the agent accepts in a prompt besides text (ACP promptCapabilities).
+export interface PromptCapabilities { image: boolean; audio: boolean; embeddedContext: boolean }
+
+// A file the user attached. data is base64 (no data: prefix). Text-like files may send text instead.
+export type Attachment =
+  | { kind: "image"; name: string; mimeType: string; data: string }
+  | { kind: "file"; name: string; mimeType: string; text: string }
+  | { kind: "file"; name: string; mimeType: string; data: string };
+
 // ---- panel -> helper ----
 export type PanelToHelper =
   | { type: "hello"; version: number }
   | { type: "list_providers" }
   | { type: "sign_in"; provider: ProviderId } // run the vendor's own sign-in flow (e.g. Gemini oauth-personal)
   | { type: "new_session"; provider: ProviderId }
-  | { type: "prompt"; sessionId: string; text: string; contextTabIds?: number[] }
+  | { type: "prompt"; sessionId: string; text: string; contextTabIds?: number[]; attachments?: Attachment[] }
+  | { type: "set_config"; sessionId: string; optionId: string; value: string } // change model / effort / mode
   | { type: "cancel"; sessionId: string } // Stop button: abort the current turn
   | { type: "permission_response"; requestId: string; allow: boolean }
   | { type: "tool_result"; callId: string; ok: true; result: unknown }
@@ -31,7 +51,8 @@ export type HelperToPanel =
   | { type: "hello_ack"; version: number }
   | { type: "providers"; providers: ProviderStatus[] }
   | { type: "sign_in_required"; provider: ProviderId; url?: string } // url: vendor sign-in page the panel opens in a tab
-  | { type: "session_started"; sessionId: string; provider: ProviderId }
+  | { type: "session_started"; sessionId: string; provider: ProviderId; promptCapabilities: PromptCapabilities }
+  | { type: "session_config"; sessionId: string; options: ConfigOption[] } // after session_started and whenever the agent changes them
   | { type: "text_delta"; sessionId: string; text: string }
   | { type: "thought_delta"; sessionId: string; text: string }
   | { type: "tool_status"; sessionId: string; callId: string; title: string; status: "running" | "done" | "failed" }
