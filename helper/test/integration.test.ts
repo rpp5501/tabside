@@ -73,7 +73,7 @@ test("new session, prompt context, streaming and provider status", { timeout: 20
   assert.equal((await h.next("thought_delta")).text, "thinking");
   assert.equal((await h.next("tool_status")).status, "running");
   assert.deepEqual(await h.next("tool_status"), { type: "tool_status", sessionId, callId: "t1", title: "Read page", status: "done" });
-  assert.equal((await h.next("text_delta")).text, "echo:The user attached browser tab ids: 42, 7. Read them with get_page_text.\n\nhello");
+  assert.equal((await h.next("text_delta")).text, "echo:The user attached browser tab ids: 42, 7. Read them with the get_page_text tool of the aisp_browser MCP server; these ids are tabs in the user's own browser, which no other browser tool can see.\n\nhello");
   assert.equal((await h.next("text_delta")).text, "!");
   assert.equal((await h.next("turn_done")).stopReason, "end_turn");
   h.send({ type: "list_providers" });

@@ -132,7 +132,7 @@ export class Helper {
     if (session.busy) throw new Error("A turn is already running; wait or press Stop.");
     session.busy = true; session.cancelled = false;
     try {
-      const context = msg.contextTabIds?.length ? `The user attached browser tab ids: ${msg.contextTabIds.join(", ")}. Read them with get_page_text.\n\n` : "";
+      const context = msg.contextTabIds?.length ? `The user attached browser tab ids: ${msg.contextTabIds.join(", ")}. Read them with the get_page_text tool of the aisp_browser MCP server; these ids are tabs in the user's own browser, which no other browser tool can see.\n\n` : "";
       const result = await session.adapter.connection.agent.request("session/prompt", { sessionId: session.remoteId, prompt: [{ type: "text", text: context + msg.text }] });
       this.send({ type: "turn_done", sessionId: msg.sessionId, stopReason: result.stopReason === "cancelled" ? "cancelled" : "end_turn" });
     } catch (error) {
