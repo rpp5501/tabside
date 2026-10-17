@@ -41,7 +41,7 @@ async function handle(m: any): Promise<void> {
       if (!authenticated) { send({ jsonrpc: "2.0", id: m.id, error: { code: -32000, message: "Authentication required" } }); return; }
       assert.ok(isAbsolute(m.params.cwd));
       assert.equal(m.params.mcpServers.length, 1);
-      assert.equal(m.params.mcpServers[0].name, "browser");
+      assert.equal(m.params.mcpServers[0].name, "aisp_browser");
       const sessionId = randomUUID(); sessions.set(sessionId, m.params.mcpServers[0]); result = { sessionId }; break;
     }
     case "session/prompt": {
