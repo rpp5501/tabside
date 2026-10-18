@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>AI Side Panel Settings</title>
+  <link rel="stylesheet" href="options.css">
+</head>
+<body>
+  <main class="container">
+    <header class="header">
+      <h1 class="title">AI Side Panel Settings</h1>
+      <div id="status" class="status-badge" aria-live="polite"></div>
+    </header>
+
+    <form id="settings-form" class="settings-form" novalidate>
+      <section class="settings-section">
+        <h2 class="section-title">Permissions & Privacy</h2>
+        
+        <div class="setting-item setting-checkbox">
+          <input type="checkbox" id="autoAllowReadTools" name="autoAllowReadTools" class="checkbox-input">
+          <div class="setting-content">
+            <label for="autoAllowReadTools" class="setting-label">Allow reading pages, PDFs and shared screens without asking</label>
+            <p class="setting-hint">When enabled, read-only tools won't ask for permission on each query.</p>
+          </div>
+        </div>
+
+        <div class="setting-item setting-checkbox">
+          <input type="checkbox" id="pcAccess" name="pcAccess" class="checkbox-input">
+          <div class="setting-content">
+            <label for="pcAccess" class="setting-label">Allow the AI to use files and run commands on this computer (not recommended)</label>
+            <p class="setting-hint">Allows agents with shell/file access to execute local commands outside the browser.</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="settings-section">
+        <h2 class="section-title">Performance</h2>
+
+        <div class="setting-item setting-select">
+          <div class="setting-content">
+            <label for="keepReady" class="setting-label">Keep the AI ready after closing the panel</label>
+            <p class="setting-hint">Faster next open vs. memory.</p>
+          </div>
+          <select id="keepReady" name="keepReady" class="select-input">
+            <option value="1m">1 minute</option>
+            <option value="15m">15 minutes (default)</option>
+            <option value="always">Always</option>
+          </select>
+        </div>
+      </section>
+    </form>
+  </main>
+  <script type="module" src="options.js"></script>
+</body>
+</html>

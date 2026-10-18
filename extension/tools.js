@@ -15,7 +15,56 @@ export const BROWSER_TOOL_NAMES = [
   "type",
   "scroll",
   "screenshot",
+  "fetch_document",
 ];
+
+/**
+ * Converts a file:// URL to a local Windows file path.
+ * E.g. "file:///C:/a%20b.pdf" -> "C:\a b.pdf"
+ * E.g. "file://server/share/file.pdf" -> "\\server\share\file.pdf"
+ */
+export function fileUrlToWindowsPath(fileUrl) {
+  if (typeof fileUrl !== "string" && !(fileUrl instanceof URL)) {
+    throw new Error("Invalid file URL: expected a string or URL");
+  }
+  const parsed = fileUrl instanceof URL ? fileUrl : new URL(fileUrl);
+  if (parsed.protocol !== "file:") {
+    throw new Error(`Not a file URL: ${fileUrl}`);
+  }
+
+  const decodedPath = decodeURIComponent(parsed.pathname);
+
+  // UNC path: file://server/share/path (parsed.host is "server")
+  if (parsed.host) {
+    const fullPath = `\\\\${parsed.host}${decodedPath}`;
+    return fullPath.replace(/\//g, "\\");
+  }
+
+  // Windows drive letter: /C:/path -> C:\path
+  let pathStr = decodedPath;
+  if (/^\/[a-zA-Z]:/.test(pathStr)) {
+    pathStr = pathStr.slice(1);
+  }
+
+  return pathStr.replace(/\//g, "\\");
+}
+
+/**
+ * Encodes a Uint8Array into a Base64 string in chunks without blowing the call stack.
+ */
+export function uint8ArrayToBase64(bytes) {
+  if (!bytes || bytes.length === 0) return "";
+  // 48 KB chunk size is a multiple of 3 (avoids intermediate base64 padding)
+  // and well below the V8 argument length limit for Function.prototype.apply (65536).
+  const CHUNK_SIZE = 48 * 1024;
+  const chunks = [];
+  for (let i = 0; i < bytes.length; i += CHUNK_SIZE) {
+    const end = Math.min(i + CHUNK_SIZE, bytes.length);
+    const slice = bytes.subarray(i, end);
+    chunks.push(btoa(String.fromCharCode.apply(null, slice)));
+  }
+  return chunks.join("");
+}
 
 const PHASE_2_TOOLS = new Set([
   "navigate",
@@ -118,12 +167,84 @@ function assertScriptableTab(tab) {
     const parsed = new URL(url);
     if (parsed.pathname.toLowerCase().endsWith(".pdf")) {
       throw new Error(
-        `Cannot access PDF document at "${url}". Chrome's built-in PDF viewer does not permit script injection.`
+        `This tab is a PDF document. Use doc_outline, doc_search, or doc_read with tabId ${tab.id} instead.`
       );
     }
   } catch (err) {
-    if (err.message.includes("PDF viewer")) throw err;
+    if (err.message.includes("doc_outline")) throw err;
   }
+}
+
+/**
+ * Checks if a tab is currently showing Chrome's PDF viewer.
+ */
+async function isTabShowingPdfViewer(tab) {
+  if (!tab || typeof tab.id !== "number") return false;
+  try {
+    const results = await chrome.scripting.executeScript({
+      target: { tabId: tab.id },
+      func: () => {
+        if (document.contentType === "application/pdf") return true;
+        if (document.querySelector('embed[type="application/pdf"]')) return true;
+        if (document.querySelector("pdf-viewer")) return true;
+        return false;
+      },
+    });
+    return Boolean(results && results[0]?.result);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Detects if a tab is a PDF document.
+ * Checks URL pathname ending, Chrome PDF viewer extension, DOM inspection, and Content-Type header.
+ */
+export async function isPdfTab(tab) {
+  if (!tab) return false;
+  const url = tab.url || tab.pendingUrl || "";
+  if (!url) return false;
+
+  let parsedUrl;
+  try {
+    parsedUrl = new URL(url);
+  } catch {
+    return false;
+  }
+
+  // 1. URL pathname ends with .pdf (ignoring query/hash)
+  if (parsedUrl.pathname.toLowerCase().endsWith(".pdf")) {
+    return true;
+  }
+
+  // 2. Chrome internal PDF viewer URL
+  if (
+    parsedUrl.protocol === "chrome-extension:" &&
+    (parsedUrl.hostname === "mhjfbmdgcfjbbpaeojofohoefgiehjai" ||
+      parsedUrl.pathname.toLowerCase().includes("pdf"))
+  ) {
+    return true;
+  }
+
+  // 3. Tab showing PDF viewer in DOM
+  if (await isTabShowingPdfViewer(tab)) {
+    return true;
+  }
+
+  // 4. For http/https, check Content-Type via HEAD request
+  if (parsedUrl.protocol === "http:" || parsedUrl.protocol === "https:") {
+    try {
+      const resp = await fetch(url, { method: "HEAD", credentials: "include" });
+      const ct = resp.headers.get("content-type") || "";
+      if (ct.toLowerCase().includes("application/pdf")) {
+        return true;
+      }
+    } catch {
+      // HEAD may fail; in fetchDocument, GET will be tried
+    }
+  }
+
+  return false;
 }
 
 /**
@@ -181,6 +302,14 @@ export async function listTabs(args = {}) {
  * with whitespace collapsed, capped at 200,000 characters.
  */
 function extractPageTextInContent() {
+  if (
+    document.contentType === "application/pdf" ||
+    document.querySelector('embed[type="application/pdf"]') ||
+    document.querySelector("pdf-viewer")
+  ) {
+    return { isPdf: true };
+  }
+
   const root =
     document.querySelector("article") ||
     document.querySelector("main") ||
@@ -220,14 +349,47 @@ export async function getPageText(args = {}) {
     throw new Error("Invalid arguments: expected an object");
   }
   const tab = await resolveTargetTab(args?.tabId);
-  const data = await executeScriptOnTab(tab, extractPageTextInContent);
 
-  return {
-    title: data?.title || tab.title || "",
-    url: data?.url || tab.url || "",
-    text: data?.text || "",
-    truncated: Boolean(data?.truncated),
-  };
+  // Check if tab URL ends with .pdf
+  const tabUrl = tab.url || tab.pendingUrl || "";
+  let parsedUrl;
+  try {
+    parsedUrl = new URL(tabUrl);
+  } catch {
+    parsedUrl = null;
+  }
+
+  if (parsedUrl?.pathname.toLowerCase().endsWith(".pdf")) {
+    throw new Error(
+      `This tab is a PDF document. Use doc_outline, doc_search, or doc_read with tabId ${tab.id} instead.`
+    );
+  }
+
+  try {
+    const data = await executeScriptOnTab(tab, extractPageTextInContent);
+    if (data?.isPdf) {
+      throw new Error(
+        `This tab is a PDF document. Use doc_outline, doc_search, or doc_read with tabId ${tab.id} instead.`
+      );
+    }
+
+    return {
+      title: data?.title || tab.title || "",
+      url: data?.url || tab.url || "",
+      text: data?.text || "",
+      truncated: Boolean(data?.truncated),
+    };
+  } catch (err) {
+    if (err.message.includes("doc_outline")) {
+      throw err;
+    }
+    if (await isPdfTab(tab)) {
+      throw new Error(
+        `This tab is a PDF document. Use doc_outline, doc_search, or doc_read with tabId ${tab.id} instead.`
+      );
+    }
+    throw err;
+  }
 }
 
 /**
@@ -602,6 +764,152 @@ export async function searchHistory(args = {}) {
 }
 
 /**
+ * Tool: fetch_document { tabId? }
+ * Resolves the tab (active tab if omitted), detects if it is a PDF:
+ * - Tab URL ends with .pdf (ignoring query/hash)
+ * - Tab is showing Chrome's PDF viewer
+ * - HEAD/GET reports content-type application/pdf
+ *
+ * Results:
+ * - file:// -> { url, title, contentType: "application/pdf", filePath }
+ * - http(s) -> { url, title, contentType, data: base64 } (capped at 100 MB)
+ * - Not a PDF -> throws "This tab is not a PDF"
+ */
+export async function fetchDocument(args = {}) {
+  if (args && typeof args !== "object") {
+    throw new Error("Invalid arguments: expected an object");
+  }
+  const tab = await resolveTargetTab(args?.tabId);
+  const url = tab.url || tab.pendingUrl || "";
+  const title = tab.title || "";
+
+  if (!url) {
+    throw new Error("This tab is not a PDF");
+  }
+
+  let parsedUrl;
+  try {
+    parsedUrl = new URL(url);
+  } catch {
+    throw new Error("This tab is not a PDF");
+  }
+
+  const isPdfExtension = parsedUrl.pathname.toLowerCase().endsWith(".pdf");
+  const isViewerUrl =
+    parsedUrl.protocol === "chrome-extension:" &&
+    (parsedUrl.hostname === "mhjfbmdgcfjbbpaeojofohoefgiehjai" ||
+      parsedUrl.pathname.toLowerCase().includes("pdf"));
+
+  let isViewer = isViewerUrl;
+  if (!isViewer && !isPdfExtension) {
+    isViewer = await isTabShowingPdfViewer(tab);
+  }
+
+  // Handle file:// URL
+  if (parsedUrl.protocol === "file:") {
+    if (!isPdfExtension && !isViewer) {
+      throw new Error("This tab is not a PDF");
+    }
+    const filePath = fileUrlToWindowsPath(url);
+    return {
+      url,
+      title,
+      contentType: "application/pdf",
+      filePath,
+    };
+  }
+
+  // Handle http: and https: URLs
+  if (parsedUrl.protocol === "http:" || parsedUrl.protocol === "https:") {
+    // If not already known to be a PDF, check via HEAD request
+    if (!isPdfExtension && !isViewer) {
+      try {
+        const headResp = await fetch(url, { method: "HEAD", credentials: "include" });
+        const headCt = headResp.headers.get("content-type") || "";
+        if (headCt.toLowerCase().includes("application/pdf")) {
+          isViewer = true;
+        }
+      } catch {
+        // HEAD failed; will fall back to GET check
+      }
+    }
+
+    let response;
+    try {
+      response = await fetch(url, { credentials: "include" });
+    } catch (err) {
+      throw new Error(`Failed to fetch document: ${err?.message || err}`);
+    }
+
+    if (!response.ok) {
+      throw new Error(`Failed to fetch document (HTTP ${response.status} ${response.statusText})`);
+    }
+
+    const rawCt = response.headers.get("content-type") || "";
+    const isPdfContentType = rawCt.toLowerCase().includes("application/pdf");
+
+    if (!isPdfExtension && !isViewer && !isPdfContentType) {
+      throw new Error("This tab is not a PDF");
+    }
+
+    const MAX_BYTES = 100 * 1024 * 1024; // 100 MB
+    const contentLength = response.headers.get("content-length");
+    if (contentLength) {
+      const len = parseInt(contentLength, 10);
+      if (!Number.isNaN(len) && len > MAX_BYTES) {
+        throw new Error(
+          `Document exceeds 100 MB limit (${(len / (1024 * 1024)).toFixed(1)} MB)`
+        );
+      }
+    }
+
+    let uint8Array;
+    if (response.body && typeof response.body.getReader === "function") {
+      const reader = response.body.getReader();
+      const chunks = [];
+      let totalBytes = 0;
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        totalBytes += value.byteLength;
+        if (totalBytes > MAX_BYTES) {
+          await reader.cancel();
+          throw new Error("Document exceeds 100 MB limit");
+        }
+        chunks.push(value);
+      }
+      uint8Array = new Uint8Array(totalBytes);
+      let offset = 0;
+      for (const chunk of chunks) {
+        uint8Array.set(chunk, offset);
+        offset += chunk.byteLength;
+      }
+    } else {
+      const buffer = await response.arrayBuffer();
+      if (buffer.byteLength > MAX_BYTES) {
+        throw new Error("Document exceeds 100 MB limit");
+      }
+      uint8Array = new Uint8Array(buffer);
+    }
+
+    const base64Data = uint8ArrayToBase64(uint8Array);
+    const contentType = isPdfContentType
+      ? rawCt.split(";")[0]?.trim() || "application/pdf"
+      : "application/pdf";
+
+    return {
+      url,
+      title,
+      contentType,
+      data: base64Data,
+    };
+  }
+
+  // Any other protocol
+  throw new Error("This tab is not a PDF");
+}
+
+/**
  * Executes a browser tool by name.
  * Never throws out of service worker when called safely.
  */
@@ -625,6 +933,8 @@ export async function executeTool(tool, args = {}) {
       return await getAccessibilityTree(args);
     case "search_history":
       return await searchHistory(args);
+    case "fetch_document":
+      return await fetchDocument(args);
     default:
       throw new Error(`Unknown tool: "${tool}".`);
   }
