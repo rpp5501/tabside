@@ -65,8 +65,8 @@ export class Adapter {
       if (/["\r\n%\^&|<>!]/.test(value)) throw new Error("Unsafe Windows command argument; use an executable command override.");
       return `"${value}"`;
     };
-    const child = shell ? spawn([executable, ...command.args].map(quote).join(" "), [], { shell: true, windowsHide: true, env: adapterEnvironment(), stdio: "pipe" }) :
-      spawn(executable, command.args, { windowsHide: true, env: adapterEnvironment(), stdio: "pipe" });
+    const child = shell ? spawn([executable, ...command.args].map(quote).join(" "), [], { shell: true, windowsHide: true, env: adapterEnvironment(config.pcAccess ?? false, provider), stdio: "pipe" }) :
+      spawn(executable, command.args, { windowsHide: true, env: adapterEnvironment(config.pcAccess ?? false, provider), stdio: "pipe" });
     const adapter = new Adapter(provider, child, hooks);
     adapter.idleMs = (config.idleSeconds ?? 60) * 1000;
     const abort = () => adapter.close(new Error("Helper disconnected"));

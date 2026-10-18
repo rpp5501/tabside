@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import type { HelperToPanel, PanelToHelper, ProviderId } from "../../shared/protocol.js";
 import { MAX_NATIVE_BYTES, splitMessage } from "../src/nm.js";
 
-async function harness(t: TestContext, mode = "normal", windowsCommand = false, idleSeconds = 0) {
+async function harness(t: TestContext, mode = "normal", windowsCommand = false, idleSeconds = 0, pcAccess?: boolean) {
   const dir = await mkdtemp(join(tmpdir(), "helper-test-"));
   await mkdir(join(dir, "ai-side-panel"));
   const stub = fileURLToPath(new URL("./stub-agent.js", import.meta.url));
@@ -20,7 +20,7 @@ async function harness(t: TestContext, mode = "normal", windowsCommand = false, 
     await writeFile(launcher, `@echo off\r\n"${process.execPath}" "${stub}" %*\r\n`);
     command.command = launcher; command.args = [mode, log];
   }
-  await writeFile(join(dir, "ai-side-panel/config.json"), JSON.stringify({ idleSeconds, providers: { claude: command, codex: command, gemini: command } }));
+  await writeFile(join(dir, "ai-side-panel/config.json"), JSON.stringify({ idleSeconds, ...(pcAccess !== undefined ? { pcAccess } : {}), providers: { claude: command, codex: command, gemini: command } }));
   const p = spawn(process.execPath, [fileURLToPath(new URL("../src/index.js", import.meta.url))], { env: { ...process.env, LOCALAPPDATA: dir, TEMP: dir, TMP: dir, OPENAI_API_KEY: "must-not-reach-adapter" } });
   const messages: HelperToPanel[] = [];
   const received: HelperToPanel["type"][] = [];
@@ -249,6 +249,24 @@ for (const [text, allow, expected] of [
   const request = await h.next("permission_request"); assert.equal(request.sessionId, sessionId);
   h.send({ type: "permission_response", requestId: request.requestId, allow });
   assert.deepEqual(JSON.parse((await h.next("text_delta")).text), expected);
+  await h.next("turn_done");
+});
+
+test("non-browser permission is auto-rejected when pcAccess is false (default)", { timeout: 20_000 }, async t => {
+  const h = await harness(t); const sessionId = await h.session();
+  h.send({ type: "prompt", sessionId, text: "permission-non-browser" });
+  assert.deepEqual(JSON.parse((await h.next("text_delta")).text), { outcome: "selected", optionId: "deny" });
+  assert.equal(h.messages.some(m => m.type === "permission_request"), false);
+  await h.next("turn_done");
+});
+
+test("non-browser permission is forwarded when pcAccess is true", { timeout: 20_000 }, async t => {
+  const h = await harness(t, "normal", false, 0, true); const sessionId = await h.session();
+  h.send({ type: "prompt", sessionId, text: "permission-non-browser" });
+  const request = await h.next("permission_request");
+  assert.equal(request.sessionId, sessionId);
+  h.send({ type: "permission_response", requestId: request.requestId, allow: true });
+  assert.deepEqual(JSON.parse((await h.next("text_delta")).text), { outcome: "selected", optionId: "allow" });
   await h.next("turn_done");
 });
 

@@ -6,7 +6,7 @@ import type { ProviderId, ProviderStatus, SignInState } from "../../shared/proto
 
 export const PROVIDER_IDS: ProviderId[] = ["claude", "codex", "gemini"];
 export interface Command { command: string; args: string[] }
-interface Config { geminiAcpPath?: string; idleSeconds?: number; providers?: Partial<Record<ProviderId, Command>> }
+export interface Config { pcAccess?: boolean; geminiAcpPath?: string; idleSeconds?: number; providers?: Partial<Record<ProviderId, Command>> }
 
 export async function loadConfig(): Promise<Config> {
   const path = join(process.env.LOCALAPPDATA ?? "", "ai-side-panel", "config.json");
@@ -14,6 +14,7 @@ export async function loadConfig(): Promise<Config> {
     const config = JSON.parse(await readFile(path, "utf8"));
     if (!config || typeof config !== "object" || Array.isArray(config)) throw new Error("expected an object");
     if (config.geminiAcpPath !== undefined && typeof config.geminiAcpPath !== "string") throw new Error("geminiAcpPath must be a path");
+    if (config.pcAccess !== undefined && typeof config.pcAccess !== "boolean") throw new Error("pcAccess must be a boolean");
     if (config.idleSeconds !== undefined && (typeof config.idleSeconds !== "number" || !Number.isFinite(config.idleSeconds) || config.idleSeconds < 0 || config.idleSeconds * 1000 > 2_147_483_647)) {
       throw new Error("idleSeconds must be a nonnegative number no greater than 2147483.647");
     }
@@ -63,10 +64,14 @@ export async function providerStatuses(states: Map<ProviderId, SignInState>): Pr
 }
 
 // Only runtime and OS paths are inherited; provider credentials belong to the adapters.
-export function adapterEnvironment(): NodeJS.ProcessEnv {
+export function adapterEnvironment(pcAccess = true, provider?: ProviderId): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
-  for (const key of ["PATH", "PATHEXT", "SystemRoot", "WINDIR", "COMSPEC", "HOME", "USERPROFILE", "LOCALAPPDATA", "APPDATA", "TEMP", "TMP", "TMPDIR", "LANG"]) {
+  for (const key of ["PATH", "PATHEXT", "SystemRoot", "WINDIR", "COMSPEC", "HOME", "USERPROFILE", "HOMEDRIVE", "HOMEPATH", "LOCALAPPDATA", "APPDATA", "TEMP", "TMP", "TMPDIR", "LANG"]) {
     if (process.env[key] !== undefined) env[key] = process.env[key];
+  }
+  if (!pcAccess && provider === "codex") {
+    env.INITIAL_AGENT_MODE = "read-only";
+    env.CODEX_CONFIG = JSON.stringify({ approval_policy: "never", sandbox_mode: "read-only", mcp_servers: {}, features: { plugins: false } });
   }
   return env;
 }
