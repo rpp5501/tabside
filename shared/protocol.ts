@@ -59,6 +59,7 @@ export type HelperToPanel =
   | { type: "sign_in_required"; provider: ProviderId; requestId?: string; url?: string } // url: vendor sign-in page the panel opens in a tab
   | { type: "session_started"; sessionId: string; provider: ProviderId; requestId?: string; promptCapabilities: PromptCapabilities; remoteSessionId: string } // remoteSessionId: the agent's id, saved by the panel for chat history
   | { type: "document_ready"; sessionId: string; docId: string; title: string; pages: number; source: string } // a PDF (tab or attachment) was converted to Markdown and indexed
+  | { type: "context_trimmed"; sessionId: string; cut: string[]; omitted: string[] } // titles of tabs/PDFs only partly included / left out of this prompt by the context budget
   | { type: "session_config"; sessionId: string; options: ConfigOption[] } // after session_started and whenever the agent changes them
   | { type: "text_delta"; sessionId: string; text: string }
   | { type: "thought_delta"; sessionId: string; text: string }

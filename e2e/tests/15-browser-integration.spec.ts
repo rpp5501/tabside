@@ -69,6 +69,8 @@ test.describe("current PDF view", () => {
 });
 
 test.describe("select an area", () => {
+  // A forced scale factor turns off Playwright's fixed-viewport emulation, whose innerWidth differs from what captureVisibleTab returns.
+  test.use({ setup: { flags: {}, config: {}, sync: {}, noHost: false, args: ["--force-device-scale-factor=1", "--window-size=1100,900"] } });
   const startPick = async (ext: Ext, panel: any, over: any) => {
     await panel.press(panel.selectArea);
     await over.waitForFunction(() => [...document.documentElement.children].some((e: any) => e.style?.zIndex === "2147483647"), undefined, { polling: 20, timeout: 10_000 });

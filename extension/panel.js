@@ -37,6 +37,7 @@ const el = (tag, cls, ...kids) => {
 };
 const messagesEl = $("messages");
 const input = $("input");
+const jumpBtn = $("jump-latest");
 
 // ---- safe markdown -> DOM ----
 import { renderMarkdown, safeUrl, mathReady } from "./markdown.js";
@@ -70,6 +71,8 @@ const send = (msg) => port.postMessage(msg);
 
 // ---- chat history storage ----
 const CHATS_STORAGE_KEY = "chats";
+const OPEN_CHAT_KEY = "openChat"; // id of the chat that was open when the panel closed; New chat clears it
+const RESTORE_MS = 30 * 60_000; // reopening the panel within this long of the chat's last activity resumes it
 
 function pruneChats(chats) {
   chats.sort((a, b) => (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0));
@@ -129,6 +132,7 @@ async function saveCurrentChat() {
     chats.unshift(state.currentChat);
   }
   await saveAllChats(chats);
+  try { localStorage.setItem(OPEN_CHAT_KEY, state.currentChat.id); } catch {}
 }
 
 // ---- storage helpers for provider configs ----
@@ -322,7 +326,15 @@ function stickyScroll(fn) {
   const nearBottom = messagesEl.scrollHeight - messagesEl.scrollTop - messagesEl.clientHeight < 40;
   fn();
   if (nearBottom) messagesEl.scrollTop = messagesEl.scrollHeight;
+  updateJump();
 }
+
+// Same "at the bottom" test as stickyScroll: the affordance mirrors the auto-follow.
+function updateJump() {
+  if (jumpBtn) jumpBtn.hidden = messagesEl.scrollHeight - messagesEl.scrollTop - messagesEl.clientHeight < 40;
+}
+messagesEl.addEventListener("scroll", updateJump);
+jumpBtn?.addEventListener("click", () => { messagesEl.scrollTop = messagesEl.scrollHeight; updateJump(); });
 
 function setEmpty(text) {
   messagesEl.replaceChildren(text ? el("div", "empty", text) : "");
@@ -332,6 +344,8 @@ function addUser(text, attachments) {
   stickyScroll(() => {
     messagesEl.querySelector(".empty")?.remove();
     const bubble = el("div", "msg user");
+    bubble.setAttribute("aria-label", "You");
+    bubble.setAttribute("role", "article");
     if (attachments && attachments.length > 0) {
       const attsEl = el("div", "msg-attachments");
       for (const att of attachments) {
@@ -362,11 +376,37 @@ function addUser(text, attachments) {
 function assistant() {
   if (!state.cur) {
     const e = el("div", "msg assistant");
+    e.setAttribute("aria-label", "Assistant");
+    e.setAttribute("role", "article");
     e.setAttribute("aria-busy", "true"); // announce once the turn is done, not per delta
     stickyScroll(() => messagesEl.append(e));
     state.cur = { el: e, seg: null, segments: [], dirty: new Set(), allRawText: "" };
   }
   return state.cur;
+}
+
+// Copy whole answer: same feedback as the code block's .code-copy, on the finished message.
+function addCopyAnswer(bubble, text) {
+  const btn = el("button", "msg-copy", "Copy");
+  btn.type = "button";
+  btn.setAttribute("aria-label", "Copy answer");
+  btn.onclick = () => {
+    const done = () => { btn.textContent = "Copied"; setTimeout(() => { btn.textContent = "Copy"; }, 1500); };
+    const copy = navigator.clipboard?.writeText ? navigator.clipboard.writeText(text) : Promise.reject();
+    copy.then(done).catch(() => {
+      try {
+        const ta = el("textarea");
+        ta.value = text;
+        ta.style.cssText = "position:fixed;opacity:0";
+        document.body.append(ta);
+        ta.select();
+        document.execCommand("copy");
+        ta.remove();
+        done();
+      } catch {}
+    });
+  };
+  bubble.append(btn);
 }
 
 function addPart(node) {
@@ -495,6 +535,7 @@ function turnDone(m) {
     saveCurrentChat();
   }
   state.cur?.el.removeAttribute("aria-busy");
+  if (state.cur?.allRawText) addCopyAnswer(state.cur.el, state.cur.allRawText);
   state.cur = null;
   setRunning(false);
 }
@@ -592,10 +633,12 @@ async function openOrFocusTab(targetUrl) {
   }
 }
 
-$("stop").onclick = () => {
+// Stop and Escape share this: cancel the running turn (or drop a still-queued prompt).
+function stopTurn() {
   if (state.queued) return dropQueued();
   if (state.sessionId) send({ type: "cancel", sessionId: state.sessionId });
-};
+}
+$("stop").onclick = stopTurn;
 
 // ---- history UI ----
 function formatDate(ts) {
@@ -612,6 +655,7 @@ function openHistory() {
   const view = $("history-view");
   if (!view) return;
   view.hidden = false;
+  $("history-btn").setAttribute("aria-expanded", "true");
   const search = $("history-search");
   if (search) {
     search.value = "";
@@ -623,11 +667,23 @@ function openHistory() {
 function closeHistory() {
   const view = $("history-view");
   if (view) view.hidden = true;
+  const btn = $("history-btn");
+  btn.setAttribute("aria-expanded", "false");
+  const active = document.activeElement;
+  if (view && (active === document.body || view.contains(active))) btn.focus();
 }
 
 $("history-btn").onclick = openHistory;
 $("history-close").onclick = closeHistory;
 $("history-search").addEventListener("input", () => renderHistoryList());
+// Escape closes History wherever focus is inside the panel (search, list row, …).
+window.addEventListener("keydown", (e) => {
+  const view = $("history-view");
+  if (e.key === "Escape" && view && !view.hidden) {
+    e.preventDefault();
+    closeHistory();
+  }
+});
 
 async function renderHistoryList() {
   const list = $("history-list");
@@ -654,15 +710,18 @@ async function renderHistoryList() {
       const titleSpan = el("span", "history-item-title", chat.title || "Untitled chat");
       const providerLabel = PROVIDERS.find((p) => p.id === chat.provider)?.label || chat.provider;
       const metaSpan = el("span", "history-item-meta", `${providerLabel} · ${formatDate(chat.updatedAt || chat.createdAt)}`);
-      const mainDiv = el("div", "history-item-main", titleSpan, metaSpan);
+      const mainDiv = el("button", "history-item-main", titleSpan, metaSpan);
+      mainDiv.type = "button";
 
       const renameBtn = el("button", "history-rename-btn", "Rename");
       renameBtn.type = "button";
       renameBtn.title = "Rename chat";
+      renameBtn.setAttribute("aria-label", `Rename chat ${chat.title || "Untitled"}`);
 
       const deleteBtn = el("button", "history-delete-btn", "Delete");
       deleteBtn.type = "button";
       deleteBtn.title = "Delete chat";
+      deleteBtn.setAttribute("aria-label", `Delete chat ${chat.title || "Untitled"}`);
 
       const actionsDiv = el("div", "history-item-actions", renameBtn, deleteBtn);
 
@@ -786,9 +845,12 @@ async function openChat(chat) {
       addUser(msg.text, msg.attachments);
     } else if (msg.role === "assistant") {
       const bubble = el("div", "msg assistant");
+      bubble.setAttribute("aria-label", "Assistant");
+      bubble.setAttribute("role", "article");
       const mdDiv = el("div", "md");
       mdDiv.append(renderMarkdown(msg.text, { docUrl: state.docUrl }));
       bubble.append(mdDiv);
+      if (msg.text) addCopyAnswer(bubble, msg.text);
       messagesEl.append(bubble);
     }
   }
@@ -811,11 +873,22 @@ async function openChat(chat) {
 }
 
 // ---- sessions ----
+async function restoreOrNew() {
+  try {
+    const id = localStorage.getItem(OPEN_CHAT_KEY);
+    const chat = id && (await loadAllChats()).find((c) => c.id === id);
+    if (chat?.messages?.length && Date.now() - (chat.updatedAt || chat.createdAt || 0) < RESTORE_MS) return openChat(chat);
+  } catch {}
+  newChat();
+}
+
 function newChat() {
+  try { localStorage.removeItem(OPEN_CHAT_KEY); } catch {}
   clearTimeout(renderTimer);
   renderTimer = 0;
   const early = !state.currentChat && state.queued; // sent while the panel still said "Connecting…"
   closeHistory();
+  $("banner").hidden = true;
   if (state.sessionId) send({ type: "close_session", sessionId: state.sessionId });
   state.queued = null;
   lastPrewarm = 0;
@@ -883,7 +956,7 @@ function onMessage(m) {
         if (cur && !cur.installed) state.provider = m.providers.find((p) => p.installed)?.id ?? state.provider;
         if (m.providers.some((p) => p.installed)) {
           state.started = true;
-          newChat();
+          void restoreOrNew();
         } else {
           showError("No providers found. Install Claude, Codex or Gemini and check the helper setup.");
           state.sessionPending = false;
@@ -931,6 +1004,14 @@ function onMessage(m) {
     case "document_ready":
       handleDocumentReady(m);
       break;
+    case "context_trimmed": {
+      const q = (l) => l.map((t) => `"${t}"`).join(", ");
+      const parts = [m.cut.length && `Truncated: only part of ${q(m.cut)} fit`, m.omitted.length && `Omitted: ${q(m.omitted)} did not fit`].filter(Boolean);
+      const note = el("div", "msg notice", `${parts.join("; ")}; the assistant can read the rest on demand.`);
+      note.setAttribute("role", "status");
+      stickyScroll(() => messagesEl.append(note));
+      break;
+    }
     case "session_config":
       configQueue = configQueue.then(() => handleSessionConfig(m)).catch(err => console.error("Could not apply session settings:", err));
       break;
@@ -978,7 +1059,10 @@ port.onDisconnect.addListener(() => {
 });
 
 // ---- tab chips ----
+const MAX_TABS = 10; // Gemini in Chrome references at most 10 tabs per chat
+const TAB_LIMIT_NOTE = `Limit reached: a chat can use at most ${MAX_TABS} tabs. Remove one to add another.`;
 function renderChips() {
+  if (state.chips.size < MAX_TABS) $("tab-note").textContent = "";
   $("chips").replaceChildren(
     ...[...state.chips.values()].map((t) => {
       const x = el("button", "", "×");
@@ -1005,8 +1089,11 @@ function setAutoTab(tab) {
   if (state.autoTabId != null) state.chips.delete(state.autoTabId);
   state.autoTabId = null;
   if (tab && !state.chips.has(tab.id)) {
-    state.chips.set(tab.id, tab);
-    state.autoTabId = tab.id;
+    if (state.chips.size >= MAX_TABS) $("tab-note").textContent = `The current tab was not added. ${TAB_LIMIT_NOTE}`;
+    else {
+      state.chips.set(tab.id, tab);
+      state.autoTabId = tab.id;
+    }
   }
   renderChips();
 }
@@ -1040,7 +1127,8 @@ function closeMention() {
 
 function renderMention() {
   const q = mention.q.toLowerCase();
-  mention.items = (tabsCache ?? [])
+  const full = state.chips.size >= MAX_TABS;
+  mention.items = full ? [] : (tabsCache ?? [])
     .filter((t) => !state.chips.has(t.id) && `${t.title} ${t.url}`.toLowerCase().includes(q))
     .slice(0, 8);
   mention.index = Math.min(mention.index, Math.max(mention.items.length - 1, 0));
@@ -1055,7 +1143,7 @@ function renderMention() {
           li.onclick = () => pickMention(t);
           return li;
         })
-      : [el("li", "none", tabsCache ? "No matching tabs" : "Loading tabs…")]),
+      : [el("li", "none", full ? TAB_LIMIT_NOTE : tabsCache ? "No matching tabs" : "Loading tabs…")]),
   );
   listEl.hidden = false;
   input.setAttribute("aria-expanded", "true");
@@ -1140,6 +1228,7 @@ function pickSkill(s) {
 }
 
 function pickMention(tab) {
+  if (state.chips.size >= MAX_TABS && !state.chips.has(tab.id)) { $("tab-note").textContent = TAB_LIMIT_NOTE; return closeMention(); }
   const pos = input.selectionStart;
   input.value = input.value.slice(0, mention.start) + input.value.slice(pos);
   input.setSelectionRange(mention.start, mention.start);
@@ -1464,7 +1553,11 @@ input.addEventListener("keydown", (e) => {
     e.preventDefault();
     return closeMention();
   }
-  if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+  if (e.key === "Escape" && state.running) { // no picker open: Escape stops the turn like the Stop button
+    e.preventDefault();
+    return stopTurn();
+  }
+  if (e.key === "Enter" && !e.shiftKey && !e.isComposing && e.keyCode !== 229) {
     e.preventDefault();
     submit();
   }
