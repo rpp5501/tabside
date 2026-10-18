@@ -1,24 +1,26 @@
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, writeFile, readFile, rm } from "node:fs/promises";
+import { setTimeout as delay } from "node:timers/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { HelperToPanel, PanelToHelper, ProviderId } from "../../shared/protocol.js";
 import { MAX_NATIVE_BYTES, splitMessage } from "../src/nm.js";
 
-async function harness(t: TestContext, mode = "normal", windowsCommand = false) {
+async function harness(t: TestContext, mode = "normal", windowsCommand = false, idleSeconds = 0) {
   const dir = await mkdtemp(join(tmpdir(), "helper-test-"));
   await mkdir(join(dir, "ai-side-panel"));
   const stub = fileURLToPath(new URL("./stub-agent.js", import.meta.url));
-  const command = { command: process.execPath, args: [stub, mode] };
+  const log = join(dir, "agent.jsonl");
+  const command = { command: process.execPath, args: [stub, mode, log] };
   if (windowsCommand) {
     const launcher = join(dir, "stub adapter.cmd");
     await writeFile(launcher, `@echo off\r\n"${process.execPath}" "${stub}" %*\r\n`);
-    command.command = launcher; command.args = [mode];
+    command.command = launcher; command.args = [mode, log];
   }
-  await writeFile(join(dir, "ai-side-panel/config.json"), JSON.stringify({ providers: { claude: command, codex: command, gemini: command } }));
+  await writeFile(join(dir, "ai-side-panel/config.json"), JSON.stringify({ idleSeconds, providers: { claude: command, codex: command, gemini: command } }));
   const p = spawn(process.execPath, [fileURLToPath(new URL("../src/index.js", import.meta.url))], { env: { ...process.env, LOCALAPPDATA: dir, TEMP: dir, TMP: dir, OPENAI_API_KEY: "must-not-reach-adapter" } });
   const messages: HelperToPanel[] = [];
   const received: HelperToPanel["type"][] = [];
@@ -64,7 +66,8 @@ async function harness(t: TestContext, mode = "normal", windowsCommand = false) 
   async function session(provider: ProviderId = "codex") {
     send({ type: "new_session", provider }); return (await next("session_started")).sessionId;
   }
-  return { send, next, session, messages, received, sizes, dir, raw: (text: string) => {
+  return { send, next, session, messages, received, sizes, dir, exited, end: () => p.stdin.end(),
+    records: async () => (await readFile(log, "utf8")).trim().split("\n").map(line => JSON.parse(line)), raw: (text: string) => {
     const body = Buffer.from(text); const header = Buffer.alloc(4); header.writeUInt32LE(body.length); p.stdin.write(Buffer.concat([header, body]));
   } };
 }
@@ -249,8 +252,8 @@ for (const [text, allow, expected] of [
   await h.next("turn_done");
 });
 
-for (const ok of [true, false]) test(`MCP process -> helper -> panel -> MCP result ok=${ok}`, { timeout: 20_000 }, async t => {
-  const h = await harness(t); const sessionId = await h.session();
+for (const mode of ["normal", "stdio"]) for (const ok of [true, false]) test(`MCP ${mode} -> helper -> panel -> MCP result ok=${ok}`, { timeout: 20_000 }, async t => {
+  const h = await harness(t, mode); const sessionId = await h.session();
   h.send({ type: "prompt", sessionId, text: "mcp" });
   const call = await h.next("tool_call");
   assert.equal(call.sessionId, sessionId); assert.equal(call.tool, "get_page_text"); assert.deepEqual(call.args, { tabId: 42 });
@@ -259,6 +262,137 @@ for (const ok of [true, false]) test(`MCP process -> helper -> panel -> MCP resu
   if (ok) assert.deepEqual(JSON.parse(reply.content[0].text), { text: "Page contents" });
   else { assert.equal(reply.isError, true); assert.match(reply.content[0].text, /Tab was closed/); }
   await h.next("turn_done");
+});
+
+async function until(check: () => Promise<boolean>): Promise<void> {
+  const deadline = Date.now() + 5000;
+  while (Date.now() < deadline) { if (await check()) return; await delay(20); }
+  assert.fail("Timed out waiting for adapter lifecycle change");
+}
+function alive(pid: number): boolean {
+  try { process.kill(pid, 0); return true; } catch { return false; }
+}
+
+for (const mode of ["normal", "stdio"]) test(`MCP transport follows adapter capabilities: ${mode}`, { timeout: 20_000 }, async t => {
+  const h = await harness(t, mode); const sessionId = await h.session();
+  h.send({ type: "prompt", sessionId, text: "inspect-mcp" });
+  const spec = JSON.parse((await h.next("text_delta")).text);
+  assert.equal(spec.name, "aisp_browser");
+  if (mode === "normal") {
+    assert.equal(spec.type, "http");
+    assert.match(spec.url, new RegExp(`^http://127\\.0\\.0\\.1:\\d+/mcp/${sessionId}$`));
+    assert.match(spec.headers[0].value, /^Bearer [a-f0-9]{64}$/);
+    assert.equal(spec.command, undefined);
+    const response = await fetch(spec.url, { method: "POST", headers: { Authorization: "Bearer " + "x".repeat(64) } });
+    assert.equal(response.status, 403);
+  } else {
+    assert.equal(spec.command, process.execPath); assert.ok(spec.args.includes("--mcp"));
+  }
+  await h.next("turn_done");
+});
+
+for (const mode of ["normal", "load", "resume-config"]) test(`idle shutdown and transparent ${mode} restore`, { timeout: 20_000 }, async t => {
+  const h = await harness(t, mode, false, 0.15);
+  const sessionId = await h.session(); await h.next("session_config");
+  const original = (await h.records()).find(r => r.method === "launch").pid;
+  const created = (await h.records()).find(r => r.method === "session/new");
+  await until(async () => !alive(original));
+  assert.equal(h.messages.some(m => m.type === "error"), false);
+  h.send({ type: "prompt", sessionId, text: "after idle" });
+  if (mode === "resume-config") assert.equal((await h.next("session_config")).options[1].currentValue, "high");
+  assert.equal((await h.next("text_delta")).text, "echo:after idle"); await h.next("turn_done");
+  const records = await h.records();
+  assert.equal(records.filter(r => r.method === "launch").length, 2);
+  const restored = records.find(r => r.method === (mode === "load" ? "session/load" : "session/resume"));
+  assert.equal(restored.params.cwd, created.params.cwd);
+  assert.equal(restored.params.sessionId, records.find(r => r.method === "session/prompt").params.sessionId);
+  assert.deepEqual(restored.params.mcpServers, created.params.mcpServers);
+  assert.equal(records.filter(r => r.method === "session/new").length, 1);
+});
+
+test("set_config resumes a suspended session and keeps its configuration", { timeout: 20_000 }, async t => {
+  const h = await harness(t, "normal", false, 0.15);
+  const sessionId = await h.session(); await h.next("session_config");
+  h.send({ type: "set_config", sessionId, optionId: "model", value: "large" });
+  await h.next("session_config");
+  const original = (await h.records()).find(r => r.method === "launch").pid;
+  await until(async () => !alive(original));
+  h.send({ type: "set_config", sessionId, optionId: "effort", value: "low" });
+  assert.deepEqual((await h.next("session_config")).options.map(o => o.currentValue), ["large", "low"]);
+  const methods = (await h.records()).map(r => r.method);
+  assert.ok(methods.indexOf("session/resume") < methods.lastIndexOf("session/set_config_option"));
+});
+
+for (const text of ["wait", "permission"]) test(`idle timer protects active turn: ${text}`, { timeout: 20_000 }, async t => {
+  const h = await harness(t, "normal", false, 0.15);
+  const sessionId = await h.session();
+  h.send({ type: "prompt", sessionId, text });
+  if (text === "wait") await h.next("text_delta"); else await h.next("permission_request");
+  const original = (await h.records()).find(r => r.method === "launch").pid;
+  await delay(400); assert.ok(alive(original));
+  h.send({ type: "cancel", sessionId }); await h.next("turn_done");
+  await until(async () => !alive(original));
+});
+
+test("failed resume tells the panel to start a new chat", { timeout: 20_000 }, async t => {
+  const h = await harness(t, "resume-fail", false, 0.15);
+  const sessionId = await h.session();
+  const original = (await h.records()).find(r => r.method === "launch").pid;
+  await until(async () => !alive(original));
+  h.send({ type: "prompt", sessionId, text: "after idle" });
+  assert.match((await h.next("error")).message, /start a new (chat|session)/i);
+  assert.equal((await h.next("turn_done")).stopReason, "error");
+  assert.equal((await h.records()).some(r => r.method === "session/prompt"), false);
+  h.send({ type: "prompt", sessionId, text: "retry" });
+  assert.match((await h.next("error")).message, /start a new (chat|session)/i);
+  await h.next("turn_done");
+});
+
+test("cancel during resume stops the queued prompt", { timeout: 20_000 }, async t => {
+  const h = await harness(t, "slow-resume", false, 0.15);
+  const sessionId = await h.session();
+  const original = (await h.records()).find(r => r.method === "launch").pid;
+  await until(async () => !alive(original));
+  h.send({ type: "prompt", sessionId, text: "cancel this" });
+  await until(async () => (await h.records()).some(r => r.method === "session/resume"));
+  h.send({ type: "cancel", sessionId });
+  assert.equal((await h.next("turn_done")).stopReason, "cancelled");
+  assert.equal((await h.records()).some(r => r.method === "session/prompt"), false);
+});
+
+test("one active session protects its provider's other sessions and they resume independently", { timeout: 20_000 }, async t => {
+  const h = await harness(t, "normal", false, 0.15);
+  const first = await h.session(); const second = await h.session();
+  h.send({ type: "prompt", sessionId: second, text: "wait" }); await h.next("text_delta");
+  const original = (await h.records()).find(r => r.method === "launch").pid;
+  await delay(400); assert.ok(alive(original));
+  h.send({ type: "cancel", sessionId: second }); await h.next("turn_done");
+  await until(async () => !alive(original));
+  h.send({ type: "prompt", sessionId: first, text: "first" });
+  h.send({ type: "prompt", sessionId: second, text: "second" });
+  await h.next("turn_done"); await h.next("turn_done");
+  const records = await h.records();
+  assert.equal(records.filter(r => r.method === "launch").length, 2);
+  const restored = records.filter(r => r.method === "session/resume");
+  assert.equal(new Set(restored.map(r => r.params.sessionId)).size, 2);
+  assert.equal(h.messages.some(m => m.type === "error"), false);
+});
+
+test("panel session messages reset the idle deadline", { timeout: 20_000 }, async t => {
+  const h = await harness(t, "normal", false, 0.6);
+  const sessionId = await h.session();
+  const original = (await h.records()).find(r => r.method === "launch").pid;
+  for (let i = 0; i < 4; i++) { await delay(200); h.send({ type: "cancel", sessionId }); }
+  assert.ok(alive(original));
+  await until(async () => !alive(original));
+});
+
+test("idleSeconds zero disables shutdown and stdin end still stops the adapter", { timeout: 20_000 }, async t => {
+  const h = await harness(t); await h.session();
+  const original = (await h.records()).find(r => r.method === "launch").pid;
+  await delay(400); assert.ok(alive(original));
+  h.end(); await h.exited;
+  assert.equal(alive(original), false);
 });
 
 test("Phase-2 MCP tools are rejected", { timeout: 20_000 }, async t => {
