@@ -1,5 +1,5 @@
 // Test harness: real extension + real helper (as a native messaging host) + stub ACP agent, in Playwright's Chromium.
-import { test as base, chromium, expect, type BrowserContext, type Page, type TestInfo, type Worker } from "@playwright/test";
+import { test as base, chromium, expect, type BrowserContext, type Locator, type Page, type TestInfo, type Worker } from "@playwright/test";
 import { createServer, type Server } from "node:http";
 import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -151,22 +151,32 @@ export class Panel {
   async ask(text: string) { await this.input.fill(text); await this.input.press("Enter"); }
   /** Waits until the turn has ended (Send button is back) and returns the last assistant message text. */
   async answer(timeout = 15_000) {
-    await expect(this.send).toBeVisible({ timeout });
-    await expect(this.assistant.last()).not.toHaveAttribute("aria-busy", "true", { timeout });
+    await this.page.waitForFunction(() => { const a = [...document.querySelectorAll("#messages > .msg")].at(-1); return a?.classList.contains("assistant") && !a.hasAttribute("aria-busy") && !(document.getElementById("send") as HTMLElement).hidden; }, undefined, { polling: 10, timeout });
     return (await this.assistant.last().innerText()).trim();
   }
-  /** Types `text`, presses Enter and returns ms until the first reply text appeared and until the turn ended. */
+  /** Types `text`, presses Enter and returns ms until the first reply text appeared and until the turn ended (in-page stamps). */
   async askTimed(text: string, timeout = 20_000): Promise<{ first: number; done: number; text: string }> {
     await this.input.fill(text);
+    await this.arm();
     const t0 = Date.now();
     await this.input.press("Enter");
-    await expect(this.assistant.last().locator(".md").first()).toHaveText(/\S/, { timeout });
-    const first = Date.now() - t0;
-    const answer = await this.answer(timeout);
-    return { first, done: Date.now() - t0, text: answer };
+    const m = await this.turnMarks(timeout);
+    return { first: m.firstText - t0, done: m.done - t0, text: (await this.assistant.last().innerText()).trim() };
   }
+  /** Dispatches the click event directly: Playwright's click() waits for animation frames, which a background tab barely gets (~1.2 s). */
+  press(locator: Locator) { return locator.dispatchEvent("click"); }
   /** Epoch ms of panel navigation start and of the first moment a session was usable. */
   async marks(): Promise<{ start: number; ready: number }> { return this.page.evaluate(() => (window as any).__aisp); }
+  /** Forget earlier replies: afterwards `turnMarks()` only sees the next assistant message. Returns the arming time. */
+  async arm(): Promise<number> {
+    await this.page.evaluate(() => { const t = (window as any).__aisp; t.firstText = t.done = 0; document.querySelectorAll("#messages .msg.assistant").forEach(e => t.old.add(e)); });
+    return Date.now();
+  }
+  /** Waits for the turn armed with arm() to end; returns the in-page epoch ms of the first reply text and of the turn end. */
+  async turnMarks(timeout = 20_000): Promise<{ firstText: number; done: number }> {
+    await this.page.waitForFunction(() => (window as any).__aisp.done > 0, undefined, { polling: 10, timeout });
+    return this.page.evaluate(() => (window as any).__aisp);
+  }
   async history(): Promise<string[]> {
     await this.page.locator("#history-btn").click();
     await expect(this.page.locator("#history-view")).toBeVisible();
@@ -220,14 +230,19 @@ async function launch(site: Site, setup: Setup, testInfo: TestInfo): Promise<Ext
   if (Object.keys(setup.sync).length) await sw.evaluate((s) => chrome.storage.sync.set(s), setup.sync);
   // Fixture-site tabs only: block anything else so a test can never reach the real internet.
   await context.route(/^https?:\/\/(?!127\.0\.0\.1)/, route => route.fulfill({ status: 200, contentType: "text/html", body: "<title>external stub</title>external" }));
-  // Marks (epoch ms) when the panel page started and when its attach button became enabled, i.e. a session exists.
+  // In-page stamps (epoch ms, same clock as the test): panel start, session usable, and per armed turn the first reply text and turn end.
+  // Taken inside the page so the numbers do not include Playwright's own polling/actionability delays.
   await context.addInitScript(() => {
     if (!location.pathname.endsWith("/panel.html")) return;
-    const t = ((window as any).__aisp = { start: performance.timeOrigin, ready: 0 });
+    const t = ((window as any).__aisp = { start: performance.timeOrigin, ready: 0, firstText: 0, done: 0, old: new WeakSet<Element>() });
     document.addEventListener("DOMContentLoaded", () => {
       const btn = document.getElementById("attach-btn") as HTMLButtonElement;
-      const mark = () => { if (!btn.disabled && !t.ready) t.ready = performance.timeOrigin + performance.now(); };
+      const mark = () => { if (!btn.disabled && !t.ready) t.ready = Date.now(); };
       new MutationObserver(mark).observe(btn, { attributes: true }); mark();
+      new MutationObserver(muts => {
+        for (const m of muts) if (m.type === "attributes" && m.attributeName === "aria-busy" && !(m.target as Element).hasAttribute("aria-busy") && !t.old.has(m.target as Element)) t.done = Date.now();
+        if (!t.firstText) for (const e of document.querySelectorAll("#messages .msg.assistant")) if (!t.old.has(e) && e.querySelector(".md")?.textContent) t.firstText = Date.now();
+      }).observe(document.getElementById("messages")!, { subtree: true, childList: true, attributes: true, characterData: true });
     });
   });
   void testInfo;
