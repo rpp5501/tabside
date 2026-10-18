@@ -8,8 +8,8 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 export const MEI_MARKER = "agy_acp_licenses.txt"; // present in this adapter's bundle only
-const MEI = /^_MEI\d+$/;
-const SWEEP = /^_MEI\d+(\.sweep)?$/; // ".sweep" = renamed by an earlier sweep whose delete did not finish
+const MEI = /^_MEI[0-9a-f]+$/i; // the bootloader names them with hex digits, e.g. _MEI0000118c2
+const SWEEP = /^_MEI[0-9a-f]+(\.sweep)?$/i; // ".sweep" = renamed by an earlier sweep whose delete did not finish
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 
 export function pyiCacheRoot(): string { return join(process.env.LOCALAPPDATA ?? tmpdir(), "ai-side-panel", "pyi-cache"); }
