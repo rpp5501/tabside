@@ -250,18 +250,18 @@ export async function isPdfTab(tab) {
 /**
  * Injects and executes a function in the context of the given tab.
  */
-async function executeScriptOnTab(tab, func, args = []) {
+async function executeScriptOnTab(tab, func, args = [], { allFrames = false } = {}) {
   assertScriptableTab(tab);
   try {
     const results = await chrome.scripting.executeScript({
-      target: { tabId: tab.id },
+      target: { tabId: tab.id, allFrames },
       func,
       args,
     });
     if (!results || results.length === 0) {
       throw new Error("Script execution returned no results.");
     }
-    return results[0].result;
+    return allFrames ? results : results[0].result;
   } catch (err) {
     const msg = err?.message || String(err);
     if (
@@ -297,11 +297,14 @@ export async function listTabs(args = {}) {
 }
 
 /**
- * Content script function for get_page_text.
- * Prefers <article>/<main>, falls back to body; returns { title, url, text, truncated }
- * with whitespace collapsed, capped at 200,000 characters.
+ * Content script function for get_page_text, run in every frame.
+ * Returns { title, url, text } for the whole document: <article>/<main> first, then the rest of the body,
+ * including collapsed content (hidden tabs, closed <details>), open shadow roots and same-origin iframes.
+ * Block elements become line breaks, table cells are joined with " | ", <pre> keeps its whitespace.
+ * A frame whose parent can read it (same origin) returns { skip: true }: the parent already walked it.
  */
 function extractPageTextInContent() {
+  if (window !== top && window.frameElement) return { skip: true };
   if (
     document.contentType === "application/pdf" ||
     document.querySelector('embed[type="application/pdf"]') ||
@@ -310,39 +313,51 @@ function extractPageTextInContent() {
     return { isPdf: true };
   }
 
-  const root =
-    document.querySelector("article") ||
-    document.querySelector("main") ||
-    document.body;
-
-  if (!root) {
-    return {
-      title: document.title || "",
-      url: window.location.href || "",
-      text: "",
-      truncated: false,
-    };
-  }
-
-  // innerText gets visible rendered text, ignoring script/style and hidden elements
-  const rawText = root.innerText || root.textContent || "";
-  const collapsed = rawText.trim().replace(/\s+/g, " ");
-
-  const MAX_CHARS = 200000;
-  const truncated = collapsed.length > MAX_CHARS;
-  const text = truncated ? collapsed.slice(0, MAX_CHARS) : collapsed;
-
-  return {
-    title: document.title || "",
-    url: window.location.href || "",
-    text,
-    truncated,
+  const SKIP = new Set(["SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE", "SVG", "CANVAS", "OBJECT", "EMBED", "INPUT", "SELECT"]);
+  const BLOCK = /^(ADDRESS|ARTICLE|ASIDE|BLOCKQUOTE|BR|CAPTION|DD|DETAILS|DIALOG|DIV|DL|DT|FIELDSET|FIGCAPTION|FIGURE|FOOTER|FORM|H[1-6]|HEADER|HR|IFRAME|LI|MAIN|NAV|OL|P|PRE|SECTION|SUMMARY|TABLE|TR|UL)$/;
+  const BREAK = "\u0001"; // structural line break, merged with surrounding spaces at the end; real newlines in <pre> stay
+  const out = [];
+  let lead = null; // walked first, then skipped in the body pass
+  const walk = (node, pre) => {
+    if (node.nodeType === Node.TEXT_NODE) {
+      out.push(pre ? node.data : node.data.replace(/\s+/g, " "));
+      return;
+    }
+    if (node.nodeType !== Node.ELEMENT_NODE && node.nodeType !== Node.DOCUMENT_FRAGMENT_NODE) return;
+    const tag = node.nodeName.toUpperCase();
+    if (SKIP.has(tag) || (node === lead && out.length)) return;
+    const block = BLOCK.test(tag);
+    if (block) out.push(BREAK);
+    if ((tag === "TD" || tag === "TH") && node.cellIndex > 0) out.push(" | ");
+    pre = pre || tag === "PRE" || tag === "TEXTAREA";
+    let children = node.shadowRoot ? node.shadowRoot.childNodes : node.childNodes;
+    if (tag === "SLOT") {
+      const assigned = node.assignedNodes({ flatten: true });
+      if (assigned.length) children = assigned;
+    } else if (tag === "IFRAME") {
+      let body = null;
+      try { body = node.contentDocument?.body; } catch {} // cross-origin: read by its own injection
+      children = body ? [body] : [];
+    }
+    for (const child of children) walk(child, pre);
+    if (block) out.push(BREAK);
   };
+
+  const body = document.body;
+  if (body) {
+    lead = document.querySelector("article") || document.querySelector("main");
+    if (lead) walk(lead, false);
+    walk(body, false);
+  }
+  const text = out.join("").replace(new RegExp(`[ ${BREAK}]*${BREAK}[ ${BREAK}]*`, "g"), "\n").trim();
+  return { title: document.title || "", url: window.location.href || "", text };
 }
 
+const PAGE_TEXT_CHUNK = 200_000; // per call, keeps one tool result a sane size for the model; the rest pages via offset
+
 /**
- * Tool: get_page_text { tabId? }
- * Returns: { title, url, text, truncated }
+ * Tool: get_page_text { tabId?, offset? }
+ * Returns: { title, url, text, truncated, totalChars, nextOffset? }
  */
 export async function getPageText(args = {}) {
   if (args && typeof args !== "object") {
@@ -366,18 +381,29 @@ export async function getPageText(args = {}) {
   }
 
   try {
-    const data = await executeScriptOnTab(tab, extractPageTextInContent);
+    const frames = await executeScriptOnTab(tab, extractPageTextInContent, [], { allFrames: true });
+    const data = frames.find((f) => f.frameId === 0)?.result;
     if (data?.isPdf) {
       throw new Error(
         `This tab is a PDF document. Use doc_outline, doc_search, or doc_read with tabId ${tab.id} instead.`
       );
     }
+    // Cross-origin frames (embeds, widgets) were injected separately; append them after the page.
+    const extra = frames
+      .filter((f) => f.frameId !== 0 && f.result?.text)
+      .map((f) => `\n\n[Frame: ${f.result.url}]\n${f.result.text}`);
+    const full = (data?.text || "") + extra.join("");
+    const offset = Math.min(Math.max(0, args?.offset ?? 0), full.length);
+    const text = full.slice(offset, offset + PAGE_TEXT_CHUNK);
+    const end = offset + text.length;
 
     return {
       title: data?.title || tab.title || "",
       url: data?.url || tab.url || "",
-      text: data?.text || "",
-      truncated: Boolean(data?.truncated),
+      text,
+      truncated: end < full.length,
+      totalChars: full.length,
+      ...(end < full.length ? { nextOffset: end } : {}),
     };
   } catch (err) {
     if (err.message.includes("doc_outline")) {

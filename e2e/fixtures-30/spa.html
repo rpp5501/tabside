@@ -1,0 +1,8 @@
+<!doctype html><html><head><meta charset="utf-8"><title>SPA loading</title></head><body>
+<nav><a href="/spa/home">home</a></nav><div id="app">Loading...</div>
+<script>
+const facts = { home: "SPA-HOME-FACT-5512", next: "SPA-NEXT-FACT-8830" };
+function render() { const r = location.pathname.split("/").pop(); document.title = "SPA " + r; document.getElementById("app").innerHTML = "<main><h1>Route " + r + "</h1><p>" + facts[r] + "</p></main>"; }
+setTimeout(render, 600); // content appears after the load event
+window.go = p => { history.pushState({}, "", p); render(); };
+</script></body></html>

@@ -48,12 +48,12 @@ export function metric(group: string, name: string, value: number, unit = "ms") 
   console.log(`[${group}] ${name}: ${Math.round(value)} ${unit}`);
 }
 /**
- * Wraps an assertion for a bug we found and reported but did not fix (it lives in a file this suite must not touch).
- * Failing is recorded as an annotation in the report instead of failing the run; passing means the bug is fixed.
+ * Preserve historical regression names while keeping failed assertions fatal.
+ * An annotation identifies a reproduced bug; it must never turn a failure green.
  */
 export async function knownBug(id: string, check: () => unknown | Promise<unknown>) {
   try { await check(); console.log(`[known-bug] ${id}: NOT reproduced (fixed?)`); }
-  catch (e) { test.info().annotations.push({ type: "known-bug", description: id }); console.log(`[known-bug] ${id}: reproduced - ${String((e as Error).message).split("\n").find(l => l.trim() && !l.includes("expect(")) ?? ""}`); }
+  catch (e) { test.info().annotations.push({ type: "known-bug", description: id }); console.log(`[known-bug] ${id}: reproduced - ${String((e as Error).message).split("\n").find(l => l.trim() && !l.includes("expect(")) ?? ""}`); throw e; }
 }
 export const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
 export function pidAlive(pid: number) { try { process.kill(pid, 0); return WINDOWS || !readFileSync(`/proc/${pid}/status`, "utf8").includes("State:\tZ"); } catch { return false; } }

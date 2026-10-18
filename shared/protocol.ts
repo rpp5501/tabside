@@ -37,16 +37,16 @@ export type Attachment =
 export type PanelToHelper =
   | { type: "hello"; version: number }
   | { type: "list_providers" }
-  | { type: "sign_in"; provider: ProviderId } // run the vendor's own sign-in flow (e.g. Gemini oauth-personal)
-  | { type: "new_session"; provider: ProviderId }
-  | { type: "resume_session"; provider: ProviderId; remoteSessionId: string } // reopen a saved chat (ACP session/resume or session/load)
+  | { type: "sign_in"; provider: ProviderId; requestId?: string } // run the vendor's own sign-in flow (e.g. Gemini oauth-personal)
+  | { type: "new_session"; provider: ProviderId; requestId?: string }
+  | { type: "resume_session"; provider: ProviderId; remoteSessionId: string; requestId?: string } // reopen a saved chat (ACP session/resume or session/load)
   | { type: "settings"; pcAccess: boolean; autoAllowReadTools: boolean } // from the Options page; sent after hello and on change
   | { type: "prompt"; sessionId: string; text: string; contextTabIds?: number[]; attachments?: Attachment[] }
   | { type: "set_config"; sessionId: string; optionId: string; value: string } // change model / effort / mode
   | { type: "cancel"; sessionId: string } // Stop button: abort the current turn
-  | { type: "close_session"; sessionId: string } // chat left (new chat / switch / history): free the agent's session
+  | { type: "close_session"; sessionId: string; requestId?: string } // chat left (new chat / switch / history): free the agent's session
   // User is about to act (typing, hovering a provider): launch the provider's adapter, wake a suspended session, prepare PDF tabs.
-  | { type: "prewarm"; provider?: ProviderId; sessionId?: string; contextTabIds?: number[] }
+  | { type: "prewarm"; provider?: ProviderId; sessionId?: string; contextTabIds?: number[]; requestId?: string }
   | { type: "permission_response"; requestId: string; allow: boolean }
   | { type: "tool_result"; callId: string; ok: true; result: unknown }
   | { type: "tool_result"; callId: string; ok: false; error: string };
@@ -55,9 +55,9 @@ export type PanelToHelper =
 export type HelperToPanel =
   | { type: "hello_ack"; version: number }
   | { type: "providers"; providers: ProviderStatus[] }
-  | { type: "operation_done"; provider?: ProviderId; sessionId?: string; operation: "new_session" | "resume_session" | "sign_in" | "prewarm" | "close_session" }
-  | { type: "sign_in_required"; provider: ProviderId; url?: string } // url: vendor sign-in page the panel opens in a tab
-  | { type: "session_started"; sessionId: string; provider: ProviderId; promptCapabilities: PromptCapabilities; remoteSessionId: string } // remoteSessionId: the agent's id, saved by the panel for chat history
+  | { type: "operation_done"; requestId?: string; provider?: ProviderId; sessionId?: string; operation: "new_session" | "resume_session" | "sign_in" | "prewarm" | "close_session" }
+  | { type: "sign_in_required"; provider: ProviderId; requestId?: string; url?: string } // url: vendor sign-in page the panel opens in a tab
+  | { type: "session_started"; sessionId: string; provider: ProviderId; requestId?: string; promptCapabilities: PromptCapabilities; remoteSessionId: string } // remoteSessionId: the agent's id, saved by the panel for chat history
   | { type: "document_ready"; sessionId: string; docId: string; title: string; pages: number; source: string } // a PDF (tab or attachment) was converted to Markdown and indexed
   | { type: "session_config"; sessionId: string; options: ConfigOption[] } // after session_started and whenever the agent changes them
   | { type: "text_delta"; sessionId: string; text: string }
@@ -66,7 +66,7 @@ export type HelperToPanel =
   | { type: "permission_request"; requestId: string; sessionId: string; title: string; detail?: string }
   | { type: "tool_call"; sessionId: string; callId: string; tool: BrowserToolName; args: Record<string, unknown> } // extension must answer with tool_result
   | { type: "turn_done"; sessionId: string; stopReason: "end_turn" | "cancelled" | "error" }
-  | { type: "error"; sessionId?: string; message: string };
+  | { type: "error"; sessionId?: string; requestId?: string; message: string };
 
 // ---- browser tools (MCP server "browser" in the helper; executed by the extension) ----
 export interface ToolSpec {
@@ -95,8 +95,8 @@ const tabId = { type: "integer", description: "Chrome tab id; omit for the activ
 export const BROWSER_TOOLS: ToolSpec[] = [
   { name: "list_tabs", phase: 1, mutating: false, description: "List open tabs (id, title, url).",
     inputSchema: { type: "object", properties: {} } },
-  { name: "get_page_text", phase: 1, mutating: false, description: "Readable text of a tab.",
-    inputSchema: { type: "object", properties: { tabId } } },
+  { name: "get_page_text", phase: 1, mutating: false, description: "Readable text of a tab, including frames and collapsed sections; up to 200,000 characters per call. When the result has nextOffset, call again with offset: nextOffset for the rest.",
+    inputSchema: { type: "object", properties: { tabId, offset: { type: "integer", description: "Character offset to start from; default 0" } } } },
   { name: "get_selection", phase: 1, mutating: false, description: "Currently selected text in a tab.",
     inputSchema: { type: "object", properties: { tabId } } },
   { name: "get_accessibility_tree", phase: 1, mutating: false, description: "Accessibility tree of a tab, with element refs.",

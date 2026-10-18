@@ -1,6 +1,7 @@
 // worker_threads entry for converter.ts: the only place pdfjs-dist is loaded, so the main thread stays
 // free of it. Worker k of N extracts the raw text lines of its contiguous page range; worker 0 also reads
 // page labels, the outline and the metadata title. Release pdfjs before posting the result and exiting.
+import Module from "node:module";
 import { parentPort, workerData } from "node:worker_threads";
 import type { DocumentOutlineItem } from "./types.js";
 
@@ -37,6 +38,18 @@ export interface ExtractResult {
 }
 
 const { bytes, k, count } = workerData as ExtractJob;
+
+// pdfjs's Node build loads the native @napi-rs/canvas addon at import; concurrent worker teardown then
+// crashes the whole process (0xC0000005 on Windows). Text extraction never renders, so refuse it.
+const nodeModule = Module as unknown as { _load: (request: string, ...rest: unknown[]) => unknown };
+const load = nodeModule._load;
+nodeModule._load = function (request, ...rest) {
+  if (request === "@napi-rs/canvas") throw new Error("canvas disabled in PDF text extraction");
+  return load.call(this, request, ...rest);
+};
+// pdfjs's import-time warnings use console.log; worker stdout reaches the helper's native-messaging stdout.
+console.log = console.error;
+
 async function extract(): Promise<ExtractResult> {
 const pdfjsLib = await import("pdfjs-dist/legacy/build/pdf.mjs");
 // verbosity 0: pdfjs warnings go to console.log, which would end up on the helper's native-messaging stdout.

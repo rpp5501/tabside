@@ -30,6 +30,12 @@ let idleTimer = null;
 let idleGeneration = 0;
 const activeTurns = new Set();
 const pendingOperations = new Map();
+const latestAcquisitions = new Map(); // panel port -> most recent new/resume request
+const sessionOwners = new Map(); // local session id -> { port, provider, remoteSessionId }
+const permissionSessions = new Map(); // permission request id -> local session id
+let nextOperationId = 0;
+const OPERATION_TYPES = new Set(["new_session", "resume_session", "sign_in", "prewarm", "close_session"]);
+const isAcquisition = (msg) => msg.type === "new_session" || msg.type === "resume_session";
 
 export const DEFAULT_SETTINGS = {
   pcAccess: false,
@@ -110,8 +116,33 @@ function isBusy() {
   return activeTurns.size || pendingOperations.size;
 }
 
-function operationKey(operation, provider, sessionId) {
-  return `${operation}:${sessionId ? `session:${sessionId}` : `provider:${provider || ""}`}`;
+function clearConnections() {
+  activeTurns.clear();
+  pendingOperations.clear();
+  latestAcquisitions.clear();
+  sessionOwners.clear();
+  permissionSessions.clear();
+}
+
+function postToPanel(port, msg) {
+  if (!panelPorts.has(port)) return;
+  try { port.postMessage(msg); } catch { /* already disconnected */ }
+}
+
+function forgetSession(sessionId) {
+  sessionOwners.delete(sessionId);
+  for (const [requestId, id] of permissionSessions) if (id === sessionId) permissionSessions.delete(requestId);
+}
+
+function currentOperation(requestId) {
+  const operation = pendingOperations.get(requestId);
+  return operation && panelPorts.has(operation.origin) &&
+    (!isAcquisition(operation.msg) || latestAcquisitions.get(operation.origin) === requestId) ? operation : null;
+}
+
+function closeUnownedSession(sessionId, sourcePort) {
+  if (sessionOwners.has(sessionId) || [...pendingOperations.values()].some(op => op.msg.type === "close_session" && op.msg.sessionId === sessionId)) return;
+  void sendToHelper({ type: "close_session", sessionId }, sourcePort).catch(() => {});
 }
 
 async function scheduleIdle() {
@@ -127,6 +158,7 @@ async function scheduleIdle() {
     const port = nativePort;
     nativePort = null;
     helloAck = null;
+    clearConnections();
     port.disconnect();
   }, delayMs);
 }
@@ -147,18 +179,30 @@ function broadcastToPanels(msg) {
   }
 }
 
-async function sendToHelper(msg, expectedPort) {
+async function sendToHelper(msg, expectedPort, origin = null) {
   const port = expectedPort || ensureNativeConnected();
   if (!port) throw new Error("Helper is not connected");
-  await nativeReady;
-  if (nativePort !== port) throw new Error("Helper disconnected");
-  if (msg.type === "prompt") activeTurns.add(msg.sessionId);
-  if (["new_session", "resume_session", "sign_in", "prewarm", "close_session"].includes(msg.type)) {
-    const key = operationKey(msg.type, msg.provider, msg.sessionId);
-    pendingOperations.set(key, (pendingOperations.get(key) || 0) + 1);
+  // Register before awaiting initialization: another panel request can arrive during the storage read.
+  if (OPERATION_TYPES.has(msg.type)) {
+    msg = { ...msg, requestId: `operation_${++nextOperationId}` };
+    pendingOperations.set(msg.requestId, { msg, origin, source: port });
+    if (origin && isAcquisition(msg)) latestAcquisitions.set(origin, msg.requestId);
   }
   cancelIdle();
   try {
+    await nativeReady;
+    if (nativePort !== port) throw new Error("Helper disconnected");
+    if (origin && (!panelPorts.has(origin) || (isAcquisition(msg) && latestAcquisitions.get(origin) !== msg.requestId))) {
+      pendingOperations.delete(msg.requestId);
+      if (!panelPorts.size) scheduleIdle();
+      return;
+    }
+    // Ownership may have changed while initialization was pending.
+    if (origin && msg.sessionId && msg.type !== "close_session" && sessionOwners.get(msg.sessionId)?.port !== origin) {
+      pendingOperations.delete(msg.requestId);
+      return;
+    }
+    if (msg.type === "prompt") activeTurns.add(msg.sessionId);
     port.postMessage(msg);
   } catch (err) {
     if (msg.type === "tool_result" && msg.ok && /length/i.test(err?.message || "")) {
@@ -169,9 +213,9 @@ async function sendToHelper(msg, expectedPort) {
     if (nativePort === port) {
       nativePort = null;
       helloAck = null;
-      activeTurns.clear();
-      pendingOperations.clear();
+      clearConnections();
       port.disconnect();
+      broadcastToPanels({ type: "error", message: getHelperNotInstalledMessage(err?.message) });
     }
     throw err;
   }
@@ -183,12 +227,38 @@ async function handleHelperMessage(msg, sourcePort) {
   if (msg.type === "hello_ack") helloAck = msg;
   if (msg.type === "turn_done") activeTurns.delete(msg.sessionId);
   if (msg.type === "operation_done") {
-    const key = operationKey(msg.operation, msg.provider, msg.sessionId);
-    const count = pendingOperations.get(key) || 0;
-    if (count > 1) pendingOperations.set(key, count - 1);
-    else pendingOperations.delete(key);
+    const operation = pendingOperations.get(msg.requestId);
+    if (operation?.source !== sourcePort || operation.msg.type !== msg.operation) return;
+    pendingOperations.delete(msg.requestId);
+    if (msg.operation === "close_session") activeTurns.delete(operation.msg.sessionId);
     if (!panelPorts.size) scheduleIdle();
     return;
+  }
+
+  if (msg.type === "session_started") {
+    const operation = currentOperation(msg.requestId);
+    const owner = sessionOwners.get(msg.sessionId);
+    if (!operation || operation.source !== sourcePort || !isAcquisition(operation.msg) || operation.msg.provider !== msg.provider) {
+      closeUnownedSession(msg.sessionId, sourcePort);
+      return;
+    }
+    if (owner && owner.port !== operation.origin) {
+      postToPanel(operation.origin, { type: "error", message: "This chat is already open in another panel. Close it there before reopening it." });
+      return; // Never close another panel's session, including an aliased resume result.
+    }
+    sessionOwners.set(msg.sessionId, { port: operation.origin, provider: msg.provider, remoteSessionId: msg.remoteSessionId });
+    postToPanel(operation.origin, msg);
+    return;
+  }
+
+  if (msg.type === "error" || msg.type === "sign_in_required") {
+    if (msg.requestId !== undefined) {
+      const operation = currentOperation(msg.requestId);
+      if (operation?.source === sourcePort) postToPanel(operation.origin, msg);
+      return;
+    }
+    // Auth URLs and account gates must originate in a correlated operation.
+    if (msg.type === "sign_in_required") return;
   }
 
   // Intercept helper tool_call: run it via tools.js and reply with tool_result.
@@ -200,6 +270,7 @@ async function handleHelperMessage(msg, sourcePort) {
       return;
     }
     try {
+      if (!sessionOwners.has(msg.sessionId)) throw new Error("Session closed; browser tool cancelled.");
       const result = await executeTool(tool, args);
       await sendToHelper({ type: "tool_result", callId, ok: true, result }, sourcePort);
     } catch (err) {
@@ -214,8 +285,16 @@ async function handleHelperMessage(msg, sourcePort) {
     return;
   }
 
-  // Relay all other helper -> panel messages unchanged to connected panels
-  broadcastToPanels(msg);
+  if (msg.sessionId !== undefined) {
+    const owner = sessionOwners.get(msg.sessionId);
+    if (owner) {
+      if (msg.type === "permission_request") permissionSessions.set(msg.requestId, msg.sessionId);
+      postToPanel(owner.port, msg);
+    }
+    if (msg.type === "turn_done") {
+      for (const [requestId, sessionId] of permissionSessions) if (sessionId === msg.sessionId) permissionSessions.delete(requestId);
+    }
+  } else broadcastToPanels(msg);
   if (!panelPorts.size) scheduleIdle();
 }
 
@@ -239,8 +318,7 @@ function ensureNativeConnected() {
       if (nativePort !== port) return;
       nativePort = null;
       helloAck = null;
-      activeTurns.clear();
-      pendingOperations.clear();
+      clearConnections();
       cancelIdle();
       broadcastToPanels({
         type: "error",
@@ -252,6 +330,9 @@ function ensureNativeConnected() {
     nativeReady.catch(err => {
       if (nativePort !== port) return;
       nativePort = null;
+      helloAck = null;
+      clearConnections();
+      cancelIdle();
       port.disconnect();
       broadcastToPanels({ type: "error", message: getHelperNotInstalledMessage(err?.message) });
     });
@@ -259,6 +340,7 @@ function ensureNativeConnected() {
     return port;
   } catch (err) {
     nativePort = null;
+    clearConnections();
     broadcastToPanels({
       type: "error",
       message: getHelperNotInstalledMessage(err?.message || String(err)),
@@ -269,14 +351,25 @@ function ensureNativeConnected() {
 
 async function handlePanelMessage(msg, port) {
   try {
-    await sendToHelper(msg);
+    if (!panelPorts.has(port) || !msg || typeof msg !== "object") return;
+    if (msg.type === "tool_result") throw new Error("Browser tool results are handled by the background worker.");
+    if (msg.type === "permission_response") {
+      const sessionId = permissionSessions.get(msg.requestId);
+      if (!sessionId || sessionOwners.get(sessionId)?.port !== port) throw new Error("This permission does not belong to this panel.");
+      permissionSessions.delete(msg.requestId);
+    } else if (msg.sessionId && sessionOwners.get(msg.sessionId)?.port !== port) {
+      throw new Error("This session does not belong to this panel. Start a new chat.");
+    }
+    if (msg.type === "resume_session") {
+      const sameRemote = value => value.provider === msg.provider && value.remoteSessionId === msg.remoteSessionId;
+      if ([...sessionOwners.values()].some(sameRemote) || [...pendingOperations.values()].some(op => op.msg.type === "resume_session" && sameRemote(op.msg))) {
+        throw new Error("This chat is already open or reopening in another panel. Close it there before reopening it.");
+      }
+    }
+    if (msg.type === "close_session") forgetSession(msg.sessionId);
+    await sendToHelper(msg, undefined, port);
   } catch (err) {
-    try {
-      port.postMessage({
-        type: "error",
-        message: getHelperNotInstalledMessage(err?.message),
-      });
-    } catch {}
+    postToPanel(port, { type: "error", message: err?.message || String(err) });
   }
 }
 
@@ -288,7 +381,12 @@ chrome.runtime.onConnect.addListener((port) => {
 
   port.onDisconnect.addListener(() => {
     panelPorts.delete(port);
-    // Active turns, startup and sign-in finish before the grace period starts.
+    latestAcquisitions.delete(port);
+    for (const [sessionId, owner] of sessionOwners) if (owner.port === port) {
+      forgetSession(sessionId);
+      closeUnownedSession(sessionId, nativePort);
+    }
+    // Pending acquisitions finish before cleanup closes their returned sessions.
     scheduleIdle();
   });
 

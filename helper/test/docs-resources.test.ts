@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { pathToFileURL } from "node:url";
+import { promisify } from "node:util";
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -7,6 +10,19 @@ import { PDFDocument } from "pdf-lib";
 import { Worker } from "node:worker_threads";
 import { DocumentEngine } from "../src/docs/engine.js";
 import { convertPdfToMarkdown } from "../src/docs/converter.js";
+
+test("concurrent conversions neither crash the process nor write to stdout (native messaging)", async () => {
+  const pdf = await PDFDocument.create();
+  pdf.addPage().drawText("stdout check", { x: 20, y: 200 });
+  const file = join(await mkdtemp(join(tmpdir(), "docs-stdout-")), "t.pdf");
+  await writeFile(file, await pdf.save());
+  const converter = pathToFileURL(join(import.meta.dirname, "../src/docs/converter.js")).href;
+  const script = `import { readFileSync } from "node:fs"; const { convertPdfToMarkdown: c } = await import(${JSON.stringify(converter)});
+    const b = readFileSync(${JSON.stringify(file)});
+    for (let r = 0; r < 5; r++) await Promise.allSettled([c(new Uint8Array(b)), c(new TextEncoder().encode("x")), c(new Uint8Array(b))]);`;
+  const { stdout } = await promisify(execFile)(process.execPath, ["--input-type=module", "-e", script]);
+  assert.equal(stdout, "");
+});
 
 async function cache(t: TestContext) {
   const dir = await mkdtemp(join(tmpdir(), "docs-resources-"));

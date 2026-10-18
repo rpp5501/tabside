@@ -92,7 +92,8 @@ export function buildDocumentContext(doc: LoadedDoc | undefined, text: string, m
   }
   if (blocks.length) blocks.unshift({ type: "text", text: "The relevant section is included; answer from it and cite [p. N]. Use doc_* tools only if something is missing." });
   if (!references.length || unresolved) {
-    const header = `Document "${doc.metadata.title}" (docId=${doc.metadata.docId}, ${doc.metadata.pages} pages). ${unresolved ? "Some references were not resolved. " : ""}Read the needed range with doc_read; cite [p. N].\n`;
+    const limitation = doc.markdown === "no text layer (scanned PDF); OCR not supported yet" ? `This document has ${doc.markdown}. ` : "";
+    const header = `${limitation}Document "${doc.metadata.title}" (docId=${doc.metadata.docId}, ${doc.metadata.pages} pages). ${unresolved ? "Some references were not resolved. " : ""}Read the needed range with doc_read; cite [p. N].\n`;
     blocks.push({ type: "text", text: capped(header + doc.metadata.outline.map(e => `${e.id && !e.title.startsWith(e.id) ? e.id + " " : ""}${e.title} (pp. ${e.fromPage}–${e.toPage})`).join("\n"), 6000) });
   }
   return blocks;

@@ -507,7 +507,7 @@ function setRunning(r) {
 }
 
 function updateSendEnabled() {
-  if (state.isReadOnly) {
+  if (state.isReadOnly || state.disconnected) {
     $("send").disabled = true;
     return;
   }
@@ -962,6 +962,7 @@ function onMessage(m) {
       if (state.pendingConfig.size > 0) {
         state.pendingConfig.clear();
         renderSettings();
+        dropQueued(); // the prompt was waiting on this setting: return it to the composer to retry
       }
       break;
     // tool_call is handled by the background and never reaches the panel.
@@ -971,8 +972,9 @@ port.onMessage.addListener(onMessage);
 port.onDisconnect.addListener(() => {
   void globalThis.chrome?.runtime?.lastError;
   showError("Lost connection to the extension background. Close and reopen the panel.");
-  setRunning(false);
-  $("send").disabled = true;
+  turnDone({ stopReason: "error" }); // expire permission cards and clear aria-busy, not just the Stop button
+  state.disconnected = true; // the port is dead: keep further prompts in the composer until the panel is reopened
+  updateSendEnabled();
 });
 
 // ---- tab chips ----
@@ -1553,7 +1555,7 @@ $("composer").addEventListener("submit", (e) => {
 });
 
 async function submit() {
-  if (state.isReadOnly) return;
+  if (state.isReadOnly || state.disconnected) return;
   const text = input.value.trim();
   const hasAtts = state.attachments.length > 0;
   if ((!text && !hasAtts && !isSharingScreen) || state.running || (!state.sessionId && !state.sessionPending)) return;

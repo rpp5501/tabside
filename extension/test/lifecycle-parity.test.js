@@ -1,0 +1,121 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import vm from "node:vm";
+import { createDocument, serialize } from "./dom-harness.js";
+import { renderMarkdown, safeUrl, mathReady } from "../markdown.js";
+await mathReady;
+
+const source = (await readFile(new URL("../panel.js", import.meta.url), "utf8")).replace(/^import .*$/m, "");
+const tick = () => new Promise(resolve => setImmediate(resolve));
+
+// Exercise the panel through its port and DOM callbacks, without a browser or private state mutations.
+async function panel() {
+  const document = createDocument();
+  globalThis.document = document;
+  const sent = [], callbacks = {}, timers = new Map(), saved = {};
+  let timer = 0;
+  const port = {
+    postMessage: message => sent.push(message),
+    onMessage: { addListener: callback => { callbacks.message = callback; } },
+    onDisconnect: { addListener: callback => { callbacks.disconnect = callback; } },
+  };
+  await vm.runInNewContext(`(async () => { ${source}\n})()`, {
+    chrome: {
+      runtime: { connect: () => port }, tabs: { query: async () => [] },
+      storage: { local: { get: async () => saved, set: async values => Object.assign(saved, values) } },
+    },
+    document, console, renderMarkdown, safeUrl, mathReady, URLSearchParams, Blob,
+    addEventListener() {}, location: { search: "" }, window: { addEventListener() {} },
+    setTimeout: (fn, ms) => { timers.set(++timer, { fn, ms }); return timer; },
+    clearTimeout: id => timers.delete(id),
+  });
+  const receive = async message => { callbacks.message(message); await tick(); };
+  const start = async (sessionId = "active") => {
+    await receive({ type: "providers", providers: ["claude", "codex", "gemini"].map(id => ({ id, installed: true, signIn: "signed_in" })) });
+    await receive({ type: "session_started", provider: "claude", sessionId, remoteSessionId: `remote-${sessionId}` });
+    await receive({ type: "session_config", sessionId, options: [{ id: "model", currentValue: "small", options: [{ value: "small", name: "Small" }, { value: "large", name: "Large" }] }] });
+  };
+  const submit = async text => {
+    document.getElementById("input").value = text;
+    document.getElementById("composer").listeners.get("submit")({ preventDefault() {} });
+    await tick();
+  };
+  const redraw = () => { for (const [id, value] of [...timers]) { timers.delete(id); value.fn(); } };
+  return { document, sent, receive, start, submit, redraw, disconnect: callbacks.disconnect };
+}
+
+test("late session events cannot add messages, permissions, documents, settings or errors to the replacement chat", async () => {
+  const h = await panel();
+  await h.start("old");
+  h.document.getElementById("providers").children[1].onclick();
+  await h.receive({ type: "session_started", provider: "codex", sessionId: "new", remoteSessionId: "remote-new" });
+  const before = serialize(h.document.getElementById("messages"));
+  for (const message of [
+    { type: "text_delta", text: "STALE TEXT" },
+    { type: "thought_delta", text: "STALE THOUGHT" },
+    { type: "tool_status", callId: "stale-tool", title: "STALE TOOL", status: "in_progress" },
+    { type: "permission_request", requestId: "stale-permission", title: "STALE PERMISSION" },
+    { type: "document_ready", source: "https://example.test/stale.pdf", title: "STALE DOCUMENT", pages: 3 },
+    { type: "session_config", options: [{ id: "stale", currentValue: "x", options: [] }] },
+    { type: "error", message: "STALE ERROR" },
+    { type: "turn_done", stopReason: "cancelled" },
+  ]) await h.receive({ ...message, sessionId: "old" });
+  h.redraw();
+  assert.equal(serialize(h.document.getElementById("messages")), before);
+  assert.equal(h.document.getElementById("settings").hidden, true);
+  assert.equal(h.document.getElementById("banner-text").textContent.includes("STALE"), false);
+  await h.submit("new chat still works");
+  assert.equal(h.sent.at(-1).type, "prompt");
+  assert.equal(h.sent.at(-1).sessionId, "new");
+});
+
+test("a configuration failure returns a waiting prompt to the composer so it can be retried", async () => {
+  const h = await panel();
+  await h.start();
+  const model = h.document.getElementById("settings").children[0].children[1];
+  model.value = "large";
+  model.onchange();
+  await h.submit("keep my unsent question");
+  assert.equal(h.sent.filter(message => message.type === "prompt").length, 0);
+  await h.receive({ type: "error", sessionId: "active", message: "Could not set model: unavailable" });
+  assert.equal(h.document.getElementById("banner-text").textContent, "Could not set model: unavailable");
+  assert.equal(h.document.getElementById("send").hidden, false);
+  assert.equal(h.document.getElementById("input").value, "keep my unsent question");
+  assert.equal(Boolean(h.document.getElementById("settings").children[0].children[1].disabled), false);
+  await h.submit("keep my unsent question");
+  assert.equal(h.sent.filter(message => message.type === "prompt").length, 1);
+});
+
+test("background disconnection ends a busy permission card and requires reopening before another send", async () => {
+  const h = await panel();
+  await h.start();
+  await h.submit("permission please");
+  await h.receive({ type: "permission_request", sessionId: "active", requestId: "permission", title: "Navigate the page" });
+  const card = h.document.getElementById("messages").querySelector(".perm");
+  assert.ok(card);
+  h.disconnect();
+  assert.equal(h.document.getElementById("send").hidden, false);
+  assert.equal(h.document.getElementById("send").disabled, true);
+  assert.match(h.document.getElementById("banner-text").textContent, /Close and reopen/);
+  assert.equal(card.children[1].children[0].disabled, true);
+  assert.equal(card.children[1].children[1].disabled, true);
+  assert.equal(card.children[1].children[2].textContent, "Expired");
+  const assistant = h.document.getElementById("messages").querySelector(".assistant");
+  assert.equal(assistant.attributes.has("aria-busy"), false);
+  const sends = h.sent.length;
+  await h.submit("keep this until the panel is reopened");
+  assert.equal(h.sent.length, sends);
+  assert.equal(h.document.getElementById("input").value, "keep this until the panel is reopened");
+});
+
+test("an old provider's sign-in gate cannot block the provider selected afterward", async () => {
+  const h = await panel();
+  await h.start();
+  h.document.getElementById("providers").children[1].onclick();
+  await h.receive({ type: "session_started", provider: "codex", sessionId: "codex-chat", remoteSessionId: "remote-codex" });
+  await h.receive({ type: "sign_in_required", provider: "claude" });
+  assert.equal(h.document.getElementById("signin").hidden, true);
+  await h.submit("selected provider question");
+  assert.equal(h.sent.at(-1).sessionId, "codex-chat");
+});

@@ -130,6 +130,7 @@ function validateMessage(value: unknown): asserts value is PanelToHelper {
     case "tool_result": valid = string("callId") && (m.ok === true || (m.ok === false && typeof m.error === "string")); break;
   }
   if (!valid) throw new Error("Invalid panel message; check its type and required fields.");
+  if (m.requestId !== undefined && !string("requestId")) throw new Error("Invalid requestId; expected a nonempty string.");
 }
 
 export class Helper {
@@ -147,6 +148,8 @@ export class Helper {
   private runtimePcAccess?: boolean;
   private autoAllowReadTools = true;
   private removals = new Set<Promise<unknown>>();
+  private resumingRemotes = new Set<string>();
+  private signIns = new Map<ProviderId, { requestId?: string }>();
 
   constructor(private send: (msg: HelperToPanel) => void) {}
 
@@ -171,6 +174,7 @@ export class Helper {
     let operation: "new_session" | "resume_session" | "sign_in" | "prewarm" | "close_session" | undefined;
     let operationProvider: ProviderId | undefined;
     let operationSessionId: string | undefined;
+    let correlation: { requestId?: string } = {};
     try {
       validateMessage(value);
       isPrompt = value.type === "prompt";
@@ -178,6 +182,7 @@ export class Helper {
         operation = value.type;
         operationProvider = "provider" in value ? value.provider : undefined;
         operationSessionId = "sessionId" in value ? value.sessionId : undefined;
+        if (value.requestId !== undefined) correlation = { requestId: value.requestId };
       }
       if ("sessionId" in value) sessionId = value.sessionId;
       const target = sessionId ?? (value.type === "permission_response" ? this.permissions.get(value.requestId)?.sessionId : undefined);
@@ -192,14 +197,17 @@ export class Helper {
           this.autoAllowReadTools = value.autoAllowReadTools;
           break;
         }
-        case "new_session": await this.newSession(value.provider); break;
-        case "resume_session": await this.resumeSession(value.provider, value.remoteSessionId); break;
+        case "new_session": await this.newSession(value.provider, correlation); break;
+        case "resume_session": await this.resumeSession(value.provider, value.remoteSessionId, correlation); break;
         case "sign_in": {
           const adapter = await this.adapter(value.provider);
-          await adapter.authenticate();
+          if (this.signIns.has(value.provider)) throw new Error("Sign-in is already running; finish the vendor sign-in page.");
+          this.signIns.set(value.provider, correlation);
+          try { await adapter.authenticate(); }
+          finally { this.signIns.delete(value.provider); }
           // Claude's existing login can only be confirmed by session/new.
           if (value.provider !== "claude") this.states.set(value.provider, "signed_in");
-          else if (this.states.get("claude") === "signed_out") this.send({ type: "error", message: "Sign in with the installed Claude Code CLI, then start a new session." });
+          else if (this.states.get("claude") === "signed_out") this.send({ type: "error", ...correlation, message: "Sign in with the installed Claude Code CLI, then start a new session." });
           await this.providers(); break;
         }
         case "prompt": await this.prompt(value); break;
@@ -221,7 +229,7 @@ export class Helper {
         }
       }
     } catch (error) {
-      this.send({ type: "error", ...(sessionId ? { sessionId } : {}), message: (error as Error).message || "Adapter failed; start a new session." });
+      this.send({ type: "error", ...correlation, ...(sessionId ? { sessionId } : {}), message: (error as Error).message || "Adapter failed; start a new session." });
       if (isPrompt && sessionId && !this.sessions.has(sessionId)) this.send({ type: "turn_done", sessionId, stopReason: "error" });
     }
     finally {
@@ -229,7 +237,7 @@ export class Helper {
         this.active.set(provider, (this.active.get(provider) ?? 1) - 1);
         void this.adapters.get(provider)?.then(adapter => this.scheduleIdle(adapter), () => {});
       }
-      if (operation) this.send({ type: "operation_done", operation,
+      if (operation) this.send({ type: "operation_done", operation, ...correlation,
         ...(operationProvider ? { provider: operationProvider } : {}),
         ...(operationSessionId ? { sessionId: operationSessionId } : {}),
       });
@@ -250,7 +258,10 @@ export class Helper {
       pending = import("./acp.js").then(({ Adapter }) => Adapter.launch(provider, {
         update: params => this.update(provider, params),
         permission: params => this.permission(provider, params),
-        url: url => this.send({ type: "sign_in_required", provider, url }),
+        url: url => {
+          const correlation = this.signIns.get(provider);
+          if (correlation) this.send({ type: "sign_in_required", provider, ...correlation, url });
+        },
         dead: () => {
           if (launched) { clearTimeout(this.idleTimers.get(launched)); this.idleTimers.delete(launched); }
           if (this.adapters.get(provider) === pending) { this.adapters.delete(provider); this.states.set(provider, "unknown"); }
@@ -335,7 +346,7 @@ export class Helper {
     await session.restoring;
   }
 
-  private async newSession(provider: ProviderId): Promise<void> {
+  private async newSession(provider: ProviderId, correlation: { requestId?: string }): Promise<void> {
     const requested = performance.now();
     const [adapter] = await Promise.all([this.adapter(provider), this.browserBridge()]);
     const id = randomUUID();
@@ -360,17 +371,20 @@ export class Helper {
       session.remoteId = reply.sessionId;
       this.states.set(provider, "signed_in");
       session.options = configOptions(reply.configOptions);
-      this.send({ type: "session_started", sessionId: id, provider, promptCapabilities: adapter.promptCapabilities, remoteSessionId: session.remoteId });
+      this.send({ type: "session_started", ...correlation, sessionId: id, provider, promptCapabilities: adapter.promptCapabilities, remoteSessionId: session.remoteId });
       this.send({ type: "session_config", sessionId: id, options: session.options });
     } catch (error) {
       this.sessions.delete(id); this.cancelPending(id, true); await rm(cwd, { recursive: true, force: true });
       if ((error as { code?: number }).code === -32000) {
-        this.states.set(provider, "signed_out"); this.send({ type: "sign_in_required", provider });
+        this.states.set(provider, "signed_out"); this.send({ type: "sign_in_required", ...correlation, provider });
       } else throw error;
     }
   }
 
-  private async resumeSession(provider: ProviderId, remoteSessionId: string): Promise<void> {
+  private async resumeSession(provider: ProviderId, remoteSessionId: string, correlation: { requestId?: string }): Promise<void> {
+    const key = `${provider}:${remoteSessionId}`;
+    if (this.resumingRemotes.has(key)) throw new Error("This chat is already being reopened; wait for it to finish.");
+    this.resumingRemotes.add(key);
     let id: string | undefined;
     let createdCwd: string | undefined;
     try {
@@ -379,7 +393,7 @@ export class Helper {
         const [sessionId, session] = existing;
         await this.resume(sessionId, session);
         this.states.set(provider, "signed_in");
-        this.send({ type: "session_started", sessionId, provider, promptCapabilities: session.adapter.promptCapabilities, remoteSessionId });
+        this.send({ type: "session_started", ...correlation, sessionId, provider, promptCapabilities: session.adapter.promptCapabilities, remoteSessionId });
         this.send({ type: "session_config", sessionId, options: session.options });
         return;
       }
@@ -418,7 +432,7 @@ export class Helper {
       session.suspended = false;
       this.states.set(provider, "signed_in");
       if (reply.configOptions != null) session.options = configOptions(reply.configOptions);
-      this.send({ type: "session_started", sessionId: id, provider, promptCapabilities: adapter.promptCapabilities, remoteSessionId });
+      this.send({ type: "session_started", ...correlation, sessionId: id, provider, promptCapabilities: adapter.promptCapabilities, remoteSessionId });
       this.send({ type: "session_config", sessionId: id, options: session.options });
     } catch {
       if (id) {
@@ -428,8 +442,8 @@ export class Helper {
       if (createdCwd) {
         await rm(createdCwd, { recursive: true, force: true }).catch(() => {});
       }
-      this.send({ type: "error", message: "could not reopen this chat; start a new one" });
-    }
+      this.send({ type: "error", ...correlation, message: "could not reopen this chat; start a new one" });
+    } finally { this.resumingRemotes.delete(key); }
   }
 
   private async setConfig(msg: Extract<PanelToHelper, { type: "set_config" }>): Promise<void> {

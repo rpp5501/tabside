@@ -1,0 +1,6 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Shadow Page</title></head><body>
+<main><p>SHADOW-LIGHT-FACT-1</p><div id="h"></div><x-card><span slot="s">SHADOW-SLOTTED-FACT-3</span></x-card></main>
+<script>
+document.getElementById("h").attachShadow({ mode: "open" }).innerHTML = "<p>SHADOW-OPEN-FACT-2</p>";
+customElements.define("x-card", class extends HTMLElement { constructor() { super(); this.attachShadow({ mode: "open" }).innerHTML = "<section>SHADOW-CE-FACT-4 <slot name='s'></slot></section>"; } });
+</script></body></html>
