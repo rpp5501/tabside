@@ -66,7 +66,7 @@ export function inline(parent, text, ctx) {
       const docUrl = typeof ctx === "string" ? ctx : ctx?.docUrl;
       if (docUrl) {
         const a = parent.appendChild(el("a", "citation link citation-link"));
-        const targetUrl = `${docUrl}#page=${pageNum}`;
+        const targetUrl = `${docUrl.split("#")[0]}#page=${pageNum}`;
         a.href = targetUrl;
         a.dataset.page = pageNum;
         a.dataset.url = targetUrl;
