@@ -400,7 +400,8 @@ function appendDelta(kind, text) {
   }
   cur.seg.raw += text;
   cur.dirty.add(cur.seg);
-  renderTimer ||= setTimeout(renderDirty, 30);
+  // Re-rendering parses the whole segment, so redraw less often as it grows (30 ms -> 250 ms max).
+  renderTimer ||= setTimeout(renderDirty, Math.min(250, 30 + (cur.seg.raw.length >> 8)));
 }
 
 const TOOL_ICON = { running: "…", done: "✓", failed: "✗" };
