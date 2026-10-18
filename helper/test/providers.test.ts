@@ -104,6 +104,12 @@ test("isReadOnlyAispBrowserToolCall handles names as agents report them: Claude,
   assert.equal(isReadOnlyAispBrowserToolCall({ name: "mcp.aisp_browser.doc_search" }), true);
   assert.equal(isReadOnlyAispBrowserToolCall({ name: "mcp.aisp_browser.get_page_text" }), true);
 
+  // Gemini style (aisp_browser_tool)
+  assert.equal(isReadOnlyAispBrowserToolCall({ title: "aisp_browser_doc_read" }), true);
+  assert.equal(isAispBrowserToolCall({ title: "aisp_browser_get_page_text" }), true);
+  assert.equal(isReadOnlyAispBrowserToolCall({ title: "aisp_browser_navigate" }), false);
+  assert.equal(isAispBrowserToolCall({ title: "aisp_browser_run_shell" }), false);
+
   // Plain tool name
   assert.equal(isReadOnlyAispBrowserToolCall({ name: "doc_read" }), true);
   assert.equal(isReadOnlyAispBrowserToolCall({ name: "doc_outline" }), true);

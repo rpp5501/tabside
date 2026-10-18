@@ -91,7 +91,7 @@ type ToolCallInfo = { title?: string | null; name?: string | null; rawInput?: un
 // arbitrary command text, so neither may grant a permission. Anchored: Claude "mcp__aisp_browser__x", Codex "mcp.aisp_browser.x".
 function namesAispTool(toolCall: ToolCallInfo, tools: readonly string[]): boolean {
   const claudeCode = (toolCall._meta as { claudeCode?: { toolName?: unknown; mcpServer?: { name?: unknown } } } | null | undefined)?.claudeCode;
-  const prefixed = String.raw`(?:mcp__aisp_browser__|mcp\.aisp_browser\.|aisp_browser[.:] ?)`;
+  const prefixed = String.raw`(?:mcp__aisp_browser__|mcp\.aisp_browser\.|aisp_browser(?:[.:] ?|_))`; // Gemini: "aisp_browser_get_page_text"
   const test = (val: unknown, prefix: string) => typeof val === "string" && tools.some(tool =>
     new RegExp(String.raw`^${prefix}${tool}(?: \(MCP\))?$`, "i").test(val.trim()));
   // A bare name is trusted only from the adapter's name field, never from a display title.
