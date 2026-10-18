@@ -87,9 +87,22 @@ for (const kind of ["http", "http (no .pdf in the url, detected by content type)
 
 test.describe("550-page book", () => {
   test.skip(!ensureBenchBook(), "scripts/bench.mjs could not generate /tmp/aisp-bench-book.pdf");
-  for (const kind of ["file", "http"] as const) {
+  test("http: a 69 MB PDF is over Chrome's 64 MiB native-message limit and fails fast with a clear message", async ({ ext }) => {
+    const pdf = await openPdf(ext, `${ext.site.url}/bench.pdf`);
+    const panel = await ext.openPanel({ over: pdf });
+    await panel.ready();
+    await panel.input.fill("summarize 3.2");
+    const t0 = Date.now();
+    await panel.input.press("Enter");
+    await expect(panel.banner).toContainText("48 MB limit", { timeout: 30_000 });
+    metric("pdf-large", "http 69 MB PDF: time to the 'too large' error", Date.now() - t0);
+    await expect(panel.send).toBeVisible(); // the composer is usable again, the helper did not wait for its 60 s tool timeout
+    expect(ext.nm("tool_result", "in").some(r => r.msg.ok === false && /48 MB/.test(r.msg.error))).toBe(true);
+  });
+
+  for (const kind of ["file"] as const) {
     test(`${kind}: first question, second question, and a second new chat on the same PDF`, async ({ ext }) => {
-      test.setTimeout(420_000);
+      test.setTimeout(Number(process.env.E2E_BIG_TIMEOUT ?? 420_000));
       const url = kind === "file" ? `file://${BENCH_BOOK}` : `${ext.site.url}/bench.pdf`;
       const pdf = await openPdf(ext, url);
       const panel = await ext.openPanel({ over: pdf });
