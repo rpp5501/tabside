@@ -1,11 +1,13 @@
 import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { convertPdfToMarkdown } from "./converter.js";
 import type { DocumentMetadata } from "./types.js";
 
 export function getDocsCacheDir(): string {
-  return join(process.env.LOCALAPPDATA ?? "", "ai-side-panel", "docs");
+  // LOCALAPPDATA is always set on Windows; elsewhere (tests, Linux) use the temp folder, not the working directory.
+  return join(process.env.LOCALAPPDATA || tmpdir(), "ai-side-panel", "docs");
 }
 
 const inFlightConversions = new Map<
