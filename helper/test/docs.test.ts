@@ -11,7 +11,7 @@ import { convertPdfToMarkdown } from "../src/docs/converter.js";
 import { getOrConvertDocument, loadCachedDocument } from "../src/docs/cache.js";
 import { DocumentEngine } from "../src/docs/engine.js";
 
-async function createSamplePdf(withOutline = true): Promise<Uint8Array> {
+async function createSamplePdf(withOutline = true, withPageLabels = false): Promise<Uint8Array> {
   const doc = await PDFDocument.create();
 
   // Page 1: Introduction
@@ -73,6 +73,17 @@ async function createSamplePdf(withOutline = true): Promise<Uint8Array> {
     doc.catalog.set(PDFName.of("Outlines"), outlinesDictRef);
   }
 
+  if (withPageLabels) {
+    const context = doc.context;
+    const pageLabelsDict = context.obj({
+      Nums: [
+        0, context.obj({ S: PDFName.of("r") }),
+        2, context.obj({ S: PDFName.of("D"), St: 130 }),
+      ],
+    });
+    doc.catalog.set(PDFName.of("PageLabels"), pageLabelsDict);
+  }
+
   return await doc.save();
 }
 
@@ -101,9 +112,9 @@ test("PDF converter extracts reading order, page markers, outline headings and h
   assert.equal(metadata.outline.length, 3);
 
   // Check outline
-  assert.deepEqual(metadata.outline[0], { id: "7", title: "7 Linear classifiers", level: 1, fromPage: 2, toPage: 4 });
-  assert.deepEqual(metadata.outline[1], { id: "7.1", title: "7.1 Convex sets", level: 2, fromPage: 3, toPage: 3 });
-  assert.deepEqual(metadata.outline[2], { id: "7.2", title: "7.2 SVM", level: 2, fromPage: 4, toPage: 4 });
+  assert.deepEqual(metadata.outline[0], { id: "7", title: "7 Linear classifiers", level: 1, page: 2, fromPage: 2, toPage: 4 });
+  assert.deepEqual(metadata.outline[1], { id: "7.1", title: "7.1 Convex sets", level: 2, page: 3, fromPage: 3, toPage: 3 });
+  assert.deepEqual(metadata.outline[2], { id: "7.2", title: "7.2 SVM", level: 2, page: 4, fromPage: 4, toPage: 4 });
 
   // Check page markers
   assert.ok(markdown.includes("<!-- p. 1 -->"));
@@ -296,10 +307,10 @@ test("PDF attachment is converted, cached, emits document_ready and replaces pro
   assert.equal(promptBlocks.length, 2);
 
   // First block contains citation instruction
-  assert.match(promptBlocks[0].text, /Use doc_outline, doc_search and doc_read to answer; cite pages as \[p\. N\]\./);
+  assert.match(promptBlocks[0].text, /cite as \[p\. N\] using the physical page number N from the markers/);
 
   // Second block is the replaced attachment text
-  assert.match(promptBlocks[1].text, /Attached document ".*" \(docId=[a-f0-9]+, 4 pages\)\. Use doc_outline, doc_search and doc_read to answer; cite pages as \[p\. N\]\./);
+  assert.match(promptBlocks[1].text, /Attached document ".*" \(docId=[a-f0-9]+, 4 pages\)\. Use doc_outline, doc_search and doc_read to answer; cite as \[p\. N\] using the physical page number N from the markers/);
 
   await h.next("turn_done");
 });
@@ -447,5 +458,110 @@ test("resume_session failure returns actionable error message", { timeout: 20_00
 
   const err = await h.next("error");
   assert.equal(err.message, "could not reopen this chat; start a new one");
+});
+
+test("PDF with printed page labels produces <!-- p. N (printed L) --> and reports page and label in outline and search", async (t) => {
+  const pdfBytes = await createSamplePdf(true, true);
+  const { markdown, metadata } = await convertPdfToMarkdown(pdfBytes, "Labeled ML Book");
+
+  assert.equal(metadata.pages, 4);
+  assert.ok(markdown.includes("<!-- p. 1 (printed i) -->"));
+  assert.ok(markdown.includes("<!-- p. 2 (printed ii) -->"));
+  assert.ok(markdown.includes("<!-- p. 3 (printed 130) -->"));
+  assert.ok(markdown.includes("<!-- p. 4 (printed 131) -->"));
+
+  // Check outline items report both physical page and printed label
+  assert.equal(metadata.outline[0].page, 2);
+  assert.equal(metadata.outline[0].label, "ii");
+  assert.equal(metadata.outline[1].page, 3);
+  assert.equal(metadata.outline[1].label, "130");
+  assert.equal(metadata.outline[2].page, 4);
+  assert.equal(metadata.outline[2].label, "131");
+
+  const engine = new DocumentEngine();
+  const loaded = await engine.getOrConvert(pdfBytes, "Labeled ML Book");
+  const outline = await engine.outline(loaded.metadata.docId);
+  assert.equal(outline[2].page, 4);
+  assert.equal(outline[2].label, "131");
+
+  const hits = await engine.search(loaded.metadata.docId, "hyperplane", 10);
+  assert.ok(hits.length >= 1);
+  const hit4 = hits.find(h => h.page === 4);
+  assert.ok(hit4);
+  assert.equal(hit4.label, "131");
+
+  const readSec = await engine.read(loaded.metadata.docId, { section: "7.2" });
+  assert.ok(readSec.includes("<!-- p. 4 (printed 131) -->"));
+});
+
+test("first call to doc_read/doc_search with only a tabId, conversion not cached yet, section id", async (t) => {
+  const tempDir = await mkdtemp(join(tmpdir(), "first-call-test-"));
+  const origLocal = process.env.LOCALAPPDATA;
+  process.env.LOCALAPPDATA = tempDir;
+  t.after(async () => {
+    process.env.LOCALAPPDATA = origLocal;
+    await rm(tempDir, { recursive: true, force: true });
+  });
+
+  const messages: HelperToPanel[] = [];
+  const bridge = new (await import("../src/browser-mcp.js")).BrowserBridge(msg => messages.push(msg), () => true);
+  await bridge.start();
+  t.after(() => bridge.close());
+
+  const pdfBytes = await createSamplePdf(true);
+  const sampleFilePath = join(tempDir, "first-call.pdf");
+  await writeFile(sampleFilePath, pdfBytes);
+
+  // First call to doc_read with tabId and section "7.1"
+  const readPromise = (bridge as any).handleDocTool("session-1", "doc_read", { tabId: 101, section: "7.1" });
+  const toolCall1 = messages.find(m => m.type === "tool_call" && (m as any).tool === "fetch_document");
+  assert.ok(toolCall1 && toolCall1.type === "tool_call");
+  assert.deepEqual(toolCall1.args, { tabId: 101 });
+
+  bridge.result(toolCall1.callId, true, { filePath: sampleFilePath, title: "First Call Doc" });
+  const readResult = await readPromise;
+  assert.ok(typeof readResult === "string");
+  assert.ok(readResult.includes("<!-- p. 3"));
+  assert.ok(readResult.includes("7.1 Convex sets"));
+
+  // Subsequent call to doc_search with tabId
+  const searchResult = await (bridge as any).handleDocTool("session-1", "doc_search", { tabId: 101, query: "hyperplane" });
+  assert.ok(Array.isArray(searchResult));
+  assert.ok(searchResult.some((h: any) => h.page === 2 || h.page === 4));
+});
+
+test("concurrent first calls for the same document share one conversion", async (t) => {
+  const tempDir = await mkdtemp(join(tmpdir(), "concurrent-calls-test-"));
+  const origLocal = process.env.LOCALAPPDATA;
+  process.env.LOCALAPPDATA = tempDir;
+  t.after(async () => {
+    process.env.LOCALAPPDATA = origLocal;
+    await rm(tempDir, { recursive: true, force: true });
+  });
+
+  const messages: HelperToPanel[] = [];
+  const bridge = new (await import("../src/browser-mcp.js")).BrowserBridge(msg => messages.push(msg), () => true);
+  await bridge.start();
+  t.after(() => bridge.close());
+
+  const pdfBytes = await createSamplePdf(true);
+  const sampleFilePath = join(tempDir, "concurrent.pdf");
+  await writeFile(sampleFilePath, pdfBytes);
+
+  // Launch two concurrent calls with tabId: 102 (uncached)
+  const readPromise = (bridge as any).handleDocTool("session-1", "doc_read", { tabId: 102, section: "7.1" });
+  const outlinePromise = (bridge as any).handleDocTool("session-1", "doc_outline", { tabId: 102 });
+
+  // Only one fetch_document tool call should be dispatched
+  const fetchCalls = messages.filter(m => m.type === "tool_call" && (m as any).tool === "fetch_document");
+  assert.equal(fetchCalls.length, 1);
+
+  bridge.result((fetchCalls[0] as any).callId, true, { filePath: sampleFilePath, title: "Concurrent Doc" });
+
+  const [readRes, outlineRes] = await Promise.all([readPromise, outlinePromise]);
+  assert.ok(typeof readRes === "string" && readRes.includes("7.1 Convex sets"));
+  assert.ok(Array.isArray(outlineRes) && outlineRes.length === 3);
+  assert.equal(outlineRes[1].id, "7.1");
+  assert.equal(outlineRes[1].page, 3);
 });
 

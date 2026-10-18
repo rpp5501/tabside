@@ -2,6 +2,8 @@ export interface DocumentOutlineItem {
   id?: string;
   title: string;
   level: number;
+  page: number;
+  label?: string;
   fromPage: number;
   toPage: number;
 }
@@ -17,6 +19,8 @@ export interface DocumentMetadata {
 
 export interface SearchResult {
   page: number;
+  label?: string;
   section?: string;
   snippet: string;
 }
+

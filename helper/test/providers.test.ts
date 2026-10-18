@@ -81,3 +81,34 @@ test("isReadOnlyAispBrowserToolCall allowlists all 8 read tools and rejects muta
   assert.equal(isReadOnlyAispBrowserToolCall({ title: "get_page_text" }), false);
 });
 
+test("isReadOnlyAispBrowserToolCall handles names as agents report them: Claude, Codex and plain", () => {
+  // Claude style (mcp__aisp_browser__tool)
+  assert.equal(isReadOnlyAispBrowserToolCall({ name: "mcp__aisp_browser__doc_read" }), true);
+  assert.equal(isReadOnlyAispBrowserToolCall({ name: "mcp__aisp_browser__doc_outline" }), true);
+  assert.equal(isReadOnlyAispBrowserToolCall({ name: "mcp__aisp_browser__doc_search" }), true);
+  assert.equal(isReadOnlyAispBrowserToolCall({ name: "mcp__aisp_browser__get_page_text" }), true);
+  assert.equal(isReadOnlyAispBrowserToolCall({ name: "mcp__aisp_browser__list_tabs" }), true);
+
+  // Codex style (mcp.aisp_browser.tool)
+  assert.equal(isReadOnlyAispBrowserToolCall({ name: "mcp.aisp_browser.doc_read" }), true);
+  assert.equal(isReadOnlyAispBrowserToolCall({ name: "mcp.aisp_browser.doc_outline" }), true);
+  assert.equal(isReadOnlyAispBrowserToolCall({ name: "mcp.aisp_browser.doc_search" }), true);
+  assert.equal(isReadOnlyAispBrowserToolCall({ name: "mcp.aisp_browser.get_page_text" }), true);
+
+  // Plain tool name
+  assert.equal(isReadOnlyAispBrowserToolCall({ name: "doc_read" }), true);
+  assert.equal(isReadOnlyAispBrowserToolCall({ name: "doc_outline" }), true);
+  assert.equal(isReadOnlyAispBrowserToolCall({ name: "doc_search" }), true);
+  assert.equal(isReadOnlyAispBrowserToolCall({ name: "get_page_text" }), true);
+
+  // Mutating tools should still be rejected regardless of prefix
+  assert.equal(isReadOnlyAispBrowserToolCall({ name: "mcp__aisp_browser__navigate" }), false);
+  assert.equal(isReadOnlyAispBrowserToolCall({ name: "mcp.aisp_browser.click" }), false);
+  assert.equal(isReadOnlyAispBrowserToolCall({ name: "mcp__aisp_browser__type" }), false);
+  assert.equal(isReadOnlyAispBrowserToolCall({ name: "navigate" }), false);
+
+  // Non-aisp tools should be rejected
+  assert.equal(isReadOnlyAispBrowserToolCall({ name: "Bash" }), false);
+  assert.equal(isReadOnlyAispBrowserToolCall({ name: "ReadFile" }), false);
+});
+

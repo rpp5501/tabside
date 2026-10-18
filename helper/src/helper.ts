@@ -74,9 +74,20 @@ export const READ_ONLY_AISP_TOOLS = [
   "doc_read",
 ] as const;
 
+export const ALL_AISP_TOOLS = [
+  ...READ_ONLY_AISP_TOOLS,
+  "navigate",
+  "click",
+  "type",
+  "scroll",
+  "screenshot",
+  "fetch_document",
+] as const;
+
 export function isAispBrowserToolCall(toolCall: { title?: string | null; name?: string | null; rawInput?: unknown; _meta?: unknown }): boolean {
   if (toolCall.title && /aisp_browser/i.test(toolCall.title)) return true;
   if (toolCall.name && /aisp_browser/i.test(toolCall.name)) return true;
+  if (toolCall.name && (ALL_AISP_TOOLS as readonly string[]).includes(toolCall.name)) return true;
   const raw = toolCall.rawInput;
   if (raw && typeof raw === "object") {
     const r = raw as Record<string, unknown>;
@@ -98,7 +109,8 @@ export function isReadOnlyAispBrowserToolCall(toolCall: { title?: string | null;
     if (typeof val !== "string") return false;
     for (const tool of READ_ONLY_AISP_TOOLS) {
       if (val === tool) return true;
-      const pattern: RegExp = new RegExp(`(?:^|[^a-zA-Z0-9_])${tool}(?:$|[^a-zA-Z0-9_])`, "i");
+      if (val.endsWith(`__${tool}`) || val.endsWith(`.${tool}`) || val.endsWith(`:${tool}`)) return true;
+      const pattern: RegExp = new RegExp(`(?:^|[^a-zA-Z0-9])${tool}(?:$|[^a-zA-Z0-9])`, "i");
       if (pattern.test(val)) return true;
     }
     return false;
@@ -162,7 +174,7 @@ export class Helper {
   private idleTimers = new Map<Adapter, NodeJS.Timeout>();
   private stopping = new Set<Adapter>();
   private runtimePcAccess?: boolean;
-  private autoAllowReadTools = false;
+  private autoAllowReadTools = true;
 
   constructor(private send: (msg: HelperToPanel) => void) {
     this.bridge = new BrowserBridge(send, id => this.sessions.has(id));
@@ -472,7 +484,7 @@ export class Helper {
         });
         pdfBlocks.push({
           type: "text",
-          text: `Attached document "${metadata.title}" (docId=${metadata.docId}, ${metadata.pages} pages). Use doc_outline, doc_search and doc_read to answer; cite pages as [p. N].`,
+          text: `Attached document "${metadata.title}" (docId=${metadata.docId}, ${metadata.pages} pages). Use doc_outline, doc_search and doc_read to answer; cite as [p. N] using the physical page number N from the markers (you may add the printed page after, e.g. "[p. 153] (printed 131)").`,
         });
       }
 
@@ -482,7 +494,7 @@ export class Helper {
       let citationInstruction = "";
       if (hasDoc && !session.documentCitationSent) {
         session.documentCitationSent = true;
-        citationInstruction = "Use doc_outline, doc_search and doc_read to answer; cite pages as [p. N].\n\n";
+        citationInstruction = 'Use doc_outline, doc_search and doc_read to answer; cite as [p. N] using the physical page number N from the markers (you may add the printed page after, e.g. "[p. 153] (printed 131)").\n\n';
       }
 
       const context = msg.contextTabIds?.length ? `The user attached browser tab ids: ${msg.contextTabIds.join(", ")}. Read them with the get_page_text tool of the aisp_browser MCP server; these ids are tabs in the user's own browser, which no other browser tool can see.\n\n` : "";

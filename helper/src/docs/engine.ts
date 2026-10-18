@@ -65,7 +65,15 @@ export class DocumentEngine {
 
   async outline(docId: string): Promise<DocumentOutlineItem[]> {
     const doc = await this.get(docId);
-    return doc.metadata.outline;
+    return doc.metadata.outline.map(item => {
+      const page = item.page ?? item.fromPage;
+      const label = item.label ?? doc.metadata.pageLabels?.[page - 1]?.trim();
+      return {
+        ...item,
+        page,
+        ...(label ? { label } : {}),
+      };
+    });
   }
 
   async search(docId: string, query: string, limit = 10): Promise<SearchResult[]> {
@@ -83,6 +91,7 @@ export class DocumentEngine {
     for (const hit of searchHits.slice(0, limit)) {
       const page = hit.page as number;
       const pageText = pageTexts.get(page) ?? "";
+      const label = doc.metadata.pageLabels?.[page - 1]?.trim();
 
       // Find innermost section covering this page
       let sectionName: string | undefined;
@@ -118,7 +127,7 @@ export class DocumentEngine {
         snippet = firstLines + (pageText.length > 180 ? "..." : "");
       }
 
-      results.push({ page, ...(sectionName ? { section: sectionName } : {}), snippet });
+      results.push({ page, ...(label ? { label } : {}), ...(sectionName ? { section: sectionName } : {}), snippet });
     }
 
     return results;
@@ -141,21 +150,22 @@ export class DocumentEngine {
     if (options.section) {
       const s = options.section.trim();
       const sNorm = s.toLowerCase();
+      const sStripped = sNorm.replace(/^(?:section|chapter)\s+/i, "");
 
       // 1. Try outline lookup
       const outlineMatch =
-        doc.metadata.outline.find(e => e.id === s) ??
-        doc.metadata.outline.find(e => e.title.toLowerCase() === sNorm) ??
-        doc.metadata.outline.find(e => e.title.toLowerCase().startsWith(sNorm)) ??
-        doc.metadata.outline.find(e => e.title.toLowerCase().includes(sNorm));
+        doc.metadata.outline.find(e => e.id === s || e.id === sStripped) ??
+        doc.metadata.outline.find(e => e.title.toLowerCase() === sNorm || e.title.toLowerCase() === sStripped) ??
+        doc.metadata.outline.find(e => e.title.toLowerCase().startsWith(sNorm) || e.title.toLowerCase().startsWith(sStripped)) ??
+        doc.metadata.outline.find(e => e.title.toLowerCase().includes(sNorm) || e.title.toLowerCase().includes(sStripped));
 
       if (outlineMatch) {
         fromPage = outlineMatch.fromPage;
         toPage = outlineMatch.toPage;
       } else {
         // 2. Fall back to heading search in Markdown
-        const escaped = escapeRegex(s);
-        const headingRegex = new RegExp(`^#+\\s*(?:Chapter\\s+)?${escaped}\\b[^\\n]*`, "im");
+        const escaped = escapeRegex(sStripped || s);
+        const headingRegex = new RegExp(`^#+\\s*(?:Chapter\\s+|Section\\s+)?${escaped}\\b[^\\n]*`, "im");
         const match = doc.markdown.match(headingRegex);
 
         if (match && match.index !== undefined) {
