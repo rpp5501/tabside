@@ -328,7 +328,9 @@ function extractPageTextInContent() {
   const rawText = root.innerText || root.textContent || "";
   const collapsed = rawText.trim().replace(/\s+/g, " ");
 
-  const MAX_CHARS = 200000;
+  // The helper's per-provider budget (up to 400k chars) decides what reaches the model; this only bounds the transfer.
+  // shortcut: text past 1M chars is dropped, upgrade to offset paging (being done on the user's PC) for longer pages.
+  const MAX_CHARS = 1_000_000;
   const truncated = collapsed.length > MAX_CHARS;
   const text = truncated ? collapsed.slice(0, MAX_CHARS) : collapsed;
 
