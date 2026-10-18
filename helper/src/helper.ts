@@ -3,13 +3,46 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { NewSessionRequest, RequestPermissionRequest, RequestPermissionResponse, SessionNotification } from "@agentclientprotocol/sdk";
-import { PROTOCOL_VERSION, type PanelToHelper, type HelperToPanel, type ProviderId, type SignInState } from "../../shared/protocol.js";
+import type { ContentBlock, NewSessionRequest, RequestPermissionRequest, RequestPermissionResponse, SessionConfigOption, SessionNotification } from "@agentclientprotocol/sdk";
+import { PROTOCOL_VERSION, type ConfigOption, type PanelToHelper, type HelperToPanel, type ProviderId, type SignInState } from "../../shared/protocol.js";
 import { Adapter } from "./acp.js";
 import { BrowserBridge } from "./browser-mcp.js";
 import { PROVIDER_IDS, providerStatuses } from "./providers.js";
 
-interface Session { adapter: Adapter; remoteId: string; cwd: string; busy: boolean; cancelled: boolean; titles: Map<string, string> }
+interface Session { adapter: Adapter; remoteId: string; cwd: string; busy: boolean; cancelled: boolean; titles: Map<string, string>; options: ConfigOption[] }
+
+function configOptions(options: SessionConfigOption[] | null | undefined): ConfigOption[] {
+  return (options ?? []).filter(o => o.type === "select").map(o => ({
+    id: o.id, name: o.name, ...(o.category != null ? { category: o.category } : {}), currentValue: o.currentValue,
+    options: o.options.flatMap(value => "options" in value ? value.options : [value]).map(({ value, name }) => ({ value, name })),
+  }));
+}
+
+function attachmentBlocks(attachments: unknown, adapter: Adapter): ContentBlock[] {
+  if (attachments === undefined) return [];
+  if (!Array.isArray(attachments)) throw new Error("Attachments must be an array.");
+  if (attachments.length > 10) throw new Error("Attach at most 10 attachments per prompt.");
+  return attachments.map(a => {
+    if (!a || typeof a !== "object" || typeof a.name !== "string" || typeof a.mimeType !== "string" ||
+        (a.kind !== "image" && a.kind !== "file") ||
+        (a.kind === "image" ? typeof a.data !== "string" || a.text !== undefined :
+          !((typeof a.text === "string" && a.data === undefined) || (typeof a.data === "string" && a.text === undefined)))) {
+      throw new Error("Invalid attachment; provide a name, MIME type and text or base64 data.");
+    }
+    const bytes = typeof a.text === "string" ? Buffer.byteLength(a.text, "utf8") : Buffer.byteLength(a.data, "base64");
+    if (bytes > 20 * 1024 * 1024) throw new Error(`Attachment ${a.name} exceeds 20 MB; attach a smaller file.`);
+    if (a.kind === "image") {
+      if (!adapter.promptCapabilities.image) throw new Error(`${adapter.provider} does not accept images`);
+      return { type: "image", mimeType: a.mimeType, data: a.data };
+    }
+    if (!adapter.promptCapabilities.embeddedContext) throw new Error(`${adapter.provider} does not accept embedded files`);
+    return { type: "resource", resource: {
+      uri: `file:///attachments/${encodeURIComponent(a.name)}`, mimeType: a.mimeType,
+      ...(typeof a.text === "string" ? { text: a.text } : { blob: a.data }),
+    } };
+  });
+}
+
 function validateMessage(value: unknown): asserts value is PanelToHelper {
   if (!value || typeof value !== "object") throw new Error("Panel message must be an object");
   const m = value as Record<string, unknown>;
@@ -20,6 +53,7 @@ function validateMessage(value: unknown): asserts value is PanelToHelper {
     case "list_providers": valid = true; break;
     case "sign_in": case "new_session": valid = PROVIDER_IDS.includes(m.provider as ProviderId); break;
     case "prompt": valid = string("sessionId") && typeof m.text === "string" && (m.contextTabIds === undefined || (Array.isArray(m.contextTabIds) && m.contextTabIds.every(Number.isSafeInteger))); break;
+    case "set_config": valid = string("sessionId") && string("optionId") && typeof m.value === "string"; break;
     case "cancel": valid = string("sessionId"); break;
     case "permission_response": valid = string("requestId") && typeof m.allow === "boolean"; break;
     case "tool_result": valid = string("callId") && (m.ok === true || (m.ok === false && typeof m.error === "string")); break;
@@ -60,6 +94,7 @@ export class Helper {
           await this.providers(); break;
         }
         case "prompt": await this.prompt(value); break;
+        case "set_config": await this.setConfig(value); break;
         case "cancel": {
           const session = this.session(value.sessionId);
           session.cancelled = true;
@@ -107,7 +142,7 @@ export class Helper {
     await (this.bridgeReady ??= this.bridge.start());
     const id = randomUUID();
     const cwd = await mkdtemp(join(tmpdir(), "ai-side-panel-"));
-    const session: Session = { adapter, remoteId: "", cwd, busy: false, cancelled: false, titles: new Map() };
+    const session: Session = { adapter, remoteId: "", cwd, busy: false, cancelled: false, titles: new Map(), options: [] };
     this.sessions.set(id, session);
     try {
       const request: NewSessionRequest = { cwd, mcpServers: [{
@@ -118,7 +153,9 @@ export class Helper {
       if (this.closing || adapter.connection.signal.aborted) throw new Error("Adapter disconnected; start a new session.");
       session.remoteId = reply.sessionId;
       this.states.set(provider, "signed_in");
-      this.send({ type: "session_started", sessionId: id, provider });
+      session.options = configOptions(reply.configOptions);
+      this.send({ type: "session_started", sessionId: id, provider, promptCapabilities: adapter.promptCapabilities });
+      this.send({ type: "session_config", sessionId: id, options: session.options });
     } catch (error) {
       this.sessions.delete(id); this.cancelPending(id); await rm(cwd, { recursive: true, force: true });
       if ((error as { code?: number }).code === -32000) {
@@ -127,16 +164,34 @@ export class Helper {
     }
   }
 
+  private async setConfig(msg: Extract<PanelToHelper, { type: "set_config" }>): Promise<void> {
+    const session = this.session(msg.sessionId);
+    try {
+      const option = session.options.find(o => o.id === msg.optionId);
+      if (!option) throw new Error("Setting not found; choose an available setting.");
+      if (!option.options.some(o => o.value === msg.value)) throw new Error(`Invalid value for ${option.name}; choose one of its available options.`);
+      const reply = await session.adapter.connection.agent.request("session/set_config_option", {
+        sessionId: session.remoteId, configId: msg.optionId, value: msg.value,
+      });
+      session.options = configOptions(reply.configOptions);
+    } catch (error) {
+      this.send({ type: "error", sessionId: msg.sessionId, message: `Could not change ${msg.optionId} for ${session.adapter.provider}: ${(error as Error).message}. Choose an available value and try again.` });
+    }
+    this.send({ type: "session_config", sessionId: msg.sessionId, options: session.options });
+  }
+
   private async prompt(msg: Extract<PanelToHelper, { type: "prompt" }>): Promise<void> {
     const session = this.session(msg.sessionId);
     if (session.busy) throw new Error("A turn is already running; wait or press Stop.");
     session.busy = true; session.cancelled = false;
+    let prompt: ContentBlock[] | undefined;
     try {
       const context = msg.contextTabIds?.length ? `The user attached browser tab ids: ${msg.contextTabIds.join(", ")}. Read them with the get_page_text tool of the aisp_browser MCP server; these ids are tabs in the user's own browser, which no other browser tool can see.\n\n` : "";
-      const result = await session.adapter.connection.agent.request("session/prompt", { sessionId: session.remoteId, prompt: [{ type: "text", text: context + msg.text }] });
+      prompt = [{ type: "text", text: context + msg.text }, ...attachmentBlocks(msg.attachments, session.adapter)];
+      const result = await session.adapter.connection.agent.request("session/prompt", { sessionId: session.remoteId, prompt });
       this.send({ type: "turn_done", sessionId: msg.sessionId, stopReason: result.stopReason === "cancelled" ? "cancelled" : "end_turn" });
     } catch (error) {
-      this.send({ type: "error", sessionId: msg.sessionId, message: `${session.adapter.provider} prompt failed: ${(error as Error).message}. Start a new session if the adapter disconnected.` });
+      this.send({ type: "error", sessionId: msg.sessionId, message: prompt ? `${session.adapter.provider} prompt failed: ${(error as Error).message}. Start a new session if the adapter disconnected.` : (error as Error).message });
       this.send({ type: "turn_done", sessionId: msg.sessionId, stopReason: "error" });
     } finally { session.busy = false; this.cancelPending(msg.sessionId); }
   }
@@ -152,6 +207,9 @@ export class Helper {
     const u = params.update;
     if ((u.sessionUpdate === "agent_message_chunk" || u.sessionUpdate === "agent_thought_chunk") && u.content.type === "text") {
       this.send({ type: u.sessionUpdate === "agent_message_chunk" ? "text_delta" : "thought_delta", sessionId, text: u.content.text });
+    } else if (u.sessionUpdate === "config_option_update") {
+      session.options = configOptions(u.configOptions);
+      this.send({ type: "session_config", sessionId, options: session.options });
     } else if (u.sessionUpdate === "tool_call" || u.sessionUpdate === "tool_call_update") {
       const title = u.title ?? session.titles.get(u.toolCallId) ?? "Browser tool";
       session.titles.set(u.toolCallId, title);

@@ -21,6 +21,7 @@ async function harness(t: TestContext, mode = "normal", windowsCommand = false) 
   await writeFile(join(dir, "ai-side-panel/config.json"), JSON.stringify({ providers: { claude: command, codex: command, gemini: command } }));
   const p = spawn(process.execPath, [fileURLToPath(new URL("../src/index.js", import.meta.url))], { env: { ...process.env, LOCALAPPDATA: dir, TEMP: dir, TMP: dir, OPENAI_API_KEY: "must-not-reach-adapter" } });
   const messages: HelperToPanel[] = [];
+  const received: HelperToPanel["type"][] = [];
   const sizes: number[] = [];
   const waiters: (() => void)[] = [];
   let buffer = Buffer.alloc(0);
@@ -31,6 +32,7 @@ async function harness(t: TestContext, mode = "normal", windowsCommand = false) 
     while (buffer.length >= 4 && buffer.length >= 4 + buffer.readUInt32LE(0)) {
       const size = buffer.readUInt32LE(0); sizes.push(size);
       messages.push(JSON.parse(buffer.subarray(4, 4 + size).toString()));
+      received.push(messages[messages.length - 1].type);
       buffer = buffer.subarray(4 + size);
     }
     for (const wake of waiters.splice(0)) wake();
@@ -62,9 +64,153 @@ async function harness(t: TestContext, mode = "normal", windowsCommand = false) 
   async function session(provider: ProviderId = "codex") {
     send({ type: "new_session", provider }); return (await next("session_started")).sessionId;
   }
-  return { send, next, session, messages, sizes, dir, raw: (text: string) => {
+  return { send, next, session, messages, received, sizes, dir, raw: (text: string) => {
     const body = Buffer.from(text); const header = Buffer.alloc(4); header.writeUInt32LE(body.length); p.stdin.write(Buffer.concat([header, body]));
   } };
+}
+
+test("session advertises prompt capabilities followed by only select config options", { timeout: 20_000 }, async t => {
+  const h = await harness(t);
+  h.send({ type: "new_session", provider: "codex" });
+  const started = await h.next("session_started");
+  assert.deepEqual(started.promptCapabilities, { image: true, audio: false, embeddedContext: true });
+  assert.deepEqual(await h.next("session_config"), { type: "session_config", sessionId: started.sessionId, options: [
+    { id: "model", name: "Model", category: "model", currentValue: "small", options: [
+      { value: "small", name: "Small" }, { value: "large", name: "Large" }, { value: "unavailable", name: "Unavailable" },
+    ] },
+    { id: "effort", name: "Reasoning effort", currentValue: "low", options: [{ value: "low", name: "Low" }, { value: "high", name: "High" }] },
+  ] });
+  assert.deepEqual(h.received.slice(0, 2), ["session_started", "session_config"]);
+});
+
+for (const mode of ["no-capabilities", "audio"]) test(`session defaults missing capabilities and config options: ${mode}`, { timeout: 20_000 }, async t => {
+  const h = await harness(t, mode);
+  h.send({ type: "new_session", provider: "gemini" });
+  assert.deepEqual((await h.next("session_started")).promptCapabilities, mode === "audio" ?
+    { image: true, audio: true, embeddedContext: true } : { image: false, audio: false, embeddedContext: false });
+  const config = await h.next("session_config");
+  if (mode === "no-capabilities") assert.deepEqual(config.options, []);
+});
+
+test("set_config uses remote session id and publishes the agent's full response", { timeout: 20_000 }, async t => {
+  const h = await harness(t); const sessionId = await h.session(); await h.next("session_config");
+  h.send({ type: "set_config", sessionId, optionId: "model", value: "large" });
+  const config = await h.next("session_config");
+  assert.equal(config.sessionId, sessionId);
+  assert.deepEqual(config.options.map(o => o.currentValue), ["large", "high"]);
+  h.send({ type: "set_config", sessionId, optionId: "effort", value: "low" });
+  assert.deepEqual((await h.next("session_config")).options.map(o => o.currentValue), ["large", "low"]);
+});
+
+for (const [optionId, value, error] of [
+  ["model", "invented", /invalid|choose|available/i],
+  ["unknown", "small", /unknown|available|found/i],
+  ["model", "unavailable", /Model unavailable; choose another model/i],
+] as const) test(`set_config failure restores current settings: ${optionId}=${value}`, { timeout: 20_000 }, async t => {
+  const h = await harness(t); const sessionId = await h.session(); await h.next("session_config");
+  h.send({ type: "set_config", sessionId, optionId: "model", value: "large" });
+  const current = await h.next("session_config");
+  h.send({ type: "set_config", sessionId, optionId, value });
+  const failure = await h.next("error");
+  assert.equal(failure.sessionId, sessionId); assert.match(failure.message, error);
+  assert.deepEqual(await h.next("session_config"), current);
+  h.send({ type: "prompt", sessionId, text: "still alive" });
+  assert.equal((await h.next("text_delta")).text, "echo:still alive"); await h.next("turn_done");
+});
+
+test("set_config rejects missing sessions", { timeout: 20_000 }, async t => {
+  const h = await harness(t);
+  h.send({ type: "set_config", sessionId: "missing", optionId: "model", value: "small" });
+  assert.match((await h.next("error")).message, /start a new session/i);
+  h.send({ type: "hello", version: 1 }); await h.next("hello_ack");
+});
+
+test("agent config_option_update refreshes settings and validation", { timeout: 20_000 }, async t => {
+  const h = await harness(t); const sessionId = await h.session(); await h.next("session_config");
+  h.send({ type: "prompt", sessionId, text: "push-config" });
+  const current = await h.next("session_config");
+  assert.equal(current.sessionId, sessionId);
+  assert.equal(current.options.find(o => o.id === "effort")?.currentValue, "high");
+  await h.next("turn_done");
+  h.send({ type: "set_config", sessionId, optionId: "effort", value: "invalid" });
+  await h.next("error"); assert.deepEqual(await h.next("session_config"), current);
+});
+
+test("attachments become image, text resource and binary resource blocks after prompt text", { timeout: 20_000 }, async t => {
+  const h = await harness(t); const sessionId = await h.session();
+  h.send({ type: "prompt", sessionId, text: "inspect-content", attachments: [
+    { kind: "image", name: "photo.png", mimeType: "image/png", data: "AAEC" },
+    { kind: "file", name: "../notes #1?.txt", mimeType: "text/plain", text: "Some notes: 你好" },
+    { kind: "file", name: "C:\\file.bin", mimeType: "application/octet-stream", data: "AP8=" },
+  ] });
+  assert.deepEqual(JSON.parse((await h.next("text_delta")).text), [
+    { type: "text", text: "inspect-content" },
+    { type: "image", mimeType: "image/png", data: "AAEC" },
+    { type: "resource", resource: { uri: "file:///attachments/..%2Fnotes%20%231%3F.txt", mimeType: "text/plain", text: "Some notes: 你好" } },
+    { type: "resource", resource: { uri: "file:///attachments/C%3A%5Cfile.bin", mimeType: "application/octet-stream", blob: "AP8=" } },
+  ]);
+  assert.equal((await h.next("turn_done")).stopReason, "end_turn");
+});
+
+for (const [mode, attachment, message] of [
+  ["no-image", { kind: "image", name: "pic.png", mimeType: "image/png", data: "AA==" }, /codex does not accept images/],
+  ["no-context", { kind: "file", name: "note.txt", mimeType: "text/plain", text: "notes" }, /codex does not accept.*(files|embedded)/],
+  ["no-context", { kind: "file", name: "data.bin", mimeType: "application/octet-stream", data: "AA==" }, /codex does not accept.*(files|embedded)/],
+] as const) test(`unsupported attachment rejected: ${mode} ${attachment.name}`, { timeout: 20_000 }, async t => {
+  const h = await harness(t, mode); const sessionId = await h.session();
+  h.send({ type: "prompt", sessionId, text: "inspect-content", attachments: [attachment] });
+  const failure = await h.next("error");
+  assert.match(failure.message, message);
+  if (mode === "no-image") assert.equal(failure.message, "codex does not accept images");
+  assert.equal((await h.next("turn_done")).stopReason, "error");
+  assert.equal(h.messages.some(m => m.type === "text_delta"), false);
+  h.send({ type: "prompt", sessionId, text: "hello" });
+  assert.equal((await h.next("text_delta")).text, "echo:hello"); await h.next("turn_done");
+});
+
+test("attachment count rejects eleven and accepts ten", { timeout: 20_000 }, async t => {
+  const h = await harness(t); const sessionId = await h.session();
+  const file = { kind: "file" as const, name: "empty.txt", mimeType: "text/plain", text: "" };
+  h.send({ type: "prompt", sessionId, text: "inspect-content", attachments: Array(11).fill(file) });
+  assert.match((await h.next("error")).message, /10 attachments/);
+  assert.equal((await h.next("turn_done")).stopReason, "error");
+  h.send({ type: "prompt", sessionId, text: "inspect-content", attachments: Array(10).fill(file) });
+  assert.equal(JSON.parse((await h.next("text_delta")).text).length, 11); await h.next("turn_done");
+});
+
+for (const kind of ["text", "binary", "image"] as const) test(`rejects attachment over 20 MB decoded: ${kind}`, { timeout: 30_000 }, async t => {
+  const h = await harness(t); const sessionId = await h.session();
+  // UTF-8 bytes, not JS string length; base64 limit applies to decoded bytes.
+  const attachment = kind === "text" ? { kind: "file", name: "large.txt", mimeType: "text/plain", text: "é".repeat(10 * 1024 * 1024 + 1) } :
+    { kind: kind === "image" ? "image" : "file", name: "large.bin", mimeType: "application/octet-stream", data: Buffer.alloc(20 * 1024 * 1024 + 1).toString("base64") };
+  h.send({ type: "prompt", sessionId, text: "inspect-content", attachments: [attachment] });
+  assert.match((await h.next("error")).message, /20 MB/);
+  assert.equal((await h.next("turn_done")).stopReason, "error");
+  assert.equal(h.messages.some(m => m.type === "text_delta"), false);
+});
+
+test("accepts a binary attachment at exactly 20 MB decoded", { timeout: 30_000 }, async t => {
+  const h = await harness(t); const sessionId = await h.session();
+  h.send({ type: "prompt", sessionId, text: "attachment-size", attachments: [
+    { kind: "file", name: "limit.bin", mimeType: "application/octet-stream", data: Buffer.alloc(20 * 1024 * 1024).toString("base64") },
+  ] });
+  assert.equal((await h.next("text_delta")).text, "20971520");
+  assert.equal((await h.next("turn_done")).stopReason, "end_turn");
+});
+
+for (const [label, attachments] of [
+  ["null", null], ["object", {}], ["null entry", [null]],
+  ["missing data", [{ kind: "image", name: "x", mimeType: "image/png" }]],
+  ["invalid text", [{ kind: "file", name: "x", mimeType: "text/plain", text: 42 }]],
+  ["image with text and data", [{ kind: "image", name: "x", mimeType: "image/png", text: "bypass", data: "AA==" }]],
+] as const) {
+  test(`malformed attachment payload does not crash helper: ${label}`, { timeout: 20_000 }, async t => {
+    const h = await harness(t); const sessionId = await h.session();
+    h.send({ type: "prompt", sessionId, text: "inspect-content", attachments });
+    await h.next("error");
+    assert.equal(h.messages.some(m => m.type === "text_delta"), false);
+    h.send({ type: "hello", version: 1 }); await h.next("hello_ack");
+  });
 }
 
 test("new session, prompt context, streaming and provider status", { timeout: 20_000 }, async t => {
