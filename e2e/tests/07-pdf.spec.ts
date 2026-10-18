@@ -58,11 +58,18 @@ for (const kind of ["http", "http (no .pdf in the url, detected by content type)
     const a2 = await panel.askTimed("and what about 7.2?");
     metric("pdf", `${kind} sample PDF: second question -> answer`, a2.done);
     expect(injected(ext)).toContain("maximum margin");
-    // BUG helper.ts:535 -> browser-mcp.ts:228: the end of every turn forgets the tab -> document cache, so each question
-    // downloads/reads and re-hashes the PDF again and the panel gets another document_ready (another "Converted" chip).
-    await knownBug("pdf-refetched-every-question", () => {
-      expect(ext.nm("tool_call", "out").filter(r => r.msg.tool === "fetch_document")).toHaveLength(fetches.length);
+    // Each question asks the extension again, but the second answer is "cached" (http) / only a path (file): no download, no new conversion.
+    const fetchResults = ext.nm("tool_result", "in").filter(r => r.msg.ok && r.msg.result?.contentType === "application/pdf");
+    expect(fetchResults.length).toBeGreaterThanOrEqual(2);
+    const second = fetchResults.at(-1)!.msg.result;
+    if (kind === "file") expect(second.filePath).toBe(join(ext.dir, "notes.pdf"));
+    else { expect(second.cached).toBe(true); expect(second.data).toBeUndefined(); expect(ext.nm("tool_call", "out").filter(r => r.msg.tool === "fetch_document").at(-1)!.msg.args.cachedUrls).toContain(url); }
+    // BUG helper.ts:535 (cancelPending in prompt()'s finally) -> browser-mcp.ts:237 (cancelSession empties sentDocs): the
+    // end of every turn forgets which documents were announced, so each later question sends document_ready again and
+    // the panel stacks another "Converted: ..." chip per question.
+    await knownBug("document_ready-repeated-every-question", async () => {
       expect(ext.nm("document_ready", "out")).toHaveLength(1);
+      await expect(panel.page.locator(".doc-ready-chip")).toHaveCount(1, { timeout: 500 });
     });
 
     // Citations from the answer are links that open the PDF tab at the cited page.

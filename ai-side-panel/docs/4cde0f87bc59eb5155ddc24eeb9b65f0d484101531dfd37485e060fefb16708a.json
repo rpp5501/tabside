@@ -1,0 +1,46 @@
+{
+  "docId": "4cde0f87bc59eb5155ddc24eeb9b65f0d484101531dfd37485e060fefb16708a",
+  "title": "Labeled ML Book",
+  "pages": 4,
+  "outline": [
+    {
+      "id": "7",
+      "title": "7 Linear classifiers",
+      "level": 1,
+      "page": 2,
+      "fromPage": 2,
+      "toPage": 4,
+      "label": "ii"
+    },
+    {
+      "id": "7.1",
+      "title": "7.1 Convex sets",
+      "level": 2,
+      "page": 3,
+      "fromPage": 3,
+      "toPage": 3,
+      "label": "130"
+    },
+    {
+      "id": "7.2",
+      "title": "7.2 SVM",
+      "level": 2,
+      "page": 4,
+      "fromPage": 4,
+      "toPage": 4,
+      "label": "131"
+    }
+  ],
+  "pageOffsets": [
+    0,
+    88,
+    207,
+    332
+  ],
+  "pageLabels": [
+    "i",
+    "ii",
+    "130",
+    "131"
+  ]
+}

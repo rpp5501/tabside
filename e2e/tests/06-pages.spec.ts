@@ -71,7 +71,9 @@ test("the @ picker lists open tabs, filters them, adds chips by click or keyboar
   await panel.turnMarks();
   const ids = ext.nm("prompt", "in").at(-1)!.msg.contextTabIds;
   expect(ids).toEqual([await ext.tabId("alpha.html"), await ext.tabId("beta.html"), await ext.tabId("article.html")]);
-  expect(ext.prompts().at(-1)!.text).toContain(`browser tab ids: ${ids.join(", ")}`);
+  const sent = ext.prompts().at(-1)!;
+  expect(sent.text).toContain(`The text of the user's browser tabs (id ${ids.join(", ")}) is included below`);
+  expect(sent.blocks.filter((b: any) => b.text?.startsWith("<page tabId=")).map((b: any) => /tabId="(\d+)"/.exec(b.text)![1])).toEqual(ids.map(String));
   expect(panel.errors).toEqual([]);
 });
 
@@ -111,4 +113,53 @@ test("the agent reads the right page: get_page_text by tab id and for the active
   expect((await panel.askTimed(`read #mcp:get_page_text:{"tabId":999999}`)).text).toMatch(/mcp-error: .*not found/i);
   expect(ext.agent("mcp/tools").at(-1)!.tools).toEqual(expect.arrayContaining(["get_page_text", "list_tabs", "doc_read"]));
   expect(panel.errors).toEqual([]);
+});
+
+test("page text is read by the helper and sent with the prompt: the agent needs no tool call", async ({ ext }) => {
+  const alpha = await ext.openTab("/site/alpha.html");
+  await ext.openTab("/site/beta.html");
+  await alpha.bringToFront();
+  const panel = await ext.openPanel({ over: alpha });
+  await panel.ready();
+  const alphaId = await ext.tabId("alpha.html");
+
+  const a = await panel.askTimed("what does this page say?");
+  metric("pages", "question about the active page (text inlined by the helper): ask -> answer", a.done);
+  const prompt = ext.prompts().at(-1)!;
+  expect(prompt.blocks[0].text).toContain(`The text of the user's browser tab (id ${alphaId}) is included below; answer from it.`);
+  expect(prompt.blocks[0].text).not.toContain("get_page_text"); // no instruction to go and fetch it
+  const page = prompt.blocks.find((b: any) => b.text?.startsWith("<page tabId="));
+  expect(page.text).toMatch(new RegExp(`^<page tabId="${alphaId}" title="Alpha Page" url="http://127\\.0\\.0\\.1:\\d+/site/alpha\\.html">\\n`));
+  expect(page.text).toContain("E2E-MARKER-ALPHA");
+  expect(page.text).not.toContain("E2E-MARKER-BETA");
+  expect(ext.agent("mcp/tools")).toHaveLength(0); // the agent never connected to the browser tools
+
+  // The helper asked the extension for the page text and for the PDF check at the same moment (parallel, not one after the other).
+  const calls = ext.nm("tool_call", "out").filter(r => r.msg.args.tabId === alphaId && r.t >= ext.nm("prompt", "in").at(-1)!.t - 5_000);
+  const text = calls.find(r => r.msg.tool === "get_page_text")!, fetch = calls.find(r => r.msg.tool === "fetch_document")!;
+  expect(text && fetch).toBeTruthy();
+  expect(Math.abs(text.t - fetch.t)).toBeLessThan(100);
+  expect(panel.errors).toEqual([]);
+});
+
+test("long pages are cut to a budget with a pointer to get_page_text; pages the extension cannot read keep the tab-id hint", async ({ ext }) => {
+  const long = await ext.openTab("/fx/long-page.html");
+  await long.bringToFront();
+  const panel = await ext.openPanel({ over: long });
+  await panel.ready();
+  await panel.askTimed("summarize");
+  const blocks = ext.prompts().at(-1)!.blocks.filter((b: any) => b.text?.startsWith("<page tabId="));
+  expect(blocks).toHaveLength(1);
+  expect(blocks[0].text.length).toBeLessThan(30_500);
+
+  const internal = await ext.context.newPage();
+  await internal.goto("chrome://version");
+  await internal.bringToFront();
+  await panel.press(panel.page.locator("#new-chat"));
+  await panel.ready();
+  await expect(panel.chips).toHaveCount(1);
+  await panel.askTimed("what is this?");
+  const sent = ext.prompts().at(-1)!;
+  expect(sent.blocks.filter((b: any) => b.text?.startsWith("<page tabId="))).toHaveLength(0);
+  expect(sent.text).toContain("The user attached browser tab ids:"); // falls back to asking the agent to use get_page_text
 });
