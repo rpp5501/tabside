@@ -113,9 +113,10 @@ export const BROWSER_TOOLS: ToolSpec[] = [
   { name: "screenshot", phase: 2, mutating: false, description: "PNG screenshot of a tab (base64).",
     inputSchema: { type: "object", properties: { tabId } } },
   // Used by the helper (not offered to agents): get a tab's document, e.g. a PDF open in Chrome's viewer.
-  // Result: { url, title, contentType, filePath? } for file:// (the helper reads the file itself) or { ..., data: base64 } for http(s).
+  // Result: { url, title, contentType, filePath? } for file:// (the helper reads the file itself) or { ..., data: base64 } for http(s),
+  // or { url, title, contentType, cached: true } without data when the http(s) URL is in cachedUrls (the helper already has it).
   { name: "fetch_document", phase: 1, mutating: false, description: "Fetch the document shown in a tab (PDF).",
-    inputSchema: { type: "object", properties: { tabId } } },
+    inputSchema: { type: "object", properties: { tabId, cachedUrls: { type: "array" } } } },
 ];
 
 // ---- document tools (served by the helper itself; offered to agents via the aisp_browser MCP server) ----

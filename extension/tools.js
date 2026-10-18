@@ -823,15 +823,21 @@ export async function fetchDocument(args = {}) {
   if (parsedUrl.protocol === "http:" || parsedUrl.protocol === "https:") {
     // If not already known to be a PDF, check via HEAD request
     if (!isPdfExtension && !isViewer) {
+      let headCt = "";
       try {
         const headResp = await fetch(url, { method: "HEAD", credentials: "include" });
-        const headCt = headResp.headers.get("content-type") || "";
-        if (headCt.toLowerCase().includes("application/pdf")) {
-          isViewer = true;
-        }
+        if (headResp.ok) headCt = (headResp.headers.get("content-type") || "").toLowerCase();
       } catch {
         // HEAD failed; will fall back to GET check
       }
+      if (headCt.includes("application/pdf")) isViewer = true;
+      // An ordinary web page: don't download it just to learn that.
+      else if (headCt) throw new Error("This tab is not a PDF");
+    }
+
+    // The helper already converted this URL; skip the download.
+    if (Array.isArray(args?.cachedUrls) && args.cachedUrls.includes(url)) {
+      return { url, title, contentType: "application/pdf", cached: true };
     }
 
     let response;

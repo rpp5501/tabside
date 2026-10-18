@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import { createServer, request, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { fileURLToPath } from "node:url";
@@ -30,7 +30,9 @@ export function validateTool(name: string, args: unknown): asserts args is Recor
   for (const key of tool.inputSchema.required ?? []) if (!(key in values)) throw new Error(`Missing tool argument: ${key}`);
   for (const [key, value] of Object.entries(values)) {
     const spec = tool.inputSchema.properties[key] as { type: string } | undefined;
-    if (!spec || (spec.type === "integer" ? !Number.isSafeInteger(value) : typeof value !== spec.type)) throw new Error(`Invalid tool argument: ${key}`);
+    const valid = spec?.type === "integer" ? Number.isSafeInteger(value) :
+      spec?.type === "array" ? Array.isArray(value) && value.every(v => typeof v === "string") : spec !== undefined && typeof value === spec.type;
+    if (!valid) throw new Error(`Invalid tool argument: ${key}`);
   }
 }
 
@@ -39,7 +41,8 @@ export class BrowserBridge {
   private pending = new Map<string, { sessionId: string; finish: (ok: boolean, value: unknown) => void }>();
   private mcpRequests = new Set<Server>();
   private inFlightTabs = new Map<string, Promise<string>>();
-  private tabDocs = new Map<string, string>();
+  private docsByUrl = new Map<string, string>(); // http URL or "path|mtime|size" -> docId, most recent last
+  private sentDocs = new Set<string>(); // `${sessionId}:${docId}` already announced with document_ready
   private server = createServer((req, response) => {
     const supplied = Buffer.from(req.headers.authorization ?? "");
     const expected = Buffer.from(`Bearer ${this.token}`);
@@ -100,62 +103,47 @@ export class BrowserBridge {
     catch { if (!response.headersSent) response.writeHead(500); response.end(); }
   }
 
-  // One fetch + conversion per session and tab; reused by the doc tools and by prompt preparation.
+  // A tab's document, converted once per helper: http(s) PDFs by URL (the extension skips re-downloading them),
+  // local files by path + modification time + size (no re-read or re-hash). document_ready goes once per session.
+  // shortcut: a PDF that changes at the same http URL is not re-fetched until the helper restarts (60 s after the panel closes).
   async tabDocId(sessionId: string, tabId: unknown, signal?: AbortSignal): Promise<string> {
-    const args = { tabId };
-    const tabKey = `${sessionId}:${args.tabId !== undefined ? String(args.tabId) : "active"}`;
-    const cached = this.tabDocs.get(tabKey);
-    if (cached) return cached;
-    {
-      let pending = this.inFlightTabs.get(tabKey);
-      if (!pending) {
-        pending = (async () => {
-          const fetchArgs: Record<string, unknown> = {};
-          if (args.tabId !== undefined) {
-            fetchArgs.tabId = args.tabId;
+    const tabKey = `${sessionId}:${tabId !== undefined ? String(tabId) : "active"}`;
+    let pending = this.inFlightTabs.get(tabKey);
+    if (!pending) {
+      pending = (async () => {
+        const cachedUrls = [...this.docsByUrl.keys()].filter(k => /^https?:/.test(k)).slice(-50);
+        const result = (await this.callBrowserTool(sessionId, "fetch_document", {
+          ...(tabId !== undefined ? { tabId } : {}), ...(cachedUrls.length ? { cachedUrls } : {}),
+        }, signal) ?? {}) as { url?: string; title?: string; filePath?: string; data?: string; cached?: boolean };
+        let key = result.url, docId = result.cached && key ? this.docsByUrl.get(key) : undefined;
+        if (!docId) {
+          let bytes: Uint8Array;
+          if (typeof result.filePath === "string") {
+            const path = result.filePath.startsWith("file://") ? fileURLToPath(result.filePath) : result.filePath;
+            const info = await stat(path);
+            key = `${path}|${info.mtimeMs}|${info.size}`;
+            docId = this.docsByUrl.get(key);
+            bytes = docId ? new Uint8Array() : await readFile(path);
+          } else if (typeof result.data === "string") bytes = Buffer.from(result.data, "base64");
+          else throw new Error("fetch_document did not return filePath or data");
+          if (!docId) {
+            const title = result.title || (result.url ? result.url.split("/").pop() : undefined);
+            docId = (await this.docEngine.getOrConvert(bytes, title)).metadata.docId;
           }
-          const rawResult = await this.callBrowserTool(sessionId, "fetch_document", fetchArgs, signal);
-          const docResult = (rawResult ?? {}) as {
-            url?: string;
-            title?: string;
-            contentType?: string;
-            filePath?: string;
-            data?: string;
-          };
-
-          let pdfBytes: Uint8Array;
-          if (typeof docResult.filePath === "string") {
-            const filePath = docResult.filePath.startsWith("file://")
-              ? fileURLToPath(docResult.filePath)
-              : docResult.filePath;
-            pdfBytes = await readFile(filePath);
-          } else if (typeof docResult.data === "string") {
-            pdfBytes = Buffer.from(docResult.data, "base64");
-          } else {
-            throw new Error("fetch_document did not return filePath or data");
-          }
-
-          const title = docResult.title || (docResult.url ? docResult.url.split("/").pop() : undefined);
-          const { metadata } = await this.docEngine.getOrConvert(pdfBytes, title);
-          this.tabDocs.set(tabKey, metadata.docId);
-
-          this.send({
-            type: "document_ready",
-            sessionId,
-            docId: metadata.docId,
-            title: metadata.title,
-            pages: metadata.pages,
-            source: docResult.url ?? docResult.filePath ?? "tab",
-          });
-
-          return metadata.docId;
-        })();
-        this.inFlightTabs.set(tabKey, pending);
-        const clear = () => { this.inFlightTabs.delete(tabKey); };
-        void pending.then(clear, clear); // not finally(): its derived promise would reject unhandled
-      }
-      return await pending;
+          if (key) { this.docsByUrl.delete(key); this.docsByUrl.set(key, docId); }
+        }
+        if (!this.sentDocs.has(`${sessionId}:${docId}`)) {
+          this.sentDocs.add(`${sessionId}:${docId}`);
+          const { metadata } = await this.docEngine.get(docId);
+          this.send({ type: "document_ready", sessionId, docId, title: metadata.title, pages: metadata.pages, source: result.url ?? result.filePath ?? "tab" });
+        }
+        return docId;
+      })();
+      this.inFlightTabs.set(tabKey, pending);
+      const clear = () => { this.inFlightTabs.delete(tabKey); };
+      void pending.then(clear, clear); // not finally(): its derived promise would reject unhandled
     }
+    return await pending;
   }
 
   private async handleDocTool(
@@ -241,7 +229,7 @@ export class BrowserBridge {
   cancelSession(sessionId: string): void {
     for (const [id, pending] of this.pending) if (pending.sessionId === sessionId) this.result(id, false, "Session cancelled or adapter disconnected");
     for (const key of this.inFlightTabs.keys()) if (key.startsWith(`${sessionId}:`)) this.inFlightTabs.delete(key);
-    for (const key of this.tabDocs.keys()) if (key.startsWith(`${sessionId}:`)) this.tabDocs.delete(key);
+    for (const key of this.sentDocs) if (key.startsWith(`${sessionId}:`)) this.sentDocs.delete(key);
   }
 
   close(): void {
@@ -249,7 +237,7 @@ export class BrowserBridge {
     for (const server of this.mcpRequests) void server.close();
     this.mcpRequests.clear();
     this.inFlightTabs.clear();
-    this.tabDocs.clear();
+    this.sentDocs.clear();
     this.server.close(); this.server.closeAllConnections();
   }
 }

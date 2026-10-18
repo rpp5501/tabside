@@ -607,10 +607,42 @@ test("first call to doc_read/doc_search with only a tabId, conversion not cached
   assert.ok(readResult.includes("<!-- p. 3"));
   assert.ok(readResult.includes("7.1 Convex sets"));
 
-  // Subsequent call to doc_search with tabId
-  const searchResult = await (bridge as any).handleDocTool("session-1", "doc_search", { tabId: 101, query: "hyperplane" });
+  // Subsequent call to doc_search with tabId: the tab is asked again (it may have navigated), the conversion is reused.
+  const searchPromise = (bridge as any).handleDocTool("session-1", "doc_search", { tabId: 101, query: "hyperplane" });
+  const toolCall2 = messages.filter(m => m.type === "tool_call").at(-1);
+  assert.ok(toolCall2 && toolCall2.type === "tool_call" && toolCall2.callId !== toolCall1.callId);
+  bridge.result(toolCall2.callId, true, { filePath: sampleFilePath, title: "First Call Doc" });
+  const searchResult = await searchPromise;
   assert.ok(Array.isArray(searchResult));
   assert.ok(searchResult.some((h: any) => h.page === 2 || h.page === 4));
+  assert.equal(messages.filter(m => m.type === "document_ready").length, 1);
+});
+
+test("an http PDF already converted is not downloaded again in a new chat", async (t) => {
+  const tempDir = await mkdtemp(join(tmpdir(), "url-cache-test-"));
+  const origLocal = process.env.LOCALAPPDATA;
+  process.env.LOCALAPPDATA = tempDir;
+  t.after(async () => {
+    if (origLocal === undefined) delete process.env.LOCALAPPDATA; else process.env.LOCALAPPDATA = origLocal;
+    await rm(tempDir, { recursive: true, force: true });
+  });
+  const messages: HelperToPanel[] = [];
+  const bridge = new (await import("../src/browser-mcp.js")).BrowserBridge(msg => messages.push(msg), () => true);
+  await bridge.start();
+  t.after(() => bridge.close());
+  const url = "https://example.com/book.pdf";
+  const first = bridge.tabDocId("chat-1", 5);
+  const call1 = messages.filter(m => m.type === "tool_call").at(-1)!;
+  assert.ok(call1.type === "tool_call" && !("cachedUrls" in call1.args));
+  bridge.result(call1.callId, true, { url, title: "Book", data: Buffer.from(await createSamplePdf(true)).toString("base64") });
+  const docId = await first;
+  const second = bridge.tabDocId("chat-2", 5);
+  const call2 = messages.filter(m => m.type === "tool_call").at(-1)!;
+  assert.ok(call2.type === "tool_call");
+  assert.deepEqual(call2.args, { tabId: 5, cachedUrls: [url] });
+  bridge.result(call2.callId, true, { url, title: "Book", contentType: "application/pdf", cached: true });
+  assert.equal(await second, docId);
+  assert.deepEqual(messages.filter(m => m.type === "document_ready").map(m => m.sessionId), ["chat-1", "chat-2"]);
 });
 
 test("concurrent first calls for the same document share one conversion", async (t) => {
