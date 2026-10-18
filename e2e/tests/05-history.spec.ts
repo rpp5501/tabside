@@ -1,5 +1,5 @@
 // Feature 5: history - open an old chat (resume), search, rename, delete; the active tab is re-added as a context chip on open.
-import { test, expect, metric, type Ext, type Panel } from "../fixtures";
+import { test, expect, knownBug, metric, type Ext, type Panel } from "../fixtures";
 
 async function twoChats(ext: Ext, panel: Panel) {
   await panel.ready();
@@ -133,4 +133,16 @@ test("a chat that the agent no longer knows becomes read-only with a clear messa
   await panel.press(panel.page.locator("#new-chat"));
   await panel.ready();
   await expect(panel.input).toBeEnabled();
+});
+
+test("opening the panel or starting a new chat without writing anything does not fill the history with empty chats", async ({ ext }) => {
+  const panel = await ext.openPanel();
+  await panel.ready();
+  for (let i = 0; i < 3; i++) { await panel.press(panel.page.locator("#new-chat")); await panel.ready(); }
+  await openHistory(panel);
+  // BUG panel.js:783-793: newChat() stores the new, still empty chat immediately; every open and every "New chat" click
+  // therefore adds an untitled "New chat" entry (4 here) that nobody can use. Fix: save on the first message (submit() already does).
+  await knownBug("history-filled-with-empty-new-chats", async () => {
+    await expect(panel.page.locator("#history-list .history-item")).toHaveCount(0, { timeout: 500 });
+  });
 });
