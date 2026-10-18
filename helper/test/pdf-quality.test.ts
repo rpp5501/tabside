@@ -2,7 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { PDFDocument, StandardFonts } from "pdf-lib";
 import { convertPdfToMarkdown } from "../src/docs/converter.js";
-import { isGarbled } from "../src/docs/page-quality.js";
+import { isGarbled, runningLines } from "../src/docs/page-quality.js";
+import { resolveDocumentReference } from "../src/docs/context.js";
 
 const PROSE = "The gradient of the loss function points in the direction of steepest ascent so we step against it";
 
@@ -40,6 +41,30 @@ test("math, code, table, and non-Latin pages are not garbled", () => {
 });
 
 const W = "Alpha Bravo Charlie Delta Echo Foxtrot Golf Hotel India Juliet Kilo Lima Mike November Oscar Papa Quebec Romeo Sierra Tango".split(" ");
+test("chapter headings every five pages survive running-line removal and resolve by chapter", async () => {
+  const pages = Array.from({ length: 60 }, (_, p) => [
+    ...(p % 5 === 0 ? [`Chapter ${p / 5 + 1}`] : []),
+    `Body of page ${p + 1} marker ${W[p % W.length]}.`,
+    PROSE, "Plain sentence one for the body.", "Plain sentence two for the body.",
+  ]);
+  const doc = await convertPdfToMarkdown(await build(pages), "Chapters");
+  assert.match(doc.markdown, /Chapter 3\b/);
+  assert.match(doc.markdown, /Chapter 7\b/);
+  assert.deepEqual(resolveDocumentReference(doc, { kind: "chapter", number: "3" }), { fromPage: 11, toPage: 15 });
+});
+
+test("frequent chapter and section headings are preserved", () => {
+  for (const heading of ["Chapter 3", "Section 2", "2.1 Control", "Part IV"]) {
+    const pages = Array.from({ length: 8 }, () => [heading, PROSE, PROSE, PROSE, PROSE]);
+    assert.ok(runningLines(pages, new Set()).every(lines => !lines.has(0)), heading);
+  }
+});
+
+test("outline titles are preserved even when repeated in page bands", () => {
+  const pages = Array.from({ length: 8 }, () => ["Feedback control", PROSE, PROSE, PROSE, PROSE]);
+  assert.ok(runningLines(pages, new Set(), ["Feedback control"]).every(lines => !lines.has(0)));
+});
+
 test("running headers, footers and page numbers are removed from a 20-page doc", async () => {
   const pages = Array.from({ length: 20 }, (_, p) => (p: number) => [
     `6.3 Logistic regression as a single neuron ANN ${p + 30}`,

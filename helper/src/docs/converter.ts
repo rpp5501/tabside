@@ -134,7 +134,7 @@ export async function convertPdfToMarkdown(
     if (!scannedSet.has(i + 1) && isGarbled(page.texts.join("\n"))) { garbledPages.push(i + 1); page.texts = []; page.kept = []; }
   });
   const imagePages = [...scannedPages, ...garbledPages].sort((a, b) => a - b);
-  const running = runningLines(pageTexts.map(p => p.texts), new Set(imagePages));
+  const running = runningLines(pageTexts.map(p => p.texts), new Set(imagePages), flatOutline.map(item => item.title));
   pageTexts.forEach((p, i) => {
     p.kept = p.kept.filter((_, j) => !running[i].has(j));
     p.texts = p.texts.filter((_, j) => !running[i].has(j));

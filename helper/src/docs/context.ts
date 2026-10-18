@@ -39,17 +39,18 @@ export async function buildScannedPageBlocks(doc: LoadedDoc | undefined, text: s
 
 export type DocumentReference =
   | { kind: "section" | "chapter"; number: string }
-  | { kind: "pages"; fromPage: number; toPage: number };
+  | { kind: "pages"; fromPage: number | string; toPage: number | string };
 type PageRange = { fromPage: number; toPage: number };
 
 export function parseDocumentReferences(text: string, hasDocument: boolean): DocumentReference[] {
   if (!hasDocument) return [];
   const references: DocumentReference[] = [];
-  const pattern = /\b(?:pages?|pp\.)\s*(\d+)(?:\s*[-–—]\s*(\d+))?|\b(?:chapter|ch\.)\s*(\d+)\b|(?:\bsection\s*|§\s*)(\d+(?:\.\d+)*)|(?<![\w.])(\d+(?:\.\d+)+)(?![\w.]\d)/gi;
+  const pattern = /\b(?:pages?|pp?\.)\s*(\d+|[ivxlcdm]+)\b(?:\s*[-–—]\s*(\d+|[ivxlcdm]+)\b)?|\b(?:chapter|ch\.)\s*(\d+)\b|(?:\bsection\s*|§\s*)(\d+(?:\.\d+)*)|(?<![\w.])(\d+(?:\.\d+)+)(?![\w.]\d)/gi;
   for (const match of text.matchAll(pattern)) {
     if (match[1]) {
-      const fromPage = Number(match[1]), toPage = Number(match[2] ?? match[1]);
-      if (fromPage > 0 && toPage >= fromPage) references.push({ kind: "pages", fromPage, toPage });
+      const page = (s: string) => /^\d+$/.test(s) ? Number(s) : s.toLowerCase();
+      const fromPage = page(match[1]), toPage = page(match[2] ?? match[1]);
+      if (typeof fromPage === "string" || typeof toPage === "string" || (fromPage > 0 && toPage >= fromPage)) references.push({ kind: "pages", fromPage, toPage });
     } else if (match[3]) {
       if (Number(match[3]) > 0) references.push({ kind: "chapter", number: match[3] });
     } else {
@@ -74,7 +75,14 @@ function pageAt(doc: LoadedDoc, offset: number): number {
 
 export function resolveDocumentReference(doc: LoadedDoc, ref: DocumentReference): PageRange | undefined {
   const { metadata, markdown } = doc;
-  if (ref.kind === "pages") return ref.fromPage <= metadata.pages ? { fromPage: ref.fromPage, toPage: Math.min(ref.toPage, metadata.pages) } : undefined;
+  if (ref.kind === "pages") {
+    const physical = (page: number | string) => metadata.pageLabels?.length
+      ? metadata.pageLabels.findIndex(label => label.trim().toLowerCase() === String(page).toLowerCase()) + 1
+      : typeof page === "number" ? page : 0;
+    const fromPage = physical(ref.fromPage), toPage = physical(ref.toPage);
+    return fromPage > 0 && fromPage <= metadata.pages && toPage >= fromPage
+      ? { fromPage, toPage: Math.min(toPage, metadata.pages) } : undefined;
+  }
   const numberedTitle = (title: string) => title.match(/^(?:Chapter\s+|Section\s+)?(\d+(?:\.\d+)*)(?:\.?\s|$)/i)?.[1];
   const item = metadata.outline.find(e => (ref.kind !== "chapter" || e.level === 1) && (e.id === ref.number || numberedTitle(e.title) === ref.number));
   if (item) return { fromPage: item.fromPage, toPage: item.toPage };

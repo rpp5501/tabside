@@ -10,6 +10,34 @@ import type { HelperToPanel, PanelToHelper } from "../../shared/protocol.js";
 import { convertPdfToMarkdown } from "../src/docs/converter.js";
 import { getOrConvertDocument, loadCachedDocument } from "../src/docs/cache.js";
 import { DocumentEngine } from "../src/docs/engine.js";
+import { buildDocumentContext, parseDocumentReferences, resolveDocumentReference } from "../src/docs/context.js";
+
+test("page references use printed Arabic and Roman labels, with physical fallback only for unlabelled PDFs", async () => {
+  const pdf = await PDFDocument.create();
+  for (let p = 1; p <= 7; p++) pdf.addPage().drawText(`Unique content of physical page ${p}`, { x: 40, y: 500 });
+  pdf.catalog.set(PDFName.of("PageLabels"), pdf.context.obj({ Nums: [
+    0, pdf.context.obj({ S: PDFName.of("r") }), 4, pdf.context.obj({ S: PDFName.of("D") }),
+  ] }));
+  const doc = await convertPdfToMarkdown(await pdf.save(), "Labelled book");
+  for (const [text, fromPage, toPage] of [
+    ["page 1", 5, 5], ["pages 1-3", 5, 7], ["page ii", 2, 2], ["p. iv", 4, 4], ["pp. II-IV", 2, 4],
+  ] as const) {
+    const refs = parseDocumentReferences(text, true);
+    assert.equal(refs.length, 1, text);
+    assert.deepEqual(resolveDocumentReference(doc, refs[0]), { fromPage, toPage }, text);
+    const blocks = buildDocumentContext(doc, text);
+    const resource = blocks.find(b => b.type === "resource");
+    assert.ok(resource?.type === "resource" && "text" in resource.resource);
+    assert.match(resource.resource.text, new RegExp(`^<!-- p\\. ${fromPage} \\(printed `));
+    assert.match(resource.resource.text, new RegExp(`physical page ${toPage}`));
+  }
+  assert.equal(resolveDocumentReference(doc, parseDocumentReferences("page 7", true)[0]), undefined);
+  delete doc.metadata.pageLabels;
+  assert.deepEqual(resolveDocumentReference(doc, parseDocumentReferences("page 1", true)[0]), { fromPage: 1, toPage: 1 });
+  assert.deepEqual(resolveDocumentReference(doc, parseDocumentReferences("pages 6-99", true)[0]), { fromPage: 6, toPage: 7 });
+  assert.equal(resolveDocumentReference(doc, parseDocumentReferences("page ii", true)[0]), undefined);
+  assert.deepEqual(parseDocumentReferences("page index, page invalid, p. is missing", true), []);
+});
 
 async function createSamplePdf(withOutline = true, withPageLabels = false): Promise<Uint8Array> {
   const doc = await PDFDocument.create();
