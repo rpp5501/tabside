@@ -1562,6 +1562,63 @@ function prewarm() {
   send({ type: "prewarm", sessionId: state.sessionId, ...(state.chips.size ? { contextTabIds: [...state.chips.keys()] } : {}) });
 }
 
+// "Select from screen", as in Gemini in Chrome: drag a box on the page; that area is attached as an image.
+// Uses captureVisibleTab (no screen-share prompt). Pages that refuse scripts (PDF viewer, Web Store) attach the whole view.
+function pickArea() {
+  return new Promise((resolve) => {
+    const box = document.createElement("div");
+    const shade = document.createElement("div");
+    shade.style.cssText = "position:fixed;inset:0;z-index:2147483647;cursor:crosshair;background:rgba(0,0,0,.15)";
+    box.style.cssText = "position:fixed;border:2px solid #1a73e8;background:rgba(26,115,232,.15);pointer-events:none";
+    shade.append(box);
+    document.documentElement.append(shade);
+    let x0, y0;
+    const done = (rect) => { shade.remove(); removeEventListener("keydown", esc, true); resolve(rect); };
+    const esc = (e) => e.key === "Escape" && done(null);
+    addEventListener("keydown", esc, true);
+    shade.onpointerdown = (e) => { x0 = e.clientX; y0 = e.clientY; shade.setPointerCapture(e.pointerId); };
+    shade.onpointermove = (e) => {
+      if (x0 === undefined) return;
+      Object.assign(box.style, { left: `${Math.min(x0, e.clientX)}px`, top: `${Math.min(y0, e.clientY)}px`,
+        width: `${Math.abs(e.clientX - x0)}px`, height: `${Math.abs(e.clientY - y0)}px` });
+    };
+    shade.onpointerup = (e) => {
+      const r = { x: Math.min(x0, e.clientX), y: Math.min(y0, e.clientY), w: Math.abs(e.clientX - x0), h: Math.abs(e.clientY - y0) };
+      // Let the overlay leave the page before the screenshot is taken.
+      requestAnimationFrame(() => requestAnimationFrame(() => done(r.w > 4 && r.h > 4 ? { ...r, vw: innerWidth } : null)));
+    };
+  });
+}
+
+async function selectArea() {
+  if (isMock) return;
+  try {
+    const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+    if (!tab) return;
+    let rect;
+    try {
+      [{ result: rect }] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: pickArea });
+      if (!rect) return; // cancelled
+    } catch {
+      rect = undefined; // script not allowed on this page: use the whole view
+    }
+    const dataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, { format: "png" });
+    let blob = await (await fetch(dataUrl)).blob();
+    if (rect) {
+      const image = await createImageBitmap(blob);
+      const scale = image.width / rect.vw; // screenshot pixels per CSS pixel (DPI and zoom)
+      const canvas = new OffscreenCanvas(Math.round(rect.w * scale), Math.round(rect.h * scale));
+      canvas.getContext("2d").drawImage(image, rect.x * scale, rect.y * scale, canvas.width, canvas.height, 0, 0, canvas.width, canvas.height);
+      blob = await canvas.convertToBlob({ type: "image/png" });
+    }
+    addFiles([new File([blob], rect ? "page-selection.png" : "page-view.png", { type: "image/png" })]);
+    input.focus();
+  } catch (e) {
+    showError(`Couldn't capture the page: ${e?.message || e}`);
+  }
+}
+$("select-area-btn").onclick = selectArea;
+
 // Selection sent from the right-click "Ask AI" menu (background.js).
 async function takeSelection() {
   const { askSelection } = await chrome.storage.session.get("askSelection");
