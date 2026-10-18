@@ -2,7 +2,7 @@
 // Usage (set per provider in config.json): node stub-agent.mjs <provider> <log.jsonl> [flag[=value],...]
 //   flags: auth (session/new needs authenticate first), delay-init=ms, delay-new=ms, delay-resume=ms,
 //          no-image, no-context, load (session/load instead of session/resume), stdio (no HTTP MCP),
-//          exit-on-new, signin-url=URL, no-close (do not advertise session/close), delay-prompt=ms (before the first reply chunk)
+//          exit-on-new, signin-url=URL, delay-set=ms, no-close (do not advertise session/close), delay-prompt=ms (before the first reply chunk)
 // The prompt text selects behaviour (see the `switch` in session/prompt). Everything the agent receives is appended
 // to <log.jsonl> so tests can assert on what actually reached the model.
 import { createInterface } from "node:readline";
@@ -151,6 +151,7 @@ async function handle(m) {
     case "session/close":
       sessions.delete(m.params.sessionId); break;
     case "session/set_config_option": {
+      if (flags["delay-set"]) await sleep(Number(flags["delay-set"]));
       const s = sessions.get(m.params.sessionId);
       s.options.find(o => o.id === m.params.configId).currentValue = m.params.value;
       persist(m.params.sessionId);
