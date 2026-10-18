@@ -1,0 +1,165 @@
+// Fake ACP agent for the e2e suite (raw JSON-RPC over stdio, same wire format as helper/test/stub-agent.ts).
+// Usage (set per provider in config.json): node stub-agent.mjs <provider> <log.jsonl> [flag[=value],...]
+//   flags: auth (session/new needs authenticate first), delay-init=ms, delay-new=ms, delay-resume=ms,
+//          no-image, no-context, load (session/load instead of session/resume), stdio (no HTTP MCP),
+//          exit-on-new, signin-url=URL
+// The prompt text selects behaviour (see the `switch` in session/prompt). Everything the agent receives is appended
+// to <log.jsonl> so tests can assert on what actually reached the model.
+import { createInterface } from "node:readline";
+import { randomUUID } from "node:crypto";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+
+const [, , provider = "claude", log, flagArg = ""] = process.argv;
+const flags = Object.fromEntries(flagArg.split(",").filter(Boolean).map(f => { const [k, ...v] = f.split("="); return [k, v.join("=") || true]; }));
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const record = rec => log && appendFileSync(log, JSON.stringify({ ...rec, t: Date.now(), pid: process.pid, provider }) + "\n");
+record({ method: "launch" });
+
+const sessionDir = join(dirname(log), `sessions-${provider}`);
+mkdirSync(sessionDir, { recursive: true });
+const sessions = new Map(); // sessionId -> { mcp, options }
+const cancelled = new Set();
+const pending = new Map();
+let seq = 1000;
+let authenticated = !flags.auth;
+
+const send = m => process.stdout.write(JSON.stringify(m) + "\n");
+const update = (sessionId, u) => send({ jsonrpc: "2.0", method: "session/update", params: { sessionId, update: u } });
+const text = (sessionId, t) => update(sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: t } });
+const call = (method, params) => new Promise(resolve => { const id = seq++; pending.set(id, resolve); send({ jsonrpc: "2.0", id, method, params }); });
+
+const initialOptions = () => [
+  { id: "model", name: "Model", category: "model", type: "select", currentValue: `${provider}-small`,
+    options: [{ value: `${provider}-small`, name: `${provider} small` }, { value: `${provider}-large`, name: `${provider} large` }] },
+  { id: "effort", name: "Effort", category: "thought_level", type: "select", currentValue: "low",
+    options: [{ value: "low", name: "Low" }, { value: "high", name: "High" }] },
+];
+const persist = (id) => writeFileSync(join(sessionDir, id + ".json"), JSON.stringify(sessions.get(id).options));
+
+// Streams chunks with a delay; stops early (returns false) when the helper sent session/cancel.
+async function stream(sessionId, chunks, delay = 0) {
+  for (const chunk of chunks) {
+    if (cancelled.has(sessionId)) return false;
+    text(sessionId, chunk);
+    if (delay) await sleep(delay);
+  }
+  return !cancelled.has(sessionId);
+}
+const chunked = (s, n) => s.match(new RegExp(`[\\s\\S]{1,${n}}`, "g")) ?? [];
+
+const MARKDOWN = [
+  "# Heading One", "", "Some **bold** text, *italic* text and `inline code`.", "",
+  "- first item", "- second item", "", "```js", "const answer = 42;", "```", "",
+  "Inline math $a^2+b^2=c^2$ and display math:", "", "$$\\int_0^1 x\\,dx = \\tfrac{1}{2}$$", "", "A [link](https://example.com/x) ends it.",
+].join("\n");
+
+async function mcpCall(sessionId, tool, args) {
+  const spec = sessions.get(sessionId).mcp;
+  const client = new Client({ name: "e2e-stub", version: "1.0.0" });
+  try {
+    if ("command" in spec) await client.connect(new StdioClientTransport({ command: spec.command, args: spec.args, env: Object.fromEntries(spec.env.map(e => [e.name, e.value])), stderr: "pipe" }));
+    else await client.connect(new StreamableHTTPClientTransport(new URL(spec.url), { requestInit: { headers: Object.fromEntries(spec.headers.map(h => [h.name, h.value])) } }));
+    const listing = await client.listTools();
+    record({ method: "mcp/tools", tools: listing.tools.map(t => t.name) });
+    return await client.callTool({ name: tool, arguments: args });
+  } finally { await client.close(); }
+}
+
+async function prompt(sessionId, blocks) {
+  const body = blocks.filter(b => b.type === "text").map(b => b.text).join("\n");
+  cancelled.delete(sessionId);
+  let m;
+  if (body.includes("#die")) process.exit(3);
+  if (body.includes("#slow")) {
+    update(sessionId, { sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "pondering" } });
+    return (await stream(sessionId, Array.from({ length: 50 }, (_, i) => `tick${i} `), 100)) ? "end_turn" : "cancelled";
+  }
+  if (body.includes("#md")) return (await stream(sessionId, chunked(MARKDOWN, 11), 15)) ? "end_turn" : "cancelled";
+  if (body.includes("#cite")) { text(sessionId, "Convex sets are defined on [p. 3]; the SVM margin is on [p. 4]."); return "end_turn"; }
+  if (body.includes("#attach")) {
+    text(sessionId, "attachments: " + JSON.stringify(blocks.slice(1).map(b => b.type === "image" ? { type: "image", mime: b.mimeType, bytes: Buffer.from(b.data, "base64").length } :
+      b.type === "resource" ? { type: "resource", mime: b.resource.mimeType, uri: b.resource.uri, text: b.resource.text?.slice(0, 200), bytes: b.resource.blob ? Buffer.from(b.resource.blob, "base64").length : undefined } : { type: b.type })));
+    return "end_turn";
+  }
+  if ((m = /#mcp:(\w+):(\{.*\})/.exec(body))) {
+    update(sessionId, { sessionUpdate: "tool_call", toolCallId: "tc1", title: `aisp_browser: ${m[1]}`, status: "in_progress" });
+    let out;
+    try {
+      const reply = await mcpCall(sessionId, m[1], JSON.parse(m[2]));
+      out = (reply.isError ? "mcp-error: " : "mcp-result: ") + reply.content.map(c => c.text).join("\n");
+    } catch (e) { out = "mcp-failure: " + e.message; }
+    update(sessionId, { sessionUpdate: "tool_call_update", toolCallId: "tc1", status: out.startsWith("mcp-result") ? "completed" : "failed" });
+    text(sessionId, out);
+    return "end_turn";
+  }
+  if ((m = /#perm:(\w+):(aisp|bash)/.exec(body))) {
+    const toolCall = m[2] === "aisp" ? { toolCallId: "p1", title: `mcp__aisp_browser__${m[1]}` } : { toolCallId: "p1", title: "Run bash command" };
+    const reply = await call("session/request_permission", { sessionId, toolCall, options: [
+      { optionId: "allow", kind: "allow_once", name: "Allow" }, { optionId: "deny", kind: "reject_once", name: "Reject" }] });
+    text(sessionId, "perm-outcome: " + (reply.outcome.outcome === "selected" ? reply.outcome.optionId : reply.outcome.outcome));
+    return "end_turn";
+  }
+  // Default: a thought + tool line + echo of the whole prompt text, in two chunks.
+  update(sessionId, { sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "thinking" } });
+  update(sessionId, { sessionUpdate: "tool_call", toolCallId: "t1", title: "Read page", status: "in_progress" });
+  update(sessionId, { sessionUpdate: "tool_call_update", toolCallId: "t1", status: "completed" });
+  text(sessionId, `echo(${provider}): ` + body); text(sessionId, " [done]");
+  return "end_turn";
+}
+
+async function handle(m) {
+  if (m.method) record({ method: m.method, params: m.params });
+  if (!m.method) { pending.get(m.id)?.(m.result); pending.delete(m.id); return; }
+  if (m.method === "session/cancel") { cancelled.add(m.params.sessionId); return; }
+  let result = {};
+  switch (m.method) {
+    case "initialize":
+      if (flags["delay-init"]) await sleep(Number(flags["delay-init"]));
+      result = { protocolVersion: 1, authMethods: [{ id: "chat-gpt", name: "ChatGPT" }, { id: "oauth-personal", name: "Google" }], agentCapabilities: {
+        mcpCapabilities: flags.stdio ? undefined : { http: true, sse: false }, loadSession: true,
+        sessionCapabilities: flags.load ? {} : { resume: {} },
+        promptCapabilities: { image: !flags["no-image"], audio: false, embeddedContext: !flags["no-context"] } } };
+      break;
+    case "authenticate":
+      process.stderr.write(`Sign in: ${flags["signin-url"] || "https://signin.example.test/auth?x=1"}\n`);
+      await sleep(150);
+      authenticated = true; break;
+    case "session/new": {
+      if (flags["delay-new"]) await sleep(Number(flags["delay-new"]));
+      if (flags["exit-on-new"]) process.exit(4);
+      if (!authenticated) { send({ jsonrpc: "2.0", id: m.id, error: { code: -32000, message: "Authentication required" } }); return; }
+      const sessionId = randomUUID();
+      sessions.set(sessionId, { mcp: m.params.mcpServers[0], options: initialOptions() });
+      persist(sessionId);
+      result = { sessionId, configOptions: sessions.get(sessionId).options }; break;
+    }
+    case "session/resume": case "session/load": {
+      if (flags["delay-resume"]) await sleep(Number(flags["delay-resume"]));
+      const id = m.params.sessionId;
+      const file = join(sessionDir, id + ".json");
+      if (!existsSync(file)) { send({ jsonrpc: "2.0", id: m.id, error: { code: -32603, message: "Unknown session" } }); return; }
+      sessions.set(id, { mcp: m.params.mcpServers[0], options: JSON.parse(readFileSync(file, "utf8")) });
+      result = { configOptions: sessions.get(id).options }; break;
+    }
+    case "session/set_config_option": {
+      const s = sessions.get(m.params.sessionId);
+      s.options.find(o => o.id === m.params.configId).currentValue = m.params.value;
+      persist(m.params.sessionId);
+      result = { configOptions: s.options }; break;
+    }
+    case "session/prompt":
+      result = { stopReason: await prompt(m.params.sessionId, m.params.prompt) }; break;
+    default:
+      send({ jsonrpc: "2.0", id: m.id, error: { code: -32601, message: "Unknown method" } }); return;
+  }
+  send({ jsonrpc: "2.0", id: m.id, result });
+}
+
+const input = createInterface({ input: process.stdin });
+input.on("line", line => { void handle(JSON.parse(line)).catch(e => { process.stderr.write(String(e?.stack ?? e)); process.exit(2); }); });
+input.on("close", () => process.exit(0));
+process.on("SIGTERM", () => process.exit(0));
