@@ -1,0 +1,13 @@
+<!doctype html><meta charset="utf-8"><title>sticky</title>
+<style>
+body{margin:0;font:14px sans-serif}
+header{position:sticky;top:0;height:60px;background:#222;color:#fff;z-index:5}
+.cell{position:absolute;width:100px;height:100px}
+main{position:relative;height:3000px}
+</style>
+<header>sticky header</header>
+<main>
+<div class="cell" style="left:50px;top:100px;background:#f00"></div>
+<div class="cell" style="left:300px;top:100px;background:#0f0"></div>
+<div class="cell" style="left:50px;top:1500px;background:#00f"></div>
+</main>
