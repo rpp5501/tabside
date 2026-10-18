@@ -144,6 +144,25 @@ test("PDF converter detects scanned PDF with no text layer", async () => {
   assert.equal(markdown, "no text layer (scanned PDF); OCR not supported yet");
 });
 
+test("PDF converter merges page ranges from every extraction worker in order and rejects invalid PDFs", async () => {
+  const doc = await PDFDocument.create();
+  const pages = 37; // more than any worker count, and not a multiple of it
+  for (let p = 1; p <= pages; p++) doc.addPage([600, 400]).drawText(`Token${p}end content of page ${p}`, { x: 50, y: 300, size: 12 });
+  const { markdown, metadata } = await convertPdfToMarkdown(await doc.save(), "Long", "custom-sha");
+
+  assert.equal(metadata.docId, "custom-sha");
+  assert.equal(metadata.pages, pages);
+  assert.equal(metadata.pageOffsets.length, pages);
+  for (let p = 1; p <= pages; p++) {
+    const start = metadata.pageOffsets[p - 1];
+    const end = p < pages ? metadata.pageOffsets[p] : markdown.length;
+    assert.ok(markdown.slice(start, end).startsWith(`<!-- p. ${p} -->\n`), `marker for page ${p} at its offset`);
+    assert.ok(markdown.slice(start, end).includes(`Token${p}end `), `page ${p} text sits in page ${p}`);
+  }
+
+  await assert.rejects(convertPdfToMarkdown(Buffer.from("not a pdf"), "x"), (error: Error) => error instanceof Error && error.name === "InvalidPDFException");
+});
+
 test("Cache stores SHA-256 .json and .md files and returns instant cache hit", async (t) => {
   const tempDir = await mkdtemp(join(tmpdir(), "docs-cache-test-"));
   const origLocal = process.env.LOCALAPPDATA;

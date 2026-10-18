@@ -34,7 +34,7 @@ export function getOrConvertDocument(
       const metadata = JSON.parse(jsonStr) as DocumentMetadata;
       return { metadata, markdown, cacheHit: true };
     } catch {
-      const result = await convertPdfToMarkdown(pdfBytes, fallbackTitle);
+      const result = await convertPdfToMarkdown(pdfBytes, fallbackTitle, sha);
       await mkdir(dir, { recursive: true });
       await Promise.all([
         writeFile(jsonPath, JSON.stringify(result.metadata, null, 2), "utf8"),
