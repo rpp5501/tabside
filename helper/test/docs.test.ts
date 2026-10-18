@@ -426,6 +426,10 @@ test("fetch_document flow via fake extension: filePath variant", { timeout: 20_0
   const filePath = join(h.dir, "test-doc.pdf");
   await writeFile(filePath, pdfBytes);
 
+  h.send({ type: "prompt", sessionId: started.sessionId, text: "hello", contextTabIds: [42] }); // attach tab 42 so the agent may read it
+  for (let i = 0; i < 2; i++) { const pre = await h.next("tool_call"); h.send({ type: "tool_result", callId: pre.callId, ok: false, error: "skip" }); }
+  await h.next("text_delta"); await h.next("text_delta"); await h.next("turn_done");
+
   // Simulate prompt triggering doc tool via mcp
   // We can call the bridge directly or simulate an MCP client call
   h.send({

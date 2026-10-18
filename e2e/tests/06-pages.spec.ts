@@ -85,6 +85,14 @@ test("the agent reads the right page: get_page_text by tab id and for the active
   await panel.ready();
   const betaId = await ext.tabId("beta.html"), alphaId = await ext.tabId("alpha.html");
 
+  // A tab the user has not attached is refused, whether asked for by id or through list_tabs.
+  const refused = await panel.askTimed(`read #mcp:get_page_text:{"tabId":${betaId}}`);
+  expect(refused.text).toMatch(/mcp-error: .*not attached to this chat.*@/s);
+  expect(refused.text).not.toContain("E2E-MARKER-BETA");
+  expect((await panel.askTimed("list #mcp:list_tabs:{}")).text).not.toContain("Beta Page");
+  await panel.input.fill("also @bet"); await panel.press(panel.page.locator("#mentions li").first()); // attach beta as a chip
+  await expect(panel.chips).toHaveText([/Alpha Page/, /Beta Page/]);
+
   const byId = await panel.askTimed(`read #mcp:get_page_text:{"tabId":${betaId}}`);
   expect(byId.text).toContain("mcp-result:");
   expect(byId.text).toContain("E2E-MARKER-BETA");
@@ -98,6 +106,7 @@ test("the agent reads the right page: get_page_text by tab id and for the active
   expect((await panel.askTimed("read again #mcp:get_page_text:{}")).text).toContain("E2E-MARKER-BETA");
 
   const fixture = await ext.openTab("/fx/article.html");
+  await panel.input.fill("and @arti"); await panel.press(panel.page.locator("#mentions li").first());
   const article = await panel.askTimed(`read #mcp:get_page_text:{"tabId":${await ext.tabId("article.html")}}`);
   expect(article.text).toContain("The library opened on 12 March 1931.");
   await fixture.close();
@@ -109,8 +118,8 @@ test("the agent reads the right page: get_page_text by tab id and for the active
 
   // Failure modes come back as tool errors the agent can read, not as a hang.
   const panelTabId = await ext.tabId("panel.html");
-  expect((await panel.askTimed(`read #mcp:get_page_text:{"tabId":${panelTabId}}`)).text).toMatch(/mcp-error: .*extension page/);
-  expect((await panel.askTimed(`read #mcp:get_page_text:{"tabId":999999}`)).text).toMatch(/mcp-error: .*not found/i);
+  expect((await panel.askTimed(`read #mcp:get_page_text:{"tabId":${panelTabId}}`)).text).toMatch(/mcp-error: .*(extension page|not attached)/);
+  expect((await panel.askTimed(`read #mcp:get_page_text:{"tabId":999999}`)).text).toMatch(/mcp-error: .*not attached/);
   expect(ext.agent("mcp/tools").at(-1)!.tools).toEqual(expect.arrayContaining(["get_page_text", "list_tabs", "doc_read"]));
   expect(panel.errors).toEqual([]);
 });

@@ -27,6 +27,21 @@ test("bridge rejects invalid tokens, sessions and arguments", async t => {
   assert.equal(messages.length, 0);
 });
 
+test("agent tab reads are limited to tabs attached to the chat", async () => {
+  const tabs = [{ id: 1, focused: true }, { id: 2 }, { id: 3 }];
+  const bridge: BrowserBridge = new BrowserBridge(msg => { if (msg.type === "tool_call") queueMicrotask(() => bridge.result(msg.callId, true, msg.tool === "list_tabs" ? tabs : { text: `tab ${msg.args.tabId}` })); }, () => true);
+  const call = (tool: string, args: object, session = "s") => (bridge as any).call(session, tool, args);
+  await assert.rejects(call("get_page_text", { tabId: 2 }), /not attached.*@/s);
+  await assert.rejects(call("get_page_text", {}), /active tab is not attached/);
+  bridge.attachTabs("s", [2, 1]);
+  assert.deepEqual(await call("get_page_text", { tabId: 2 }), { text: "tab 2" });
+  assert.deepEqual(await call("get_page_text", {}), { text: "tab 1" }); // active tab resolved, then checked
+  await assert.rejects(call("get_selection", { tabId: 3 }), /Tab 3 is not attached/);
+  await assert.rejects(call("doc_outline", { tabId: 3 }), /Tab 3 is not attached/);
+  assert.deepEqual(await call("list_tabs", {}), [{ id: 1, focused: true }, { id: 2 }]);
+  await assert.rejects(call("get_page_text", { tabId: 2 }, "other"), /not attached/); // attachments are per chat
+});
+
 test("bridge tool timeout is 60 seconds", async t => {
   let wake!: () => void;
   const sent = new Promise<void>(resolve => { wake = resolve; });
