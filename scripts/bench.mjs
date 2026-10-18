@@ -72,6 +72,10 @@ t = performance.now();
 const cold = await getOrConvertDocument(bytes, "Bench book");
 console.log(`first open (convert + cache): ${ms(t)}  pages=${cold.metadata.pages} markdown=${mb(cold.markdown.length)}`);
 console.log(`heap after convert: ${mb(process.memoryUsage().heapUsed)}  rss: ${mb(process.memoryUsage().rss)}`);
+// Let freed worker/pdfjs memory return to the OS before sampling (run with --expose-gc for a forced collection).
+await new Promise(resolve => setTimeout(resolve, 3000));
+global.gc?.();
+console.log(`rss 3 s after convert${global.gc ? " (after gc)" : ""}: ${mb(process.memoryUsage().rss)}`);
 t = performance.now();
 bytes = await readFile(pdfPath);
 const warm = await getOrConvertDocument(bytes, "Bench book");
