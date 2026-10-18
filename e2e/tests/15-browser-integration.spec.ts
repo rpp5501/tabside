@@ -202,7 +202,7 @@ test("an http PDF is not downloaded again for the next chat: cachedUrls + {cache
   const q1 = await panel.askTimed("summarize 7.1");
   const gets = () => ext.site.hits.filter(h => h === "GET /sample.pdf").length;
   const afterFirst = gets();
-  const firstFetch = ext.nm("tool_call", "out").filter(r => r.msg.tool === "fetch_document").at(-1)!.msg;
+  const firstFetch = ext.nm("tool_call", "out").filter(r => r.msg.tool === "fetch_document").at(0)!.msg;
   expect(firstFetch.args.cachedUrls).toBeUndefined(); // helper has nothing yet
 
   await panel.press(panel.page.locator("#new-chat"));
