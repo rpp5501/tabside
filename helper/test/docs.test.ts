@@ -168,7 +168,7 @@ test("Cache stores SHA-256 .json and .md files and returns instant cache hit", a
   const origLocal = process.env.LOCALAPPDATA;
   process.env.LOCALAPPDATA = tempDir;
   t.after(async () => {
-    process.env.LOCALAPPDATA = origLocal;
+    if (origLocal === undefined) delete process.env.LOCALAPPDATA; else process.env.LOCALAPPDATA = origLocal;
     await rm(tempDir, { recursive: true, force: true });
   });
 
@@ -209,7 +209,7 @@ test("DocumentEngine handles doc_outline, doc_search and doc_read including sect
   const origLocal = process.env.LOCALAPPDATA;
   process.env.LOCALAPPDATA = tempDir;
   t.after(async () => {
-    process.env.LOCALAPPDATA = origLocal;
+    if (origLocal === undefined) delete process.env.LOCALAPPDATA; else process.env.LOCALAPPDATA = origLocal;
     await rm(tempDir, { recursive: true, force: true });
   });
 
@@ -459,7 +459,7 @@ test("fetch_document flow via fake extension: filePath and base64 variants in Br
   const origLocal = process.env.LOCALAPPDATA;
   process.env.LOCALAPPDATA = tempDir;
   t.after(async () => {
-    process.env.LOCALAPPDATA = origLocal;
+    if (origLocal === undefined) delete process.env.LOCALAPPDATA; else process.env.LOCALAPPDATA = origLocal;
     await rm(tempDir, { recursive: true, force: true });
   });
 
@@ -582,7 +582,7 @@ test("first call to doc_read/doc_search with only a tabId, conversion not cached
   const origLocal = process.env.LOCALAPPDATA;
   process.env.LOCALAPPDATA = tempDir;
   t.after(async () => {
-    process.env.LOCALAPPDATA = origLocal;
+    if (origLocal === undefined) delete process.env.LOCALAPPDATA; else process.env.LOCALAPPDATA = origLocal;
     await rm(tempDir, { recursive: true, force: true });
   });
 
@@ -618,7 +618,7 @@ test("concurrent first calls for the same document share one conversion", async 
   const origLocal = process.env.LOCALAPPDATA;
   process.env.LOCALAPPDATA = tempDir;
   t.after(async () => {
-    process.env.LOCALAPPDATA = origLocal;
+    if (origLocal === undefined) delete process.env.LOCALAPPDATA; else process.env.LOCALAPPDATA = origLocal;
     await rm(tempDir, { recursive: true, force: true });
   });
 
