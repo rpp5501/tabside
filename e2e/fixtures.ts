@@ -142,6 +142,12 @@ export class Ext {
     return new Panel(page, this, over ?? undefined);
   }
 
+  /** Registers the native messaging host (the wrapper script that starts the helper) for this extension id. */
+  installHost() {
+    const nmDir = join(this.dir, "profile/NativeMessagingHosts");
+    mkdirSync(nmDir, { recursive: true });
+    writeFileSync(join(nmDir, `${HOST_NAME}.json`), JSON.stringify({ name: HOST_NAME, description: "e2e", path: join(this.dir, "host.sh"), type: "stdio", allowed_origins: [`chrome-extension://${this.id}/`] }));
+  }
   /** Chrome tab id of the first tab whose url contains `part`. */
   async tabId(part: string): Promise<number> {
     const id = await this.sw.evaluate((p) => chrome.tabs.query({}).then(ts => ts.find(t => t.url?.includes(p))?.id), part);
@@ -232,7 +238,7 @@ async function launch(site: Site, setup: Setup, testInfo: TestInfo): Promise<Ext
   const log = join(dir, "agent.jsonl"), trace = join(dir, "nm-trace.jsonl");
   const stub = join(HERE, "stub-agent.mjs");
   const providers = Object.fromEntries((["claude", "codex", "gemini"] as const).map(p => [p, { command: process.execPath, args: [stub, p, log, setup.flags[p] ?? ""] }]));
-  writeFileSync(join(localAppData, "ai-side-panel/config.json"), JSON.stringify({ idleSeconds: 0, providers, ...setup.config }));
+  writeFileSync(join(localAppData, "ai-side-panel/config.json"), JSON.stringify({ idleSeconds: 0, ...setup.config, providers: { ...providers, ...(setup.config.providers as object | undefined) } }));
 
   const host = join(dir, "host.sh");
   writeFileSync(host, `#!/bin/sh\nexport LOCALAPPDATA='${localAppData}' AISP_TRACE='${trace}'\nexec '${process.execPath}' --import '${join(HERE, "nm-tap.mjs")}' '${HELPER_ENTRY}' 2>>'${join(dir, "helper.stderr.log")}'\n`);
@@ -250,11 +256,8 @@ async function launch(site: Site, setup: Setup, testInfo: TestInfo): Promise<Ext
   });
   const sw = context.serviceWorkers()[0] ?? await context.waitForEvent("serviceworker");
   const id = new URL(sw.url()).host;
-  if (!setup.noHost) {
-    const nmDir = join(profile, "NativeMessagingHosts");
-    mkdirSync(nmDir, { recursive: true });
-    writeFileSync(join(nmDir, `${HOST_NAME}.json`), JSON.stringify({ name: HOST_NAME, description: "e2e", path: host, type: "stdio", allowed_origins: [`chrome-extension://${id}/`] }));
-  }
+  const ext = new Ext(context, id, dir, site, setup);
+  if (!setup.noHost) ext.installHost();
   if (Object.keys(setup.sync).length) await sw.evaluate((s) => chrome.storage.sync.set(s), setup.sync);
   // Fixture-site tabs only: block anything else so a test can never reach the real internet.
   await context.route(/^https?:\/\/(?!127\.0\.0\.1)/, route => route.fulfill({ status: 200, contentType: "text/html", body: "<title>external stub</title>external" }));
@@ -277,7 +280,7 @@ async function launch(site: Site, setup: Setup, testInfo: TestInfo): Promise<Ext
     });
   });
   void testInfo;
-  return new Ext(context, id, dir, site, setup);
+  return ext;
 }
 
 export const test = base.extend<{ setup: Setup; ext: Ext }, { site: Site }>({
