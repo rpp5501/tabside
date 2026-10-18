@@ -69,6 +69,7 @@ export function adapterEnvironment(pcAccess = true, provider?: ProviderId): Node
   for (const key of ["PATH", "PATHEXT", "SystemRoot", "WINDIR", "COMSPEC", "HOME", "USERPROFILE", "HOMEDRIVE", "HOMEPATH", "LOCALAPPDATA", "APPDATA", "TEMP", "TMP", "TMPDIR", "LANG"]) {
     if (process.env[key] !== undefined) env[key] = process.env[key];
   }
+  if (provider === "claude") env.ENABLE_TOOL_SEARCH = "false";
   if (!pcAccess && provider === "codex") {
     env.INITIAL_AGENT_MODE = "read-only";
     env.CODEX_CONFIG = JSON.stringify({
