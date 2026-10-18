@@ -52,9 +52,12 @@ test.describe("with the picker auto-answered", () => {
     await share.waitForLoadState("domcontentloaded");
     expect(share.url()).toBe(ext.url("share.html"));
     // share.html tries to start at once, but without a user gesture Chrome refuses; the user then clicks "Select Screen".
+    // (With the fake-UI flags Chromium sometimes lets the automatic attempt through, sometimes not: handle both.)
+    await expect(share.locator("#status")).toContainText(/active|cancelled|failed|Click/, { timeout: 5_000 });
+    await share.waitForTimeout(1_500);
     const auto = await share.locator("#status").innerText();
     console.log(`[screenshare] share.html automatic start: ${auto}`);
-    if (await share.locator("#start-btn").isVisible()) await share.locator("#start-btn").click();
+    if (!/active/.test(auto)) await share.locator("#start-btn").click();
     await expect(share.locator("#status")).toContainText("Screen sharing active", { timeout: 15_000 });
     await expect(panel.page.locator("#sharing-bar")).toBeVisible();
 

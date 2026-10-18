@@ -87,10 +87,9 @@ async function startSite(): Promise<Site> {
 
 // ---- a running browser with the extension, its helper and the stub agents ----
 export class Ext {
-  readonly sw: Worker;
-  constructor(readonly context: BrowserContext, readonly id: string, readonly dir: string, readonly site: Site, readonly setup: Setup) {
-    this.sw = context.serviceWorkers()[0];
-  }
+  constructor(readonly context: BrowserContext, readonly id: string, readonly dir: string, readonly site: Site, readonly setup: Setup) {}
+  /** The extension's current service worker (Chrome may have restarted it since launch). */
+  get sw(): Worker { return this.context.serviceWorkers().find(w => w.url().includes(this.id)) ?? this.context.serviceWorkers()[0]; }
   get agentLog() { return join(this.dir, "agent.jsonl"); }
   get traceLog() { return join(this.dir, "nm-trace.jsonl"); }
   get helperStderr() { return join(this.dir, "helper.stderr.log"); }
@@ -268,7 +267,7 @@ async function launch(site: Site, setup: Setup, testInfo: TestInfo): Promise<Ext
   const id = new URL(sw.url()).host;
   const ext = new Ext(context, id, dir, site, setup);
   if (!setup.noHost) ext.installHost();
-  if (Object.keys(setup.sync).length) await sw.evaluate((s) => chrome.storage.sync.set(s), setup.sync);
+  if (Object.keys(setup.sync).length) await ext.until("extension storage", () => ext.sw.evaluate((s) => chrome.storage.sync.set(s).then(() => true), setup.sync).catch(() => false));
   // Fixture-site tabs only: block anything else so a test can never reach the real internet.
   await context.route(/^https?:\/\/(?!127\.0\.0\.1)/, route => route.fulfill({ status: 200, contentType: "text/html", body: "<title>external stub</title>external" }));
   // In-page stamps (epoch ms, same clock as the test): panel start, session usable, and per armed turn the first reply text and turn end.
