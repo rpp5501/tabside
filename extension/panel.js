@@ -332,6 +332,7 @@ function addUser(text, attachments) {
   stickyScroll(() => {
     messagesEl.querySelector(".empty")?.remove();
     const bubble = el("div", "msg user");
+    bubble.setAttribute("aria-label", "You");
     if (attachments && attachments.length > 0) {
       const attsEl = el("div", "msg-attachments");
       for (const att of attachments) {
@@ -362,6 +363,7 @@ function addUser(text, attachments) {
 function assistant() {
   if (!state.cur) {
     const e = el("div", "msg assistant");
+    e.setAttribute("aria-label", "Assistant");
     e.setAttribute("aria-busy", "true"); // announce once the turn is done, not per delta
     stickyScroll(() => messagesEl.append(e));
     state.cur = { el: e, seg: null, segments: [], dirty: new Set(), allRawText: "" };
@@ -612,6 +614,7 @@ function openHistory() {
   const view = $("history-view");
   if (!view) return;
   view.hidden = false;
+  $("history-btn").setAttribute("aria-expanded", "true");
   const search = $("history-search");
   if (search) {
     search.value = "";
@@ -623,6 +626,10 @@ function openHistory() {
 function closeHistory() {
   const view = $("history-view");
   if (view) view.hidden = true;
+  const btn = $("history-btn");
+  btn.setAttribute("aria-expanded", "false");
+  const active = document.activeElement;
+  if (view && (active === document.body || view.contains(active))) btn.focus();
 }
 
 $("history-btn").onclick = openHistory;
@@ -654,15 +661,18 @@ async function renderHistoryList() {
       const titleSpan = el("span", "history-item-title", chat.title || "Untitled chat");
       const providerLabel = PROVIDERS.find((p) => p.id === chat.provider)?.label || chat.provider;
       const metaSpan = el("span", "history-item-meta", `${providerLabel} · ${formatDate(chat.updatedAt || chat.createdAt)}`);
-      const mainDiv = el("div", "history-item-main", titleSpan, metaSpan);
+      const mainDiv = el("button", "history-item-main", titleSpan, metaSpan);
+      mainDiv.type = "button";
 
       const renameBtn = el("button", "history-rename-btn", "Rename");
       renameBtn.type = "button";
       renameBtn.title = "Rename chat";
+      renameBtn.setAttribute("aria-label", `Rename chat ${chat.title || "Untitled"}`);
 
       const deleteBtn = el("button", "history-delete-btn", "Delete");
       deleteBtn.type = "button";
       deleteBtn.title = "Delete chat";
+      deleteBtn.setAttribute("aria-label", `Delete chat ${chat.title || "Untitled"}`);
 
       const actionsDiv = el("div", "history-item-actions", renameBtn, deleteBtn);
 
@@ -786,6 +796,7 @@ async function openChat(chat) {
       addUser(msg.text, msg.attachments);
     } else if (msg.role === "assistant") {
       const bubble = el("div", "msg assistant");
+      bubble.setAttribute("aria-label", "Assistant");
       const mdDiv = el("div", "md");
       mdDiv.append(renderMarkdown(msg.text, { docUrl: state.docUrl }));
       bubble.append(mdDiv);
@@ -816,6 +827,7 @@ function newChat() {
   renderTimer = 0;
   const early = !state.currentChat && state.queued; // sent while the panel still said "Connecting…"
   closeHistory();
+  $("banner").hidden = true;
   if (state.sessionId) send({ type: "close_session", sessionId: state.sessionId });
   state.queued = null;
   lastPrewarm = 0;
@@ -1464,7 +1476,7 @@ input.addEventListener("keydown", (e) => {
     e.preventDefault();
     return closeMention();
   }
-  if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+  if (e.key === "Enter" && !e.shiftKey && !e.isComposing && e.keyCode !== 229) {
     e.preventDefault();
     submit();
   }
