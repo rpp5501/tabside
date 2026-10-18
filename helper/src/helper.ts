@@ -504,10 +504,10 @@ export class Helper {
     if (session.busy) throw new Error("A turn is already running; wait or press Stop.");
     const started = performance.now();
     session.busy = true; session.cancelled = false; session.promptStarted = started;
-    (await this.browserBridge()).attachTabs(msg.sessionId, msg.contextTabIds ?? []);
 
     let prompt: ContentBlock[] | undefined;
     try {
+      (await this.browserBridge()).attachTabs(msg.sessionId, msg.contextTabIds ?? []); // inside try: a failure must not leave the session busy
       const rawAttachments = msg.attachments;
       const pdfAttachments: any[] = [];
       const otherAttachments: Attachment[] = [];
