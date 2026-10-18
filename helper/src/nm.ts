@@ -38,8 +38,9 @@ export function onMessage(handler: (msg: unknown) => void, onError: (error: Erro
     buf = Buffer.concat([buf, chunk]);
     while (buf.length >= 4) {
       const len = buf.readUInt32LE(0);
-      if (len > 16 * 1024 * 1024) {
-        onError(new Error("Native message exceeds 16 MB; reconnect the panel."));
+      // Allow ten 20 MB attachments with base64 expansion and JSON overhead.
+      if (len > 300 * 1024 * 1024) {
+        onError(new Error("Native message exceeds 300 MB; send fewer or smaller attachments and reconnect the panel."));
         process.stdin.destroy(); return;
       }
       if (buf.length < 4 + len) return;

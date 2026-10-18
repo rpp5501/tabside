@@ -5,12 +5,22 @@ import assert from "node:assert/strict";
 import { isAbsolute } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import type { McpServerStdio } from "@agentclientprotocol/sdk";
+import type { McpServerStdio, SessionConfigOption } from "@agentclientprotocol/sdk";
 
 const mode = process.argv[2];
 let authenticated = mode !== "auth";
 let sequence = 100;
 const sessions = new Map<string, McpServerStdio>();
+const configs = new Map<string, SessionConfigOption[]>();
+function configOptions(): SessionConfigOption[] {
+  return [
+    { id: "model", name: "Model", category: "model", type: "select", description: "Drop this", currentValue: "small", options: [
+      { value: "small", name: "Small", description: "Drop this too" }, { value: "large", name: "Large" }, { value: "unavailable", name: "Unavailable" },
+    ] },
+    { id: "effort", name: "Reasoning effort", type: "select", currentValue: "low", options: [{ value: "low", name: "Low" }, { value: "high", name: "High" }] },
+    { id: "toggle", name: "Toggle", type: "boolean", currentValue: false },
+  ];
+}
 const pending = new Map<number, (result: any) => void>();
 const cancelled = new Map<string, () => void>();
 const clients = new Set<Client>();
@@ -30,7 +40,9 @@ async function handle(m: any): Promise<void> {
       assert.equal(m.params.protocolVersion, 1);
       assert.deepEqual(m.params.clientCapabilities, { fs: { readTextFile: false, writeTextFile: false }, terminal: false });
       assert.equal(process.env.OPENAI_API_KEY, undefined);
-      result = { protocolVersion: 1, agentCapabilities: {}, authMethods: [{ id: "chat-gpt", name: "ChatGPT" }, { id: "oauth-personal", name: "Google" }] }; break;
+      result = { protocolVersion: 1, agentCapabilities: { promptCapabilities: mode === "no-capabilities" ? undefined : {
+        image: mode !== "no-image", audio: mode === "audio" ? true : undefined, embeddedContext: mode !== "no-context",
+      } }, authMethods: [{ id: "chat-gpt", name: "ChatGPT" }, { id: "oauth-personal", name: "Google" }] }; break;
     case "authenticate":
       assert.ok(["chat-gpt", "oauth-personal"].includes(m.params.methodId));
       process.stderr.write("Sign in: https://accounts.google.com/");
@@ -42,12 +54,45 @@ async function handle(m: any): Promise<void> {
       assert.ok(isAbsolute(m.params.cwd));
       assert.equal(m.params.mcpServers.length, 1);
       assert.equal(m.params.mcpServers[0].name, "aisp_browser");
-      const sessionId = randomUUID(); sessions.set(sessionId, m.params.mcpServers[0]); result = { sessionId }; break;
+      const sessionId = randomUUID(); sessions.set(sessionId, m.params.mcpServers[0]);
+      configs.set(sessionId, configOptions());
+      result = { sessionId, configOptions: mode === "no-capabilities" ? undefined : configs.get(sessionId),
+        models: { currentModelId: "legacy", availableModels: [{ modelId: "legacy", name: "Ignore legacy model" }] },
+        modes: { currentModeId: "legacy", availableModes: [{ id: "legacy", name: "Ignore legacy mode" }] },
+      }; break;
+    }
+    case "session/set_config_option": {
+      assert.deepEqual(Object.keys(m.params).sort(), ["configId", "sessionId", "value"]);
+      const options = configs.get(m.params.sessionId)!;
+      assert.ok(options);
+      const option = options.find(o => o.id === m.params.configId)!;
+      assert.ok(option && option.type === "select" && option.options.some(o => "value" in o && o.value === m.params.value));
+      if (m.params.value === "unavailable") {
+        send({ jsonrpc: "2.0", id: m.id, error: { code: -32603, message: "Model unavailable; choose another model" } }); return;
+      }
+      option.currentValue = m.params.value;
+      // A model change can change other settings too. The helper must use the full response.
+      if (m.params.configId === "model") options.find(o => o.id === "effort")!.currentValue = "high";
+      result = { configOptions: options }; break;
     }
     case "session/prompt": {
       const sessionId = m.params.sessionId;
       assert.ok(sessions.has(sessionId));
       const text = m.params.prompt[0].text as string;
+      if (text === "attachment-size") {
+        update(sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: String(Buffer.from(m.params.prompt[1].resource.blob, "base64").length) } });
+        result = { stopReason: "end_turn" }; break;
+      }
+      if (text === "inspect-content") {
+        update(sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: JSON.stringify(m.params.prompt) } });
+        result = { stopReason: "end_turn" }; break;
+      }
+      if (text === "push-config") {
+        const options = configs.get(sessionId)!;
+        options.find(o => o.id === "effort")!.currentValue = "high";
+        update(sessionId, { sessionUpdate: "config_option_update", configOptions: options });
+        result = { stopReason: "end_turn" }; break;
+      }
       if (text === "die") process.exit(3);
       if (text === "wait") {
         update(sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "waiting" } });

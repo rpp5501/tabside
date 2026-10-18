@@ -1,12 +1,13 @@
 import { execFile, spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { Readable, Writable } from "node:stream";
 import { ClientApp, ndJsonStream, type ClientConnection, type RequestPermissionRequest, type RequestPermissionResponse, type SessionNotification } from "@agentclientprotocol/sdk";
-import type { ProviderId } from "../../shared/protocol.js";
+import type { PromptCapabilities, ProviderId } from "../../shared/protocol.js";
 import { adapterEnvironment, loadConfig, providerCommand, resolveCommand } from "./providers.js";
 
 export class Adapter {
   readonly connection: ClientConnection;
   readonly stopped: Promise<void>;
+  promptCapabilities: PromptCapabilities = { image: false, audio: false, embeddedContext: false };
   authenticating = false;
   private stderrLine = "";
   private seenUrls = new Set<string>();
@@ -75,6 +76,12 @@ export class Adapter {
         clientInfo: { name: "ai-side-panel", version: "1.0.0" },
       });
       if (reply.protocolVersion !== 1) throw new Error("Adapter does not support ACP protocol version 1");
+      const capabilities = reply.agentCapabilities?.promptCapabilities;
+      adapter.promptCapabilities = {
+        image: capabilities?.image ?? false,
+        audio: capabilities?.audio ?? false,
+        embeddedContext: capabilities?.embeddedContext ?? false,
+      };
       return adapter;
     } catch (error) { adapter.close(error); await adapter.stopped; throw error; } finally { clearTimeout(timer); }
   }
