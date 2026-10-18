@@ -159,7 +159,7 @@ async function handle(m: any): Promise<void> {
         const options = text === "permission-always" ? [{ optionId: "always", kind: "allow_always", name: "Always" }] : [
           { optionId: "always", kind: "allow_always", name: "Always" }, { optionId: "once", kind: "allow_once", name: "Once" },
         ];
-        const permission = await call("session/request_permission", { sessionId, toolCall: { toolCallId: "p1", title: "aisp_browser: Read tabs" }, options });
+        const permission = await call("session/request_permission", { sessionId, toolCall: { toolCallId: "p1", title: "mcp__aisp_browser__navigate" }, options });
         update(sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: JSON.stringify(permission.outcome) } });
       } else if (text.startsWith("mcp")) {
         const spec = sessions.get(sessionId)!;

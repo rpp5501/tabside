@@ -70,14 +70,7 @@ async function sendSettingsToHelper() {
 
 async function sendHelloAndSettings(port) {
   try {
-    port.postMessage({ type: "hello", version: PROTOCOL_VERSION });
-    // Send defaults immediately so helper is configured before async storage lookup
-    port.postMessage({
-      type: "settings",
-      pcAccess: DEFAULT_SETTINGS.pcAccess,
-      autoAllowReadTools: DEFAULT_SETTINGS.autoAllowReadTools,
-    });
-  } catch (err) {
+    port.postMessage({ type: "hello", version: PROTOCOL_VERSION });  } catch (err) {
     nativePort = null;
     return;
   }

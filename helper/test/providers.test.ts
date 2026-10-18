@@ -71,7 +71,10 @@ test("adapterInitTimeout allocates 180 s for gemini and 60 s for other providers
 test("isReadOnlyAispBrowserToolCall allowlists all 8 read tools and rejects mutating tools", () => {
   for (const tool of READ_ONLY_AISP_TOOLS) {
     assert.equal(isReadOnlyAispBrowserToolCall({ title: `aisp_browser.${tool}` }), true);
-    assert.equal(isReadOnlyAispBrowserToolCall({ title: "aisp_browser", rawInput: { tool } }), true);
+    // rawInput is the model's own arguments and must never grant a permission
+    assert.equal(isReadOnlyAispBrowserToolCall({ title: "aisp_browser", rawInput: { tool } }), false);
+    assert.equal(isReadOnlyAispBrowserToolCall({ title: "mcp__aisp_browser__navigate", rawInput: { name: tool } }), false);
+    assert.equal(isAispBrowserToolCall({ title: `Bash echo mcp__aisp_browser__${tool}`, rawInput: { server: "aisp_browser" } }), false);
     assert.equal(isReadOnlyAispBrowserToolCall({ name: tool, _meta: { claudeCode: { mcpServer: { name: "aisp_browser" } } } }), true);
   }
   assert.equal(isReadOnlyAispBrowserToolCall({ title: "aisp_browser.navigate" }), false);
