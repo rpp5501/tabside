@@ -11,3 +11,5 @@
 | 2026-10-17 | P1.5 helper: config + attachments | GPT-6.1 Sol (codex exec) | yes | 41/41 tests; sandbox blocked commit, so Opus committed |
 | 2026-10-17 | P1.5 panel: settings bar + attachments | Gemini 3.8 Flash High (agy -p) | yes | Mock-tested via CDP; committed itself; no innerHTML |
 | 2026-10-17 | P1.5 real e2e (Thorium outside package) | Opus 5.5 | yes | Claude model→haiku, Codex effort→low; both read a text file + image attachment |
+| 2026-10-17 | PD helper slimming (direct launch, HTTP MCP, idle suspend/resume) | GPT-6.1 Sol (codex exec) | yes | 57/57 tests; real agents: RAM/chat 617→386 MB (Claude), 626→397 MB (ChatGPT); resume keeps context; sandbox blocked commit, so Opus committed |
+| 2026-10-17 | PD panel idle release + adaptive redraw | Opus 5.5 | yes | Helper released 60 s after last panel closes |

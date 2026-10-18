@@ -14,6 +14,8 @@ chrome.sidePanel
 // Active panel connections (one per window)
 const panelPorts = new Set();
 let nativePort = null;
+const HELPER_IDLE_MS = 60_000;
+let idleTimer = null;
 
 function getHelperNotInstalledMessage(detail) {
   const extId = chrome.runtime?.id || "<extension-id>";
@@ -145,9 +147,16 @@ chrome.runtime.onConnect.addListener((port) => {
   if (port.name !== "panel") return;
 
   panelPorts.add(port);
+  clearTimeout(idleTimer);
 
   port.onDisconnect.addListener(() => {
     panelPorts.delete(port);
+    // No panel left: release the helper (and its agents) after a grace period, so a quick reopen stays instant.
+    if (panelPorts.size === 0) {
+      idleTimer = setTimeout(() => {
+        if (panelPorts.size === 0 && nativePort) { nativePort.disconnect(); nativePort = null; }
+      }, HELPER_IDLE_MS);
+    }
   });
 
   port.onMessage.addListener((msg) => {

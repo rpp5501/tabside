@@ -1,8 +1,9 @@
 import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
-import { createServer, request, type ServerResponse } from "node:http";
+import { createServer, request, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { BROWSER_TOOLS, type BrowserToolName, type HelperToPanel } from "../../shared/protocol.js";
 
@@ -21,13 +22,20 @@ export function validateTool(name: string, args: unknown): asserts args is Recor
 
 export class BrowserBridge {
   private token = randomBytes(32).toString("hex");
-  private pending = new Map<string, { sessionId: string; response: ServerResponse; timer: NodeJS.Timeout }>();
+  private pending = new Map<string, { sessionId: string; finish: (ok: boolean, value: unknown) => void }>();
+  private mcpRequests = new Set<Server>();
   private server = createServer((req, response) => {
     const supplied = Buffer.from(req.headers.authorization ?? "");
     const expected = Buffer.from(`Bearer ${this.token}`);
-    if (req.method !== "POST" || req.url !== "/call" || supplied.length !== expected.length || !timingSafeEqual(supplied, expected)) {
+    if (supplied.length !== expected.length || !timingSafeEqual(supplied, expected)) {
       response.writeHead(403).end(); req.resume(); return;
     }
+    const sessionId = req.url?.match(/^\/mcp\/([^/]+)$/)?.[1];
+    if (sessionId) {
+      if (!this.hasSession(sessionId)) { response.writeHead(404).end(); req.resume(); return; }
+      void this.handleMcp(sessionId, req, response); return;
+    }
+    if (req.method !== "POST" || req.url !== "/call") { response.writeHead(403).end(); req.resume(); return; }
     let body = "";
     req.setEncoding("utf8");
     req.on("data", chunk => {
@@ -41,11 +49,11 @@ export class BrowserBridge {
         const call = JSON.parse(body);
         if (typeof call.sessionId !== "string" || !this.hasSession(call.sessionId)) throw new Error("Browser session is no longer available");
         validateTool(call.tool, call.args);
-        const callId = randomUUID();
-        const timer = setTimeout(() => this.result(callId, false, "Browser tool timed out after 60 seconds; reconnect the panel."), 60_000);
-        this.pending.set(callId, { sessionId: call.sessionId, response, timer });
-        response.on("close", () => { clearTimeout(timer); this.pending.delete(callId); });
-        this.send({ type: "tool_call", sessionId: call.sessionId, callId, tool: call.tool as BrowserToolName, args: call.args });
+        const abort = new AbortController();
+        response.once("close", () => abort.abort());
+        void this.call(call.sessionId, call.tool, call.args, abort.signal).then(
+          result => ({ ok: true, result }), error => ({ ok: false, error: (error as Error).message }),
+        ).then(reply => { response.setHeader("Content-Type", "application/json"); response.end(JSON.stringify(reply)); });
       } catch (error) { response.writeHead(400).end(JSON.stringify({ ok: false, error: (error as Error).message })); }
     });
   });
@@ -53,6 +61,33 @@ export class BrowserBridge {
   constructor(private send: (msg: HelperToPanel) => void, private hasSession: (id: string) => boolean) {
     this.server.requestTimeout = 65_000;
     this.server.headersTimeout = 10_000;
+  }
+
+  private async handleMcp(sessionId: string, req: IncomingMessage, response: ServerResponse): Promise<void> {
+    // Stateless transports must be fresh for each request (including concurrent clients).
+    const server = browserServer((tool, args, signal) => this.call(sessionId, tool, args, signal));
+    const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
+    this.mcpRequests.add(server);
+    response.once("close", () => { this.mcpRequests.delete(server); void server.close(); });
+    try { await server.connect(transport); await transport.handleRequest(req, response); }
+    catch { if (!response.headersSent) response.writeHead(500); response.end(); }
+  }
+
+  private call(sessionId: string, tool: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<unknown> {
+    validateTool(tool, args);
+    if (!this.hasSession(sessionId)) throw new Error("Browser session is no longer available");
+    signal?.throwIfAborted();
+    return new Promise((resolve, reject) => {
+      const callId = randomUUID();
+      const abort = () => this.result(callId, false, "Browser request disconnected");
+      const timer = setTimeout(() => this.result(callId, false, "Browser tool timed out after 60 seconds; reconnect the panel."), 60_000);
+      this.pending.set(callId, { sessionId, finish: (ok, value) => {
+        clearTimeout(timer); signal?.removeEventListener("abort", abort); this.pending.delete(callId);
+        if (ok) resolve(value); else reject(new Error(String(value)));
+      } });
+      signal?.addEventListener("abort", abort, { once: true });
+      this.send({ type: "tool_call", sessionId, callId, tool: tool as BrowserToolName, args });
+    });
   }
 
   async start(): Promise<void> {
@@ -70,12 +105,16 @@ export class BrowserBridge {
     ];
   }
 
-  result(callId: string, ok: boolean, value: unknown): void {
+  http(sessionId: string): { type: "http"; name: string; url: string; headers: { name: string; value: string }[] } {
+    return { type: "http", name: "aisp_browser", url: `http://127.0.0.1:${(this.server.address() as AddressInfo).port}/mcp/${sessionId}`,
+      headers: [{ name: "Authorization", value: `Bearer ${this.token}` }] };
+  }
+
+  result(callId: string, ok: boolean, value: unknown): string | undefined {
     const pending = this.pending.get(callId);
     if (!pending) return;
-    clearTimeout(pending.timer); this.pending.delete(callId);
-    pending.response.setHeader("Content-Type", "application/json");
-    pending.response.end(JSON.stringify(ok ? { ok, result: value } : { ok, error: value }));
+    pending.finish(ok, value);
+    return pending.sessionId;
   }
 
   cancelSession(sessionId: string): void {
@@ -84,6 +123,8 @@ export class BrowserBridge {
 
   close(): void {
     for (const id of this.pending.keys()) this.result(id, false, "Helper disconnected");
+    for (const server of this.mcpRequests) void server.close();
+    this.mcpRequests.clear();
     this.server.close(); this.server.closeAllConnections();
   }
 }
@@ -112,16 +153,21 @@ function forward(tool: string, args: Record<string, unknown>): Promise<unknown> 
   });
 }
 
-export async function runMcp(): Promise<void> {
-  const server = new Server({ name: "browser", version: "1.0.0" }, { capabilities: { tools: {} } });
+function browserServer(call: (tool: string, args: Record<string, unknown>, signal: AbortSignal) => Promise<unknown>): Server {
+  const server = new Server({ name: "aisp_browser", version: "1.0.0" }, { capabilities: { tools: {} } });
   server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: tools.map(({ name, description, inputSchema }) => ({ name, description, inputSchema })) }));
-  server.setRequestHandler(CallToolRequestSchema, async req => {
+  server.setRequestHandler(CallToolRequestSchema, async (req, extra) => {
     try {
       const args = req.params.arguments ?? {};
       validateTool(req.params.name, args);
-      const result = await forward(req.params.name, args);
+      const result = await call(req.params.name, args, extra.signal);
       return { content: [{ type: "text", text: JSON.stringify(result) ?? "null" }] };
     } catch (error) { return { isError: true, content: [{ type: "text", text: (error as Error).message }] }; }
   });
+  return server;
+}
+
+export async function runMcp(): Promise<void> {
+  const server = browserServer(forward);
   await server.connect(new StdioServerTransport());
 }

@@ -3,13 +3,13 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { ContentBlock, NewSessionRequest, RequestPermissionRequest, RequestPermissionResponse, SessionConfigOption, SessionNotification } from "@agentclientprotocol/sdk";
+import type { ContentBlock, McpServer, NewSessionRequest, RequestPermissionRequest, RequestPermissionResponse, ResumeSessionResponse, LoadSessionResponse, SessionConfigOption, SessionNotification } from "@agentclientprotocol/sdk";
 import { PROTOCOL_VERSION, type ConfigOption, type PanelToHelper, type HelperToPanel, type ProviderId, type SignInState } from "../../shared/protocol.js";
 import { Adapter } from "./acp.js";
 import { BrowserBridge } from "./browser-mcp.js";
 import { PROVIDER_IDS, providerStatuses } from "./providers.js";
 
-interface Session { adapter: Adapter; remoteId: string; cwd: string; busy: boolean; cancelled: boolean; titles: Map<string, string>; options: ConfigOption[] }
+interface Session { adapter: Adapter; remoteId: string; cwd: string; busy: boolean; cancelled: boolean; suspended: boolean; restoring?: Promise<void>; titles: Map<string, string>; options: ConfigOption[] }
 
 function configOptions(options: SessionConfigOption[] | null | undefined): ConfigOption[] {
   return (options ?? []).filter(o => o.type === "select").map(o => ({
@@ -70,6 +70,9 @@ export class Helper {
   private bridgeReady?: Promise<void>;
   private closing = false;
   private lifetime = new AbortController();
+  private active = new Map<ProviderId, number>();
+  private idleTimers = new Map<Adapter, NodeJS.Timeout>();
+  private stopping = new Set<Adapter>();
 
   constructor(private send: (msg: HelperToPanel) => void) {
     this.bridge = new BrowserBridge(send, id => this.sessions.has(id));
@@ -78,9 +81,13 @@ export class Helper {
   async handle(value: unknown): Promise<void> {
     if (this.closing) return;
     let sessionId: string | undefined;
+    let provider: ProviderId | undefined;
     try {
       validateMessage(value);
       if ("sessionId" in value) sessionId = value.sessionId;
+      const target = sessionId ?? (value.type === "permission_response" ? this.permissions.get(value.requestId)?.sessionId : undefined);
+      provider = value.type === "new_session" || value.type === "sign_in" ? value.provider : target ? this.sessions.get(target)?.adapter.provider : undefined;
+      if (provider) this.active.set(provider, (this.active.get(provider) ?? 0) + 1);
       switch (value.type) {
         case "hello": this.send({ type: "hello_ack", version: PROTOCOL_VERSION }); break;
         case "list_providers": await this.providers(); break;
@@ -99,12 +106,23 @@ export class Helper {
           const session = this.session(value.sessionId);
           session.cancelled = true;
           this.cancelPending(value.sessionId);
-          await session.adapter.connection.agent.notify("session/cancel", { sessionId: session.remoteId }); break;
+          if (!session.suspended) await session.adapter.connection.agent.notify("session/cancel", { sessionId: session.remoteId }); break;
         }
         case "permission_response": this.permissions.get(value.requestId)?.finish(value.allow); break;
-        case "tool_result": this.bridge.result(value.callId, value.ok, value.ok ? value.result : value.error); break;
+        case "tool_result": {
+          const id = this.bridge.result(value.callId, value.ok, value.ok ? value.result : value.error);
+          provider = id ? this.sessions.get(id)?.adapter.provider : undefined;
+          if (provider) this.active.set(provider, (this.active.get(provider) ?? 0) + 1);
+          break;
+        }
       }
     } catch (error) { this.send({ type: "error", ...(sessionId ? { sessionId } : {}), message: (error as Error).message || "Adapter failed; start a new session." }); }
+    finally {
+      if (provider) {
+        this.active.set(provider, (this.active.get(provider) ?? 1) - 1);
+        void this.adapters.get(provider)?.then(adapter => this.scheduleIdle(adapter), () => {});
+      }
+    }
   }
 
   private async providers(): Promise<void> { this.send({ type: "providers", providers: await providerStatuses(this.states) }); }
@@ -117,24 +135,79 @@ export class Helper {
   private adapter(provider: ProviderId): Promise<Adapter> {
     let pending = this.adapters.get(provider);
     if (!pending) {
+      let launched: Adapter | undefined;
       pending = Adapter.launch(provider, {
         update: params => this.update(provider, params),
         permission: params => this.permission(provider, params),
         url: url => this.send({ type: "sign_in_required", provider, url }),
         dead: () => {
-          this.adapters.delete(provider);
-          this.states.set(provider, "unknown");
-          for (const [id, session] of this.sessions) if (session.adapter.provider === provider) {
+          if (launched) { clearTimeout(this.idleTimers.get(launched)); this.idleTimers.delete(launched); }
+          if (this.adapters.get(provider) === pending) { this.adapters.delete(provider); this.states.set(provider, "unknown"); }
+          for (const [id, session] of this.sessions) if (session.adapter === launched && !session.suspended) {
             this.cancelPending(id); this.sessions.delete(id);
             void rm(session.cwd, { recursive: true, force: true }).catch(() => {});
             if (!this.closing && !session.busy) this.send({ type: "error", sessionId: id, message: `${provider} adapter disconnected; start a new session.` });
           }
         },
-      }, this.lifetime.signal);
+      }, this.lifetime.signal).then(adapter => { launched = adapter; this.scheduleIdle(adapter); return adapter; });
       this.adapters.set(provider, pending);
-      void pending.catch(() => this.adapters.delete(provider));
+      void pending.catch(() => { if (this.adapters.get(provider) === pending) this.adapters.delete(provider); });
     }
     return pending;
+  }
+
+  private scheduleIdle(adapter: Adapter): void {
+    clearTimeout(this.idleTimers.get(adapter)); this.idleTimers.delete(adapter);
+    const protectedAdapter = () => this.closing || adapter.connection.signal.aborted || adapter.authenticating ||
+      (this.active.get(adapter.provider) ?? 0) > 0 ||
+      [...this.sessions.values()].some(s => s.adapter === adapter && s.busy) ||
+      [...this.permissions.values()].some(p => this.sessions.get(p.sessionId)?.adapter === adapter);
+    if (!adapter.idleMs || protectedAdapter()) return;
+    const timer = setTimeout(() => {
+      this.idleTimers.delete(adapter);
+      if (protectedAdapter()) return;
+      for (const [id, session] of this.sessions) if (session.adapter === adapter) {
+        session.suspended = true; this.cancelPending(id);
+      }
+      this.adapters.delete(adapter.provider);
+      this.stopping.add(adapter);
+      void adapter.stopped.then(() => this.stopping.delete(adapter));
+      adapter.close();
+    }, adapter.idleMs);
+    timer.unref(); this.idleTimers.set(adapter, timer);
+  }
+
+  private mcpServers(id: string, adapter: Adapter): McpServer[] {
+    return adapter.capabilities.mcpCapabilities?.http ? [this.bridge.http(id)] : [{
+      // Codex's own browser plugin shadows a server named "browser".
+      name: "aisp_browser", command: process.execPath, args: [fileURLToPath(new URL("./index.js", import.meta.url)), "--mcp"], env: this.bridge.env(id),
+    }];
+  }
+
+  private async resume(id: string, session: Session): Promise<void> {
+    if (!session.suspended) return;
+    if (!session.restoring) session.restoring = (async () => {
+      const previous = session.options;
+      try {
+        if (session.adapter.connection.signal.aborted) await session.adapter.stopped;
+        const adapter = await this.adapter(session.adapter.provider);
+        const request = { sessionId: session.remoteId, cwd: session.cwd, mcpServers: this.mcpServers(id, adapter) };
+        session.adapter = adapter;
+        const reply = adapter.capabilities.sessionCapabilities?.resume != null ?
+          await adapter.connection.agent.request<ResumeSessionResponse>("session/resume", request) :
+          await adapter.connection.agent.request<LoadSessionResponse>("session/load", request);
+        if (this.closing || adapter.connection.signal.aborted) throw new Error("Adapter disconnected");
+        session.suspended = false;
+        if (reply.configOptions != null) session.options = configOptions(reply.configOptions);
+        if (JSON.stringify(session.options) !== JSON.stringify(previous)) {
+          this.send({ type: "session_config", sessionId: id, options: session.options });
+        }
+      } catch (error) {
+        session.options = previous;
+        throw new Error(`Could not resume ${session.adapter.provider} chat: ${(error as Error).message}. Start a new chat.`);
+      }
+    })().finally(() => { session.restoring = undefined; });
+    await session.restoring;
   }
 
   private async newSession(provider: ProviderId): Promise<void> {
@@ -142,13 +215,10 @@ export class Helper {
     await (this.bridgeReady ??= this.bridge.start());
     const id = randomUUID();
     const cwd = await mkdtemp(join(tmpdir(), "ai-side-panel-"));
-    const session: Session = { adapter, remoteId: "", cwd, busy: false, cancelled: false, titles: new Map(), options: [] };
+    const session: Session = { adapter, remoteId: "", cwd, busy: false, cancelled: false, suspended: false, titles: new Map(), options: [] };
     this.sessions.set(id, session);
     try {
-      const request: NewSessionRequest = { cwd, mcpServers: [{
-        // Not "browser": Codex ships its own browser plugin, which shadows an MCP server of that name.
-        name: "aisp_browser", command: process.execPath, args: [fileURLToPath(new URL("./index.js", import.meta.url)), "--mcp"], env: this.bridge.env(id),
-      }] };
+      const request: NewSessionRequest = { cwd, mcpServers: this.mcpServers(id, adapter) };
       const reply = await adapter.connection.agent.request("session/new", request);
       if (this.closing || adapter.connection.signal.aborted) throw new Error("Adapter disconnected; start a new session.");
       session.remoteId = reply.sessionId;
@@ -167,6 +237,7 @@ export class Helper {
   private async setConfig(msg: Extract<PanelToHelper, { type: "set_config" }>): Promise<void> {
     const session = this.session(msg.sessionId);
     try {
+      await this.resume(msg.sessionId, session);
       const option = session.options.find(o => o.id === msg.optionId);
       if (!option) throw new Error("Setting not found; choose an available setting.");
       if (!option.options.some(o => o.value === msg.value)) throw new Error(`Invalid value for ${option.name}; choose one of its available options.`);
@@ -186,6 +257,8 @@ export class Helper {
     session.busy = true; session.cancelled = false;
     let prompt: ContentBlock[] | undefined;
     try {
+      await this.resume(msg.sessionId, session);
+      if (session.cancelled) { this.send({ type: "turn_done", sessionId: msg.sessionId, stopReason: "cancelled" }); return; }
       const context = msg.contextTabIds?.length ? `The user attached browser tab ids: ${msg.contextTabIds.join(", ")}. Read them with the get_page_text tool of the aisp_browser MCP server; these ids are tabs in the user's own browser, which no other browser tool can see.\n\n` : "";
       prompt = [{ type: "text", text: context + msg.text }, ...attachmentBlocks(msg.attachments, session.adapter)];
       const result = await session.adapter.connection.agent.request("session/prompt", { sessionId: session.remoteId, prompt });
@@ -205,6 +278,11 @@ export class Helper {
     if (!found) return;
     const [sessionId, session] = found;
     const u = params.update;
+    // session/load replays history already shown by the panel.
+    if (session.suspended) {
+      if (u.sessionUpdate === "config_option_update") session.options = configOptions(u.configOptions);
+      return;
+    }
     if ((u.sessionUpdate === "agent_message_chunk" || u.sessionUpdate === "agent_thought_chunk") && u.content.type === "text") {
       this.send({ type: u.sessionUpdate === "agent_message_chunk" ? "text_delta" : "thought_delta", sessionId, text: u.content.text });
     } else if (u.sessionUpdate === "config_option_update") {
@@ -240,12 +318,15 @@ export class Helper {
   async close(): Promise<void> {
     if (this.closing) return;
     this.closing = true;
+    for (const timer of this.idleTimers.values()) clearTimeout(timer);
+    this.idleTimers.clear();
     this.lifetime.abort();
     this.bridge.close();
     for (const permission of this.permissions.values()) permission.finish(false);
     await Promise.all([...this.adapters.values()].map(async adapter => {
       try { const a = await adapter; a.close(); await a.stopped; } catch { /* failed launch already stops its child */ }
     }));
+    await Promise.all([...this.stopping].map(adapter => adapter.stopped));
     await Promise.all([...this.sessions.values()].map(s => rm(s.cwd, { recursive: true, force: true }).catch(() => {})));
   }
 }

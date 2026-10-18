@@ -68,3 +68,21 @@ no content scripts, so page loads are unaffected.
 2. Package: packed extension with a fixed ID + Windows installer that registers the native host for Chrome/Edge/Thorium (reuses scripts/install-native-host.ps1) and checks Claude Code / Codex / Antigravity are installed.
 3. Distribute: Chrome Web Store (unlisted) for one-click install in Chrome and Thorium without the developer-mode warning; GitHub release as fallback.
 4. Optional: a small, generic upstream PR to Thorium only if needed (e.g. pre-installing an extension); no AI-specific browser patches.
+
+### Phase 1.6: Context engine, PDF → Markdown, screen sharing, permission policy (before Phase 2)
+Prompted by a real failure: "summarize 7.1" on a PDF tab ran >5 min. get_page_text can't read Chrome's PDF viewer,
+so the agent fell back to recursive PowerShell searches of the user's disk, with a permission prompt per command.
+1. **PDF → Markdown (helper).** Convert once and cache by SHA-256 under %LOCALAPPDATA%\ai-side-panel\docs\:
+   headings from bookmarks (font-size fallback), `<!-- p. N -->` page markers. Sources: file:// read by the helper,
+   http(s) fetched by the extension, PDF attachments converted instead of sent as blobs.
+2. **Document tools (agentic search, no vector DB):** doc_outline (TOC + page ranges), doc_search (keyword, page + snippet),
+   doc_read (section id like "7.1" or a page range, as Markdown). Multiple docs per chat (docId). Read-only, auto-allowed.
+3. **Citations:** agents cite `[p. N]`; the panel links them to the PDF tab at #page=N.
+4. **Screen sharing:** a "Share screen" button using Chrome's own picker (getDisplayMedia / desktopCapture): screen,
+   window or tab; while sharing, each sent message attaches one downscaled frame as an image. User-controlled indicator + Stop.
+5. **Permission policy + settings page:** reading tools auto-allowed by default; agents' own shell/file/computer-use tools
+   denied for panel chats (helper auto-denies non-aisp permission requests and disables tools where the adapter supports it);
+   an off-by-default toggle for PC access. Phase 2 actions (click/type/buy) always ask.
+6. **Later:** cached chapter summaries, graphify-style concept graph across documents, OCR for scanned PDFs, early Gemini sign-in check.
+Routing: helper doc engine → Sonnet 5.5; extension (screen share, citations, settings) → Gemini 3.8 Flash; permission policy →
+GPT-5.6 Luna or GPT-6.1 Sol after its usage reset; contract + integration + real tests → Opus.
