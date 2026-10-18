@@ -60,3 +60,11 @@ What parallel agents can't speed up:
 ## Open decisions
 - Repo location and name, and whether it goes on GitHub (default: local `C:\Users\you\ai-side-panel`, private).
 - Gemini: finish the one-time sign-in before Phase 1 integration.
+
+### Phase D: Slim + distribute as an add-on package (after Phase 1.5)
+Measured 2026-10-17 (working-set RAM): helper idle ~70 MB; open session ~620 MB (Claude) / ~625 MB (ChatGPT);
+no content scripts, so page loads are unaffected.
+1. Slim: launch adapters directly (no `npx`/`cmd` wrappers, ~-150 MB); background disconnects the helper when no panel is open (0 MB idle). Target ~400 MB per open chat.
+2. Package: packed extension with a fixed ID + Windows installer that registers the native host for Chrome/Edge/Thorium (reuses scripts/install-native-host.ps1) and checks Claude Code / Codex / Antigravity are installed.
+3. Distribute: Chrome Web Store (unlisted) for one-click install in Chrome and Thorium without the developer-mode warning; GitHub release as fallback.
+4. Optional: a small, generic upstream PR to Thorium only if needed (e.g. pre-installing an extension); no AI-specific browser patches.
