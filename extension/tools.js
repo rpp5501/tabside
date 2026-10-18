@@ -772,7 +772,7 @@ export async function searchHistory(args = {}) {
  *
  * Results:
  * - file:// -> { url, title, contentType: "application/pdf", filePath }
- * - http(s) -> { url, title, contentType, data: base64 } (capped at 100 MB)
+ * - http(s) -> { url, title, contentType, data: base64 } (capped at 48 MB)
  * - Not a PDF -> throws "This tab is not a PDF"
  */
 export async function fetchDocument(args = {}) {
@@ -859,13 +859,15 @@ export async function fetchDocument(args = {}) {
       throw new Error("This tab is not a PDF");
     }
 
-    const MAX_BYTES = 100 * 1024 * 1024; // 100 MB
+    // Chrome refuses native messages over 64 MiB, and base64 adds a third: larger PDFs must be opened from disk (file://) instead.
+    const MAX_BYTES = 48 * 1024 * 1024;
+    const TOO_BIG = "Document exceeds the 48 MB limit for PDFs opened over http(s); save it and open the file from disk, or attach it.";
     const contentLength = response.headers.get("content-length");
     if (contentLength) {
       const len = parseInt(contentLength, 10);
       if (!Number.isNaN(len) && len > MAX_BYTES) {
         throw new Error(
-          `Document exceeds 100 MB limit (${(len / (1024 * 1024)).toFixed(1)} MB)`
+          `${TOO_BIG} (${(len / (1024 * 1024)).toFixed(1)} MB)`
         );
       }
     }
@@ -881,7 +883,7 @@ export async function fetchDocument(args = {}) {
         totalBytes += value.byteLength;
         if (totalBytes > MAX_BYTES) {
           await reader.cancel();
-          throw new Error("Document exceeds 100 MB limit");
+          throw new Error(TOO_BIG);
         }
         chunks.push(value);
       }
@@ -894,7 +896,7 @@ export async function fetchDocument(args = {}) {
     } else {
       const buffer = await response.arrayBuffer();
       if (buffer.byteLength > MAX_BYTES) {
-        throw new Error("Document exceeds 100 MB limit");
+        throw new Error(TOO_BIG);
       }
       uint8Array = new Uint8Array(buffer);
     }
