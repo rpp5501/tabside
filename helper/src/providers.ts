@@ -6,7 +6,11 @@ import type { ProviderId, ProviderStatus, SignInState } from "../../shared/proto
 
 export const PROVIDER_IDS: ProviderId[] = ["claude", "codex", "gemini"];
 export interface Command { command: string; args: string[] }
-export interface Config { pcAccess?: boolean; geminiAcpPath?: string; idleSeconds?: number; providers?: Partial<Record<ProviderId, Command>> }
+export interface Config { pcAccess?: boolean; geminiAcpPath?: string; idleSeconds?: number; contextChars?: Partial<Record<ProviderId, number>>; providers?: Partial<Record<ProviderId, Command>> }
+
+// Characters of page/PDF text inlined per turn: Claude's window is 1M tokens, Codex's about 258k usable.
+const DEFAULT_CONTEXT_CHARS: Record<ProviderId, number> = { claude: 400_000, codex: 300_000, gemini: 400_000 };
+export function contextBudget(config: Config, provider: ProviderId): number { return config.contextChars?.[provider] ?? DEFAULT_CONTEXT_CHARS[provider]; }
 
 export async function loadConfig(): Promise<Config> {
   const path = join(process.env.LOCALAPPDATA ?? "", "ai-side-panel", "config.json");
@@ -18,7 +22,10 @@ export async function loadConfig(): Promise<Config> {
     if (config.idleSeconds !== undefined && (typeof config.idleSeconds !== "number" || !Number.isFinite(config.idleSeconds) || config.idleSeconds < 0 || config.idleSeconds * 1000 > 2_147_483_647)) {
       throw new Error("idleSeconds must be a nonnegative number no greater than 2147483.647");
     }
+    if (config.contextChars !== undefined && (!config.contextChars || typeof config.contextChars !== "object" || Array.isArray(config.contextChars))) throw new Error("contextChars must be an object");
     for (const id of PROVIDER_IDS) {
+      const n = config.contextChars?.[id];
+      if (n !== undefined && (typeof n !== "number" || !Number.isInteger(n) || n < 0)) throw new Error(`contextChars.${id} must be a nonnegative integer`);
       const c = config.providers?.[id];
       if (c !== undefined && (!c || typeof c.command !== "string" || !c.command || !Array.isArray(c.args) || !c.args.every((a: unknown) => typeof a === "string"))) {
         throw new Error(`providers.${id} must contain command and args`);

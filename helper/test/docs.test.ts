@@ -255,7 +255,7 @@ test("DocumentEngine handles doc_outline, doc_search and doc_read including sect
 });
 
 // Full helper integration test harness
-async function docHarness(t: TestContext, mode = "normal") {
+async function docHarness(t: TestContext, mode = "normal", extraConfig: object = {}) {
   const dir = await mkdtemp(join(tmpdir(), "doc-helper-test-"));
   await mkdir(join(dir, "ai-side-panel"));
   const stub = fileURLToPath(new URL("./stub-agent.js", import.meta.url));
@@ -263,7 +263,7 @@ async function docHarness(t: TestContext, mode = "normal") {
   const command = { command: process.execPath, args: [stub, mode, log] };
   await writeFile(
     join(dir, "ai-side-panel/config.json"),
-    JSON.stringify({ idleSeconds: 0, providers: { claude: command, codex: command, gemini: command } }),
+    JSON.stringify({ idleSeconds: 0, ...extraConfig, providers: { claude: command, codex: command, gemini: command } }),
   );
   const p = spawn(process.execPath, [fileURLToPath(new URL("../src/index.js", import.meta.url))], {
     env: { ...process.env, LOCALAPPDATA: dir, TEMP: dir, TMP: dir },
@@ -313,7 +313,7 @@ async function docHarness(t: TestContext, mode = "normal") {
     throw new Error(`Waiting for ${type}; queued ${JSON.stringify(messages)}; stderr ${stderr}; agent errors ${JSON.stringify(agentErrors)}`);
   }
 
-  async function session(provider: "codex" = "codex") {
+  async function session(provider: "claude" | "codex" = "codex") {
     send({ type: "new_session", provider });
     const started = await next("session_started");
     await next("session_config");
@@ -323,8 +323,8 @@ async function docHarness(t: TestContext, mode = "normal") {
   return { send, next, session, messages, dir, log };
 }
 
-test("PDF attachment is converted, cached, emits document_ready and adds a bounded outline with citation instruction", { timeout: 20_000 }, async (t) => {
-  const h = await docHarness(t);
+test("PDF attachment too big for the budget is converted, cached, emits document_ready and adds a bounded outline with citation instruction", { timeout: 20_000 }, async (t) => {
+  const h = await docHarness(t, "normal", { contextChars: { codex: 400 } });
   const started = await h.session();
   const pdfBytes = await createSamplePdf(true);
   const base64Data = Buffer.from(pdfBytes).toString("base64");
@@ -344,7 +344,8 @@ test("PDF attachment is converted, cached, emits document_ready and adds a bound
   // Inspect the content prompt received by stub-agent
   const delta = await h.next("text_delta");
   const promptBlocks = JSON.parse(delta.text);
-  assert.equal(promptBlocks.length, 2);
+  assert.equal(promptBlocks.length, 3); // context note, outline, then the question last
+  assert.equal(promptBlocks[2].text, "inspect-content");
 
   // First block contains citation instruction
   assert.match(promptBlocks[0].text, /Cite as \[p\. N\] using the physical page number N from the markers/);
@@ -360,7 +361,7 @@ test("PDF attachment is converted, cached, emits document_ready and adds a bound
 });
 
 test("explicit PDF reference embeds the section before the agent can request tools", { timeout: 20_000 }, async t => {
-  const h = await docHarness(t);
+  const h = await docHarness(t, "normal", { contextChars: { codex: 600 } });
   const started = await h.session();
   h.send({ type: "prompt", sessionId: started.sessionId, text: "inspect-content: summarize §7.1", attachments: [
     { kind: "file", name: "book.pdf", mimeType: "application/pdf", data: Buffer.from(await createSamplePdf(true, true)).toString("base64") },
@@ -408,7 +409,8 @@ for (const readable of [true, false]) test(`ordinary context tabs: page text ${r
   }
   const blocks = JSON.parse((await h.next("text_delta")).text);
   if (readable) {
-    assert.equal(blocks.length, 2);
+    assert.equal(blocks.length, 3); // note, page, question last
+    assert.equal(blocks[2].text, "inspect-content: version 6.5");
     assert.match(blocks[0].text, /\(id 43\) is included below/);
     assert.doesNotMatch(blocks[0].text, /Read them with the get_page_text/);
     assert.match(blocks[1].text, /^<page tabId="43" title="Release notes" url="https:\/\/example.com\/notes">\nVersion 6\.5 adds speed\.\n<\/page>$/);
@@ -802,3 +804,111 @@ test("doc_read on a scanned page says it is an image instead of returning empty 
   });
 });
 
+
+// Large-context behaviour: shared per-provider budget, whole content when it fits, send once per chat.
+type Harness = Awaited<ReturnType<typeof docHarness>>;
+const pageOf = (text: string, tabId = 42) => ({ title: "Big page", url: "https://example.com/big", text });
+async function ask(h: Harness, sessionId: string, tabId: number, page: { title: string; url: string; text: string }, question = "inspect-content: q") {
+  h.send({ type: "prompt", sessionId, text: question, contextTabIds: [tabId] });
+  for (let i = 0; i < 2; i++) {
+    const call = await h.next("tool_call");
+    if (call.tool === "fetch_document") h.send({ type: "tool_result", callId: call.callId, ok: false, error: "This tab is not a PDF" });
+    else h.send({ type: "tool_result", callId: call.callId, ok: true, result: page });
+  }
+  const blocks = JSON.parse((await h.next("text_delta")).text);
+  await h.next("turn_done");
+  return blocks as any[];
+}
+const sentChars = (blocks: any[]) => blocks.reduce((n, b) => n + (b.text?.length ?? b.resource?.text?.length ?? 0), 0);
+
+test("a 300k-char page is sent whole to Claude, question last; Codex cuts it at its smaller budget and says so", { timeout: 30_000 }, async t => {
+  const h = await docHarness(t, "normal", { contextChars: { codex: 100_000 } });
+  const text = "word ".repeat(60_000);
+  const claude = await h.session("claude");
+  const whole = await ask(h, claude.sessionId, 42, pageOf(text));
+  assert.equal(whole.length, 3);
+  assert.ok(whole[1].text.includes(text) && !whole[1].text.includes("get_page_text has the rest"));
+  assert.equal(whole[2].text, "inspect-content: q");
+  const codex = await h.session("codex");
+  const cut = await ask(h, codex.sessionId, 42, pageOf(text));
+  assert.ok(cut[1].text.length < 100_500);
+  assert.match(cut[1].text, /\[Included the first 100000 of 300000 characters; get_page_text has the rest\.\]/);
+});
+
+test("a book bigger than the budget falls back to question-relevant sections plus outline", { timeout: 120_000 }, async t => {
+  const h = await docHarness(t);
+  const started = await h.session("claude");
+  const doc = await PDFDocument.create();
+  const outlineRefs: any[] = [], line = "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau";
+  const pages = Array.from({ length: 420 }, (_, p) => {
+    const page = doc.addPage([612, 792]);
+    if (p % 140 === 0) page.drawText(`${p / 140 + 1}.1 Part ${p / 140 + 1}`, { x: 20, y: 770, size: 8 });
+    for (let l = 0; l < 62; l++) page.drawText(`${line} ${p}.${l}`, { x: 20, y: 755 - l * 12, size: 5 });
+    return page;
+  });
+  const ctx = doc.context, root = ctx.nextRef();
+  for (const p of [0, 140, 280]) { const ref = ctx.nextRef(); outlineRefs.push(ref); ctx.assign(ref, ctx.obj({ Title: PDFString.of(`${p / 140 + 1}.1 Part ${p / 140 + 1}`), Parent: root, Dest: ctx.obj([pages[p].ref, PDFName.of("Fit")]) })); }
+  outlineRefs.forEach((r, i) => { const d = ctx.lookup(r) as any; if (i) d.set(PDFName.of("Prev"), outlineRefs[i - 1]); if (i < 2) d.set(PDFName.of("Next"), outlineRefs[i + 1]); });
+  ctx.assign(root, ctx.obj({ Type: "Outlines", First: outlineRefs[0], Last: outlineRefs[2], Count: 3 }));
+  doc.catalog.set(PDFName.of("Outlines"), root);
+  const data = Buffer.from(await doc.save()).toString("base64");
+  h.send({ type: "prompt", sessionId: started.sessionId, text: "inspect-content: summarize section 2.1", attachments: [{ kind: "file", name: "big.pdf", mimeType: "application/pdf", data }] });
+  const ready = await h.next("document_ready");
+  const blocks = JSON.parse((await h.next("text_delta")).text);
+  await h.next("turn_done");
+  const sections = blocks.filter((b: any) => b.type === "resource");
+  assert.equal(sections.length, 1);
+  assert.match(decodeURIComponent(sections[0].resource.uri), /section 2\.1 \(pp\. 141–280\)/);
+  assert.ok(sentChars(blocks) < 410_000, `fallback stays within the budget, got ${sentChars(blocks)}`); // the 2 MB+ book is never sent whole
+  assert.match(sections[0].resource.text, /use doc_read for the remaining content/); assert.ok(ready.docId);
+  assert.equal(blocks.at(-1).text, "inspect-content: summarize section 2.1");
+});
+
+test("a document that fits is sent whole with its outline first, then only noted as unchanged", { timeout: 30_000 }, async t => {
+  const h = await docHarness(t);
+  const started = await h.session("claude");
+  const attachments = [{ kind: "file", name: "book.pdf", mimeType: "application/pdf", data: Buffer.from(await createSamplePdf(true)).toString("base64") }];
+  h.send({ type: "prompt", sessionId: started.sessionId, text: "inspect-content: first", attachments });
+  await h.next("document_ready");
+  const first = JSON.parse((await h.next("text_delta")).text);
+  await h.next("turn_done");
+  const whole = first.find((b: any) => b.type === "resource").resource.text as string;
+  assert.ok(whole.indexOf("Outline:") < whole.indexOf("<!-- p. 1"));
+  assert.match(whole, /<!-- p\. 4/);
+  assert.match(first[0].text, /Cite as \[p\. N\]/);
+  h.send({ type: "prompt", sessionId: started.sessionId, text: "inspect-content: second", attachments });
+  await h.next("document_ready");
+  const second = JSON.parse((await h.next("text_delta")).text);
+  await h.next("turn_done");
+  assert.equal(second.length, 1);
+  assert.match(second[0].text, /was sent earlier in this chat and has not changed\.\n\ninspect-content: second$/);
+});
+
+test("the second prompt in a chat sends an 'unchanged' note instead of the page text; a changed page is sent again", { timeout: 30_000 }, async t => {
+  const h = await docHarness(t);
+  const { sessionId } = await h.session("claude");
+  const a = pageOf("first version of the page " + "x".repeat(1000));
+  const one = await ask(h, sessionId, 42, a);
+  assert.ok(one.some(b => b.text?.startsWith("<page tabId=\"42\"")));
+  const two = await ask(h, sessionId, 42, a, "inspect-content: follow-up");
+  assert.equal(two.length, 1);
+  assert.equal(two[0].text, 'The text of tab 42 ("Big page", https://example.com/big) was sent earlier in this chat and has not changed.\n\ninspect-content: follow-up');
+  const changed = await ask(h, sessionId, 42, { ...a, text: a.text + " edited" });
+  assert.ok(changed.some(b => b.text?.startsWith("<page tabId=\"42\"") && b.text.includes("edited")));
+  const other = await docHarness(t);
+  const fresh = await other.session("claude"); // a new chat gets the text again
+  assert.ok((await ask(other, fresh.sessionId, 42, a)).some(b => b.text?.startsWith("<page tabId=\"42\"")));
+});
+
+test("config contextChars overrides the default and is validated", { timeout: 30_000 }, async t => {
+  const h = await docHarness(t, "normal", { contextChars: { claude: 2_000 } });
+  const { sessionId } = await h.session("claude");
+  const blocks = await ask(h, sessionId, 42, pageOf("y".repeat(10_000)));
+  assert.match(blocks[1].text, /\[Included the first 2000 of 10000 characters; get_page_text has the rest\.\]/);
+  const { loadConfig } = await import("../src/providers.js");
+  const dir = await mkdtemp(join(tmpdir(), "ctx-config-")), previous = process.env.LOCALAPPDATA;
+  t.after(async () => { process.env.LOCALAPPDATA = previous; await rm(dir, { recursive: true, force: true }); });
+  await mkdir(join(dir, "ai-side-panel")); process.env.LOCALAPPDATA = dir;
+  await writeFile(join(dir, "ai-side-panel/config.json"), JSON.stringify({ contextChars: { codex: -1 } }));
+  await assert.rejects(loadConfig(), /contextChars\.codex must be a nonnegative integer/);
+});

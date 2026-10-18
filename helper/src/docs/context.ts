@@ -109,6 +109,15 @@ function capped(text: string, limit: number): string {
   return text.slice(0, Math.max(0, limit - notice.length)) + notice.slice(0, limit);
 }
 
+const outlineText = (doc: LoadedDoc) => doc.metadata.outline.map(e => `${e.id && !e.title.startsWith(e.id) ? e.id + " " : ""}${e.title} (pp. ${e.fromPage}–${e.toPage})`).join("\n");
+
+/** The whole document as one block (outline first) when it fits in maxChars; undefined otherwise. */
+export function buildWholeDocument(doc: LoadedDoc, maxChars: number): ContentBlock | undefined {
+  const head = `Document "${doc.metadata.title}" (docId=${doc.metadata.docId}, ${doc.metadata.pages} pages). Full text below; cite [p. N].\nOutline:\n${outlineText(doc)}\n\n`;
+  if (head.length + doc.markdown.length > maxChars) return undefined;
+  return { type: "resource", resource: { uri: `file:///documents/${doc.metadata.docId}/${encodeURIComponent(doc.metadata.title)}.md`, mimeType: "text/markdown", text: head + doc.markdown } };
+}
+
 export function buildDocumentContext(doc: LoadedDoc | undefined, text: string, maxChars = 40_000): ContentBlock[] {
   if (!doc) return [];
   const references = parseDocumentReferences(text, true);
@@ -129,7 +138,7 @@ export function buildDocumentContext(doc: LoadedDoc | undefined, text: string, m
   if (blocks.length) blocks.unshift({ type: "text", text: "The relevant section is included; answer from it and cite [p. N]. Use doc_* tools only if something is missing." });
   if (!references.length || unresolved) {
     const header = `Document "${doc.metadata.title}" (docId=${doc.metadata.docId}, ${doc.metadata.pages} pages). ${unresolved ? "Some references were not resolved. " : ""}Read the needed range with doc_read; cite [p. N].\n`;
-    blocks.push({ type: "text", text: capped(header + doc.metadata.outline.map(e => `${e.id && !e.title.startsWith(e.id) ? e.id + " " : ""}${e.title} (pp. ${e.fromPage}–${e.toPage})`).join("\n"), 6000) });
+    blocks.push({ type: "text", text: capped(header + outlineText(doc), 6000) });
   }
   return blocks;
 }

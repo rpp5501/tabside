@@ -34,12 +34,14 @@ for (const kind of ["http", "http (no .pdf in the url, detected by content type)
     if (kind === "file") expect(result.result.filePath).toBe(fileURLToPath(url));
     else expect(result.result.data).toBeTruthy(); // http: the extension downloaded it and sent base64
 
-    // Section 7.1 (and only the section) went into the prompt, with page markers and the citation instruction.
+    // The 4-page sample fits the context budget: the whole document went into the prompt (outline first), with page markers and the citation instruction, and the question last.
     const text = injected(ext);
     expect(text).toContain("7.1 Convex sets");
     expect(text).toContain("A convex set contains the line segment");
-    expect(text).not.toContain("maximum margin"); // 7.2 is not part of "7.1"
+    expect(text).toContain("maximum margin");
     expect(text).toMatch(/<!-- p\. 3 -->/);
+    expect(text.indexOf("Outline:")).toBeLessThan(text.indexOf("<!-- p. 1"));
+    expect(ext.prompts().at(-1)!.blocks.at(-1).text).toMatch(/^summarize 7\.1/); // the panel appends a screenshot note
     expect(ext.prompts().at(-1)!.text).toContain("Cite as [p. N]");
     expect(ext.prompts().at(-1)!.text).not.toContain("browser tab ids"); // a PDF chip is replaced by the document, not passed as a tab
 
@@ -52,7 +54,9 @@ for (const kind of ["http", "http (no .pdf in the url, detected by content type)
     // The second question in the same chat reuses the document: no new fetch, no new conversion.
     const a2 = await panel.askTimed("and what about 7.2?");
     metric("pdf", `${kind} sample PDF: second question -> answer`, a2.done);
-    expect(injected(ext)).toContain("maximum margin");
+    // Sent once per chat: the follow-up carries a one-line note instead of the document again.
+    expect(injected(ext)).toBe("");
+    expect(ext.prompts().at(-1)!.text).toMatch(/was sent earlier in this chat and has not changed\./);
     // Each question asks the extension again, but the second answer is "cached" (http) / only a path (file): no download, no new conversion.
     const fetchResults = ext.nm("tool_result", "in").filter(r => r.msg.ok && r.msg.result?.contentType === "application/pdf");
     expect(fetchResults.length).toBeGreaterThanOrEqual(2);
