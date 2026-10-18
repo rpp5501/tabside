@@ -116,6 +116,20 @@ async function handle(m: any): Promise<void> {
       const sessionId = m.params.sessionId;
       assert.ok(sessions.has(sessionId));
       const text = m.params.prompt.filter((b: any) => b.type === "text").at(-1).text as string; // the question is the last text block
+      if (text.startsWith("coalesce-")) {
+        const chunk = (kind: string, value: string) => update(sessionId, { sessionUpdate: kind, content: { type: "text", text: value } });
+        for (let i = 0; i < 640; i++) chunk("agent_message_chunk", `${i}:😀\n`);
+        if (text !== "coalesce-turn") {
+          // The cancel record proves exactly which prefix the helper must retain.
+          if (log) appendFileSync(log, JSON.stringify({ method: "chunks-sent", count: 640 }) + "\n");
+          await new Promise<void>(resolve => cancelled.set(sessionId, resolve));
+          cancelled.delete(sessionId); result = { stopReason: "cancelled" }; break;
+        }
+        update(sessionId, { sessionUpdate: "tool_call", toolCallId: "batch", title: "Between chunks", status: "in_progress" });
+        for (let i = 0; i < 300; i++) chunk("agent_thought_chunk", `think${i} `);
+        for (let i = 0; i < 640; i++) chunk("agent_message_chunk", `tail${i} `);
+        result = { stopReason: "end_turn" }; break;
+      }
       if (text === "attachment-size") {
         update(sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: String(Buffer.from(m.params.prompt[1].resource.blob, "base64").length) } });
         result = { stopReason: "end_turn" }; break;

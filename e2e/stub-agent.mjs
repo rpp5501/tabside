@@ -73,6 +73,20 @@ async function prompt(sessionId, blocks) {
   const body = blocks.filter(b => b.type === "text").map(b => b.text).join("\n");
   cancelled.delete(sessionId);
   if (flags["delay-prompt"]) await sleep(Number(flags["delay-prompt"]));
+  if (body.includes("#stream-perf")) {
+    const start = Date.now();
+    let sent = 0;
+    while (sent < 320) {
+      if (cancelled.has(sessionId)) return "cancelled";
+      // Windows timers can wake every ~15 ms; catch up to keep the requested chunk rate.
+      while (sent < 320 && sent * 1000 / 150 <= Date.now() - start) {
+        text(sessionId, "0123456789abcdef".repeat(4)); sent++;
+      }
+      if (sent < 320) await sleep(1);
+    }
+    record({ method: "stream-end", chunks: 320, bytes: 20480, elapsed: Date.now() - start });
+    return "end_turn";
+  }
   let m;
   if (body.includes("#die")) process.exit(3);
   if (body.includes("#slow")) {

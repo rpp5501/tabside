@@ -41,7 +41,7 @@ export interface AgentRecord { method: string; params?: any; t: number; pid: num
 export interface NmRecord { t: number; dir: "in" | "out" | "launch"; msg: any }
 
 /** Numbers for the final timing/resource report (see metrics-reporter.mjs). */
-export const METRICS_FILE = join(HERE, ".tmp/metrics.jsonl");
+export const METRICS_FILE = process.env.AISP_E2E_METRICS_FILE ?? join(HERE, `.tmp/metrics-${process.pid}.jsonl`);
 export function metric(group: string, name: string, value: number, unit = "ms") {
   mkdirSync(dirname(METRICS_FILE), { recursive: true });
   appendFileSync(METRICS_FILE, JSON.stringify({ group, name, value: Math.round(value * 10) / 10, unit }) + "\n");
