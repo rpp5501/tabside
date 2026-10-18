@@ -167,6 +167,24 @@ test("Cache stores SHA-256 .json and .md files and returns instant cache hit", a
   assert.equal(loaded.metadata.title, first.metadata.title);
 });
 
+test("pre-conversion and foreground conversion share the same in-flight document", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "docs-preconvert-test-"));
+  const previous = process.env.LOCALAPPDATA;
+  process.env.LOCALAPPDATA = dir;
+  t.after(async () => {
+    if (previous === undefined) delete process.env.LOCALAPPDATA; else process.env.LOCALAPPDATA = previous;
+    await rm(dir, { recursive: true, force: true });
+  });
+  const bytes = await createSamplePdf();
+  const first = getOrConvertDocument(bytes, "Pre-converted");
+  const second = getOrConvertDocument(bytes, "Foreground");
+  assert.equal(first, second);
+  const [a, b] = await Promise.all([first, second]);
+  assert.equal(a, b);
+  assert.equal(a.cacheHit, false);
+  assert.equal((await getOrConvertDocument(bytes)).cacheHit, true);
+});
+
 test("DocumentEngine handles doc_outline, doc_search and doc_read including section 7.1", async (t) => {
   const tempDir = await mkdtemp(join(tmpdir(), "docs-engine-test-"));
   const origLocal = process.env.LOCALAPPDATA;
@@ -307,11 +325,57 @@ test("PDF attachment is converted, cached, emits document_ready and replaces pro
   assert.equal(promptBlocks.length, 2);
 
   // First block contains citation instruction
-  assert.match(promptBlocks[0].text, /cite as \[p\. N\] using the physical page number N from the markers/);
+  assert.match(promptBlocks[0].text, /Cite as \[p\. N\] using the physical page number N from the markers/);
 
   // Second block is the replaced attachment text
-  assert.match(promptBlocks[1].text, /Attached document ".*" \(docId=[a-f0-9]+, 4 pages\)\. Use doc_outline, doc_search and doc_read to answer; cite as \[p\. N\] using the physical page number N from the markers/);
+  assert.match(promptBlocks[1].text, /Document ".*" \(docId=[a-f0-9]+, 4 pages\)/);
+  assert.match(promptBlocks[1].text, /7\.1 Convex sets \(pp\. 3–3\)/);
 
+  await h.next("turn_done");
+});
+
+test("explicit PDF reference embeds the section before the agent can request tools", { timeout: 20_000 }, async t => {
+  const h = await docHarness(t);
+  const started = await h.session();
+  h.send({ type: "prompt", sessionId: started.sessionId, text: "inspect-content: summarize §7.1", attachments: [
+    { kind: "file", name: "book.pdf", mimeType: "application/pdf", data: Buffer.from(await createSamplePdf(true, true)).toString("base64") },
+  ] });
+  await h.next("document_ready");
+  const blocks = JSON.parse((await h.next("text_delta")).text);
+  const excerpt = blocks.find((b: any) => b.type === "resource");
+  assert.ok(excerpt);
+  assert.match(decodeURIComponent(excerpt.resource.uri), /section 7\.1 \(pp\. 3–3\)\.md/);
+  assert.match(excerpt.resource.text, /<!-- p\. 3 \(printed 130\) -->/);
+  assert.ok(!excerpt.resource.text.includes("<!-- p. 4"));
+  assert.ok(h.messages.every(m => m.type !== "tool_call"));
+  await h.next("turn_done");
+});
+
+test("prompt pre-converts PDF tabs and embeds context before contacting the agent", { timeout: 20_000 }, async t => {
+  const h = await docHarness(t);
+  const started = await h.session();
+  h.send({ type: "prompt", sessionId: started.sessionId, text: "inspect-content: summarize section 7.1", contextTabIds: [42] });
+  const fetch = await h.next("tool_call");
+  assert.equal(fetch.tool, "fetch_document");
+  assert.deepEqual(fetch.args, { tabId: 42 });
+  h.send({ type: "tool_result", callId: fetch.callId, ok: true, result: { title: "Tab Book", contentType: "application/pdf", data: Buffer.from(await createSamplePdf()).toString("base64") } });
+  await h.next("document_ready");
+  const blocks = JSON.parse((await h.next("text_delta")).text);
+  assert.match(JSON.stringify(blocks), /7\.1 Convex sets/);
+  assert.ok(blocks.some((b: any) => b.type === "resource"));
+  assert.ok(!blocks[0].text.includes("Read them with the get_page_text"));
+  await h.next("turn_done");
+});
+
+test("ordinary context tabs do not inject document references", { timeout: 20_000 }, async t => {
+  const h = await docHarness(t);
+  const started = await h.session();
+  h.send({ type: "prompt", sessionId: started.sessionId, text: "inspect-content: version 6.5", contextTabIds: [43] });
+  const fetch = await h.next("tool_call");
+  h.send({ type: "tool_result", callId: fetch.callId, ok: false, error: "This tab is not a PDF" });
+  const blocks = JSON.parse((await h.next("text_delta")).text);
+  assert.equal(blocks.length, 1);
+  assert.match(blocks[0].text, /get_page_text/);
   await h.next("turn_done");
 });
 

@@ -13,7 +13,7 @@ const inFlightConversions = new Map<
   Promise<{ metadata: DocumentMetadata; markdown: string; cacheHit: boolean }>
 >();
 
-export async function getOrConvertDocument(
+export function getOrConvertDocument(
   pdfBytes: Uint8Array,
   fallbackTitle?: string,
 ): Promise<{ metadata: DocumentMetadata; markdown: string; cacheHit: boolean }> {
@@ -21,40 +21,37 @@ export async function getOrConvertDocument(
   const dir = getDocsCacheDir();
   const mdPath = join(dir, `${sha}.md`);
   const jsonPath = join(dir, `${sha}.json`);
+  const key = join(dir, sha);
+  const existing = inFlightConversions.get(key);
+  if (existing) return existing;
 
-  try {
-    const [jsonStr, markdown] = await Promise.all([
-      readFile(jsonPath, "utf8"),
-      readFile(mdPath, "utf8"),
-    ]);
-    const metadata = JSON.parse(jsonStr) as DocumentMetadata;
-    return { metadata, markdown, cacheHit: true };
-  } catch {
-    // Cache miss: share one in-flight conversion for concurrent calls
-    let pending = inFlightConversions.get(sha);
-    if (!pending) {
-      pending = (async () => {
-        const result = await convertPdfToMarkdown(pdfBytes, fallbackTitle);
-        await mkdir(dir, { recursive: true });
-        await Promise.all([
-          writeFile(jsonPath, JSON.stringify(result.metadata, null, 2), "utf8"),
-          writeFile(mdPath, result.markdown, "utf8"),
-        ]);
-        return { metadata: result.metadata, markdown: result.markdown, cacheHit: false };
-      })();
-      inFlightConversions.set(sha, pending);
-      pending.finally(() => {
-        inFlightConversions.delete(sha);
-      });
+  const pending = (async () => {
+    try {
+      const [jsonStr, markdown] = await Promise.all([
+        readFile(jsonPath, "utf8"),
+        readFile(mdPath, "utf8"),
+      ]);
+      const metadata = JSON.parse(jsonStr) as DocumentMetadata;
+      return { metadata, markdown, cacheHit: true };
+    } catch {
+      const result = await convertPdfToMarkdown(pdfBytes, fallbackTitle);
+      await mkdir(dir, { recursive: true });
+      await Promise.all([
+        writeFile(jsonPath, JSON.stringify(result.metadata, null, 2), "utf8"),
+        writeFile(mdPath, result.markdown, "utf8"),
+      ]);
+      return { metadata: result.metadata, markdown: result.markdown, cacheHit: false };
     }
-    return await pending;
-  }
+  })();
+  inFlightConversions.set(key, pending);
+  void pending.then(() => inFlightConversions.delete(key), () => inFlightConversions.delete(key));
+  return pending;
 }
 
 export async function loadCachedDocument(
   docId: string,
 ): Promise<{ metadata: DocumentMetadata; markdown: string } | null> {
-  const inFlight = inFlightConversions.get(docId);
+  const inFlight = inFlightConversions.get(join(getDocsCacheDir(), docId));
   if (inFlight) {
     const res = await inFlight;
     return { metadata: res.metadata, markdown: res.markdown };

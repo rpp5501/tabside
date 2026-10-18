@@ -62,6 +62,12 @@ test("adapterEnvironment disables codex shell tools when pcAccess is false", () 
   assert.equal(envWithAccess.CODEX_CONFIG, undefined);
 });
 
+test("Claude loads MCP tools directly without ToolSearch in either access mode", () => {
+  assert.equal(adapterEnvironment(false, "claude").ENABLE_TOOL_SEARCH, "false");
+  assert.equal(adapterEnvironment(true, "claude").ENABLE_TOOL_SEARCH, "false");
+  assert.equal(adapterEnvironment(false, "codex").ENABLE_TOOL_SEARCH, undefined);
+});
+
 test("adapterInitTimeout allocates 180 s for gemini and 60 s for other providers", () => {
   assert.equal(adapterInitTimeout("gemini"), 180_000);
   assert.equal(adapterInitTimeout("claude"), 60_000);

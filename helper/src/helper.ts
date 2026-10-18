@@ -8,6 +8,7 @@ import { PROTOCOL_VERSION, type ConfigOption, type PanelToHelper, type HelperToP
 import { Adapter } from "./acp.js";
 import { BrowserBridge } from "./browser-mcp.js";
 import { loadConfig, PROVIDER_IDS, providerStatuses } from "./providers.js";
+import { buildDocumentContext } from "./docs/context.js";
 
 interface Session {
   adapter: Adapter;
@@ -402,15 +403,17 @@ export class Helper {
     this.send({ type: "session_config", sessionId: msg.sessionId, options: session.options });
   }
 
+  // Internal pre-conversion hook; the extension can wire attachment receipt here later.
+  preconvertDocument(bytes: Uint8Array, title?: string) {
+    return this.bridge.getDocEngine().getOrConvert(bytes, title);
+  }
+
   private async prompt(msg: Extract<PanelToHelper, { type: "prompt" }>): Promise<void> {
     const session = this.session(msg.sessionId);
     if (session.busy) throw new Error("A turn is already running; wait or press Stop.");
     session.busy = true; session.cancelled = false;
     let prompt: ContentBlock[] | undefined;
     try {
-      await this.resume(msg.sessionId, session);
-      if (session.cancelled) { this.send({ type: "turn_done", sessionId: msg.sessionId, stopReason: "cancelled" }); return; }
-
       const rawAttachments = msg.attachments;
       const pdfAttachments: any[] = [];
       const otherAttachments: Attachment[] = [];
@@ -427,8 +430,8 @@ export class Helper {
         }
       }
 
-      const pdfBlocks: ContentBlock[] = [];
-      for (const a of pdfAttachments) {
+      // Start as soon as attachments arrive, overlapping conversion/cache I/O with session resume.
+      const pendingDocuments = pdfAttachments.map(async a => {
         let bytes: Uint8Array;
         if (typeof a.data === "string") {
           bytes = Buffer.from(a.data, "base64");
@@ -437,8 +440,9 @@ export class Helper {
         } else {
           throw new Error("Invalid attachment; provide a name, MIME type and text or base64 data.");
         }
-        if (bytes.length > 20 * 1024 * 1024) throw new Error(`Attachment ${a.name} exceeds 20 MB; attach a smaller file.`);
-        const { metadata } = await this.bridge.getDocEngine().getOrConvert(bytes, a.name);
+        if (bytes.length > 100 * 1024 * 1024) throw new Error(`PDF attachment ${a.name} exceeds 100 MB; attach a smaller file.`);
+        const doc = await this.preconvertDocument(bytes, a.name);
+        const { metadata } = doc;
         this.send({
           type: "document_ready",
           sessionId: msg.sessionId,
@@ -447,10 +451,25 @@ export class Helper {
           pages: metadata.pages,
           source: a.name,
         });
-        pdfBlocks.push({
-          type: "text",
-          text: `Attached document "${metadata.title}" (docId=${metadata.docId}, ${metadata.pages} pages). Use doc_outline, doc_search and doc_read to answer; cite as [p. N] using the physical page number N from the markers (you may add the printed page after, e.g. "[p. 153] (printed 131)").`,
-        });
+        return doc;
+      });
+      // PDF tabs get the same context injection as attachments; tabDocId caches per tab and sends document_ready once.
+      const pendingTabs = [...new Set(msg.contextTabIds ?? [])].map(async tabId => {
+        try {
+          return { tabId, doc: await this.bridge.getDocEngine().get(await this.bridge.tabDocId(msg.sessionId, tabId)) };
+        } catch (error) {
+          if (/not a PDF/i.test((error as Error).message)) return { tabId, doc: undefined };
+          throw error;
+        }
+      });
+      const [documents, tabDocuments] = await Promise.all([Promise.all(pendingDocuments), Promise.all(pendingTabs), this.resume(msg.sessionId, session)]);
+      if (session.cancelled) { this.send({ type: "turn_done", sessionId: msg.sessionId, stopReason: "cancelled" }); return; }
+      const pdfBlocks: ContentBlock[] = [];
+      let remaining = 40_000;
+      for (const doc of [...documents, ...tabDocuments.flatMap(t => t.doc ? [t.doc] : [])]) {
+        const blocks = buildDocumentContext(doc, msg.text, remaining);
+        remaining -= blocks.reduce((n, b) => n + (b.type === "resource" && "text" in b.resource ? b.resource.text.length : 0), 0);
+        pdfBlocks.push(...blocks);
       }
 
       const otherBlocks = attachmentBlocks(otherAttachments, session.adapter);
@@ -459,10 +478,11 @@ export class Helper {
       let citationInstruction = "";
       if (hasDoc && !session.documentCitationSent) {
         session.documentCitationSent = true;
-        citationInstruction = 'Use doc_outline, doc_search and doc_read to answer; cite as [p. N] using the physical page number N from the markers (you may add the printed page after, e.g. "[p. 153] (printed 131)").\n\n';
+        citationInstruction = 'Cite as [p. N] using the physical page number N from the markers (you may add the printed page after, e.g. "[p. 153] (printed 131)").\n\n';
       }
 
-      const context = msg.contextTabIds?.length ? `The user attached browser tab ids: ${msg.contextTabIds.join(", ")}. Read them with the get_page_text tool of the aisp_browser MCP server; these ids are tabs in the user's own browser, which no other browser tool can see.\n\n` : "";
+      const pageTabIds = tabDocuments.filter(t => !t.doc).map(t => t.tabId);
+      const context = pageTabIds.length ? `The user attached browser tab ids: ${pageTabIds.join(", ")}. Read them with the get_page_text tool of the aisp_browser MCP server; these ids are tabs in the user's own browser, which no other browser tool can see.\n\n` : "";
       prompt = [{ type: "text", text: citationInstruction + context + msg.text }, ...pdfBlocks, ...otherBlocks];
       const result = await session.adapter.connection.agent.request("session/prompt", { sessionId: session.remoteId, prompt });
       if ((result as { _meta?: unknown })._meta) {
