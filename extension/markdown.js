@@ -34,7 +34,7 @@ function renderMath(tex, displayMode) {
   }
 }
 
-// Inline token regex:
+// Inline tokens, in match order:
 // 1. inline code `...`
 // 2. display math \[...\]
 // 3. display math $$...$$
@@ -45,49 +45,169 @@ function renderMath(tex, displayMode) {
 // 8. strikethrough ~~...~~
 // 9. citation [p. N] / [pp. N-M]
 // 10. link [text](url)
-const INLINE = /`([^`\n]+)`|\\\[([\s\S]+?)\\\]|\$\$([\s\S]+?)\$\$|\\\(([\s\S]+?)\\\)|\$(?!\s)([^\$\n]+?)(?<!\s)\$|\*\*(.+?)\*\*|(?<![*\w])\*(?!\s)(.+?)(?<!\s)\*(?!\*)|~~([^~\n]+?)~~|\[(pp?\.\s*\d+(?:\s*[\u2013\u2014\-]\s*\d+)?)\](?!\()|\[([^\]\n]+)\]\(((?:[^()\s]|\([^()\s]*\))+)\)/g;
+//
+// The rules are the ones the single INLINE regex used to express, but a failure
+// now costs O(1) instead of rescanning to the end of the text: each delimiter's
+// closer is looked up in a table of "next closer from here" positions built in
+// one backward pass, so an unmatched `*a *a ...` run stops being quadratic.
+const SPACE = /\s/;
+const WORD = /[*\w]/;
+const CITATION = /\[(pp?\.\s*\d+(?:\s*[\u2013\u2014\-]\s*\d+)?)\](?!\()/y;
+const DELIMITER = /[`\\$*~\[]/;
+// `[^x\n]` token bodies only stop at a newline; `.` bodies stop at any line terminator.
+const NEWLINE = /\n/;
+const LINE_BREAK = /[\n\r\u2028\u2029]/;
+
+// table[i] = nearest j >= i whose token matches `hit`, or -1. `brk` bounds the
+// search to the current line, since those tokens cannot contain a line break.
+function closerTable(text, hit, brk) {
+  const n = text.length;
+  const table = new Int32Array(n + 1).fill(-1);
+  let nearest = -1;
+  for (let i = n - 1; i >= 0; i--) {
+    if (brk && brk.test(text[i])) nearest = -1;
+    else if (hit(text, i)) nearest = i;
+    table[i] = nearest;
+  }
+  return table;
+}
+
+const isBacktick = (t, i) => t[i] === "`";
+const isDollar = (t, i) => t[i] === "$";
+const isDoubleDollar = (t, i) => t[i] === "$" && t[i + 1] === "$";
+const isEscBracket = (t, i) => t[i] === "\\" && t[i + 1] === "]";
+const isEscParen = (t, i) => t[i] === "\\" && t[i + 1] === ")";
+const isStrongOpen = (t, i) => t[i] === "*" && t[i + 1] === "*";
+const isEmClose = (t, i) => i > 0 && t[i] === "*" && !SPACE.test(t[i - 1]) && t[i + 1] !== "*";
+const isTilde = (t, i) => t[i] === "~";
+const isBracketClose = (t, i) => t[i] === "]";
+
+// End of a link destination per `(?:[^()\s]|\([^()\s]*\))+\)`: balanced parens,
+// no whitespace, at least one character, closing `)`.
+function linkEnd(text, from) {
+  for (let i = from; i < text.length;) {
+    const ch = text[i];
+    if (ch === ")") return i > from ? i : -1;
+    if (SPACE.test(ch)) return -1;
+    if (ch !== "(") { i++; continue; }
+    let close = i + 1;
+    while (close < text.length && text[close] !== ")" && text[close] !== "(" && !SPACE.test(text[close])) close++;
+    if (text[close] !== ")") return -1;
+    i = close + 1;
+  }
+  return -1;
+}
 
 export function inline(parent, text, ctx) {
+  if (!DELIMITER.test(text)) { parent.append(text); return; }
+  const n = text.length;
+  let tables = null;
+  const nextCloser = (key, brk, hit, from) => {
+    if (!tables) tables = new Map();
+    let table = tables.get(key);
+    if (!table) tables.set(key, table = closerTable(text, hit, brk));
+    return table[from];
+  };
   let last = 0;
-  for (const m of text.matchAll(INLINE)) {
-    parent.append(text.slice(last, m.index));
-    if (m[1] != null) parent.append(el("code", "", m[1]));
-    else if (m[2] != null) parent.append(renderMath(m[2], true));
-    else if (m[3] != null) parent.append(renderMath(m[3], true));
-    else if (m[4] != null) parent.append(renderMath(m[4], false));
-    else if (m[5] != null) parent.append(renderMath(m[5], false));
-    else if (m[6] != null) inline(parent.appendChild(el("strong")), m[6], ctx);
-    else if (m[7] != null) inline(parent.appendChild(el("em")), m[7], ctx);
-    else if (m[8] != null) inline(parent.appendChild(el("del")), m[8], ctx);
-    else if (m[9] != null) {
-      const citText = m[0];
-      const pageMatch = m[9].match(/\d+/);
-      const pageNum = pageMatch ? pageMatch[0] : "1";
-      const docUrl = typeof ctx === "string" ? ctx : ctx?.docUrl;
-      if (docUrl) {
-        const a = parent.appendChild(el("a", "citation link citation-link"));
-        const targetUrl = `${docUrl.split("#")[0]}#page=${pageNum}`;
-        a.href = targetUrl;
-        a.dataset.page = pageNum;
-        a.dataset.url = targetUrl;
-        a.target = "_blank";
-        a.rel = "noopener noreferrer";
-        a.textContent = citText;
-      } else {
-        const badge = parent.appendChild(el("span", "citation badge citation-badge"));
-        badge.textContent = citText;
+  let i = 0;
+  const append = node => { parent.append(text.slice(last, i)); parent.append(node); };
+  while (i < n) {
+    const c = text[i];
+    let handled = false;
+    if (c === "`") {
+      const end = nextCloser("code", NEWLINE, isBacktick, i + 1);
+      if (end >= i + 2) { append(el("code", "", text.slice(i + 1, end))); i = last = end + 1; handled = true; }
+    } else if (c === "\\" && text[i + 1] === "[") {
+      const end = nextCloser("mathBracket", null, isEscBracket, i + 3);
+      if (end >= 0) { append(renderMath(text.slice(i + 2, end), true)); i = last = end + 2; handled = true; }
+    } else if (c === "\\" && text[i + 1] === "(") {
+      const end = nextCloser("mathParen", null, isEscParen, i + 3);
+      if (end >= 0) { append(renderMath(text.slice(i + 2, end), false)); i = last = end + 2; handled = true; }
+    } else if (c === "$") {
+      if (text[i + 1] === "$") {
+        const end = nextCloser("mathDisplay", null, isDoubleDollar, i + 3);
+        if (end >= 0) { append(renderMath(text.slice(i + 2, end), true)); i = last = end + 2; handled = true; }
       }
-    } else {
-      const href = safeUrl(m[11]);
-      if (href) {
-        const a = parent.appendChild(el("a"));
-        a.href = href;
-        a.target = "_blank";
-        a.rel = "noopener noreferrer";
-        inline(a, m[10], ctx);
-      } else parent.append(m[10]);
+      if (!handled && text[i + 1] !== undefined && text[i + 1] !== "$" && !SPACE.test(text[i + 1])) {
+        const end = nextCloser("mathInline", NEWLINE, isDollar, i + 1);
+        if (end >= i + 2 && !SPACE.test(text[end - 1])) { append(renderMath(text.slice(i + 1, end), false)); i = last = end + 1; handled = true; }
+      }
+    } else if (c === "*") {
+      if (text[i + 1] === "*") {
+        const end = nextCloser("strong", LINE_BREAK, isStrongOpen, i + 3);
+        if (end >= 0 && !LINE_BREAK.test(text[i + 2] ?? "\n")) {
+          const strong = el("strong");
+          append(strong);
+          inline(strong, text.slice(i + 2, end), ctx);
+          i = last = end + 2;
+          handled = true;
+        }
+      }
+      if (!handled && (i === 0 || !WORD.test(text[i - 1])) && text[i + 1] !== undefined && !SPACE.test(text[i + 1])) {
+        const end = nextCloser("em", LINE_BREAK, isEmClose, i + 2);
+        if (end >= 0) {
+          const em = el("em");
+          append(em);
+          inline(em, text.slice(i + 1, end), ctx);
+          i = last = end + 1;
+          handled = true;
+        }
+      }
+    } else if (c === "~" && text[i + 1] === "~") {
+      const end = nextCloser("tilde", NEWLINE, isTilde, i + 2);
+      if (end >= i + 3 && text[end + 1] === "~") {
+        const del = el("del");
+        append(del);
+        inline(del, text.slice(i + 2, end), ctx);
+        i = last = end + 2;
+        handled = true;
+      }
+    } else if (c === "[") {
+      CITATION.lastIndex = i;
+      const cite = CITATION.exec(text);
+      if (cite) {
+        const citText = cite[0];
+        const pageMatch = cite[1].match(/\d+/);
+        const pageNum = pageMatch ? pageMatch[0] : "1";
+        const docUrl = typeof ctx === "string" ? ctx : ctx?.docUrl;
+        if (docUrl) {
+          const a = el("a", "citation link citation-link");
+          const targetUrl = `${docUrl.split("#")[0]}#page=${pageNum}`;
+          a.href = targetUrl;
+          a.dataset.page = pageNum;
+          a.dataset.url = targetUrl;
+          a.target = "_blank";
+          a.rel = "noopener noreferrer";
+          a.textContent = citText;
+          append(a);
+        } else {
+          const badge = el("span", "citation badge citation-badge");
+          badge.textContent = citText;
+          append(badge);
+        }
+        i = last = i + citText.length;
+        handled = true;
+      } else {
+        const close = nextCloser("bracket", NEWLINE, isBracketClose, i + 1);
+        if (close >= i + 2 && text[close + 1] === "(") {
+          const end = linkEnd(text, close + 2);
+          if (end >= 0) {
+            const href = safeUrl(text.slice(close + 2, end));
+            if (href) {
+              const a = el("a");
+              a.href = href;
+              a.target = "_blank";
+              a.rel = "noopener noreferrer";
+              append(a);
+              inline(a, text.slice(i + 1, close), ctx);
+            } else append(text.slice(i + 1, close));
+            i = last = end + 1;
+            handled = true;
+          }
+        }
+      }
     }
-    last = m.index + m[0].length;
+    if (!handled) i++;
   }
   parent.append(text.slice(last));
 }
@@ -98,16 +218,16 @@ function renderItemContent(parent, raw, ctx) {
   while (i < lines.length) {
     const line = lines[i];
     let m;
-    if ((m = /^([^>]*?:\s*)>\s?(.*)$/.exec(line))) {
+    if ((m = /^([^>]*?:\s*)>\s?([\s\S]*)$/.exec(line))) {
       if (m[1].trim()) inline(parent, m[1], ctx);
       const q = [m[2]];
-      for (i++; i < lines.length && /^\s*>\s?(.*)$/.test(lines[i]); i++) {
+      for (i++; i < lines.length && /^\s*>\s?([\s\S]*)$/.test(lines[i]); i++) {
         q.push(lines[i].replace(/^\s*>\s?/, ""));
       }
       inline(parent.appendChild(el("blockquote")), q.join("\n"), ctx);
-    } else if (/^\s*>\s?(.*)$/.test(line)) {
+    } else if (/^\s*>\s?([\s\S]*)$/.test(line)) {
       const q = [];
-      for (; i < lines.length && /^\s*>\s?(.*)$/.test(lines[i]); i++) {
+      for (; i < lines.length && /^\s*>\s?([\s\S]*)$/.test(lines[i]); i++) {
         q.push(lines[i].replace(/^\s*>\s?/, ""));
       }
       inline(parent.appendChild(el("blockquote")), q.join("\n"), ctx);
