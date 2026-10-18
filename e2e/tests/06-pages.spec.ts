@@ -1,0 +1,114 @@
+// Feature 6: ordinary web pages - context chips, tab switching, @-mention picker, and the agent reading page text through the browser tools.
+import { test, expect, metric } from "../fixtures";
+
+test("the active tab is a chip; switching tabs moves it; removing it stops it coming back until a new chat", async ({ ext }) => {
+  const alpha = await ext.openTab("/site/alpha.html");
+  const beta = await ext.openTab("/site/beta.html");
+  await alpha.bringToFront();
+  const panel = await ext.openPanel({ over: alpha });
+  await panel.ready();
+  await expect(panel.chips).toHaveText([/Alpha Page/]);
+  await expect(panel.chips.first().locator("span")).toHaveAttribute("title", /\/site\/alpha\.html$/);
+
+  await beta.bringToFront();
+  await expect(panel.chips).toHaveText([/Beta Page/]); // replaced, not accumulated
+  await alpha.bringToFront();
+  await expect(panel.chips).toHaveText([/Alpha Page/]);
+
+  await panel.press(panel.chips.first().locator("button"));
+  await expect(panel.chips).toHaveCount(0);
+  await beta.bringToFront();
+  await panel.page.waitForTimeout(300);
+  await expect(panel.chips).toHaveCount(0); // dismissed
+  await panel.askTimed("no page attached");
+  expect(ext.nm("prompt", "in").at(-1)!.msg.contextTabIds).toBeUndefined();
+  expect(ext.nm("prompt", "in").at(-1)!.msg.text).toBe("no page attached");
+
+  await panel.press(panel.page.locator("#new-chat")); // a new chat starts from the tab the user is on
+  await panel.ready();
+  await expect(panel.chips).toHaveText([/Beta Page/]);
+});
+
+test("the @ picker lists open tabs, filters them, adds chips by click or keyboard and hides tabs already added", async ({ ext }) => {
+  const alpha = await ext.openTab("/site/alpha.html");
+  await ext.openTab("/site/beta.html");
+  await ext.openTab("/fx/article.html");
+  await alpha.bringToFront();
+  const panel = await ext.openPanel({ over: alpha });
+  await panel.ready();
+  const list = panel.page.locator("#mentions");
+
+  await panel.input.fill("compare with @");
+  await expect(list).toBeVisible();
+  await expect(panel.input).toHaveAttribute("aria-expanded", "true");
+  await expect(list.locator("li")).toHaveCount(3); // beta, article, and the panel's own tab; alpha is already a chip
+  const titles = await list.locator("li").allInnerTexts();
+  expect(titles.join("|")).not.toContain("Alpha Page"); // already a chip
+  expect(titles.some(t => t.includes("Beta Page"))).toBe(true);
+
+  await panel.input.fill("compare with @bet");
+  await expect(list.locator("li")).toHaveCount(1);
+  await panel.press(list.locator("li").first());
+  await expect(panel.chips).toHaveText([/Alpha Page/, /Beta Page/]);
+  await expect(panel.input).toHaveValue("compare with ");
+  await expect(list).toBeHidden();
+
+  // Keyboard: ArrowDown/Enter picks without sending the message.
+  await panel.input.fill("also @");
+  await expect(list).toBeVisible();
+  await panel.input.press("Enter");
+  await expect(panel.chips).toHaveCount(3);
+  expect(ext.nm("prompt", "in")).toHaveLength(0);
+  await panel.input.fill("and @zzz-nothing");
+  await expect(list).toContainText("No matching tabs");
+  await panel.input.press("Escape");
+  await expect(list).toBeHidden();
+
+  // All three chips travel with the prompt, in the order added, and the agent is told which tabs they are.
+  await panel.input.fill("summarize them");
+  await panel.arm();
+  await panel.input.press("Enter");
+  await panel.turnMarks();
+  const ids = ext.nm("prompt", "in").at(-1)!.msg.contextTabIds;
+  expect(ids).toEqual([await ext.tabId("alpha.html"), await ext.tabId("beta.html"), await ext.tabId("article.html")]);
+  expect(ext.prompts().at(-1)!.text).toContain(`browser tab ids: ${ids.join(", ")}`);
+  expect(panel.errors).toEqual([]);
+});
+
+test("the agent reads the right page: get_page_text by tab id and for the active tab, with timing per question", async ({ ext }) => {
+  const alpha = await ext.openTab("/site/alpha.html");
+  const beta = await ext.openTab("/site/beta.html");
+  await alpha.bringToFront();
+  const panel = await ext.openPanel({ over: alpha });
+  await panel.ready();
+  const betaId = await ext.tabId("beta.html"), alphaId = await ext.tabId("alpha.html");
+
+  const byId = await panel.askTimed(`read #mcp:get_page_text:{"tabId":${betaId}}`);
+  expect(byId.text).toContain("mcp-result:");
+  expect(byId.text).toContain("E2E-MARKER-BETA");
+  expect(byId.text).not.toContain("E2E-MARKER-ALPHA");
+  metric("pages", "question with get_page_text(tabId): ask -> answer", byId.done);
+
+  const active = await panel.askTimed("read #mcp:get_page_text:{}");
+  expect(active.text).toContain("E2E-MARKER-ALPHA"); // the active tab is alpha, the panel itself is not a page
+  metric("pages", "question with get_page_text(active tab): ask -> answer", active.done);
+  await beta.bringToFront();
+  expect((await panel.askTimed("read again #mcp:get_page_text:{}")).text).toContain("E2E-MARKER-BETA");
+
+  const fixture = await ext.openTab("/fx/article.html");
+  const article = await panel.askTimed(`read #mcp:get_page_text:{"tabId":${await ext.tabId("article.html")}}`);
+  expect(article.text).toContain("The library opened on 12 March 1931.");
+  await fixture.close();
+
+  const tabs = await panel.askTimed("list #mcp:list_tabs:{}");
+  expect(tabs.text).toContain("Alpha Page");
+  expect(tabs.text).toContain("Beta Page");
+  expect(tabs.text).toContain(`${alphaId}`);
+
+  // Failure modes come back as tool errors the agent can read, not as a hang.
+  const panelTabId = await ext.tabId("panel.html");
+  expect((await panel.askTimed(`read #mcp:get_page_text:{"tabId":${panelTabId}}`)).text).toMatch(/mcp-error: .*extension page/);
+  expect((await panel.askTimed(`read #mcp:get_page_text:{"tabId":999999}`)).text).toMatch(/mcp-error: .*not found/i);
+  expect(ext.agent("mcp/tools").at(-1)!.tools).toEqual(expect.arrayContaining(["get_page_text", "list_tabs", "doc_read"]));
+  expect(panel.errors).toEqual([]);
+});

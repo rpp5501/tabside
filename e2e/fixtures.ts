@@ -104,6 +104,7 @@ export class Ext {
 
   async openTab(path: string, { wait = "load" as const } = {}): Promise<Page> {
     const page = await this.context.newPage();
+    for (const blank of this.context.pages()) if (blank !== page && blank.url() === "about:blank") await blank.close(); // Chromium's initial tab would pollute tab lists
     await page.goto(path.startsWith("http") ? path : this.site.url + path, { waitUntil: wait });
     return page;
   }
@@ -122,6 +123,12 @@ export class Ext {
     return new Panel(page, this, over ?? undefined);
   }
 
+  /** Chrome tab id of the first tab whose url contains `part`. */
+  async tabId(part: string): Promise<number> {
+    const id = await this.sw.evaluate((p) => chrome.tabs.query({}).then(ts => ts.find(t => t.url?.includes(p))?.id), part);
+    if (id === undefined) throw new Error(`no tab with url containing ${part}`);
+    return id;
+  }
   async stopHelper(): Promise<number | undefined> {
     const pid = this.nm("helper_launch").at(-1)?.msg.pid;
     if (pid) process.kill(pid, "SIGKILL");
