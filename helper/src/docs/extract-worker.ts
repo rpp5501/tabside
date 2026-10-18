@@ -30,6 +30,7 @@ export interface ExtractResult {
   pages: RawLine[][]; // lines of this worker's pages, in page order
   fontSizes: number[];
   totalChars: number;
+  pageChars: number[]; // trimmed text length per page of this worker's range
   // worker 0 only
   pageLabels?: string[];
   outline?: DocumentOutlineItem[];
@@ -44,7 +45,7 @@ const task = pdfjsLib.getDocument({ data: bytes, useSystemFonts: true, verbosity
 try {
 const doc = await task.promise;
 const numPages = doc.numPages;
-const result: ExtractResult = { numPages, pages: [], fontSizes: [], totalChars: 0 };
+const result: ExtractResult = { numPages, pages: [], fontSizes: [], totalChars: 0, pageChars: [] };
 
 if (k === 0) {
   try {
@@ -124,6 +125,7 @@ for (let p = Math.floor((k * numPages) / count) + 1; p <= Math.floor(((k + 1) * 
   const page = await doc.getPage(p);
   const content = await page.getTextContent();
   const rawItems: RawTextItem[] = [];
+  let chars = 0;
 
   for (const item of content.items) {
     if (!("str" in item) || typeof item.str !== "string" || item.str.length === 0) continue;
@@ -135,6 +137,7 @@ for (let p = Math.floor((k * numPages) / count) + 1; p <= Math.floor(((k + 1) * 
     rawItems.push({ str: item.str, x, y, width, height, fontSize });
     result.fontSizes.push(fontSize);
     result.totalChars += item.str.trim().length;
+    chars += item.str.trim().length;
   }
 
   // Group items into lines by y coordinate (threshold: 2-3 points)
@@ -158,6 +161,7 @@ for (let p = Math.floor((k * numPages) / count) + 1; p <= Math.floor(((k + 1) * 
   }
 
   result.pages.push(lineBuckets);
+  result.pageChars.push(chars);
   page.cleanup();
 }
 

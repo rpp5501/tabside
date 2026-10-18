@@ -140,8 +140,9 @@ test("PDF converter fallback when there is no outline", async () => {
 
 test("PDF converter detects scanned PDF with no text layer", async () => {
   const pdfBytes = await createScannedPdf();
-  const { markdown } = await convertPdfToMarkdown(pdfBytes);
-  assert.equal(markdown, "no text layer (scanned PDF); OCR not supported yet");
+  const { markdown, metadata } = await convertPdfToMarkdown(pdfBytes);
+  assert.deepEqual(metadata.scannedPages, [1]);
+  assert.match(markdown, /\[Scanned page: image only, no text layer/);
 });
 
 test("PDF converter merges page ranges from every extraction worker in order and rejects invalid PDFs", async () => {
@@ -701,5 +702,103 @@ test("concurrent first calls for the same document share one conversion", async 
   assert.ok(Array.isArray(outlineRes) && outlineRes.length === 3);
   assert.equal(outlineRes[1].id, "7.1");
   assert.equal(outlineRes[1].page, 3);
+});
+
+// Scanned (image-only) PDFs: every page is a PNG of rendered text embedded with pdf-lib, no text layer.
+async function createImageOnlyPdf(pages: number): Promise<Uint8Array> {
+  const { createCanvas } = await import("@napi-rs/canvas");
+  const doc = await PDFDocument.create();
+  for (let i = 1; i <= pages; i++) {
+    const canvas = createCanvas(600, 800);
+    const ctx = canvas.getContext("2d");
+    ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, 600, 800);
+    ctx.fillStyle = "#000"; ctx.font = "48px sans-serif"; ctx.fillText(`Scan page ${i}`, 50, 100);
+    ctx.fillRect(50, 150, 100 * i, 40);
+    const image = await doc.embedPng(canvas.toBuffer("image/png"));
+    doc.addPage([300, 400]).drawImage(image, { x: 0, y: 0, width: 300, height: 400 });
+  }
+  return await doc.save();
+}
+
+async function inTempCache<T>(fn: () => Promise<T>): Promise<T> {
+  const dir = await mkdtemp(join(tmpdir(), "scan-cache-"));
+  const previous = process.env.LOCALAPPDATA;
+  process.env.LOCALAPPDATA = dir;
+  try { return await fn(); } finally {
+    if (previous === undefined) delete process.env.LOCALAPPDATA; else process.env.LOCALAPPDATA = previous;
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+test("scanned detection is per page: text pages stay text, image-only pages are flagged and noted", async () => {
+  const doc = await PDFDocument.create();
+  doc.addPage([600, 400]).drawText("A real text layer with enough characters.", { x: 50, y: 300, size: 12 });
+  const scanned = await PDFDocument.load(await createImageOnlyPdf(1));
+  doc.addPage((await doc.copyPages(scanned, [0]))[0]);
+  const { markdown, metadata } = await convertPdfToMarkdown(await doc.save());
+  assert.deepEqual(metadata.scannedPages, [2]);
+  assert.match(markdown, /<!-- p\. 2 -->\n\[Scanned page: image only/);
+  assert.ok(!markdown.split("<!-- p. 2")[0].includes("Scanned page"));
+});
+
+test("scanned pages are sent as JPEGs (cached on disk) to image-capable providers, capped, with a note", async () => {
+  await inTempCache(async () => {
+    const { buildScannedPageBlocks } = await import("../src/docs/context.js");
+    const engine = new DocumentEngine();
+    const { metadata } = await engine.getOrConvert(await createImageOnlyPdf(8), "Scan");
+    assert.deepEqual(metadata.scannedPages, [1, 2, 3, 4, 5, 6, 7, 8]);
+    const doc = await engine.get(metadata.docId);
+
+    const first = await buildScannedPageBlocks(doc, "summarize this", true);
+    const images = first.filter(b => b.type === "image");
+    assert.equal(images.length, 6);
+    assert.equal((images[0] as any).mimeType, "image/jpeg");
+    assert.equal(Buffer.from((images[0] as any).data, "base64").subarray(0, 2).toString("hex"), "ffd8");
+    assert.match((first[0] as any).text, /Pages 1, 2, 3, 4, 5, 6 .* attached .* At most 6 page images/);
+
+    const t0 = performance.now();
+    const second = await buildScannedPageBlocks(doc, "summarize this", true); // from the disk cache
+    assert.equal(second.filter(b => b.type === "image").length, 6);
+    assert.ok(performance.now() - t0 < 1000);
+
+    const ref = await buildScannedPageBlocks(doc, "what is on page 7?", true);
+    assert.deepEqual(ref.filter(b => b.type === "text").map(b => (b as any).text).slice(1), ["[p. 7]"]);
+    assert.equal(ref.filter(b => b.type === "image").length, 1);
+    assert.ok(!/At most/.test((ref[0] as any).text));
+
+    const bytes = await buildScannedPageBlocks(doc, "pages 1-8", true, 6, 1); // byte budget keeps at least one image
+    assert.equal(bytes.filter(b => b.type === "image").length, 1);
+    assert.match((bytes[0] as any).text, /At most/);
+  });
+});
+
+test("scanned PDF prompt: image-capable provider gets images, no-image provider gets a text note", { timeout: 40_000 }, async t => {
+  for (const [mode, expectImages] of [["normal", true], ["no-image", false]] as const) {
+    const h = await docHarness(t, mode);
+    const started = await h.session();
+    h.send({ type: "prompt", sessionId: started.sessionId, text: "inspect-content: read page 2", attachments: [
+      { kind: "file", name: "scan.pdf", mimeType: "application/pdf", data: Buffer.from(await createImageOnlyPdf(3)).toString("base64") },
+    ] });
+    await h.next("document_ready");
+    const blocks = JSON.parse((await h.next("text_delta")).text);
+    const images = blocks.filter((b: any) => b.type === "image");
+    const text = JSON.stringify(blocks);
+    if (expectImages) {
+      assert.equal(images.length, 1);
+      assert.match(text, /scanned \(no text layer\) and attached below as images/);
+    } else {
+      assert.equal(images.length, 0);
+      assert.match(text, /scanned images without a text layer, and this provider cannot read images/);
+    }
+    await h.next("turn_done");
+  }
+});
+
+test("doc_read on a scanned page says it is an image instead of returning empty text", async () => {
+  await inTempCache(async () => {
+    const engine = new DocumentEngine();
+    const { metadata } = await engine.getOrConvert(await createImageOnlyPdf(2), "Scan");
+    assert.match(await engine.read(metadata.docId, { fromPage: 2 }), /\[Scanned page: image only, no text layer\. Its image is attached/);
+  });
 });
 

@@ -7,6 +7,8 @@ import type { DocumentMetadata, DocumentOutlineItem } from "./types.js";
 // pdfjs runs only inside these workers (see extract-worker.ts) so the helper's event loop stays free
 // and its memory goes back when they exit.
 const WORKER_COUNT = Math.min(4, availableParallelism());
+export const SCANNED_PAGE_NOTE = "[Scanned page: image only, no text layer. Its image is attached to the user's message when their question refers to this page and the provider accepts images.]";
+export const SCANNED_PAGE_CHARS = 20;
 const WORKER_URL = new URL("./extract-worker.js", import.meta.url);
 
 async function extractInWorkers(pdfBytes: Uint8Array): Promise<ExtractResult[]> {
@@ -105,21 +107,8 @@ export async function convertPdfToMarkdown(
   const allFontSizes = parts.flatMap(part => part.fontSizes);
   const totalChars = parts.reduce((sum, part) => sum + part.totalChars, 0);
 
-  // Scanned PDF check: no text layer
-  if (totalChars === 0) {
-    const scannedMsg = "no text layer (scanned PDF); OCR not supported yet";
-    return {
-      markdown: scannedMsg,
-      metadata: {
-        docId: sha,
-        title: fallbackTitle || "Scanned PDF",
-        pages: numPages,
-        outline: [],
-        pageOffsets: [0],
-        ...(pageLabels ? { pageLabels } : {}),
-      },
-    };
-  }
+  // shortcut: a page with < 20 text chars counts as scanned (also true for blank pages); no image-operator check.
+  const scannedPages = parts.flatMap(part => part.pageChars).flatMap((n, i) => (n < SCANNED_PAGE_CHARS ? [i + 1] : []));
 
   // Compute body median font size
   allFontSizes.sort((a, b) => a - b);
@@ -247,6 +236,7 @@ export async function convertPdfToMarkdown(
       }
     }
 
+    if (scannedPages.includes(p)) processedLines.push(SCANNED_PAGE_NOTE);
     const pageContent = pageMarker + (processedLines.length > 0 ? processedLines.join("\n") + "\n" : "");
     markdownParts.push(pageContent);
     currentOffset += Buffer.byteLength(pageContent, "utf8"); // offset tracking
@@ -258,7 +248,7 @@ export async function convertPdfToMarkdown(
     title = effectiveOutline[0].title;
   }
   if (!title) {
-    title = `Document (${numPages} pages)`;
+    title = `${scannedPages.length === numPages ? "Scanned PDF" : "Document"} (${numPages} pages)`;
   }
 
   const markdown = markdownParts.join("\n");
@@ -282,6 +272,7 @@ export async function convertPdfToMarkdown(
       pages: numPages,
       outline: effectiveOutline,
       pageOffsets: charOffsets,
+      ...(scannedPages.length ? { scannedPages } : {}),
       ...(pageLabels ? { pageLabels } : {}),
     },
   };

@@ -15,6 +15,7 @@ export interface DocumentMetadata {
   outline: DocumentOutlineItem[];
   pageOffsets: number[];
   pageLabels?: string[];
+  scannedPages?: number[]; // 1-based pages with (almost) no text layer; rendered as images on demand
 }
 
 export interface SearchResult {

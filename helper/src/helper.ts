@@ -8,7 +8,7 @@ import { PROTOCOL_VERSION, type ConfigOption, type PanelToHelper, type HelperToP
 import type { Adapter } from "./acp.js";
 import type { BrowserBridge } from "./browser-mcp.js";
 import { loadConfig, PROVIDER_IDS, providerStatuses } from "./providers.js";
-import { buildDocumentContext } from "./docs/context.js";
+import { buildDocumentContext, buildScannedPageBlocks } from "./docs/context.js";
 import { since, timing } from "./timing.js";
 
 interface Session {
@@ -549,7 +549,7 @@ export class Helper {
       for (const doc of [...documents, ...tabDocuments.flatMap(t => t.doc ? [t.doc] : [])]) {
         const blocks = buildDocumentContext(doc, msg.text, remaining);
         remaining -= blocks.reduce((n, b) => n + (b.type === "resource" && "text" in b.resource ? b.resource.text.length : 0), 0);
-        pdfBlocks.push(...blocks);
+        pdfBlocks.push(...blocks, ...await buildScannedPageBlocks(doc, msg.text, session.adapter.promptCapabilities.image));
       }
 
       const otherBlocks = attachmentBlocks(otherAttachments, session.adapter);

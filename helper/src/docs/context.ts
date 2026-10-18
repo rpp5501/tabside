@@ -1,5 +1,41 @@
 import type { ContentBlock } from "@agentclientprotocol/sdk";
 import type { LoadedDoc } from "./engine.js";
+import { renderDocumentPages } from "./render.js";
+
+export const MAX_SCANNED_IMAGES = 6;
+export const MAX_SCANNED_BYTES = 4_000_000;
+
+/** Scanned pages the question refers to (else the first ones) as images, or a text note when the provider takes none. */
+export async function buildScannedPageBlocks(doc: LoadedDoc | undefined, text: string, acceptsImages: boolean, maxImages = MAX_SCANNED_IMAGES, maxBytes = MAX_SCANNED_BYTES): Promise<ContentBlock[]> {
+  const scanned = doc?.metadata.scannedPages;
+  if (!doc || !scanned?.length) return [];
+  const title = JSON.stringify(doc.metadata.title);
+  if (!acceptsImages) return [{ type: "text", text: `Pages ${scanned.length > 20 ? `${scanned.slice(0, 20).join(", ")}, ...` : scanned.join(", ")} of ${title} are scanned images without a text layer, and this provider cannot read images, so their content is unavailable. Tell the user instead of guessing.` }];
+  const wanted = new Set<number>();
+  for (const ref of parseDocumentReferences(text, true)) {
+    const range = resolveDocumentReference(doc, ref);
+    if (range) for (const p of scanned) if (p >= range.fromPage && p <= range.toPage) wanted.add(p);
+  }
+  const pages = [...(wanted.size ? wanted : scanned)].sort((a, b) => a - b);
+  const blocks: ContentBlock[] = [], sent: number[] = [];
+  let failed = false;
+  try {
+    const images = await renderDocumentPages(doc.metadata.docId, pages.slice(0, maxImages));
+    let bytes = 0;
+    for (const p of pages.slice(0, maxImages)) {
+      const jpeg = images.get(p);
+      if (!jpeg || (sent.length && bytes + jpeg.length > maxBytes)) break;
+      bytes += jpeg.length; sent.push(p);
+      blocks.push({ type: "text", text: `[p. ${p}]` }, { type: "image", mimeType: "image/jpeg", data: Buffer.from(jpeg).toString("base64") });
+    }
+  } catch { failed = true; }
+  const more = pages.length > sent.length || (!wanted.size && scanned.length > sent.length);
+  const note = failed || !sent.length
+    ? `Scanned pages of ${title} could not be rendered as images; their content is unavailable.`
+    : `Pages ${sent.join(", ")} of ${title} are scanned (no text layer) and attached below as images; read them directly and cite [p. N].` +
+      (more ? ` At most ${maxImages} page images (about ${Math.round(maxBytes / 1e6)} MB) are attached per message; ask the user to name other pages (e.g. "page 12") to see them.` : "");
+  return [{ type: "text", text: note }, ...blocks];
+}
 
 export type DocumentReference =
   | { kind: "section" | "chapter"; number: string }

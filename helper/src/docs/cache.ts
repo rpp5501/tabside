@@ -41,6 +41,8 @@ export function getOrConvertDocument(
       await Promise.all([
         writeFile(jsonPath, JSON.stringify(result.metadata, null, 2), "utf8"),
         writeFile(mdPath, result.markdown, "utf8"),
+        // Scanned pages are rendered later, on demand, from this copy (the bytes are not kept anywhere else).
+        ...(result.metadata.scannedPages?.length ? [writeFile(join(dir, `${sha}.pdf`), pdfBytes)] : []),
       ]);
       return { metadata: result.metadata, markdown: result.markdown, cacheHit: false };
     }
