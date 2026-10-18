@@ -34,6 +34,8 @@ export function getOrConvertDocument(
         readFile(mdPath, "utf8"),
       ]);
       const metadata = JSON.parse(jsonStr) as DocumentMetadata;
+      // Cached before scanned pages were supported: convert again so its pages can be sent as images.
+      if (!metadata.scannedPages && markdown.startsWith("no text layer (scanned PDF)")) throw new Error("stale cache entry");
       return { metadata, markdown, cacheHit: true };
     } catch {
       const result = await convertPdfToMarkdown(pdfBytes, fallbackTitle, sha);

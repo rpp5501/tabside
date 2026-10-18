@@ -530,7 +530,7 @@ function setReadOnly(ro) {
     const shareBtn = $("share-screen-btn");
     if (shareBtn) shareBtn.disabled = true;
   } else {
-    input.placeholder = "Ask about this page. Type @ to add tabs.";
+    input.placeholder = "Ask about this page. Type @ to add tabs, / for skills.";
     updateSendEnabled();
     updateAttachCapabilities();
     updateShareCapabilities();
