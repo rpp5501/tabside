@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Screen Share - AI Side Panel</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #ffffff;
+      --fg: #1f2328;
+      --border: #d4d8dd;
+      --accent: #2f5fd0;
+      --accent-fg: #ffffff;
+      --bad: #c62828;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #17191c;
+        --fg: #e6e8eb;
+        --border: #3a3f46;
+        --accent: #7aa2ff;
+        --accent-fg: #0d1117;
+        --bad: #ff8a80;
+      }
+    }
+    body {
+      margin: 0;
+      padding: 16px;
+      font: 13px/1.4 system-ui, -apple-system, sans-serif;
+      background: var(--bg);
+      color: var(--fg);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 12px;
+      text-align: center;
+    }
+    button {
+      font: inherit;
+      padding: 6px 14px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      cursor: pointer;
+    }
+    #start-btn {
+      background: var(--accent);
+      color: var(--accent-fg);
+      border-color: var(--accent);
+    }
+    #stop-btn {
+      background: var(--bad);
+      color: #fff;
+      border-color: var(--bad);
+    }
+    .status {
+      font-size: 12px;
+      color: var(--fg);
+    }
+    video {
+      max-width: 100%;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+    }
+  </style>
+</head>
+<body>
+  <h2>Share Screen with AI Side Panel</h2>
+  <p>Select a screen, window, or tab to share with the assistant.</p>
+  <div class="actions">
+    <button id="start-btn" type="button">Select Screen</button>
+    <button id="stop-btn" type="button" hidden>Stop Sharing</button>
+  </div>
+  <div id="status" class="status">Click "Select Screen" to begin.</div>
+  <video id="preview" autoplay playsinline muted hidden></video>
+  <script type="module" src="share.js"></script>
+</body>
+</html>

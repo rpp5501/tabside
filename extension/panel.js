@@ -60,8 +60,75 @@ const state = {
   chips: new Map(), // tabId -> tab
   autoTabId: null,
   autoDismissed: false,
+  currentChat: null,
+  isReadOnly: false,
+  docUrl: null,
+  resuming: false,
 };
 const send = (msg) => port.postMessage(msg);
+
+// ---- chat history storage ----
+const CHATS_STORAGE_KEY = "chats";
+
+function pruneChats(chats) {
+  chats.sort((a, b) => (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0));
+  if (chats.length > 200) {
+    chats.length = 200;
+  }
+  const MAX_BYTES = 8 * 1024 * 1024;
+  let str = JSON.stringify(chats);
+  while (chats.length > 1 && new Blob([str]).size > MAX_BYTES) {
+    chats.pop();
+    str = JSON.stringify(chats);
+  }
+  return chats;
+}
+
+async function loadAllChats() {
+  if (!isMock && globalThis.chrome?.storage?.local) {
+    try {
+      const res = await chrome.storage.local.get([CHATS_STORAGE_KEY]);
+      return Array.isArray(res?.[CHATS_STORAGE_KEY]) ? res[CHATS_STORAGE_KEY] : [];
+    } catch {
+      return [];
+    }
+  }
+  try {
+    const raw = localStorage.getItem(CHATS_STORAGE_KEY);
+    return raw ? JSON.parse(raw) : [];
+  } catch {
+    return [];
+  }
+}
+
+async function saveAllChats(chats) {
+  pruneChats(chats);
+  if (!isMock && globalThis.chrome?.storage?.local) {
+    try {
+      await chrome.storage.local.set({ [CHATS_STORAGE_KEY]: chats });
+    } catch (e) {
+      console.error("Failed to save chats to storage:", e);
+    }
+  } else {
+    try {
+      localStorage.setItem(CHATS_STORAGE_KEY, JSON.stringify(chats));
+    } catch (e) {
+      console.error("Failed to save chats to localStorage:", e);
+    }
+  }
+}
+
+async function saveCurrentChat() {
+  if (!state.currentChat?.id) return;
+  const chats = await loadAllChats();
+  const idx = chats.findIndex((c) => c.id === state.currentChat.id);
+  if (idx >= 0) {
+    chats[idx] = state.currentChat;
+  } else {
+    chats.unshift(state.currentChat);
+  }
+  await saveAllChats(chats);
+}
 
 // ---- storage helpers for provider configs ----
 async function getSavedConfig(provider, optionId) {
@@ -241,14 +308,14 @@ function addUser(text, attachments) {
     if (attachments && attachments.length > 0) {
       const attsEl = el("div", "msg-attachments");
       for (const att of attachments) {
-        if (att.kind === "image") {
+        if (att.kind === "image" && att.data) {
           const img = el("img", "msg-thumb");
-          img.src = `data:${att.mimeType};base64,${att.data}`;
+          img.src = `data:${att.mimeType || "image/jpeg"};base64,${att.data}`;
           img.alt = att.name;
           img.title = att.name;
           attsEl.append(img);
         } else {
-          const icon = el("span", "", "📄");
+          const icon = el("span", "", att.kind === "image" ? "🖼️" : "📄");
           icon.setAttribute("aria-hidden", "true");
           const name = el("span", "file-name", att.name);
           const pill = el("div", "msg-file-pill", icon, name);
@@ -270,7 +337,7 @@ function assistant() {
     const e = el("div", "msg assistant");
     e.setAttribute("aria-busy", "true"); // announce once the turn is done, not per delta
     stickyScroll(() => messagesEl.append(e));
-    state.cur = { el: e, seg: null, dirty: new Set() };
+    state.cur = { el: e, seg: null, dirty: new Set(), allRawText: "" };
   }
   return state.cur;
 }
@@ -287,7 +354,7 @@ function renderDirty() {
   const cur = state.cur;
   if (!cur) return;
   stickyScroll(() => {
-    for (const seg of cur.dirty) seg.el.replaceChildren(seg.kind === "text" ? renderMarkdown(seg.raw) : seg.raw);
+    for (const seg of cur.dirty) seg.el.replaceChildren(seg.kind === "text" ? renderMarkdown(seg.raw, { docUrl: state.docUrl }) : seg.raw);
     cur.dirty.clear();
   });
 }
@@ -307,6 +374,9 @@ function appendDelta(kind, text) {
     cur.seg = { kind, el: body, raw: "" };
   }
   cur.seg.raw += text;
+  if (kind === "text") {
+    cur.allRawText = (cur.allRawText || "") + text;
+  }
   cur.dirty.add(cur.seg);
   // Re-rendering parses the whole segment, so redraw less often as it grows (30 ms -> 250 ms max).
   renderTimer ||= setTimeout(renderDirty, Math.min(250, 30 + (cur.seg.raw.length >> 8)));
@@ -359,6 +429,15 @@ function turnDone(m) {
   }
   for (const settle of [...state.perms.values()]) settle("Expired");
   if (m.stopReason === "cancelled") addPart(el("div", "note", "Stopped."));
+  if (state.cur?.allRawText && state.currentChat) {
+    state.currentChat.messages.push({
+      role: "assistant",
+      text: state.cur.allRawText,
+      time: Date.now(),
+    });
+    state.currentChat.updatedAt = Date.now();
+    saveCurrentChat();
+  }
   state.cur?.el.removeAttribute("aria-busy");
   state.cur = null;
   setRunning(false);
@@ -370,17 +449,303 @@ function setRunning(r) {
   $("stop").hidden = !r;
   updateSendEnabled();
 }
+
 function updateSendEnabled() {
+  if (state.isReadOnly) {
+    $("send").disabled = true;
+    return;
+  }
   const hasText = Boolean(input.value.trim().length > 0);
   const hasAttachments = state.attachments.length > 0;
-  $("send").disabled = !state.sessionId || (!hasText && !hasAttachments);
+  $("send").disabled = !state.sessionId || (!hasText && !hasAttachments && !isSharingScreen);
   updateAttachCapabilities();
+  updateShareCapabilities();
+}
+
+function setReadOnly(ro) {
+  state.isReadOnly = ro;
+  input.disabled = ro;
+  if (ro) {
+    input.placeholder = "Couldn't reopen with the AI — start a new chat to continue";
+    $("send").disabled = true;
+    const attBtn = $("attach-btn");
+    if (attBtn) attBtn.disabled = true;
+    const shareBtn = $("share-screen-btn");
+    if (shareBtn) shareBtn.disabled = true;
+  } else {
+    input.placeholder = "Ask about this page. Type @ to add tabs.";
+    updateSendEnabled();
+    updateAttachCapabilities();
+    updateShareCapabilities();
+  }
+}
+
+function handleDocumentReady(m) {
+  if (m.source && (m.source.startsWith("http://") || m.source.startsWith("https://") || m.source.startsWith("file://"))) {
+    state.docUrl = m.source;
+    if (state.currentChat) {
+      state.currentChat.docUrl = m.source;
+      saveCurrentChat();
+    }
+  }
+  stickyScroll(() => {
+    messagesEl.querySelector(".empty")?.remove();
+    const chip = el("div", "doc-ready-chip",
+      el("span", "doc-chip-icon", "📄"),
+      el("span", "doc-chip-text", `Converted: ${m.title} (${m.pages} pages)`),
+    );
+    messagesEl.append(chip);
+  });
+  if (state.cur) {
+    renderDirty();
+  }
+}
+
+// Clickable citations navigation
+messagesEl.addEventListener("click", (e) => {
+  const cit = e.target.closest("a.citation-link, a[data-page]");
+  if (cit) {
+    e.preventDefault();
+    const url = cit.dataset.url || cit.href;
+    openOrFocusTab(url);
+  }
+});
+
+async function openOrFocusTab(targetUrl) {
+  if (!targetUrl) return;
+  if (isMock || !globalThis.chrome?.tabs?.query) {
+    openUrl(targetUrl);
+    return;
+  }
+  try {
+    const tabs = await chrome.tabs.query({});
+    const targetBase = targetUrl.split("#")[0];
+    const existing = tabs.find((t) => t.url && (t.url === targetUrl || t.url.split("#")[0] === targetBase));
+    if (existing) {
+      await chrome.tabs.update(existing.id, { active: true, url: targetUrl });
+      if (existing.windowId && chrome.windows?.update) {
+        await chrome.windows.update(existing.windowId, { focused: true }).catch(() => {});
+      }
+    } else {
+      await chrome.tabs.create({ url: targetUrl });
+    }
+  } catch (err) {
+    console.error("Failed to open or focus tab:", err);
+    openUrl(targetUrl);
+  }
 }
 
 $("stop").onclick = () => state.sessionId && send({ type: "cancel", sessionId: state.sessionId });
 
+// ---- history UI ----
+function formatDate(ts) {
+  if (!ts) return "";
+  const d = new Date(ts);
+  const now = new Date();
+  if (d.toDateString() === now.toDateString()) {
+    return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  }
+  return d.toLocaleDateString([], { month: "short", day: "numeric" });
+}
+
+function openHistory() {
+  const view = $("history-view");
+  if (!view) return;
+  view.hidden = false;
+  const search = $("history-search");
+  if (search) {
+    search.value = "";
+    search.focus();
+  }
+  renderHistoryList();
+}
+
+function closeHistory() {
+  const view = $("history-view");
+  if (view) view.hidden = true;
+}
+
+$("history-btn").onclick = openHistory;
+$("history-close").onclick = closeHistory;
+$("history-search").addEventListener("input", () => renderHistoryList());
+
+async function renderHistoryList() {
+  const list = $("history-list");
+  if (!list) return;
+  const chats = await loadAllChats();
+  const q = ($("history-search")?.value || "").trim().toLowerCase();
+  const filtered = q
+    ? chats.filter((c) =>
+        (c.title && c.title.toLowerCase().includes(q)) ||
+        (c.messages && c.messages.some((m) => m.text && m.text.toLowerCase().includes(q))),
+      )
+    : chats;
+
+  if (filtered.length === 0) {
+    list.replaceChildren(el("li", "history-empty", q ? "No matching chats found." : "No chat history yet."));
+    return;
+  }
+
+  list.replaceChildren(
+    ...filtered.map((chat) => {
+      const item = el("li", "history-item");
+      item.dataset.id = chat.id;
+
+      const titleSpan = el("span", "history-item-title", chat.title || "Untitled chat");
+      const providerLabel = PROVIDERS.find((p) => p.id === chat.provider)?.label || chat.provider;
+      const metaSpan = el("span", "history-item-meta", `${providerLabel} · ${formatDate(chat.updatedAt || chat.createdAt)}`);
+      const mainDiv = el("div", "history-item-main", titleSpan, metaSpan);
+
+      const renameBtn = el("button", "history-rename-btn", "Rename");
+      renameBtn.type = "button";
+      renameBtn.title = "Rename chat";
+
+      const deleteBtn = el("button", "history-delete-btn", "Delete");
+      deleteBtn.type = "button";
+      deleteBtn.title = "Delete chat";
+
+      const actionsDiv = el("div", "history-item-actions", renameBtn, deleteBtn);
+
+      mainDiv.onclick = () => openChat(chat);
+
+      renameBtn.onclick = (e) => {
+        e.stopPropagation();
+        const inputEdit = el("input", "history-rename-input");
+        inputEdit.type = "text";
+        inputEdit.value = chat.title || "";
+        const saveBtn = el("button", "primary", "Save");
+        saveBtn.type = "button";
+        const cancelBtn = el("button", "", "Cancel");
+        cancelBtn.type = "button";
+        const box = el("div", "history-rename-box", inputEdit, saveBtn, cancelBtn);
+
+        const doSave = async () => {
+          const val = inputEdit.value.trim().slice(0, 60);
+          if (val) {
+            await renameChat(chat.id, val);
+          } else {
+            renderHistoryList();
+          }
+        };
+
+        saveBtn.onclick = (se) => {
+          se.stopPropagation();
+          doSave();
+        };
+        cancelBtn.onclick = (ce) => {
+          ce.stopPropagation();
+          renderHistoryList();
+        };
+        inputEdit.onkeydown = (ke) => {
+          if (ke.key === "Enter") {
+            ke.preventDefault();
+            doSave();
+          } else if (ke.key === "Escape") {
+            ke.preventDefault();
+            renderHistoryList();
+          }
+        };
+
+        item.replaceChildren(box);
+        inputEdit.focus();
+        inputEdit.select();
+      };
+
+      deleteBtn.onclick = async (e) => {
+        e.stopPropagation();
+        if (window.confirm(`Delete chat "${chat.title || "Untitled"}"?`)) {
+          await deleteChat(chat.id);
+        }
+      };
+
+      item.append(mainDiv, actionsDiv);
+      return item;
+    }),
+  );
+}
+
+async function renameChat(id, newTitle) {
+  const trimmed = newTitle.trim().slice(0, 60);
+  if (!trimmed) return;
+  const chats = await loadAllChats();
+  const c = chats.find((ch) => ch.id === id);
+  if (c) {
+    c.title = trimmed;
+    c.updatedAt = Date.now();
+    await saveAllChats(chats);
+    if (state.currentChat?.id === id) {
+      state.currentChat.title = trimmed;
+    }
+  }
+  renderHistoryList();
+}
+
+async function deleteChat(id) {
+  let chats = await loadAllChats();
+  chats = chats.filter((c) => c.id !== id);
+  await saveAllChats(chats);
+  if (state.currentChat?.id === id) {
+    newChat();
+  }
+  renderHistoryList();
+}
+
+async function openChat(chat) {
+  closeHistory();
+  if (state.running && state.sessionId) {
+    send({ type: "cancel", sessionId: state.sessionId });
+  }
+  state.currentChat = chat;
+  state.provider = chat.provider;
+  state.sessionId = null;
+  state.cur = null;
+  state.signInNote = "";
+  state.chips.clear();
+  state.autoTabId = null;
+  state.configOptions = [];
+  state.pendingConfig.clear();
+  state.sessionConfigApplied = false;
+  state.docUrl = chat.docUrl || null;
+  state.resuming = true;
+  setReadOnly(false);
+  clearAttachments();
+  renderProviders();
+  renderSettings();
+  renderChips();
+  state.tools.clear();
+  state.perms.clear();
+  setRunning(false);
+
+  // Re-render messages
+  messagesEl.replaceChildren();
+  for (const msg of chat.messages || []) {
+    if (msg.role === "user") {
+      addUser(msg.text, msg.attachments);
+    } else if (msg.role === "assistant") {
+      const bubble = el("div", "msg assistant");
+      const mdDiv = el("div", "md");
+      mdDiv.append(renderMarkdown(msg.text, { docUrl: state.docUrl }));
+      bubble.append(mdDiv);
+      messagesEl.append(bubble);
+    }
+  }
+  if (!chat.messages?.length) {
+    setEmpty("No messages in this chat.");
+  } else {
+    messagesEl.querySelector(".empty")?.remove();
+  }
+  updateSendEnabled();
+
+  if (chat.remoteSessionId) {
+    send({ type: "resume_session", provider: chat.provider, remoteSessionId: chat.remoteSessionId });
+  } else {
+    send({ type: "new_session", provider: chat.provider });
+  }
+}
+
 // ---- sessions ----
 function newChat() {
+  closeHistory();
   if (state.running && state.sessionId) send({ type: "cancel", sessionId: state.sessionId });
   state.sessionId = null;
   state.cur = null;
@@ -390,6 +755,9 @@ function newChat() {
   state.configOptions = [];
   state.pendingConfig.clear();
   state.sessionConfigApplied = false;
+  state.docUrl = null;
+  state.resuming = false;
+  setReadOnly(false);
   clearAttachments();
   renderSettings();
   renderChips();
@@ -399,6 +767,19 @@ function newChat() {
   setEmpty("Starting session…");
   renderProviders();
   state.autoDismissed = false;
+
+  state.currentChat = {
+    id: `chat_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+    provider: state.provider,
+    remoteSessionId: null,
+    title: "New chat",
+    createdAt: Date.now(),
+    updatedAt: Date.now(),
+    messages: [],
+    docUrl: null,
+  };
+  saveCurrentChat();
+
   queryTabs({ active: true, lastFocusedWindow: true }).then((t) => setAutoTab(t[0]), () => {});
   send({ type: "new_session", provider: state.provider });
 }
@@ -442,9 +823,24 @@ function onMessage(m) {
       state.sessionId = m.sessionId;
       state.promptCapabilities = m.promptCapabilities || { image: true, audio: false, embeddedContext: true };
       state.sessionConfigApplied = false;
+      state.resuming = false;
+      setReadOnly(false);
+      if (state.currentChat) {
+        state.currentChat.remoteSessionId = m.remoteSessionId;
+        state.currentChat.provider = m.provider;
+        saveCurrentChat();
+      }
       updateAttachCapabilities();
-      setEmpty("Ask about this page. Type @ to add other tabs.");
+      updateShareCapabilities();
+      if (!state.currentChat?.messages?.length && !messagesEl.querySelector(".doc-ready-chip")) {
+        setEmpty("Ask about this page. Type @ to add other tabs.");
+      } else {
+        messagesEl.querySelector(".empty")?.remove();
+      }
       updateSendEnabled();
+      break;
+    case "document_ready":
+      handleDocumentReady(m);
       break;
     case "session_config":
       handleSessionConfig(m);
@@ -466,6 +862,11 @@ function onMessage(m) {
       break;
     case "error":
       showError(m.message);
+      if (state.resuming) {
+        state.resuming = false;
+        setReadOnly(true);
+        showError("Couldn't reopen with the AI — start a new chat to continue");
+      }
       if (state.pendingConfig.size > 0) {
         state.pendingConfig.clear();
         renderSettings();
@@ -893,15 +1294,158 @@ if (attachBtn && fileInput) {
   });
 }
 
+// ---- screen sharing ----
+let localScreenStream = null;
+let localVideo = null;
+let isSharingScreen = false;
+
+function updateShareCapabilities() {
+  const shareBtn = $("share-screen-btn");
+  if (!shareBtn) return;
+  if (state.isReadOnly) {
+    shareBtn.disabled = true;
+    return;
+  }
+  const noImage = state.promptCapabilities?.image === false;
+  if (!state.sessionId) {
+    shareBtn.disabled = true;
+    shareBtn.title = "Starting session…";
+    return;
+  }
+  if (noImage) {
+    shareBtn.disabled = true;
+    shareBtn.title = "Screen sharing is disabled because this provider does not support images.";
+    if (isSharingScreen) stopScreenShare();
+    return;
+  }
+  shareBtn.disabled = state.running;
+  shareBtn.title = isSharingScreen ? "Screen sharing active (click to stop)" : "Share screen";
+}
+
+function setSharingScreenActive(active) {
+  isSharingScreen = active;
+  const bar = $("sharing-bar");
+  if (bar) bar.hidden = !active;
+  updateShareCapabilities();
+  updateSendEnabled();
+}
+
+async function startScreenShare() {
+  if (isSharingScreen) {
+    stopScreenShare();
+    return;
+  }
+  try {
+    if (!navigator.mediaDevices?.getDisplayMedia) {
+      throw new Error("getDisplayMedia not available in this context");
+    }
+    const stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
+    localScreenStream = stream;
+    if (!localVideo) {
+      localVideo = document.createElement("video");
+      localVideo.muted = true;
+      localVideo.playsInline = true;
+    }
+    localVideo.srcObject = stream;
+    await localVideo.play().catch(() => {});
+    const track = stream.getVideoTracks()[0];
+    if (track) {
+      track.addEventListener("ended", () => stopScreenShare());
+    }
+    setSharingScreenActive(true);
+  } catch (err) {
+    console.warn("Direct getDisplayMedia failed, falling back to share.html:", err);
+    if (!isMock && globalThis.chrome?.tabs?.create) {
+      try {
+        await chrome.tabs.create({ url: chrome.runtime.getURL("share.html") });
+        setSharingScreenActive(true);
+      } catch (fbErr) {
+        showError(`Failed to share screen: ${err.message || err}`);
+        setSharingScreenActive(false);
+      }
+    } else {
+      showError(`Screen sharing not available: ${err.message || err}`);
+      setSharingScreenActive(false);
+    }
+  }
+}
+
+function stopScreenShare() {
+  if (localScreenStream) {
+    localScreenStream.getTracks().forEach((t) => t.stop());
+    localScreenStream = null;
+  }
+  if (localVideo) {
+    localVideo.srcObject = null;
+  }
+  if (!isMock && globalThis.chrome?.runtime?.sendMessage) {
+    chrome.runtime.sendMessage({ type: "stop_share" }).catch(() => {});
+  }
+  setSharingScreenActive(false);
+}
+
+async function captureScreenFrame() {
+  if (localVideo && localVideo.videoWidth > 0) {
+    const longest = Math.max(localVideo.videoWidth, localVideo.videoHeight);
+    const scale = longest > 1280 ? 1280 / longest : 1;
+    const w = Math.round(localVideo.videoWidth * scale);
+    const h = Math.round(localVideo.videoHeight * scale);
+    const canvas = document.createElement("canvas");
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext("2d");
+    ctx.drawImage(localVideo, 0, 0, w, h);
+    const dataUrl = canvas.toDataURL("image/jpeg", 0.8);
+    const comma = dataUrl.indexOf(",");
+    return {
+      kind: "image",
+      name: "screen.jpg",
+      mimeType: "image/jpeg",
+      data: comma >= 0 ? dataUrl.slice(comma + 1) : dataUrl,
+    };
+  }
+  if (!isMock && globalThis.chrome?.runtime?.sendMessage) {
+    try {
+      const resp = await chrome.runtime.sendMessage({ type: "capture_frame" });
+      if (resp?.ok && resp.data) {
+        return {
+          kind: "image",
+          name: "screen.jpg",
+          mimeType: "image/jpeg",
+          data: resp.data,
+        };
+      }
+    } catch {}
+  }
+  return null;
+}
+
+if (globalThis.chrome?.runtime?.onMessage) {
+  chrome.runtime.onMessage.addListener((msg) => {
+    if (msg.type === "screen_share_status") {
+      setSharingScreenActive(Boolean(msg.active));
+    }
+  });
+}
+
+window.addEventListener("unload", stopScreenShare);
+window.addEventListener("beforeunload", stopScreenShare);
+
+const shareScreenBtn = $("share-screen-btn");
+if (shareScreenBtn) shareScreenBtn.onclick = startScreenShare;
+const stopShareBtn = $("stop-share-btn");
+if (stopShareBtn) stopShareBtn.onclick = stopScreenShare;
+
 $("composer").addEventListener("submit", (e) => {
   e.preventDefault();
   submit();
 });
 
 async function submit() {
+  if (state.isReadOnly) return;
   const text = input.value.trim();
   const hasAtts = state.attachments.length > 0;
-  if ((!text && !hasAtts) || state.running || !state.sessionId) return;
+  if ((!text && !hasAtts && !isSharingScreen) || state.running || !state.sessionId) return;
 
   const rawAtts = [...state.attachments];
   input.value = "";
@@ -917,6 +1461,32 @@ async function submit() {
       showError(`Failed to process attachment: ${e?.message || e}`);
       return;
     }
+  }
+
+  if (isSharingScreen) {
+    try {
+      const screenAtt = await captureScreenFrame();
+      if (screenAtt) {
+        processed.push(screenAtt);
+      }
+    } catch (e) {
+      console.warn("Failed to capture screen frame:", e);
+    }
+  }
+
+  if (state.currentChat) {
+    const isFirstUserMsg = !state.currentChat.messages.some((m) => m.role === "user");
+    if (isFirstUserMsg && text) {
+      state.currentChat.title = text.slice(0, 60);
+    }
+    state.currentChat.messages.push({
+      role: "user",
+      text,
+      attachments: processed.map((a) => ({ name: a.name, kind: a.kind })),
+      time: Date.now(),
+    });
+    state.currentChat.updatedAt = Date.now();
+    saveCurrentChat();
   }
 
   addUser(text, processed);
@@ -935,5 +1505,6 @@ renderChips();
 renderAttachmentChips();
 setEmpty("Connecting…");
 updateSendEnabled();
+updateShareCapabilities();
 send({ type: "hello", version: PROTOCOL_VERSION });
 send({ type: "list_providers" });
