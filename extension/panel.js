@@ -933,6 +933,15 @@ function setAutoTab(tab) {
 
 if (!isMock && chrome.tabs?.onActivated) {
   chrome.tabs.onActivated.addListener(({ tabId }) => chrome.tabs.get(tabId).then(setAutoTab, () => {}));
+  // Keep chips current when a tab navigates (the chip shows the page the AI will read).
+  chrome.tabs.onUpdated?.addListener((tabId, change, tab) => {
+    if (state.chips.has(tabId) && (change.title || change.url)) { state.chips.set(tabId, tab); renderChips(); }
+  });
+  chrome.tabs.onRemoved?.addListener((tabId) => {
+    if (!state.chips.delete(tabId)) return;
+    if (tabId === state.autoTabId) state.autoTabId = null;
+    renderChips();
+  });
 }
 
 // ---- @-mention picker ----
