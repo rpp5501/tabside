@@ -810,7 +810,8 @@ export async function fetchDocument(args = {}) {
     if (!isPdfExtension && !isViewer) {
       throw new Error("This tab is not a PDF");
     }
-    const filePath = fileUrlToWindowsPath(url);
+    // Windows is the shipped platform; elsewhere the helper needs the plain POSIX path (fileUrlToWindowsPath would give "\\tmp\\a.pdf").
+    const filePath = /Windows/i.test(globalThis.navigator?.userAgent ?? "") ? fileUrlToWindowsPath(url) : decodeURIComponent(parsedUrl.pathname);
     return {
       url,
       title,
