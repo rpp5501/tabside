@@ -593,11 +593,12 @@ export class Helper {
       for (const { tabId, page } of tabDocuments) {
         if (!page?.text) continue;
         const label = `tab ${tabId} (${JSON.stringify(page.title ?? "")}, ${page.url ?? ""})`, key = `tab:${tabId}:${page.url ?? ""}`, digest = hash(page.text);
-        if (sent.get(key) === digest) { notes.push(`The text of ${label} was sent earlier in this chat and has not changed.`); handled.add(tabId); continue; }
+        const prior = sent.get(key);
+        if (prior === digest || prior === `${digest}:part`) { notes.push(`The text of ${label} was sent earlier in this chat and has not changed${prior === digest ? "" : " (only its beginning was included; get_page_text has the rest)"}.`); handled.add(tabId); continue; }
         if (remaining < 500) { omitted.push(page.title || page.url || `Tab ${tabId}`); continue; }
         const text = page.text.slice(0, remaining);
         if (text.length < page.text.length) cut.push(page.title || page.url || `Tab ${tabId}`);
-        remaining -= text.length; included.push(tabId); handled.add(tabId); newlySent.push([key, digest]);
+        remaining -= text.length; included.push(tabId); handled.add(tabId); newlySent.push([key, text.length < page.text.length ? `${digest}:part` : digest]);
         const more = text.length < page.text.length ? `\n[Included the first ${text.length} of ${page.text.length} characters; get_page_text has the rest.]` : page.truncated ? "\n[Truncated; get_page_text has the rest.]" : "";
         pageBlocks.push({ type: "text", text: `<page tabId="${tabId}" title=${JSON.stringify(page.title ?? "")} url=${JSON.stringify(page.url ?? "")}>\n${text}${more}\n</page>` });
       }
