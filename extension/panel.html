@@ -11,7 +11,7 @@
   <header>
     <div id="providers" role="group" aria-label="Provider"></div>
     <div class="header-actions">
-      <button id="history-btn" type="button" title="Chat history">History</button>
+      <button id="history-btn" type="button" title="Chat history" aria-expanded="false">History</button>
       <button id="new-chat" type="button">New chat</button>
     </div>
   </header>
@@ -39,7 +39,10 @@
     <button id="banner-close" type="button" aria-label="Dismiss error">&times;</button>
   </div>
 
-  <main id="messages" role="log" aria-live="polite" aria-label="Conversation" tabindex="0"></main>
+  <div class="messages-wrap">
+    <main id="messages" role="log" aria-live="polite" aria-label="Conversation" tabindex="0"></main>
+    <button id="jump-latest" class="jump-latest" type="button" aria-label="Jump to latest" hidden>Jump to latest</button>
+  </div>
 
   <div id="drop-overlay" class="drop-overlay" hidden aria-hidden="true">
     <div class="drop-zone-content">
