@@ -11,6 +11,16 @@ chrome.sidePanel
   .setPanelBehavior({ openPanelOnActionClick: true })
   .catch((err) => console.error("Failed to set side panel behavior:", err));
 
+// Right-click "Ask AI" on selected text, as in Gemini in Chrome: open the panel with the selection ready to ask about.
+chrome.runtime.onInstalled.addListener(() => {
+  chrome.contextMenus.create({ id: "ask-selection", title: "Ask AI about \"%s\"", contexts: ["selection"] });
+});
+chrome.contextMenus.onClicked.addListener((info, tab) => {
+  if (info.menuItemId !== "ask-selection" || !tab) return;
+  chrome.sidePanel.open({ windowId: tab.windowId }).catch(() => {}); // must stay synchronous inside the click gesture
+  void chrome.storage.session.set({ askSelection: info.selectionText });
+});
+
 // Active panel connections (one per window)
 const panelPorts = new Set();
 let nativePort = null;

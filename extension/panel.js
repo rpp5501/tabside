@@ -1562,6 +1562,22 @@ function prewarm() {
   send({ type: "prewarm", sessionId: state.sessionId, ...(state.chips.size ? { contextTabIds: [...state.chips.keys()] } : {}) });
 }
 
+// Selection sent from the right-click "Ask AI" menu (background.js).
+async function takeSelection() {
+  const { askSelection } = await chrome.storage.session.get("askSelection");
+  if (!askSelection) return;
+  await chrome.storage.session.remove("askSelection");
+  input.value = `> ${askSelection.replace(/\n/g, "\n> ")}\n\n`;
+  autosize();
+  updateSendEnabled();
+  input.focus();
+  prewarm();
+}
+if (!isMock && chrome.storage?.session) {
+  void takeSelection();
+  chrome.storage.session.onChanged.addListener((c) => c.askSelection?.newValue && void takeSelection());
+}
+
 // ---- start ----
 renderProviders();
 renderSettings();
