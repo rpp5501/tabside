@@ -198,3 +198,17 @@ body {
   cursor: pointer;
   min-width: 150px;
 }
+
+.skills-list { list-style: none; margin: 12px 0; }
+.skills-list li { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-top: 1px solid var(--section-border); }
+.skills-list li:first-child { border-top: none; }
+.skills-list .skill-name { flex: 1; overflow-wrap: anywhere; }
+.skills-list li.is-hidden .skill-name { opacity: 0.55; text-decoration: line-through; }
+.skills-list .tag { color: var(--text-muted); font-size: 12px; }
+.skill-form { display: grid; gap: 6px; }
+.skill-form textarea { width: 100%; resize: vertical; font: inherit; }
+.skill-form input { width: 100%; }
+.skill-actions { display: flex; gap: 8px; }
+.skill-error { color: #d1242f; }
+.skills button { font: inherit; padding: 3px 10px; border: 1px solid var(--border-color); border-radius: 6px; background: var(--card-bg); color: var(--text-color); cursor: pointer; }
+.skills button:focus-visible { outline: 2px solid var(--focus-ring); }
