@@ -219,10 +219,10 @@ for (const [label, attachments] of [
 test("new session, prompt context, streaming and provider status", { timeout: 20_000 }, async t => {
   const h = await harness(t); const sessionId = await h.session();
   h.send({ type: "prompt", sessionId, text: "hello", contextTabIds: [42, 7] });
-  for (let i = 0; i < 2; i++) {
-    const fetch = await h.next("tool_call");
-    assert.equal(fetch.tool, "fetch_document");
-    h.send({ type: "tool_result", callId: fetch.callId, ok: false, error: "This tab is not a PDF" });
+  for (let i = 0; i < 4; i++) { // per tab: PDF check + page text; unreadable pages fall back to the get_page_text hint
+    const call = await h.next("tool_call");
+    assert.ok(call.tool === "fetch_document" || call.tool === "get_page_text");
+    h.send({ type: "tool_result", callId: call.callId, ok: false, error: call.tool === "fetch_document" ? "This tab is not a PDF" : "Cannot access page" });
   }
   assert.equal((await h.next("thought_delta")).text, "thinking");
   assert.equal((await h.next("tool_status")).status, "running");

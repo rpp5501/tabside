@@ -146,6 +146,11 @@ export class BrowserBridge {
     return await pending;
   }
 
+  // Text of an ordinary web page tab, read up front so the agent needs no get_page_text round trip.
+  pageText(sessionId: string, tabId: number, signal?: AbortSignal): Promise<{ title?: string; url?: string; text?: string; truncated?: boolean }> {
+    return this.callBrowserTool(sessionId, "get_page_text", { tabId }, signal) as Promise<{ title?: string; url?: string; text?: string; truncated?: boolean }>;
+  }
+
   private async handleDocTool(
     sessionId: string,
     tool: string,

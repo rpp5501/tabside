@@ -374,6 +374,9 @@ test("prompt pre-converts PDF tabs and embeds context before contacting the agen
   const h = await docHarness(t);
   const started = await h.session();
   h.send({ type: "prompt", sessionId: started.sessionId, text: "inspect-content: summarize section 7.1", contextTabIds: [42] });
+  const pageText = await h.next("tool_call");
+  assert.equal(pageText.tool, "get_page_text");
+  h.send({ type: "tool_result", callId: pageText.callId, ok: false, error: "This tab is a PDF document." });
   const fetch = await h.next("tool_call");
   assert.equal(fetch.tool, "fetch_document");
   assert.deepEqual(fetch.args, { tabId: 42 });
@@ -386,15 +389,26 @@ test("prompt pre-converts PDF tabs and embeds context before contacting the agen
   await h.next("turn_done");
 });
 
-test("ordinary context tabs do not inject document references", { timeout: 20_000 }, async t => {
+for (const readable of [true, false]) test(`ordinary context tabs: page text ${readable ? "inlined" : "unreadable -> get_page_text hint"}, no document references`, { timeout: 20_000 }, async t => {
   const h = await docHarness(t);
   const started = await h.session();
   h.send({ type: "prompt", sessionId: started.sessionId, text: "inspect-content: version 6.5", contextTabIds: [43] });
-  const fetch = await h.next("tool_call");
-  h.send({ type: "tool_result", callId: fetch.callId, ok: false, error: "This tab is not a PDF" });
+  for (let i = 0; i < 2; i++) {
+    const call = await h.next("tool_call");
+    if (call.tool === "fetch_document") h.send({ type: "tool_result", callId: call.callId, ok: false, error: "This tab is not a PDF" });
+    else if (readable) h.send({ type: "tool_result", callId: call.callId, ok: true, result: { title: "Release notes", url: "https://example.com/notes", text: "Version 6.5 adds speed." } });
+    else h.send({ type: "tool_result", callId: call.callId, ok: false, error: "Cannot access a chrome:// URL" });
+  }
   const blocks = JSON.parse((await h.next("text_delta")).text);
-  assert.equal(blocks.length, 1);
-  assert.match(blocks[0].text, /get_page_text/);
+  if (readable) {
+    assert.equal(blocks.length, 2);
+    assert.match(blocks[0].text, /\(id 43\) is included below/);
+    assert.doesNotMatch(blocks[0].text, /Read them with the get_page_text/);
+    assert.match(blocks[1].text, /^<page tabId="43" title="Release notes" url="https:\/\/example.com\/notes">\nVersion 6\.5 adds speed\.\n<\/page>$/);
+  } else {
+    assert.equal(blocks.length, 1);
+    assert.match(blocks[0].text, /get_page_text/);
+  }
   await h.next("turn_done");
 });
 

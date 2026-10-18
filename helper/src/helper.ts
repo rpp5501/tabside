@@ -492,11 +492,13 @@ export class Helper {
         return doc;
       });
       // PDF tabs get the same context injection as attachments; tabDocId caches per tab and sends document_ready once.
+      // Web pages: their text is read in parallel with the PDF check and sent with the prompt, as Gemini in Chrome does.
       const pendingTabs = [...new Set(msg.contextTabIds ?? [])].map(async tabId => {
+        const page = this.bridge.pageText(msg.sessionId, tabId).catch(() => undefined);
         try {
           return { tabId, doc: await this.bridge.getDocEngine().get(await this.bridge.tabDocId(msg.sessionId, tabId)) };
         } catch (error) {
-          if (/not a PDF/i.test((error as Error).message)) return { tabId, doc: undefined };
+          if (/not a PDF/i.test((error as Error).message)) return { tabId, doc: undefined, page: await page };
           throw error;
         }
       });
@@ -519,9 +521,19 @@ export class Helper {
         citationInstruction = 'Cite as [p. N] using the physical page number N from the markers (you may add the printed page after, e.g. "[p. 153] (printed 131)").\n\n';
       }
 
-      const pageTabIds = tabDocuments.filter(t => !t.doc).map(t => t.tabId);
-      const context = pageTabIds.length ? `The user attached browser tab ids: ${pageTabIds.join(", ")}. Read them with the get_page_text tool of the aisp_browser MCP server; these ids are tabs in the user's own browser, which no other browser tool can see.\n\n` : "";
-      prompt = [{ type: "text", text: citationInstruction + context + msg.text }, ...pdfBlocks, ...otherBlocks];
+      let pageBudget = 30_000;
+      const pageBlocks: ContentBlock[] = [], included: number[] = [];
+      for (const { tabId, page } of tabDocuments) {
+        if (!page?.text || pageBudget < 500) continue;
+        const text = page.text.slice(0, pageBudget);
+        pageBudget -= text.length; included.push(tabId);
+        const more = page.truncated || text.length < page.text.length ? "\n[Truncated; get_page_text has the rest.]" : "";
+        pageBlocks.push({ type: "text", text: `<page tabId="${tabId}" title=${JSON.stringify(page.title ?? "")} url=${JSON.stringify(page.url ?? "")}>\n${text}${more}\n</page>` });
+      }
+      const pageTabIds = tabDocuments.filter(t => !t.doc && !included.includes(t.tabId)).map(t => t.tabId);
+      const context = (included.length ? `The text of the user's browser tab${included.length > 1 ? "s" : ""} (id ${included.join(", ")}) is included below; answer from it.\n\n` : "") +
+        (pageTabIds.length ? `The user attached browser tab ids: ${pageTabIds.join(", ")}. Read them with the get_page_text tool of the aisp_browser MCP server; these ids are tabs in the user's own browser, which no other browser tool can see.\n\n` : "");
+      prompt = [{ type: "text", text: citationInstruction + context + msg.text }, ...pageBlocks, ...pdfBlocks, ...otherBlocks];
       timing(`${session.adapter.provider} prompt prepared ${since(session.promptStarted!)}`);
       const result = await session.adapter.connection.agent.request("session/prompt", { sessionId: session.remoteId, prompt });
       timing(`${session.adapter.provider} turn done ${since(session.promptStarted!)}`);
