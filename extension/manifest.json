@@ -4,9 +4,41 @@
   "version": "0.0.1",
   "description": "Chat with Claude, ChatGPT or Gemini about the current page, using your own subscription.",
   "minimum_chrome_version": "114",
-  "permissions": ["sidePanel", "nativeMessaging", "tabs", "activeTab", "scripting", "history", "tabGroups", "debugger", "storage"],
-  "host_permissions": ["<all_urls>"],
-  "background": { "service_worker": "background.js", "type": "module" },
-  "side_panel": { "default_path": "panel.html" },
-  "action": { "default_title": "AI Side Panel" }
+  "permissions": [
+    "sidePanel",
+    "nativeMessaging",
+    "tabs",
+    "activeTab",
+    "scripting",
+    "history",
+    "tabGroups",
+    "debugger",
+    "storage",
+    "contextMenus"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "side_panel": {
+    "default_path": "panel.html"
+  },
+  "options_ui": {
+    "page": "options.html",
+    "open_in_tab": true
+  },
+  "action": {
+    "default_title": "AI Side Panel"
+  },
+  "commands": {
+    "_execute_action": {
+      "suggested_key": {
+        "default": "Alt+G"
+      },
+      "description": "Open the AI side panel"
+    }
+  }
 }

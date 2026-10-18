@@ -39,9 +39,14 @@ export type PanelToHelper =
   | { type: "list_providers" }
   | { type: "sign_in"; provider: ProviderId } // run the vendor's own sign-in flow (e.g. Gemini oauth-personal)
   | { type: "new_session"; provider: ProviderId }
+  | { type: "resume_session"; provider: ProviderId; remoteSessionId: string } // reopen a saved chat (ACP session/resume or session/load)
+  | { type: "settings"; pcAccess: boolean; autoAllowReadTools: boolean } // from the Options page; sent after hello and on change
   | { type: "prompt"; sessionId: string; text: string; contextTabIds?: number[]; attachments?: Attachment[] }
   | { type: "set_config"; sessionId: string; optionId: string; value: string } // change model / effort / mode
   | { type: "cancel"; sessionId: string } // Stop button: abort the current turn
+  | { type: "close_session"; sessionId: string } // chat left (new chat / switch / history): free the agent's session
+  // User is about to act (typing, hovering a provider): launch the provider's adapter, wake a suspended session, prepare PDF tabs.
+  | { type: "prewarm"; provider?: ProviderId; sessionId?: string; contextTabIds?: number[] }
   | { type: "permission_response"; requestId: string; allow: boolean }
   | { type: "tool_result"; callId: string; ok: true; result: unknown }
   | { type: "tool_result"; callId: string; ok: false; error: string };
@@ -51,7 +56,8 @@ export type HelperToPanel =
   | { type: "hello_ack"; version: number }
   | { type: "providers"; providers: ProviderStatus[] }
   | { type: "sign_in_required"; provider: ProviderId; url?: string } // url: vendor sign-in page the panel opens in a tab
-  | { type: "session_started"; sessionId: string; provider: ProviderId; promptCapabilities: PromptCapabilities }
+  | { type: "session_started"; sessionId: string; provider: ProviderId; promptCapabilities: PromptCapabilities; remoteSessionId: string } // remoteSessionId: the agent's id, saved by the panel for chat history
+  | { type: "document_ready"; sessionId: string; docId: string; title: string; pages: number; source: string } // a PDF (tab or attachment) was converted to Markdown and indexed
   | { type: "session_config"; sessionId: string; options: ConfigOption[] } // after session_started and whenever the agent changes them
   | { type: "text_delta"; sessionId: string; text: string }
   | { type: "thought_delta"; sessionId: string; text: string }
@@ -80,7 +86,8 @@ export type BrowserToolName =
   | "click"
   | "type"
   | "scroll"
-  | "screenshot";
+  | "screenshot"
+  | "fetch_document";
 
 const tabId = { type: "integer", description: "Chrome tab id; omit for the active tab" };
 
@@ -105,4 +112,23 @@ export const BROWSER_TOOLS: ToolSpec[] = [
     inputSchema: { type: "object", properties: { dy: { type: "integer" }, tabId }, required: ["dy"] } },
   { name: "screenshot", phase: 2, mutating: false, description: "PNG screenshot of a tab (base64).",
     inputSchema: { type: "object", properties: { tabId } } },
+  // Used by the helper (not offered to agents): get a tab's document, e.g. a PDF open in Chrome's viewer.
+  // Result: { url, title, contentType, filePath? } for file:// (the helper reads the file itself) or { ..., data: base64 } for http(s),
+  // or { url, title, contentType, cached: true } without data when the http(s) URL is in cachedUrls (the helper already has it).
+  { name: "fetch_document", phase: 1, mutating: false, description: "Fetch the document shown in a tab (PDF).",
+    inputSchema: { type: "object", properties: { tabId, cachedUrls: { type: "array" } } } },
+];
+
+// ---- document tools (served by the helper itself; offered to agents via the aisp_browser MCP server) ----
+// A source is either a docId (from document_ready) or a tabId showing a PDF. PDFs are converted once to Markdown
+// with "<!-- p. N -->" page markers and cached by content hash. Agents should cite pages as [p. N].
+export type DocToolName = "doc_outline" | "doc_search" | "doc_read";
+const source = { docId: { type: "string" }, tabId };
+export const DOC_TOOLS: { name: DocToolName; description: string; inputSchema: ToolSpec["inputSchema"] }[] = [
+  { name: "doc_outline", description: "Table of contents of a document: section numbers, titles and page ranges.",
+    inputSchema: { type: "object", properties: { ...source } } },
+  { name: "doc_search", description: "Keyword search in a document. Returns page numbers and snippets.",
+    inputSchema: { type: "object", properties: { ...source, query: { type: "string" }, limit: { type: "integer" } }, required: ["query"] } },
+  { name: "doc_read", description: "Read a section (e.g. \"7.1\") or a page range of a document as Markdown with page markers.",
+    inputSchema: { type: "object", properties: { ...source, section: { type: "string" }, fromPage: { type: "integer" }, toPage: { type: "integer" } } } },
 ];

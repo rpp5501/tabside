@@ -39,99 +39,7 @@ const messagesEl = $("messages");
 const input = $("input");
 
 // ---- safe markdown -> DOM ----
-const INLINE = /`([^`\n]+)`|\*\*(.+?)\*\*|(?<![*\w])\*(?!\s)(.+?)(?<!\s)\*(?!\*)|\[([^\]\n]+)\]\(((?:[^()\s]|\([^()\s]*\))+)\)/g;
-
-function safeUrl(s) {
-  try {
-    const u = new URL(s);
-    return u.protocol === "http:" || u.protocol === "https:" ? u.href : null;
-  } catch {
-    return null;
-  }
-}
-
-function inline(parent, text) {
-  let last = 0;
-  for (const m of text.matchAll(INLINE)) {
-    parent.append(text.slice(last, m.index));
-    if (m[1] != null) parent.append(el("code", "", m[1]));
-    else if (m[2] != null) inline(parent.appendChild(el("strong")), m[2]);
-    else if (m[3] != null) inline(parent.appendChild(el("em")), m[3]);
-    else {
-      const href = safeUrl(m[5]);
-      if (href) {
-        const a = parent.appendChild(el("a"));
-        a.href = href;
-        a.target = "_blank";
-        a.rel = "noopener noreferrer";
-        inline(a, m[4]);
-      } else parent.append(m[4]);
-    }
-    last = m.index + m[0].length;
-  }
-  parent.append(text.slice(last));
-}
-
-// shortcut: no tables, nested lists, or setext headings; upgrade if models lean on them.
-const LIST = /^\s*([-*+]|\d+[.)])\s+(.*)$/;
-function renderMarkdown(src) {
-  const frag = document.createDocumentFragment();
-  const lines = src.replace(/\r\n?/g, "\n").split("\n");
-  let para = [];
-  const flush = () => {
-    if (para.length) inline(frag.appendChild(el("p")), para.join("\n"));
-    para = [];
-  };
-  let i = 0;
-  while (i < lines.length) {
-    const line = lines[i];
-    let m;
-    if ((m = /^\s*(`{3,}|~{3,})/.exec(line))) {
-      flush();
-      const close = new RegExp(`^\\s*${m[1][0]}{${m[1].length},}\\s*$`);
-      const body = [];
-      for (i++; i < lines.length && !close.test(lines[i]); i++) body.push(lines[i]);
-      i++; // unclosed fence (still streaming) just runs to the end
-      frag.append(el("pre", "", el("code", "", body.join("\n"))));
-    } else if ((m = /^(#{1,6})\s+(.*)$/.exec(line))) {
-      flush();
-      inline(frag.appendChild(el(`h${Math.min(m[1].length + 2, 6)}`)), m[2]);
-      i++;
-    } else if (LIST.test(line)) {
-      flush();
-      const tag = (mk) => (/\d/.test(mk) ? "ol" : "ul");
-      const list = el(tag(LIST.exec(line)[1]));
-      let item;
-      while (i < lines.length) {
-        const li = LIST.exec(lines[i]);
-        if (li) {
-          if (tag(li[1]) !== list.localName) break;
-          item = list.appendChild(el("li"));
-          item.raw = li[2];
-        } else if (lines[i].trim() === "" && LIST.test(lines[i + 1] ?? "")) {
-          // blank line inside a loose list
-        } else if (item && /^\s+\S/.test(lines[i])) item.raw += "\n" + lines[i].trim();
-        else break;
-        i++;
-      }
-      for (const li of list.children) inline(li, li.raw);
-      frag.append(list);
-    } else if (/^>/.test(line)) {
-      flush();
-      const q = [];
-      for (; i < lines.length && /^>/.test(lines[i]); i++) q.push(lines[i].replace(/^>\s?/, ""));
-      inline(frag.appendChild(el("blockquote")), q.join("\n"));
-    } else if (line.trim() === "") {
-      flush();
-      i++;
-    } else {
-      para.push(line);
-      i++;
-    }
-  }
-  flush();
-  return frag;
-}
+import { renderMarkdown, safeUrl } from "./markdown.js";
 
 // ---- state ----
 const state = {
@@ -142,6 +50,7 @@ const state = {
   configOptions: [],
   pendingConfig: new Set(),
   sessionConfigApplied: false,
+  sessionPending: true, // "Connecting…": the first session is on its way
   attachments: [], // array of { id, file, isImg, thumbUrl }
   running: false,
   started: false,
@@ -152,8 +61,75 @@ const state = {
   chips: new Map(), // tabId -> tab
   autoTabId: null,
   autoDismissed: false,
+  currentChat: null,
+  isReadOnly: false,
+  docUrl: null,
+  resuming: false,
 };
 const send = (msg) => port.postMessage(msg);
+
+// ---- chat history storage ----
+const CHATS_STORAGE_KEY = "chats";
+
+function pruneChats(chats) {
+  chats.sort((a, b) => (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0));
+  if (chats.length > 200) {
+    chats.length = 200;
+  }
+  const MAX_BYTES = 8 * 1024 * 1024;
+  let str = JSON.stringify(chats);
+  while (chats.length > 1 && new Blob([str]).size > MAX_BYTES) {
+    chats.pop();
+    str = JSON.stringify(chats);
+  }
+  return chats;
+}
+
+async function loadAllChats() {
+  if (!isMock && globalThis.chrome?.storage?.local) {
+    try {
+      const res = await chrome.storage.local.get([CHATS_STORAGE_KEY]);
+      return Array.isArray(res?.[CHATS_STORAGE_KEY]) ? res[CHATS_STORAGE_KEY] : [];
+    } catch {
+      return [];
+    }
+  }
+  try {
+    const raw = localStorage.getItem(CHATS_STORAGE_KEY);
+    return raw ? JSON.parse(raw) : [];
+  } catch {
+    return [];
+  }
+}
+
+async function saveAllChats(chats) {
+  pruneChats(chats);
+  if (!isMock && globalThis.chrome?.storage?.local) {
+    try {
+      await chrome.storage.local.set({ [CHATS_STORAGE_KEY]: chats });
+    } catch (e) {
+      console.error("Failed to save chats to storage:", e);
+    }
+  } else {
+    try {
+      localStorage.setItem(CHATS_STORAGE_KEY, JSON.stringify(chats));
+    } catch (e) {
+      console.error("Failed to save chats to localStorage:", e);
+    }
+  }
+}
+
+async function saveCurrentChat() {
+  if (!state.currentChat?.id || !state.currentChat.messages?.length) return; // empty chats stay out of History
+  const chats = await loadAllChats();
+  const idx = chats.findIndex((c) => c.id === state.currentChat.id);
+  if (idx >= 0) {
+    chats[idx] = state.currentChat;
+  } else {
+    chats.unshift(state.currentChat);
+  }
+  await saveAllChats(chats);
+}
 
 // ---- storage helpers for provider configs ----
 async function getSavedConfig(provider, optionId) {
@@ -234,6 +210,7 @@ function renderSettings() {
         select.disabled = true;
       }
 
+      select.onfocus = prewarm;
       select.onchange = () => {
         const val = select.value;
         state.pendingConfig.add(opt.id);
@@ -268,6 +245,7 @@ async function handleSessionConfig(m) {
     }
   }
   renderSettings();
+  flushQueued();
 }
 
 // ---- providers + sign-in ----
@@ -285,6 +263,8 @@ function renderProviders() {
       b.title = `${p.label}: ${label}`;
       b.disabled = !!missing;
       b.setAttribute("aria-pressed", String(p.id === state.provider));
+      // Launch the provider's adapter while the pointer is on its button.
+      b.onpointerenter = b.onfocus = () => p.id !== state.provider && !missing && send({ type: "prewarm", provider: p.id });
       b.onclick = () => {
         if (p.id === state.provider && state.sessionId) return;
         state.provider = p.id;
@@ -333,14 +313,14 @@ function addUser(text, attachments) {
     if (attachments && attachments.length > 0) {
       const attsEl = el("div", "msg-attachments");
       for (const att of attachments) {
-        if (att.kind === "image") {
+        if (att.kind === "image" && att.data) {
           const img = el("img", "msg-thumb");
-          img.src = `data:${att.mimeType};base64,${att.data}`;
+          img.src = `data:${att.mimeType || "image/jpeg"};base64,${att.data}`;
           img.alt = att.name;
           img.title = att.name;
           attsEl.append(img);
         } else {
-          const icon = el("span", "", "📄");
+          const icon = el("span", "", att.kind === "image" ? "🖼️" : "📄");
           icon.setAttribute("aria-hidden", "true");
           const name = el("span", "file-name", att.name);
           const pill = el("div", "msg-file-pill", icon, name);
@@ -362,7 +342,7 @@ function assistant() {
     const e = el("div", "msg assistant");
     e.setAttribute("aria-busy", "true"); // announce once the turn is done, not per delta
     stickyScroll(() => messagesEl.append(e));
-    state.cur = { el: e, seg: null, dirty: new Set() };
+    state.cur = { el: e, seg: null, dirty: new Set(), allRawText: "" };
   }
   return state.cur;
 }
@@ -379,7 +359,7 @@ function renderDirty() {
   const cur = state.cur;
   if (!cur) return;
   stickyScroll(() => {
-    for (const seg of cur.dirty) seg.el.replaceChildren(seg.kind === "text" ? renderMarkdown(seg.raw) : seg.raw);
+    for (const seg of cur.dirty) seg.el.replaceChildren(seg.kind === "text" ? renderMarkdown(seg.raw, { docUrl: state.docUrl }) : seg.raw);
     cur.dirty.clear();
   });
 }
@@ -399,6 +379,9 @@ function appendDelta(kind, text) {
     cur.seg = { kind, el: body, raw: "" };
   }
   cur.seg.raw += text;
+  if (kind === "text") {
+    cur.allRawText = (cur.allRawText || "") + text;
+  }
   cur.dirty.add(cur.seg);
   // Re-rendering parses the whole segment, so redraw less often as it grows (30 ms -> 250 ms max).
   renderTimer ||= setTimeout(renderDirty, Math.min(250, 30 + (cur.seg.raw.length >> 8)));
@@ -451,6 +434,15 @@ function turnDone(m) {
   }
   for (const settle of [...state.perms.values()]) settle("Expired");
   if (m.stopReason === "cancelled") addPart(el("div", "note", "Stopped."));
+  if (state.cur?.allRawText && state.currentChat) {
+    state.currentChat.messages.push({
+      role: "assistant",
+      text: state.cur.allRawText,
+      time: Date.now(),
+    });
+    state.currentChat.updatedAt = Date.now();
+    saveCurrentChat();
+  }
   state.cur?.el.removeAttribute("aria-busy");
   state.cur = null;
   setRunning(false);
@@ -462,18 +454,316 @@ function setRunning(r) {
   $("stop").hidden = !r;
   updateSendEnabled();
 }
+
 function updateSendEnabled() {
+  if (state.isReadOnly) {
+    $("send").disabled = true;
+    return;
+  }
   const hasText = Boolean(input.value.trim().length > 0);
   const hasAttachments = state.attachments.length > 0;
-  $("send").disabled = !state.sessionId || (!hasText && !hasAttachments);
+  // A prompt may wait for a session that is starting, but not for one that will never come (signed out, failed).
+  $("send").disabled = (!state.sessionId && !state.sessionPending) || (!hasText && !hasAttachments && !isSharingScreen);
   updateAttachCapabilities();
+  updateShareCapabilities();
 }
 
-$("stop").onclick = () => state.sessionId && send({ type: "cancel", sessionId: state.sessionId });
+function setReadOnly(ro) {
+  state.isReadOnly = ro;
+  input.disabled = ro;
+  if (ro) {
+    input.placeholder = "Couldn't reopen with the AI — start a new chat to continue";
+    $("send").disabled = true;
+    const attBtn = $("attach-btn");
+    if (attBtn) attBtn.disabled = true;
+    const shareBtn = $("share-screen-btn");
+    if (shareBtn) shareBtn.disabled = true;
+  } else {
+    input.placeholder = "Ask about this page. Type @ to add tabs.";
+    updateSendEnabled();
+    updateAttachCapabilities();
+    updateShareCapabilities();
+  }
+}
+
+function handleDocumentReady(m) {
+  if (m.source && (m.source.startsWith("http://") || m.source.startsWith("https://") || m.source.startsWith("file://"))) {
+    state.docUrl = m.source;
+    if (state.currentChat) {
+      state.currentChat.docUrl = m.source;
+      saveCurrentChat();
+    }
+  }
+  stickyScroll(() => {
+    messagesEl.querySelector(".empty")?.remove();
+    const chip = el("div", "doc-ready-chip",
+      el("span", "doc-chip-icon", "📄"),
+      el("span", "doc-chip-text", `Converted: ${m.title} (${m.pages} pages)`),
+    );
+    messagesEl.append(chip);
+  });
+  if (state.cur) {
+    renderDirty();
+  }
+}
+
+// Clickable citations navigation
+messagesEl.addEventListener("click", (e) => {
+  const cit = e.target.closest("a.citation-link, a[data-page]");
+  if (cit) {
+    e.preventDefault();
+    const url = cit.dataset.url || cit.href;
+    openOrFocusTab(url);
+  }
+});
+
+async function openOrFocusTab(targetUrl) {
+  if (!targetUrl) return;
+  if (isMock || !globalThis.chrome?.tabs?.query) {
+    openUrl(targetUrl);
+    return;
+  }
+  try {
+    const tabs = await chrome.tabs.query({});
+    const targetBase = targetUrl.split("#")[0];
+    const existing = tabs.find((t) => t.url && (t.url === targetUrl || t.url.split("#")[0] === targetBase));
+    if (existing) {
+      await chrome.tabs.update(existing.id, { active: true, url: targetUrl });
+      if (existing.windowId && chrome.windows?.update) {
+        await chrome.windows.update(existing.windowId, { focused: true }).catch(() => {});
+      }
+    } else {
+      await chrome.tabs.create({ url: targetUrl });
+    }
+  } catch (err) {
+    console.error("Failed to open or focus tab:", err);
+    openUrl(targetUrl);
+  }
+}
+
+$("stop").onclick = () => {
+  if (state.queued) return dropQueued();
+  if (state.sessionId) send({ type: "cancel", sessionId: state.sessionId });
+};
+
+// ---- history UI ----
+function formatDate(ts) {
+  if (!ts) return "";
+  const d = new Date(ts);
+  const now = new Date();
+  if (d.toDateString() === now.toDateString()) {
+    return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  }
+  return d.toLocaleDateString([], { month: "short", day: "numeric" });
+}
+
+function openHistory() {
+  const view = $("history-view");
+  if (!view) return;
+  view.hidden = false;
+  const search = $("history-search");
+  if (search) {
+    search.value = "";
+    search.focus();
+  }
+  renderHistoryList();
+}
+
+function closeHistory() {
+  const view = $("history-view");
+  if (view) view.hidden = true;
+}
+
+$("history-btn").onclick = openHistory;
+$("history-close").onclick = closeHistory;
+$("history-search").addEventListener("input", () => renderHistoryList());
+
+async function renderHistoryList() {
+  const list = $("history-list");
+  if (!list) return;
+  const chats = await loadAllChats();
+  const q = ($("history-search")?.value || "").trim().toLowerCase();
+  const filtered = q
+    ? chats.filter((c) =>
+        (c.title && c.title.toLowerCase().includes(q)) ||
+        (c.messages && c.messages.some((m) => m.text && m.text.toLowerCase().includes(q))),
+      )
+    : chats;
+
+  if (filtered.length === 0) {
+    list.replaceChildren(el("li", "history-empty", q ? "No matching chats found." : "No chat history yet."));
+    return;
+  }
+
+  list.replaceChildren(
+    ...filtered.map((chat) => {
+      const item = el("li", "history-item");
+      item.dataset.id = chat.id;
+
+      const titleSpan = el("span", "history-item-title", chat.title || "Untitled chat");
+      const providerLabel = PROVIDERS.find((p) => p.id === chat.provider)?.label || chat.provider;
+      const metaSpan = el("span", "history-item-meta", `${providerLabel} · ${formatDate(chat.updatedAt || chat.createdAt)}`);
+      const mainDiv = el("div", "history-item-main", titleSpan, metaSpan);
+
+      const renameBtn = el("button", "history-rename-btn", "Rename");
+      renameBtn.type = "button";
+      renameBtn.title = "Rename chat";
+
+      const deleteBtn = el("button", "history-delete-btn", "Delete");
+      deleteBtn.type = "button";
+      deleteBtn.title = "Delete chat";
+
+      const actionsDiv = el("div", "history-item-actions", renameBtn, deleteBtn);
+
+      mainDiv.onclick = () => openChat(chat);
+
+      renameBtn.onclick = (e) => {
+        e.stopPropagation();
+        const inputEdit = el("input", "history-rename-input");
+        inputEdit.type = "text";
+        inputEdit.value = chat.title || "";
+        const saveBtn = el("button", "primary", "Save");
+        saveBtn.type = "button";
+        const cancelBtn = el("button", "", "Cancel");
+        cancelBtn.type = "button";
+        const box = el("div", "history-rename-box", inputEdit, saveBtn, cancelBtn);
+
+        const doSave = async () => {
+          const val = inputEdit.value.trim().slice(0, 60);
+          if (val) {
+            await renameChat(chat.id, val);
+          } else {
+            renderHistoryList();
+          }
+        };
+
+        saveBtn.onclick = (se) => {
+          se.stopPropagation();
+          doSave();
+        };
+        cancelBtn.onclick = (ce) => {
+          ce.stopPropagation();
+          renderHistoryList();
+        };
+        inputEdit.onkeydown = (ke) => {
+          if (ke.key === "Enter") {
+            ke.preventDefault();
+            doSave();
+          } else if (ke.key === "Escape") {
+            ke.preventDefault();
+            renderHistoryList();
+          }
+        };
+
+        item.replaceChildren(box);
+        inputEdit.focus();
+        inputEdit.select();
+      };
+
+      deleteBtn.onclick = async (e) => {
+        e.stopPropagation();
+        if (window.confirm(`Delete chat "${chat.title || "Untitled"}"?`)) {
+          await deleteChat(chat.id);
+        }
+      };
+
+      item.append(mainDiv, actionsDiv);
+      return item;
+    }),
+  );
+}
+
+async function renameChat(id, newTitle) {
+  const trimmed = newTitle.trim().slice(0, 60);
+  if (!trimmed) return;
+  const chats = await loadAllChats();
+  const c = chats.find((ch) => ch.id === id);
+  if (c) {
+    c.title = trimmed;
+    c.updatedAt = Date.now();
+    await saveAllChats(chats);
+    if (state.currentChat?.id === id) {
+      state.currentChat.title = trimmed;
+    }
+  }
+  renderHistoryList();
+}
+
+async function deleteChat(id) {
+  let chats = await loadAllChats();
+  chats = chats.filter((c) => c.id !== id);
+  await saveAllChats(chats);
+  if (state.currentChat?.id === id) {
+    newChat();
+  }
+  renderHistoryList();
+}
+
+async function openChat(chat) {
+  closeHistory();
+  if (state.sessionId) send({ type: "close_session", sessionId: state.sessionId });
+  state.queued = null;
+  lastPrewarm = 0;
+  state.currentChat = chat;
+  state.provider = chat.provider;
+  state.sessionId = null;
+  state.cur = null;
+  state.signInNote = "";
+  state.chips.clear();
+  state.autoTabId = null;
+  state.autoDismissed = false;
+  state.configOptions = [];
+  state.pendingConfig.clear();
+  state.sessionConfigApplied = false;
+  state.docUrl = chat.docUrl || null;
+  state.resuming = true;
+  setReadOnly(false);
+  clearAttachments();
+  renderProviders();
+  renderSettings();
+  renderChips();
+  state.tools.clear();
+  state.perms.clear();
+  setRunning(false);
+
+  // Re-render messages
+  messagesEl.replaceChildren();
+  for (const msg of chat.messages || []) {
+    if (msg.role === "user") {
+      addUser(msg.text, msg.attachments);
+    } else if (msg.role === "assistant") {
+      const bubble = el("div", "msg assistant");
+      const mdDiv = el("div", "md");
+      mdDiv.append(renderMarkdown(msg.text, { docUrl: state.docUrl }));
+      bubble.append(mdDiv);
+      messagesEl.append(bubble);
+    }
+  }
+  if (!chat.messages?.length) {
+    setEmpty("No messages in this chat.");
+  } else {
+    messagesEl.querySelector(".empty")?.remove();
+  }
+  updateSendEnabled();
+  // Same as newChat: a resumed chat should still see the tab the user is on.
+  queryTabs({ active: true, lastFocusedWindow: true }).then((t) => setAutoTab(t[0]), () => {});
+
+  if (chat.remoteSessionId) {
+    send({ type: "resume_session", provider: chat.provider, remoteSessionId: chat.remoteSessionId });
+  } else {
+    send({ type: "new_session", provider: chat.provider });
+  }
+  state.sessionPending = true;
+  updateSendEnabled();
+}
 
 // ---- sessions ----
 function newChat() {
-  if (state.running && state.sessionId) send({ type: "cancel", sessionId: state.sessionId });
+  const early = !state.currentChat && state.queued; // sent while the panel still said "Connecting…"
+  closeHistory();
+  if (state.sessionId) send({ type: "close_session", sessionId: state.sessionId });
+  state.queued = null;
+  lastPrewarm = 0;
   state.sessionId = null;
   state.cur = null;
   state.signInNote = "";
@@ -482,6 +772,9 @@ function newChat() {
   state.configOptions = [];
   state.pendingConfig.clear();
   state.sessionConfigApplied = false;
+  state.docUrl = null;
+  state.resuming = false;
+  setReadOnly(false);
   clearAttachments();
   renderSettings();
   renderChips();
@@ -491,8 +784,31 @@ function newChat() {
   setEmpty("Starting session…");
   renderProviders();
   state.autoDismissed = false;
+
+  state.currentChat = {
+    id: `chat_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+    provider: state.provider,
+    remoteSessionId: null,
+    title: "New chat",
+    createdAt: Date.now(),
+    updatedAt: Date.now(),
+    messages: [],
+    docUrl: null,
+  };
+  if (early) {
+    const text = early.text.replace(`\n\n(${PDF_VIEW_NOTE})`, "");
+    state.queued = early;
+    state.currentChat.title = text.slice(0, 60) || "New chat";
+    state.currentChat.messages.push({ role: "user", text, attachments: (early.attachments || []).map((a) => ({ name: a.name, kind: a.kind })), time: Date.now() });
+    addUser(text, early.attachments || []);
+    setRunning(true);
+  }
+  saveCurrentChat();
+
   queryTabs({ active: true, lastFocusedWindow: true }).then((t) => setAutoTab(t[0]), () => {});
   send({ type: "new_session", provider: state.provider });
+  state.sessionPending = true;
+  updateSendEnabled();
 }
 $("new-chat").onclick = newChat;
 
@@ -514,6 +830,8 @@ function onMessage(m) {
           newChat();
         } else {
           showError("No providers found. Install Claude, Codex or Gemini and check the helper setup.");
+          state.sessionPending = false;
+          dropQueued();
           setEmpty("");
         }
       }
@@ -523,6 +841,9 @@ function onMessage(m) {
     }
     case "sign_in_required":
       if (m.provider !== state.provider) break;
+      if (!state.sessionId) state.sessionPending = false;
+      dropQueued();
+      updateSendEnabled();
       if (m.url && safeUrl(m.url)) {
         openUrl(safeUrl(m.url));
         state.signInNote = "Sign-in page opened in a new tab. Finish there, then come back.";
@@ -532,11 +853,27 @@ function onMessage(m) {
     case "session_started":
       if (m.provider !== state.provider || state.sessionId) break;
       state.sessionId = m.sessionId;
+      state.sessionPending = false;
       state.promptCapabilities = m.promptCapabilities || { image: true, audio: false, embeddedContext: true };
       state.sessionConfigApplied = false;
+      state.resuming = false;
+      setReadOnly(false);
+      if (state.currentChat) {
+        state.currentChat.remoteSessionId = m.remoteSessionId;
+        state.currentChat.provider = m.provider;
+        saveCurrentChat();
+      }
       updateAttachCapabilities();
-      setEmpty("Ask about this page. Type @ to add other tabs.");
+      updateShareCapabilities();
+      if (!state.currentChat?.messages?.length && !messagesEl.querySelector(".doc-ready-chip")) {
+        setEmpty("Ask about this page. Type @ to add other tabs.");
+      } else {
+        messagesEl.querySelector(".empty")?.remove();
+      }
       updateSendEnabled();
+      break;
+    case "document_ready":
+      handleDocumentReady(m);
       break;
     case "session_config":
       handleSessionConfig(m);
@@ -558,6 +895,14 @@ function onMessage(m) {
       break;
     case "error":
       showError(m.message);
+      if (!state.sessionId) { state.sessionPending = false; dropQueued(); updateSendEnabled(); }
+      // The turn cannot finish (session or helper gone): give the composer back instead of a stuck Stop button.
+      else if (state.running && (!m.sessionId || /disconnect|Session not found|start a new|prompt failed/i.test(m.message))) turnDone({ stopReason: "error" });
+      if (state.resuming) {
+        state.resuming = false;
+        setReadOnly(true);
+        showError("Couldn't reopen with the AI — start a new chat to continue");
+      }
       if (state.pendingConfig.size > 0) {
         state.pendingConfig.clear();
         renderSettings();
@@ -610,6 +955,15 @@ function setAutoTab(tab) {
 
 if (!isMock && chrome.tabs?.onActivated) {
   chrome.tabs.onActivated.addListener(({ tabId }) => chrome.tabs.get(tabId).then(setAutoTab, () => {}));
+  // Keep chips current when a tab navigates (the chip shows the page the AI will read).
+  chrome.tabs.onUpdated?.addListener((tabId, change, tab) => {
+    if (state.chips.has(tabId) && (change.title || change.url)) { state.chips.set(tabId, tab); renderChips(); }
+  });
+  chrome.tabs.onRemoved?.addListener((tabId) => {
+    if (!state.chips.delete(tabId)) return;
+    if (tabId === state.autoTabId) state.autoTabId = null;
+    renderChips();
+  });
 }
 
 // ---- @-mention picker ----
@@ -898,6 +1252,7 @@ function autosize() {
 }
 
 input.addEventListener("input", () => {
+  prewarm();
   autosize();
   updateMention();
   updateSendEnabled();
@@ -985,15 +1340,167 @@ if (attachBtn && fileInput) {
   });
 }
 
+// ---- screen sharing ----
+let localScreenStream = null;
+let localVideo = null;
+let isSharingScreen = false;
+
+function updateShareCapabilities() {
+  const shareBtn = $("share-screen-btn");
+  if (!shareBtn) return;
+  const areaBtn = $("select-area-btn");
+  areaBtn.disabled = state.isReadOnly || state.promptCapabilities?.image === false;
+  areaBtn.title = areaBtn.disabled && !state.isReadOnly ? "This provider does not accept images." : "Select an area of the page (no screen sharing needed)";
+  if (state.isReadOnly) {
+    shareBtn.disabled = true;
+    return;
+  }
+  const noImage = state.promptCapabilities?.image === false;
+  if (!state.sessionId) {
+    shareBtn.disabled = true;
+    shareBtn.title = "Starting session…";
+    return;
+  }
+  if (noImage) {
+    shareBtn.disabled = true;
+    shareBtn.title = "Screen sharing is disabled because this provider does not support images.";
+    if (isSharingScreen) stopScreenShare();
+    return;
+  }
+  shareBtn.disabled = state.running;
+  shareBtn.title = isSharingScreen ? "Screen sharing active (click to stop)" : "Share screen";
+}
+
+function setSharingScreenActive(active) {
+  isSharingScreen = active;
+  const bar = $("sharing-bar");
+  if (bar) bar.hidden = !active;
+  updateShareCapabilities();
+  updateSendEnabled();
+}
+
+async function startScreenShare() {
+  if (isSharingScreen) {
+    stopScreenShare();
+    return;
+  }
+  try {
+    if (!navigator.mediaDevices?.getDisplayMedia) {
+      throw new Error("getDisplayMedia not available in this context");
+    }
+    const stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
+    localScreenStream = stream;
+    if (!localVideo) {
+      localVideo = document.createElement("video");
+      localVideo.muted = true;
+      localVideo.playsInline = true;
+    }
+    localVideo.srcObject = stream;
+    await localVideo.play().catch(() => {});
+    const track = stream.getVideoTracks()[0];
+    if (track) {
+      track.addEventListener("ended", () => stopScreenShare());
+    }
+    setSharingScreenActive(true);
+  } catch (err) {
+    console.warn("Direct getDisplayMedia failed, falling back to share.html:", err);
+    if (!isMock && globalThis.chrome?.tabs?.create) {
+      try {
+        // Active only once share.html reports it (screen_share_status); closing that tab ends it.
+        const shareTab = await chrome.tabs.create({ url: chrome.runtime.getURL("share.html") });
+        const closed = (tabId) => {
+          if (tabId !== shareTab.id) return;
+          chrome.tabs.onRemoved.removeListener(closed);
+          setSharingScreenActive(false);
+        };
+        chrome.tabs.onRemoved.addListener(closed);
+      } catch (fbErr) {
+        showError(`Failed to share screen: ${err.message || err}`);
+        setSharingScreenActive(false);
+      }
+    } else {
+      showError(`Screen sharing not available: ${err.message || err}`);
+      setSharingScreenActive(false);
+    }
+  }
+}
+
+function stopScreenShare() {
+  if (localScreenStream) {
+    localScreenStream.getTracks().forEach((t) => t.stop());
+    localScreenStream = null;
+  }
+  if (localVideo) {
+    localVideo.srcObject = null;
+  }
+  if (!isMock && globalThis.chrome?.runtime?.sendMessage) {
+    chrome.runtime.sendMessage({ type: "stop_share" }).catch(() => {});
+  }
+  setSharingScreenActive(false);
+}
+
+async function captureScreenFrame() {
+  if (localVideo && localVideo.videoWidth > 0) {
+    const longest = Math.max(localVideo.videoWidth, localVideo.videoHeight);
+    const scale = longest > 1280 ? 1280 / longest : 1;
+    const w = Math.round(localVideo.videoWidth * scale);
+    const h = Math.round(localVideo.videoHeight * scale);
+    const canvas = document.createElement("canvas");
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext("2d");
+    ctx.drawImage(localVideo, 0, 0, w, h);
+    const dataUrl = canvas.toDataURL("image/jpeg", 0.8);
+    const comma = dataUrl.indexOf(",");
+    return {
+      kind: "image",
+      name: "screen.jpg",
+      mimeType: "image/jpeg",
+      data: comma >= 0 ? dataUrl.slice(comma + 1) : dataUrl,
+    };
+  }
+  if (!isMock && globalThis.chrome?.runtime?.sendMessage) {
+    try {
+      const resp = await chrome.runtime.sendMessage({ type: "capture_frame" });
+      if (resp?.ok && resp.data) {
+        return {
+          kind: "image",
+          name: "screen.jpg",
+          mimeType: "image/jpeg",
+          data: resp.data,
+        };
+      }
+    } catch {}
+  }
+  return null;
+}
+
+if (globalThis.chrome?.runtime?.onMessage) {
+  chrome.runtime.onMessage.addListener((msg) => {
+    if (msg.type === "screen_share_status") {
+      setSharingScreenActive(Boolean(msg.active));
+    }
+  });
+}
+
+window.addEventListener("unload", stopScreenShare);
+window.addEventListener("beforeunload", stopScreenShare);
+
+const shareScreenBtn = $("share-screen-btn");
+if (shareScreenBtn) shareScreenBtn.onclick = startScreenShare;
+const stopShareBtn = $("stop-share-btn");
+if (stopShareBtn) stopShareBtn.onclick = stopScreenShare;
+
 $("composer").addEventListener("submit", (e) => {
   e.preventDefault();
   submit();
 });
 
 async function submit() {
+  if (state.isReadOnly) return;
   const text = input.value.trim();
   const hasAtts = state.attachments.length > 0;
-  if ((!text && !hasAtts) || state.running || !state.sessionId) return;
+  if ((!text && !hasAtts && !isSharingScreen) || state.running || (!state.sessionId && !state.sessionPending)) return;
 
   const rawAtts = [...state.attachments];
   input.value = "";
@@ -1011,14 +1518,166 @@ async function submit() {
     }
   }
 
+  if (isSharingScreen) {
+    try {
+      const screenAtt = await captureScreenFrame();
+      if (screenAtt) {
+        processed.push(screenAtt);
+      }
+    } catch (e) {
+      console.warn("Failed to capture screen frame:", e);
+    }
+  }
+
+  const view = isSharingScreen ? null : await captureActivePdfView();
+  if (view) processed.push(view);
+
+  if (state.currentChat) {
+    const isFirstUserMsg = !state.currentChat.messages.some((m) => m.role === "user");
+    if (isFirstUserMsg && text) {
+      state.currentChat.title = text.slice(0, 60);
+    }
+    state.currentChat.messages.push({
+      role: "user",
+      text,
+      attachments: processed.map((a) => ({ name: a.name, kind: a.kind })),
+      time: Date.now(),
+    });
+    state.currentChat.updatedAt = Date.now();
+    saveCurrentChat();
+  }
+
   addUser(text, processed);
   setRunning(true);
 
-  const msg = { type: "prompt", sessionId: state.sessionId, text };
+  const msg = { type: "prompt", text: view ? `${text}\n\n(${PDF_VIEW_NOTE})` : text };
   if (state.chips.size) msg.contextTabIds = [...state.chips.keys()];
   if (processed.length > 0) msg.attachments = processed;
-  send(msg);
+  state.queued = msg;
+  flushQueued();
 }
+
+// Typing can start before the session (and the saved model choice) is ready; the prompt waits here until it is.
+function flushQueued() {
+  if (!state.queued || !state.sessionId || state.pendingConfig.size > 0) return;
+  // Queued before the session reported its capabilities: drop the PDF view if this provider takes no images.
+  if (!state.promptCapabilities?.image && state.queued.attachments?.some((a) => a.name === PDF_VIEW_NAME)) {
+    state.queued.attachments = state.queued.attachments.filter((a) => a.name !== PDF_VIEW_NAME);
+    state.queued.text = state.queued.text.replace(`\n\n(${PDF_VIEW_NOTE})`, "");
+    if (!state.queued.attachments.length) delete state.queued.attachments;
+  }
+  send({ ...state.queued, sessionId: state.sessionId });
+  state.queued = null;
+}
+
+function dropQueued() {
+  if (!state.queued) return;
+  if (!input.value) { input.value = state.queued.text; autosize(); }
+  state.queued = null;
+  setRunning(false);
+}
+
+// Like Gemini in Chrome, know where the user is in a PDF without asking: attach what the viewer shows
+// (captureVisibleTab needs no prompt with the <all_urls> host permission). Its toolbar shows the page number.
+const PDF_VIEW_NAME = "current-pdf-view.jpg";
+const PDF_VIEW_NOTE = "Attached: a screenshot of what the user currently sees in the PDF viewer; its toolbar shows the current page number.";
+async function captureActivePdfView() {
+  const chip = state.chips.get(state.autoTabId);
+  if (isMock || !chip || state.promptCapabilities?.image === false) return null;
+  try {
+    const tab = await chrome.tabs.get(chip.id);
+    if (!tab.active || !(/\.pdf$/i.test(new URL(tab.url).pathname) || tab.url === state.docUrl)) return null;
+    const dataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, { format: "jpeg", quality: 70 });
+    return { kind: "image", name: PDF_VIEW_NAME, mimeType: "image/jpeg", data: dataUrl.slice(dataUrl.indexOf(",") + 1) };
+  } catch {
+    return null; // e.g. file:// without "Allow access to file URLs"
+  }
+}
+
+// The user is about to send: wake a suspended session and prepare PDF tabs while they type.
+let lastPrewarm = 0;
+function prewarm() {
+  if (!state.sessionId || state.running || Date.now() - lastPrewarm < 15_000) return;
+  lastPrewarm = Date.now();
+  send({ type: "prewarm", sessionId: state.sessionId, ...(state.chips.size ? { contextTabIds: [...state.chips.keys()] } : {}) });
+}
+
+// "Select from screen", as in Gemini in Chrome: drag a box on the page; that area is attached as an image.
+// Uses captureVisibleTab (no screen-share prompt). Pages that refuse scripts (PDF viewer, Web Store) attach the whole view.
+function pickArea() {
+  return new Promise((resolve) => {
+    const box = document.createElement("div");
+    const shade = document.createElement("div");
+    shade.style.cssText = "position:fixed;inset:0;z-index:2147483647;cursor:crosshair;background:rgba(0,0,0,.15)";
+    box.style.cssText = "position:fixed;border:2px solid #1a73e8;background:rgba(26,115,232,.15);pointer-events:none";
+    shade.append(box);
+    document.documentElement.append(shade);
+    let x0, y0;
+    const done = (rect) => { shade.remove(); removeEventListener("keydown", esc, true); resolve(rect); };
+    const esc = (e) => e.key === "Escape" && done(null);
+    addEventListener("keydown", esc, true);
+    shade.onpointerdown = (e) => { x0 = e.clientX; y0 = e.clientY; shade.setPointerCapture(e.pointerId); };
+    shade.onpointermove = (e) => {
+      if (x0 === undefined) return;
+      Object.assign(box.style, { left: `${Math.min(x0, e.clientX)}px`, top: `${Math.min(y0, e.clientY)}px`,
+        width: `${Math.abs(e.clientX - x0)}px`, height: `${Math.abs(e.clientY - y0)}px` });
+    };
+    shade.onpointerup = (e) => {
+      const r = { x: Math.min(x0, e.clientX), y: Math.min(y0, e.clientY), w: Math.abs(e.clientX - x0), h: Math.abs(e.clientY - y0) };
+      // Let the overlay leave the page before the screenshot is taken.
+      requestAnimationFrame(() => requestAnimationFrame(() => done(r.w > 4 && r.h > 4 ? { ...r, vw: innerWidth } : null)));
+    };
+  });
+}
+
+async function selectArea() {
+  if (isMock) return;
+  try {
+    const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+    if (!tab) return;
+    let rect;
+    try {
+      [{ result: rect }] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: pickArea });
+      if (!rect) return; // cancelled
+    } catch {
+      rect = undefined; // script not allowed on this page: use the whole view
+    }
+    const dataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, { format: "png" });
+    let blob = await (await fetch(dataUrl)).blob();
+    if (rect) {
+      const image = await createImageBitmap(blob);
+      const scale = image.width / rect.vw; // screenshot pixels per CSS pixel (DPI and zoom)
+      const canvas = new OffscreenCanvas(Math.round(rect.w * scale), Math.round(rect.h * scale));
+      canvas.getContext("2d").drawImage(image, rect.x * scale, rect.y * scale, canvas.width, canvas.height, 0, 0, canvas.width, canvas.height);
+      blob = await canvas.convertToBlob({ type: "image/png" });
+    }
+    addFiles([new File([blob], rect ? "page-selection.png" : "page-view.png", { type: "image/png" })]);
+    input.focus();
+  } catch (e) {
+    showError(`Couldn't capture the page: ${e?.message || e}`);
+  }
+}
+$("select-area-btn").onclick = selectArea;
+
+// Selection sent from the right-click "Ask AI" menu (background.js).
+async function takeSelection() {
+  const { askSelection } = await chrome.storage.session.get("askSelection");
+  if (!askSelection) return;
+  await chrome.storage.session.remove("askSelection");
+  input.value = `> ${askSelection.replace(/\n/g, "\n> ")}\n\n`;
+  autosize();
+  updateSendEnabled();
+  input.focus();
+  prewarm();
+}
+if (!isMock && chrome.storage?.session) {
+  void takeSelection();
+  chrome.storage.session.onChanged.addListener((c) => c.askSelection?.newValue && void takeSelection());
+}
+
+// Closing the side panel ends its chat's agent session (the chat stays in History and can be reopened);
+// otherwise every reopen would leave the previous session's process running.
+addEventListener("pagehide", () => state.sessionId && send({ type: "close_session", sessionId: state.sessionId }));
 
 // ---- start ----
 renderProviders();
@@ -1027,5 +1686,6 @@ renderChips();
 renderAttachmentChips();
 setEmpty("Connecting…");
 updateSendEnabled();
+updateShareCapabilities();
 send({ type: "hello", version: PROTOCOL_VERSION });
 send({ type: "list_providers" });

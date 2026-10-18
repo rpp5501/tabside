@@ -13,6 +13,7 @@ const REPLY = `Here is a **summary** with *some* emphasis and \`inline code\`.
 ## Key points
 
 - First point with a [safe link](https://example.com/docs)
+- Reference found on [p. 182] and extended discussion on [pp. 12–15]
 - A [bad link](javascript:alert(1)) renders as plain text
 - Raw HTML like <img src=x onerror=alert(1)> stays inert text
 
@@ -228,6 +229,7 @@ export function connectMock() {
       }
       case "new_session": {
         const sessionId = `mock-${++n}`;
+        const remoteSessionId = `remote-${sessionId}`;
         sessions.set(sessionId, msg.provider);
         const configs = getDefaultConfigs(msg.provider);
         sessionConfigs.set(sessionId, configs);
@@ -240,11 +242,58 @@ export function connectMock() {
             audio: false,
             embeddedContext: true,
           },
+          remoteSessionId,
         });
         emit({
           type: "session_config",
           sessionId,
           options: JSON.parse(JSON.stringify(configs)),
+        });
+        emit({
+          type: "document_ready",
+          sessionId,
+          docId: `doc-${sessionId}`,
+          title: "Mock Guide.pdf",
+          pages: 240,
+          source: "https://example.com/docs/mock-guide.pdf",
+        });
+        return;
+      }
+      case "resume_session": {
+        if (msg.remoteSessionId === "fail" || msg.remoteSessionId === "error") {
+          emit({
+            type: "error",
+            message: "Mock error: failed to resume session.",
+          });
+          return;
+        }
+        const sessionId = `mock-resumed-${++n}`;
+        sessions.set(sessionId, msg.provider);
+        const configs = getDefaultConfigs(msg.provider);
+        sessionConfigs.set(sessionId, configs);
+        emit({
+          type: "session_started",
+          sessionId,
+          provider: msg.provider,
+          promptCapabilities: {
+            image: msg.provider !== "gemini",
+            audio: false,
+            embeddedContext: true,
+          },
+          remoteSessionId: msg.remoteSessionId,
+        });
+        emit({
+          type: "session_config",
+          sessionId,
+          options: JSON.parse(JSON.stringify(configs)),
+        });
+        emit({
+          type: "document_ready",
+          sessionId,
+          docId: `doc-${sessionId}`,
+          title: "Mock Guide.pdf",
+          pages: 240,
+          source: "https://example.com/docs/mock-guide.pdf",
         });
         return;
       }

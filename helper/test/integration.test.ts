@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import type { HelperToPanel, PanelToHelper, ProviderId } from "../../shared/protocol.js";
 import { MAX_NATIVE_BYTES, splitMessage } from "../src/nm.js";
 
-async function harness(t: TestContext, mode = "normal", windowsCommand = false, idleSeconds = 0) {
+async function harness(t: TestContext, mode = "normal", windowsCommand = false, idleSeconds = 0, pcAccess?: boolean) {
   const dir = await mkdtemp(join(tmpdir(), "helper-test-"));
   await mkdir(join(dir, "ai-side-panel"));
   const stub = fileURLToPath(new URL("./stub-agent.js", import.meta.url));
@@ -20,7 +20,7 @@ async function harness(t: TestContext, mode = "normal", windowsCommand = false, 
     await writeFile(launcher, `@echo off\r\n"${process.execPath}" "${stub}" %*\r\n`);
     command.command = launcher; command.args = [mode, log];
   }
-  await writeFile(join(dir, "ai-side-panel/config.json"), JSON.stringify({ idleSeconds, providers: { claude: command, codex: command, gemini: command } }));
+  await writeFile(join(dir, "ai-side-panel/config.json"), JSON.stringify({ idleSeconds, ...(pcAccess !== undefined ? { pcAccess } : {}), providers: { claude: command, codex: command, gemini: command } }));
   const p = spawn(process.execPath, [fileURLToPath(new URL("../src/index.js", import.meta.url))], { env: { ...process.env, LOCALAPPDATA: dir, TEMP: dir, TMP: dir, OPENAI_API_KEY: "must-not-reach-adapter" } });
   const messages: HelperToPanel[] = [];
   const received: HelperToPanel["type"][] = [];
@@ -219,6 +219,11 @@ for (const [label, attachments] of [
 test("new session, prompt context, streaming and provider status", { timeout: 20_000 }, async t => {
   const h = await harness(t); const sessionId = await h.session();
   h.send({ type: "prompt", sessionId, text: "hello", contextTabIds: [42, 7] });
+  for (let i = 0; i < 4; i++) { // per tab: PDF check + page text; unreadable pages fall back to the get_page_text hint
+    const call = await h.next("tool_call");
+    assert.ok(call.tool === "fetch_document" || call.tool === "get_page_text");
+    h.send({ type: "tool_result", callId: call.callId, ok: false, error: call.tool === "fetch_document" ? "This tab is not a PDF" : "Cannot access page" });
+  }
   assert.equal((await h.next("thought_delta")).text, "thinking");
   assert.equal((await h.next("tool_status")).status, "running");
   assert.deepEqual(await h.next("tool_status"), { type: "tool_status", sessionId, callId: "t1", title: "Read page", status: "done" });
@@ -249,6 +254,24 @@ for (const [text, allow, expected] of [
   const request = await h.next("permission_request"); assert.equal(request.sessionId, sessionId);
   h.send({ type: "permission_response", requestId: request.requestId, allow });
   assert.deepEqual(JSON.parse((await h.next("text_delta")).text), expected);
+  await h.next("turn_done");
+});
+
+test("non-browser permission is auto-rejected when pcAccess is false (default)", { timeout: 20_000 }, async t => {
+  const h = await harness(t); const sessionId = await h.session();
+  h.send({ type: "prompt", sessionId, text: "permission-non-browser" });
+  assert.deepEqual(JSON.parse((await h.next("text_delta")).text), { outcome: "selected", optionId: "deny" });
+  assert.equal(h.messages.some(m => m.type === "permission_request"), false);
+  await h.next("turn_done");
+});
+
+test("non-browser permission is forwarded when pcAccess is true", { timeout: 20_000 }, async t => {
+  const h = await harness(t, "normal", false, 0, true); const sessionId = await h.session();
+  h.send({ type: "prompt", sessionId, text: "permission-non-browser" });
+  const request = await h.next("permission_request");
+  assert.equal(request.sessionId, sessionId);
+  h.send({ type: "permission_response", requestId: request.requestId, allow: true });
+  assert.deepEqual(JSON.parse((await h.next("text_delta")).text), { outcome: "selected", optionId: "allow" });
   await h.next("turn_done");
 });
 
@@ -378,6 +401,33 @@ test("one active session protects its provider's other sessions and they resume 
   assert.equal(h.messages.some(m => m.type === "error"), false);
 });
 
+test("close_session closes the agent session and forgets it", { timeout: 20_000 }, async t => {
+  const h = await harness(t);
+  const sessionId = await h.session();
+  const remote = (await h.records()).find(r => r.method === "session/new");
+  h.send({ type: "close_session", sessionId });
+  await until(async () => (await h.records()).some(r => r.method === "session/close"));
+  h.send({ type: "prompt", sessionId, text: "gone" });
+  assert.match((await h.next("error")).message, /Session not found/);
+  assert.ok(remote);
+});
+
+test("prewarm launches a provider and wakes a suspended session without prompting", { timeout: 20_000 }, async t => {
+  const h = await harness(t, "normal", false, 0.15);
+  const sessionId = await h.session();
+  const original = (await h.records()).find(r => r.method === "launch").pid;
+  await until(async () => !alive(original));
+  h.send({ type: "prewarm", sessionId });
+  await until(async () => (await h.records()).some(r => r.method === "session/resume"));
+  h.send({ type: "prewarm", provider: "claude" });
+  await until(async () => (await h.records()).filter(r => r.method === "initialize").length === 3);
+  h.send({ type: "prompt", sessionId, text: "after prewarm" });
+  assert.equal((await h.next("turn_done")).stopReason, "end_turn");
+  const methods = (await h.records()).map(r => r.method);
+  assert.ok(methods.indexOf("session/resume") < methods.indexOf("session/prompt")); // woken before the prompt arrived
+  assert.equal(h.messages.some(m => m.type === "error"), false);
+});
+
 test("panel session messages reset the idle deadline", { timeout: 20_000 }, async t => {
   const h = await harness(t, "normal", false, 0.6);
   const sessionId = await h.session();
@@ -451,3 +501,71 @@ test("missing adapters give actionable errors and installed=false", { timeout: 2
   h.send({ type: "list_providers" }); assert.equal((await h.next("providers")).providers.find(p => p.id === "codex")?.installed, false);
   h.send({ type: "hello", version: 1 }); await h.next("hello_ack");
 });
+
+test("settings message overrides pcAccess for new sessions only", { timeout: 20_000 }, async t => {
+  const h = await harness(t);
+  const s1 = await h.session();
+  h.send({ type: "settings", pcAccess: true, autoAllowReadTools: false });
+  const s2 = await h.session();
+
+  h.send({ type: "prompt", sessionId: s1, text: "permission-non-browser" });
+  assert.deepEqual(JSON.parse((await h.next("text_delta")).text), { outcome: "selected", optionId: "deny" });
+  assert.equal(h.messages.some(m => m.type === "permission_request"), false);
+  await h.next("turn_done");
+
+  h.send({ type: "prompt", sessionId: s2, text: "permission-non-browser" });
+  const req = await h.next("permission_request");
+  assert.equal(req.sessionId, s2);
+  h.send({ type: "permission_response", requestId: req.requestId, allow: true });
+  assert.deepEqual(JSON.parse((await h.next("text_delta")).text), { outcome: "selected", optionId: "allow" });
+  await h.next("turn_done");
+});
+
+test("settings autoAllowReadTools auto-allows read tools without forwarding to panel", { timeout: 20_000 }, async t => {
+  const h = await harness(t);
+  h.send({ type: "settings", pcAccess: false, autoAllowReadTools: true });
+  const sessionId = await h.session();
+
+  h.send({ type: "prompt", sessionId, text: "permission-read-tool:doc_search" });
+  assert.deepEqual(JSON.parse((await h.next("text_delta")).text), { outcome: "selected", optionId: "once" });
+  assert.equal(h.messages.some(m => m.type === "permission_request"), false);
+  await h.next("turn_done");
+
+  h.send({ type: "prompt", sessionId, text: "permission-mutating-tool:navigate" });
+  const req = await h.next("permission_request");
+  assert.equal(req.sessionId, sessionId);
+  h.send({ type: "permission_response", requestId: req.requestId, allow: true });
+  assert.deepEqual(JSON.parse((await h.next("text_delta")).text), { outcome: "selected", optionId: "allow" });
+  await h.next("turn_done");
+});
+
+test("helper defaults to autoAllowReadTools=true before settings message arrives", { timeout: 20_000 }, async t => {
+  const h = await harness(t);
+  // Start session WITHOUT sending any settings message
+  const sessionId = await h.session();
+
+  h.send({ type: "prompt", sessionId, text: "permission-read-tool:doc_read" });
+  assert.deepEqual(JSON.parse((await h.next("text_delta")).text), { outcome: "selected", optionId: "once" });
+  assert.equal(h.messages.some(m => m.type === "permission_request"), false);
+  await h.next("turn_done");
+});
+
+test("gemini adapter is exempt from idle shutdown", { timeout: 20_000 }, async t => {
+  const h = await harness(t, "normal", false, 0.15);
+  await h.session("gemini");
+  const original = (await h.records()).find(r => r.method === "launch").pid;
+  await delay(400);
+  assert.ok(alive(original));
+});
+
+test("process-tree cleanup kills adapter child and descendants on helper exit", { timeout: 20_000 }, async t => {
+  const h = await harness(t, "normal", process.platform === "win32");
+  await h.session();
+  const original = (await h.records()).find(r => r.method === "launch").pid;
+  assert.ok(alive(original));
+  h.end();
+  await h.exited;
+  await until(async () => !alive(original));
+  assert.equal(alive(original), false);
+});
+

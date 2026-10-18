@@ -4,16 +4,21 @@
   "type": "module",
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "test": "node --test \"dist/helper/test/**/*.test.js\""
+    "test": "node --test \"dist/helper/test/**/*.test.js\"",
+    "test:e2e": "node e2e/run.mjs"
   },
   "devDependencies": {
+    "@playwright/test": "1.56.1",
     "@types/node": "^22.0.0",
+    "pdf-lib": "1.17.1",
     "typescript": "^5.6.0"
   },
   "dependencies": {
     "@agentclientprotocol/claude-agent-acp": "0.93.0",
     "@agentclientprotocol/codex-acp": "2.2.2",
     "@agentclientprotocol/sdk": "1.9.0",
-    "@modelcontextprotocol/sdk": "1.32.1"
+    "@modelcontextprotocol/sdk": "1.32.1",
+    "minisearch": "7.2.0",
+    "pdfjs-dist": "4.10.38"
   }
 }

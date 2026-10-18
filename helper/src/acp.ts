@@ -1,10 +1,18 @@
-import { execFile, spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { execFile, spawn, spawnSync, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { Readable, Writable } from "node:stream";
 import { ClientApp, ndJsonStream, type AgentCapabilities, type ClientConnection, type RequestPermissionRequest, type RequestPermissionResponse, type SessionNotification } from "@agentclientprotocol/sdk";
 import type { PromptCapabilities, ProviderId } from "../../shared/protocol.js";
 import { adapterEnvironment, loadConfig, providerCommand, resolveCommand } from "./providers.js";
+import { since, timing } from "./timing.js";
+
+export function adapterInitTimeout(provider: ProviderId): number {
+  return provider === "gemini" ? 180_000 : 60_000;
+}
 
 export class Adapter {
+  private static activeAdapters = new Set<Adapter>();
+  private static exitHookRegistered = false;
+
   readonly connection: ClientConnection;
   readonly stopped: Promise<void>;
   promptCapabilities: PromptCapabilities = { image: false, audio: false, embeddedContext: false };
@@ -22,7 +30,19 @@ export class Adapter {
     url: (url: string) => void;
     dead: () => void;
   }) {
-    this.stopped = new Promise(resolve => child.once("close", () => resolve()));
+    Adapter.activeAdapters.add(this);
+    if (!Adapter.exitHookRegistered) {
+      Adapter.exitHookRegistered = true;
+      process.on("exit", () => {
+        for (const adapter of Adapter.activeAdapters) {
+          adapter.kill();
+        }
+      });
+    }
+    this.stopped = new Promise(resolve => child.once("close", () => {
+      Adapter.activeAdapters.delete(this);
+      resolve();
+    }));
     const app = new ClientApp({ name: "ai-side-panel" });
     app.onNotification("session/update", ({ params }) => hooks.update(params));
     app.onRequest("session/request_permission", ({ params }) => hooks.permission(params));
@@ -42,6 +62,7 @@ export class Adapter {
     };
     child.stderr.setEncoding("utf8");
     child.stderr.on("data", (chunk: string) => {
+      for (const line of chunk.match(/\[session\/\w+\][^\r\n]*/g) ?? []) timing(`${provider} ${line}`); // Claude adapter phase timings
       if (!this.authenticating) { this.stderrLine = ""; return; }
       this.stderrLine = (this.stderrLine + chunk).slice(-16_384);
       scanUrls();
@@ -52,6 +73,7 @@ export class Adapter {
   }
 
   static async launch(provider: ProviderId, hooks: ConstructorParameters<typeof Adapter>[2], signal: AbortSignal): Promise<Adapter> {
+    const started = performance.now();
     const config = await loadConfig();
     const command = providerCommand(provider, config);
     const executable = command && await resolveCommand(command.command);
@@ -65,14 +87,15 @@ export class Adapter {
       if (/["\r\n%\^&|<>!]/.test(value)) throw new Error("Unsafe Windows command argument; use an executable command override.");
       return `"${value}"`;
     };
-    const child = shell ? spawn([executable, ...command.args].map(quote).join(" "), [], { shell: true, windowsHide: true, env: adapterEnvironment(), stdio: "pipe" }) :
-      spawn(executable, command.args, { windowsHide: true, env: adapterEnvironment(), stdio: "pipe" });
+    const child = shell ? spawn([executable, ...command.args].map(quote).join(" "), [], { shell: true, windowsHide: true, env: adapterEnvironment(config.pcAccess ?? false, provider), stdio: "pipe" }) :
+      spawn(executable, command.args, { windowsHide: true, env: adapterEnvironment(config.pcAccess ?? false, provider), stdio: "pipe" });
     const adapter = new Adapter(provider, child, hooks);
-    adapter.idleMs = (config.idleSeconds ?? 60) * 1000;
+    adapter.idleMs = provider === "gemini" ? 0 : (config.idleSeconds ?? 60) * 1000;
     const abort = () => adapter.close(new Error("Helper disconnected"));
     signal.addEventListener("abort", abort, { once: true });
     void adapter.connection.closed.then(() => signal.removeEventListener("abort", abort));
-    const timer = setTimeout(() => adapter.close(new Error("Adapter initialization timed out; check the adapter installation and start a new session.")), 60_000);
+    const initTimeout = adapterInitTimeout(provider);
+    const timer = setTimeout(() => adapter.close(new Error("Adapter initialization timed out; check the adapter installation and start a new session.")), initTimeout);
     try {
       const reply = await adapter.connection.agent.request("initialize", {
         protocolVersion: 1,
@@ -87,6 +110,7 @@ export class Adapter {
         audio: capabilities?.audio ?? false,
         embeddedContext: capabilities?.embeddedContext ?? false,
       };
+      timing(`${provider} adapter launch+initialize ${since(started)}`);
       return adapter;
     } catch (error) { adapter.close(error); await adapter.stopped; throw error; } finally { clearTimeout(timer); }
   }
@@ -101,11 +125,18 @@ export class Adapter {
 
   private kill(): void {
     clearTimeout(this.urlTimer);
-    if (this.killing || this.child.exitCode !== null || this.child.signalCode !== null) return;
+    if (this.killing) return;
     this.killing = true;
-    if (process.platform === "win32" && this.child.pid) {
-      execFile("taskkill.exe", ["/PID", String(this.child.pid), "/T", "/F"], { windowsHide: true, env: adapterEnvironment() }, () => { this.child.kill(); });
-    } else this.child.kill();
+    Adapter.activeAdapters.delete(this);
+    const pid = this.child.pid;
+    if (process.platform === "win32" && pid) {
+      try {
+        spawnSync("taskkill.exe", ["/PID", String(pid), "/T", "/F"], { windowsHide: true, stdio: "ignore" });
+      } catch { /* ignore if taskkill fails or process already exited */ }
+    }
+    try {
+      this.child.kill();
+    } catch { /* already dead */ }
   }
 
   close(error?: unknown): void { this.connection.close(error); this.kill(); }

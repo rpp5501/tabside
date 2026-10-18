@@ -32,21 +32,41 @@ export function splitMessage(msg: HelperToPanel): HelperToPanel[] {
   return parts;
 }
 
-export function onMessage(handler: (msg: unknown) => void, onError: (error: Error) => void): void {
-  let buf = Buffer.alloc(0);
-  process.stdin.on("data", (chunk) => {
-    buf = Buffer.concat([buf, chunk]);
-    while (buf.length >= 4) {
-      const len = buf.readUInt32LE(0);
-      // Allow ten 20 MB attachments with base64 expansion and JSON overhead.
-      if (len > 300 * 1024 * 1024) {
-        onError(new Error("Native message exceeds 300 MB; send fewer or smaller attachments and reconnect the panel."));
-        process.stdin.destroy(); return;
+export function nativeMessageReader(handler: (msg: unknown) => void, onError: (error: Error) => void): (chunk: Buffer) => void {
+  const header = Buffer.alloc(4);
+  let headerBytes = 0, body: Buffer | undefined, bodyBytes = 0, failed = false;
+  return chunk => {
+    if (failed) return;
+    let offset = 0;
+    while (offset < chunk.length) {
+      if (!body) {
+        const count = Math.min(4 - headerBytes, chunk.length - offset);
+        chunk.copy(header, headerBytes, offset, offset + count);
+        headerBytes += count; offset += count;
+        if (headerBytes < 4) continue;
+        const length = header.readUInt32LE(0);
+        if (length > 300 * 1024 * 1024) {
+          failed = true;
+          onError(new RangeError("Native message exceeds 300 MB; send fewer or smaller attachments and reconnect the panel."));
+          return;
+        }
+        // Allocate once: repeated concatenation made large PDF attachments quadratic.
+        body = Buffer.allocUnsafe(length); bodyBytes = 0;
       }
-      if (buf.length < 4 + len) return;
-      const json = buf.subarray(4, 4 + len).toString("utf8");
-      buf = buf.subarray(4 + len);
+      const count = Math.min(body.length - bodyBytes, chunk.length - offset);
+      chunk.copy(body, bodyBytes, offset, offset + count);
+      bodyBytes += count; offset += count;
+      if (bodyBytes < body.length) continue;
+      const json = body.toString("utf8");
+      body = undefined; headerBytes = 0;
       try { handler(JSON.parse(json)); } catch (error) { onError(error as Error); }
     }
-  });
+  };
+}
+
+export function onMessage(handler: (msg: unknown) => void, onError: (error: Error) => void): void {
+  process.stdin.on("data", nativeMessageReader(handler, error => {
+    onError(error);
+    if (error instanceof RangeError) process.stdin.destroy();
+  }));
 }

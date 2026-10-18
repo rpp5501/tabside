@@ -3,7 +3,11 @@ import assert from "node:assert/strict";
 import { readFileSync, existsSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, resolve } from "node:path";
-import { providerCommand } from "../src/providers.js";
+import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { adapterEnvironment, loadConfig, providerCommand } from "../src/providers.js";
+import { adapterInitTimeout } from "../src/acp.js";
+import { isAispBrowserToolCall, isReadOnlyAispBrowserToolCall, READ_ONLY_AISP_TOOLS } from "../src/helper.js";
 
 test("bundled adapters launch Node with the package bin script, without npx", () => {
   const require = createRequire(import.meta.url);
@@ -18,3 +22,108 @@ test("bundled adapters launch Node with the package bin script, without npx", ()
     assert.deepEqual(providerCommand(id, { providers: { [id]: override } }), override);
   }
 });
+
+test("pcAccess defaults to false and accepts an explicit boolean", async () => {
+  const dir = await mkdtemp(resolve(tmpdir(), "pc-access-test-"));
+  const previous = process.env.LOCALAPPDATA;
+  process.env.LOCALAPPDATA = dir;
+  try {
+    await mkdir(resolve(dir, "ai-side-panel"));
+    assert.equal((await loadConfig()).pcAccess, undefined);
+    await writeFile(resolve(dir, "ai-side-panel/config.json"), JSON.stringify({ pcAccess: true }));
+    assert.equal((await loadConfig()).pcAccess, true);
+    await writeFile(resolve(dir, "ai-side-panel/config.json"), JSON.stringify({ pcAccess: "yes" }));
+    await assert.rejects(loadConfig(), /pcAccess must be a boolean/);
+  } finally {
+    if (previous === undefined) delete process.env.LOCALAPPDATA; else process.env.LOCALAPPDATA = previous;
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("ACP permission requests are allowlisted only for aisp_browser", () => {
+  assert.equal(isAispBrowserToolCall({ title: "aisp_browser.get_page_text" }), true);
+  assert.equal(isAispBrowserToolCall({ title: "Bash", rawInput: { command: "whoami" } }), false);
+  assert.equal(isAispBrowserToolCall({ title: "Read" }), false);
+});
+
+test("adapterEnvironment disables codex shell tools when pcAccess is false", () => {
+  const env = adapterEnvironment(false, "codex");
+  assert.equal(env.INITIAL_AGENT_MODE, "read-only");
+  assert.ok(env.CODEX_CONFIG);
+  const config = JSON.parse(env.CODEX_CONFIG);
+  assert.equal(config.sandbox_mode, "read-only");
+  assert.equal(config.approval_policy, "never");
+  assert.equal(config.features?.shell_tool, false);
+  assert.equal(config.features?.unified_exec, false);
+  assert.equal(config.features?.plugins, false);
+
+  const envWithAccess = adapterEnvironment(true, "codex");
+  assert.equal(envWithAccess.INITIAL_AGENT_MODE, undefined);
+  assert.equal(envWithAccess.CODEX_CONFIG, undefined);
+});
+
+test("Claude loads MCP tools directly without ToolSearch in either access mode", () => {
+  assert.equal(adapterEnvironment(false, "claude").ENABLE_TOOL_SEARCH, "false");
+  assert.equal(adapterEnvironment(true, "claude").ENABLE_TOOL_SEARCH, "false");
+  assert.equal(adapterEnvironment(false, "codex").ENABLE_TOOL_SEARCH, undefined);
+});
+
+test("adapterInitTimeout allocates 180 s for gemini and 60 s for other providers", () => {
+  assert.equal(adapterInitTimeout("gemini"), 180_000);
+  assert.equal(adapterInitTimeout("claude"), 60_000);
+  assert.equal(adapterInitTimeout("codex"), 60_000);
+});
+
+test("isReadOnlyAispBrowserToolCall allowlists all 8 read tools and rejects mutating tools", () => {
+  for (const tool of READ_ONLY_AISP_TOOLS) {
+    assert.equal(isReadOnlyAispBrowserToolCall({ title: `aisp_browser.${tool}` }), true);
+    // rawInput is the model's own arguments and must never grant a permission
+    assert.equal(isReadOnlyAispBrowserToolCall({ title: "aisp_browser", rawInput: { tool } }), false);
+    assert.equal(isReadOnlyAispBrowserToolCall({ title: "mcp__aisp_browser__navigate", rawInput: { name: tool } }), false);
+    assert.equal(isAispBrowserToolCall({ title: `Bash echo mcp__aisp_browser__${tool}`, rawInput: { server: "aisp_browser" } }), false);
+    assert.equal(isReadOnlyAispBrowserToolCall({ name: tool, _meta: { claudeCode: { mcpServer: { name: "aisp_browser" } } } }), true);
+  }
+  assert.equal(isReadOnlyAispBrowserToolCall({ title: "aisp_browser.navigate" }), false);
+  assert.equal(isReadOnlyAispBrowserToolCall({ title: "aisp_browser.click" }), false);
+  assert.equal(isReadOnlyAispBrowserToolCall({ title: "aisp_browser.type_text" }), false);
+  assert.equal(isReadOnlyAispBrowserToolCall({ title: "Bash" }), false);
+  assert.equal(isReadOnlyAispBrowserToolCall({ title: "get_page_text" }), false);
+});
+
+test("isReadOnlyAispBrowserToolCall handles names as agents report them: Claude, Codex and plain", () => {
+  // Claude style (mcp__aisp_browser__tool)
+  assert.equal(isReadOnlyAispBrowserToolCall({ name: "mcp__aisp_browser__doc_read" }), true);
+  assert.equal(isReadOnlyAispBrowserToolCall({ name: "mcp__aisp_browser__doc_outline" }), true);
+  assert.equal(isReadOnlyAispBrowserToolCall({ name: "mcp__aisp_browser__doc_search" }), true);
+  assert.equal(isReadOnlyAispBrowserToolCall({ name: "mcp__aisp_browser__get_page_text" }), true);
+  assert.equal(isReadOnlyAispBrowserToolCall({ name: "mcp__aisp_browser__list_tabs" }), true);
+
+  // Codex style (mcp.aisp_browser.tool)
+  assert.equal(isReadOnlyAispBrowserToolCall({ name: "mcp.aisp_browser.doc_read" }), true);
+  assert.equal(isReadOnlyAispBrowserToolCall({ name: "mcp.aisp_browser.doc_outline" }), true);
+  assert.equal(isReadOnlyAispBrowserToolCall({ name: "mcp.aisp_browser.doc_search" }), true);
+  assert.equal(isReadOnlyAispBrowserToolCall({ name: "mcp.aisp_browser.get_page_text" }), true);
+
+  // Gemini style (aisp_browser_tool)
+  assert.equal(isReadOnlyAispBrowserToolCall({ title: "aisp_browser_doc_read" }), true);
+  assert.equal(isAispBrowserToolCall({ title: "aisp_browser_get_page_text" }), true);
+  assert.equal(isReadOnlyAispBrowserToolCall({ title: "aisp_browser_navigate" }), false);
+  assert.equal(isAispBrowserToolCall({ title: "aisp_browser_run_shell" }), false);
+
+  // Plain tool name
+  assert.equal(isReadOnlyAispBrowserToolCall({ name: "doc_read" }), true);
+  assert.equal(isReadOnlyAispBrowserToolCall({ name: "doc_outline" }), true);
+  assert.equal(isReadOnlyAispBrowserToolCall({ name: "doc_search" }), true);
+  assert.equal(isReadOnlyAispBrowserToolCall({ name: "get_page_text" }), true);
+
+  // Mutating tools should still be rejected regardless of prefix
+  assert.equal(isReadOnlyAispBrowserToolCall({ name: "mcp__aisp_browser__navigate" }), false);
+  assert.equal(isReadOnlyAispBrowserToolCall({ name: "mcp.aisp_browser.click" }), false);
+  assert.equal(isReadOnlyAispBrowserToolCall({ name: "mcp__aisp_browser__type" }), false);
+  assert.equal(isReadOnlyAispBrowserToolCall({ name: "navigate" }), false);
+
+  // Non-aisp tools should be rejected
+  assert.equal(isReadOnlyAispBrowserToolCall({ name: "Bash" }), false);
+  assert.equal(isReadOnlyAispBrowserToolCall({ name: "ReadFile" }), false);
+});
+

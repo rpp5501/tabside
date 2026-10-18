@@ -1,0 +1,287 @@
+import { createHash } from "node:crypto";
+import { availableParallelism } from "node:os";
+import { Worker } from "node:worker_threads";
+import type { ExtractJob, ExtractResult, RawLine } from "./extract-worker.js";
+import type { DocumentMetadata, DocumentOutlineItem } from "./types.js";
+
+// pdfjs runs only inside these workers (see extract-worker.ts) so the helper's event loop stays free
+// and its memory goes back when they exit.
+const WORKER_COUNT = Math.min(4, availableParallelism());
+const WORKER_URL = new URL("./extract-worker.js", import.meta.url);
+
+function extractInWorkers(pdfBytes: Uint8Array): Promise<ExtractResult[]> {
+  const workers: Worker[] = [];
+  const stopAll = () => workers.forEach(w => void w.terminate());
+  return new Promise((resolve, reject) => {
+    const results: ExtractResult[] = new Array(WORKER_COUNT);
+    let pending = WORKER_COUNT;
+    for (let k = 0; k < WORKER_COUNT; k++) {
+      // Each worker needs its own copy, transferred (not structured-cloned: 66 MB x N clones are slow).
+      const bytes = new Uint8Array(pdfBytes);
+      const job: ExtractJob = { bytes, k, count: WORKER_COUNT };
+      const worker = new Worker(WORKER_URL, { workerData: job, transferList: [bytes.buffer] });
+      workers.push(worker);
+      worker.once("message", (result: ExtractResult) => {
+        results[k] = result;
+        void worker.terminate(); // frees its pdfjs heap and the byte copy right away
+        if (--pending === 0) resolve(results);
+      });
+      // pdfjs exceptions (InvalidPDFException...) arrive as plain objects with name and message; keep them Errors.
+      worker.once("error", error => { stopAll(); reject(error instanceof Error ? error : Object.assign(new Error(), error)); });
+      worker.once("exit", code => {
+        if (!results[k]) { stopAll(); reject(new Error(`PDF extraction worker exited with code ${code}`)); }
+      });
+    }
+  });
+}
+
+export function dehyphenateLines(lines: string[]): string[] {
+  const result: string[] = [];
+  let i = 0;
+  while (i < lines.length) {
+    let line = lines[i];
+    while (i + 1 < lines.length) {
+      const match = line.match(/^([\s\S]*?\b[a-zA-Z]+)-\s*$/);
+      if (match) {
+        const nextLine = lines[i + 1].trim();
+        const nextMatch = nextLine.match(/^([a-zA-Z]+)([\s\S]*)$/);
+        if (nextMatch) {
+          line = match[1] + nextMatch[1] + (nextMatch[2] ? " " + nextMatch[2].trimStart() : "");
+          i++;
+          continue;
+        }
+      }
+      break;
+    }
+    result.push(line);
+    i++;
+  }
+  return result;
+}
+
+function normalizeTitle(s: string): string {
+  return s.toLowerCase().replace(/[^a-z0-9]/g, "");
+}
+
+export async function convertPdfToMarkdown(
+  pdfBytes: Uint8Array,
+  fallbackTitle?: string,
+  sha: string = createHash("sha256").update(pdfBytes).digest("hex"),
+): Promise<{ markdown: string; metadata: DocumentMetadata }> {
+  const parts = await extractInWorkers(pdfBytes);
+  const { numPages, pageLabels, outline: flatOutline = [], metaTitle } = parts[0];
+
+  // Calculate toPage for each outline item
+  for (let i = 0; i < flatOutline.length; i++) {
+    const cur = flatOutline[i];
+    let nextSameOrHigher: DocumentOutlineItem | undefined;
+    for (let j = i + 1; j < flatOutline.length; j++) {
+      if (flatOutline[j].level <= cur.level) {
+        nextSameOrHigher = flatOutline[j];
+        break;
+      }
+    }
+    if (nextSameOrHigher) {
+      cur.toPage = nextSameOrHigher.fromPage > cur.fromPage ? nextSameOrHigher.fromPage - 1 : cur.fromPage;
+    } else {
+      cur.toPage = numPages;
+    }
+    if (cur.toPage < cur.fromPage) cur.toPage = cur.fromPage;
+  }
+
+  // Group outline items by fromPage
+  const outlineByPage = new Map<number, DocumentOutlineItem[]>();
+  for (const item of flatOutline) {
+    const list = outlineByPage.get(item.fromPage) ?? [];
+    list.push(item);
+    outlineByPage.set(item.fromPage, list);
+  }
+
+  // Merge the workers' page ranges (they are contiguous and in order)
+  const pageRawLines: { pageNum: number; lines: RawLine[] }[] = parts
+    .flatMap(part => part.pages)
+    .map((lines, i) => ({ pageNum: i + 1, lines }));
+  const allFontSizes = parts.flatMap(part => part.fontSizes);
+  const totalChars = parts.reduce((sum, part) => sum + part.totalChars, 0);
+
+  // Scanned PDF check: no text layer
+  if (totalChars === 0) {
+    const scannedMsg = "no text layer (scanned PDF); OCR not supported yet";
+    return {
+      markdown: scannedMsg,
+      metadata: {
+        docId: sha,
+        title: fallbackTitle || "Scanned PDF",
+        pages: numPages,
+        outline: [],
+        pageOffsets: [0],
+        ...(pageLabels ? { pageLabels } : {}),
+      },
+    };
+  }
+
+  // Compute body median font size
+  allFontSizes.sort((a, b) => a - b);
+  const medianFontSize = allFontSizes.length > 0 ? allFontSizes[Math.floor(allFontSizes.length / 2)] : 10;
+
+  // If no outline exists, generate fallback outline from headings
+  const hasOutline = flatOutline.length > 0;
+  const fallbackOutline: DocumentOutlineItem[] = [];
+
+  if (!hasOutline) {
+    for (const { pageNum, lines } of pageRawLines) {
+      for (const line of lines) {
+        const text = line.items.map(i => i.str).join(" ").trim();
+        if (!text) continue;
+        const isNumbered = /^(?:Chapter\s+\d+|[0-9]+(?:\.[0-9]+)*\b)/i.test(text);
+        const isLargerFont = line.fontSize >= medianFontSize * 1.25;
+        if (isNumbered || isLargerFont) {
+          let level = 2;
+          if (/^Chapter\s+\d+/i.test(text) || line.fontSize >= medianFontSize * 1.5) level = 1;
+          else if (/^\d+\.\d+\.\d+\b/.test(text)) level = 3;
+          else if (/^\d+\.\d+\b/.test(text)) level = 2;
+          else if (level > 3) level = 3;
+
+          const idMatch = text.match(/^(?:(?:Chapter|Section)\s+)?(\d+(?:\.\d+)*)\b/i);
+          const label = pageLabels?.[pageNum - 1]?.trim();
+          fallbackOutline.push({
+            ...(idMatch ? { id: idMatch[1] } : {}),
+            title: text,
+            level,
+            page: pageNum,
+            fromPage: pageNum,
+            toPage: pageNum,
+            ...(label ? { label } : {}),
+          });
+        }
+      }
+    }
+
+    // Calculate toPage for fallback outline items
+    for (let i = 0; i < fallbackOutline.length; i++) {
+      const cur = fallbackOutline[i];
+      let nextSameOrHigher: DocumentOutlineItem | undefined;
+      for (let j = i + 1; j < fallbackOutline.length; j++) {
+        if (fallbackOutline[j].level <= cur.level) {
+          nextSameOrHigher = fallbackOutline[j];
+          break;
+        }
+      }
+      cur.toPage = nextSameOrHigher && nextSameOrHigher.fromPage > cur.fromPage ? nextSameOrHigher.fromPage - 1 : numPages;
+      if (cur.toPage < cur.fromPage) cur.toPage = cur.fromPage;
+    }
+  }
+
+  const effectiveOutline = hasOutline ? flatOutline : fallbackOutline;
+
+  // Build Markdown per page
+  const pageOffsets: number[] = [];
+  const markdownParts: string[] = [];
+  let currentOffset = 0;
+
+  for (let p = 1; p <= numPages; p++) {
+    pageOffsets.push(currentOffset);
+    const label = pageLabels?.[p - 1]?.trim();
+    const pageMarker = `<!-- p. ${p}${label ? ` (printed ${label})` : ""} -->\n`;
+
+    const raw = pageRawLines[p - 1];
+    const textLines: string[] = [];
+
+    // Reconstruct string for each line
+    for (const line of raw.lines) {
+      let lineText = "";
+      for (const item of line.items) {
+        const s = item.str;
+        if (!s) continue;
+        if (lineText.length === 0) {
+          lineText = s;
+        } else if (lineText.endsWith(" ") || s.startsWith(" ")) {
+          lineText += s;
+        } else {
+          lineText += " " + s;
+        }
+      }
+      const trimmed = lineText.trim();
+      if (trimmed.length > 0) textLines.push(trimmed);
+    }
+
+    // De-hyphenate line ends
+    let processedLines = dehyphenateLines(textLines);
+
+    if (hasOutline) {
+      const pageHeadings = outlineByPage.get(p) ?? [];
+      const headingsToInsertAtTop: string[] = [];
+
+      for (const item of pageHeadings) {
+        const hashes = "#".repeat(Math.min(6, item.level));
+        const headingMd = `${hashes} ${item.title}`;
+        const normItem = normalizeTitle(item.title);
+
+        let replaced = false;
+        for (let idx = 0; idx < processedLines.length; idx++) {
+          const normLine = normalizeTitle(processedLines[idx]);
+          if (normLine.length > 3 && (normLine === normItem || normItem.startsWith(normLine) || normLine.startsWith(normItem))) {
+            processedLines[idx] = headingMd;
+            replaced = true;
+            break;
+          }
+        }
+        if (!replaced) {
+          headingsToInsertAtTop.push(headingMd);
+        }
+      }
+
+      if (headingsToInsertAtTop.length > 0) {
+        processedLines = [...headingsToInsertAtTop, ...processedLines];
+      }
+    } else {
+      // Fallback: apply heading formatting to large / numbered lines
+      for (let idx = 0; idx < processedLines.length; idx++) {
+        const line = processedLines[idx];
+        const match = fallbackOutline.find(o => o.fromPage === p && o.title === line);
+        if (match) {
+          const hashes = "#".repeat(Math.min(6, match.level));
+          processedLines[idx] = `${hashes} ${line}`;
+        }
+      }
+    }
+
+    const pageContent = pageMarker + (processedLines.length > 0 ? processedLines.join("\n") + "\n" : "");
+    markdownParts.push(pageContent);
+    currentOffset += Buffer.byteLength(pageContent, "utf8"); // offset tracking
+  }
+
+  // Derive document title
+  let title = metaTitle ?? fallbackTitle;
+  if (!title && effectiveOutline.length > 0) {
+    title = effectiveOutline[0].title;
+  }
+  if (!title) {
+    title = `Document (${numPages} pages)`;
+  }
+
+  const markdown = markdownParts.join("\n");
+
+  // Re-index offsets based on character positions in markdown string
+  const charOffsets: number[] = [];
+  let pos = 0;
+  for (let p = 1; p <= numPages; p++) {
+    charOffsets.push(pos);
+    const label = pageLabels?.[p - 1]?.trim();
+    const marker = `<!-- p. ${p}${label ? ` (printed ${label})` : ""} -->`;
+    const nextIdx = markdown.indexOf(`<!-- p. ${p + 1}`, pos + marker.length);
+    pos = nextIdx >= 0 ? nextIdx : markdown.length;
+  }
+
+  return {
+    markdown,
+    metadata: {
+      docId: sha,
+      title,
+      pages: numPages,
+      outline: effectiveOutline,
+      pageOffsets: charOffsets,
+      ...(pageLabels ? { pageLabels } : {}),
+    },
+  };
+}
