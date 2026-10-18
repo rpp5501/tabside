@@ -1,11 +1,12 @@
 // Test harness: real extension + real helper (as a native messaging host) + stub ACP agent, in Playwright's Chromium.
 import { test as base, chromium, expect, type BrowserContext, type Locator, type Page, type TestInfo, type Worker } from "@playwright/test";
 import { spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { createServer, type Server } from "node:http";
-import { appendFileSync, chmodSync, createReadStream, existsSync, mkdirSync, statSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, cpSync, createReadStream, existsSync, mkdirSync, statSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { basename, dirname, join, resolve } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 // @ts-expect-error plain JS helper
 import { samplePdf } from "./make-pdf.mjs";
 
@@ -15,7 +16,12 @@ const EXTENSION = join(ROOT, "extension");
 const HELPER_ENTRY = join(ROOT, "dist/helper/src/index.js");
 /** The 550-page book scripts/bench.mjs generates. */
 export const BENCH_BOOK = join(tmpdir(), "aisp-bench-book.pdf");
-const HOST_NAME = "com.aisidepanel.helper";
+const WINDOWS = process.platform === "win32";
+const registryValue = (output: string) => output.match(/\sREG_SZ\s+([^\r\n]+)\r?$/m)?.[1];
+function removeTestDirectory(dir: string) {
+  if (dirname(resolve(dir)) !== resolve(tmpdir()) || !basename(dir).startsWith("aisp-e2e-")) throw new Error(`Refusing to remove unexpected test directory: ${dir}`);
+  rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+}
 export type ProviderId = "claude" | "codex" | "gemini";
 export const PROVIDER_LABEL: Record<ProviderId, string> = { claude: "Claude", codex: "ChatGPT", gemini: "Gemini" };
 
@@ -50,8 +56,15 @@ export async function knownBug(id: string, check: () => unknown | Promise<unknow
   catch (e) { test.info().annotations.push({ type: "known-bug", description: id }); console.log(`[known-bug] ${id}: reproduced - ${String((e as Error).message).split("\n").find(l => l.trim() && !l.includes("expect(")) ?? ""}`); }
 }
 export const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
-export function pidAlive(pid: number) { try { process.kill(pid, 0); return !readFileSync(`/proc/${pid}/status`, "utf8").includes("State:\tZ"); } catch { return false; } }
+export function pidAlive(pid: number) { try { process.kill(pid, 0); return WINDOWS || !readFileSync(`/proc/${pid}/status`, "utf8").includes("State:\tZ"); } catch { return false; } }
 export function rssMb(pid: number): number | undefined {
+  if (!Number.isSafeInteger(pid) || pid <= 0) return undefined;
+  if (WINDOWS) {
+    const result = spawnSync("tasklist.exe", ["/FI", `PID eq ${pid}`, "/FO", "CSV", "/NH"], { encoding: "utf8", windowsHide: true });
+    const row = result.stdout?.trim().split(/\r?\n/).find(line => line.startsWith('"'));
+    const columns = row?.slice(1, -1).split('","');
+    return columns?.[1] === String(pid) && columns[4] ? Number(columns[4].replace(/[^0-9]/g, "")) / 1024 : undefined;
+  }
   try { return Number(/VmRSS:\s+(\d+)/.exec(readFileSync(`/proc/${pid}/status`, "utf8"))?.[1]) / 1024; } catch { return undefined; }
 }
 
@@ -87,9 +100,14 @@ async function startSite(): Promise<Site> {
 
 // ---- a running browser with the extension, its helper and the stub agents ----
 export class Ext {
-  constructor(readonly context: BrowserContext, readonly id: string, readonly dir: string, readonly site: Site, readonly setup: Setup) {}
+  private registeredKeys = new Set<string>();
+  constructor(readonly context: BrowserContext, readonly id: string, readonly dir: string, readonly site: Site, readonly setup: Setup, readonly hostName: string) {}
   /** The extension's current service worker (Chrome may have restarted it since launch). */
-  get sw(): Worker { return this.context.serviceWorkers().find(w => w.url().includes(this.id)) ?? this.context.serviceWorkers()[0]; }
+  get sw(): Worker {
+    const worker = this.context.serviceWorkers().find(w => w.url() === this.url("background.js"));
+    if (!worker) throw new Error("The test extension's background worker is not ready");
+    return worker;
+  }
   get agentLog() { return join(this.dir, "agent.jsonl"); }
   get traceLog() { return join(this.dir, "nm-trace.jsonl"); }
   get helperStderr() { return join(this.dir, "helper.stderr.log"); }
@@ -145,17 +163,54 @@ export class Ext {
 
   /** Opens a PDF in Chrome's viewer (navigation "fails" from Playwright's side, the viewer takes over) and waits until the tab has its url. */
   async openPdf(url: string): Promise<Page> {
+    const canonicalUrl = new URL(url).href;
     const page = await this.context.newPage();
     for (const blank of this.context.pages()) if (blank !== page && blank.url() === "about:blank") await blank.close();
-    await page.goto(url, { waitUntil: "commit" }).catch(() => {});
-    await this.until("pdf tab url", async () => (await this.sw.evaluate(() => chrome.tabs.query({}))).some((t: any) => t.url === url));
+    await page.goto(canonicalUrl, { waitUntil: "commit" }).catch(() => {});
+    await this.until("pdf tab url", async () => (await this.sw.evaluate(() => chrome.tabs.query({}))).some((t: any) => t.url === canonicalUrl));
     return page;
   }
   /** Registers the native messaging host (the wrapper script that starts the helper) for this extension id. */
   installHost() {
     const nmDir = join(this.dir, "profile/NativeMessagingHosts");
     mkdirSync(nmDir, { recursive: true });
-    writeFileSync(join(nmDir, `${HOST_NAME}.json`), JSON.stringify({ name: HOST_NAME, description: "e2e", path: join(this.dir, "host.sh"), type: "stdio", allowed_origins: [`chrome-extension://${this.id}/`] }));
+    const manifest = join(nmDir, `${this.hostName}.json`);
+    writeFileSync(manifest, JSON.stringify({ name: this.hostName, description: "e2e", path: join(this.dir, WINDOWS ? "host.cmd" : "host.sh"), type: "stdio", allowed_origins: [`chrome-extension://${this.id}/`] }));
+    if (WINDOWS) {
+      for (const browser of ["Google\\Chrome", "Chromium"]) {
+        const key = `HKCU\\Software\\${browser}\\NativeMessagingHosts\\${this.hostName}`;
+        const existing = spawnSync("reg.exe", ["query", key, "/ve"], { encoding: "utf8", windowsHide: true });
+        if (existing.status === 0 && (!this.registeredKeys.has(key) || registryValue(existing.stdout) !== manifest)) throw new Error(`Refusing to replace native host registry key ${key}`);
+        const added = spawnSync("reg.exe", ["add", key, "/ve", "/t", "REG_SZ", "/d", manifest, "/f"], { encoding: "utf8", windowsHide: true });
+        if (added.status !== 0) throw new Error(`Registering test native host failed: ${added.stderr || added.error?.message}`);
+        this.registeredKeys.add(key);
+      }
+    }
+  }
+  removeHost() {
+    const manifest = join(this.dir, "profile/NativeMessagingHosts", `${this.hostName}.json`);
+    for (const key of this.registeredKeys) {
+      const existing = spawnSync("reg.exe", ["query", key, "/ve"], { encoding: "utf8", windowsHide: true });
+      if (existing.status !== 0) continue;
+      if (registryValue(existing.stdout) !== manifest) throw new Error(`Refusing to remove native host registry key changed by another process: ${key}`);
+      const removed = spawnSync("reg.exe", ["delete", key, "/f"], { encoding: "utf8", windowsHide: true });
+      if (removed.status !== 0) throw new Error(`Removing test native host failed: ${removed.stderr || removed.error?.message}`);
+    }
+    this.registeredKeys.clear();
+  }
+  stopOwnedProcesses() {
+    const pids = [...new Set([...this.nm("helper_launch").map(r => r.msg.pid), ...this.agent("launch").map(r => r.pid)])];
+    for (const pid of pids) if (Number.isSafeInteger(pid) && pid > 0 && pidAlive(pid)) {
+      if (WINDOWS) {
+        // A recorded PID may have been reused after an earlier adapter exited.
+        const owner = spawnSync("powershell.exe", ["-NoProfile", "-Command", `(Get-CimInstance Win32_Process -Filter 'ProcessId = ${pid}').CommandLine`], { encoding: "utf8", windowsHide: true });
+        if (!owner.stdout?.includes(this.dir)) continue;
+        spawnSync("taskkill.exe", ["/PID", String(pid), "/T", "/F"], { windowsHide: true, stdio: "ignore" });
+      }
+      else {
+        try { if (readFileSync(`/proc/${pid}/cmdline`, "utf8").includes(this.dir)) process.kill(pid, "SIGKILL"); } catch { /* already exited */ }
+      }
+    }
   }
   /** Chrome tab id of the first tab whose url contains `part`. */
   async tabId(part: string): Promise<number> {
@@ -242,6 +297,13 @@ export async function startBreakdown(label: string, ext: Ext, panel: Panel): Pro
 
 async function launch(site: Site, setup: Setup, testInfo: TestInfo): Promise<Ext> {
   const dir = mkdtempSync(join(tmpdir(), "aisp-e2e-"));
+  const hostName = `com.aisidepanel.e2e.${randomUUID().replaceAll("-", "")}`;
+  const extension = join(dir, "extension");
+  cpSync(EXTENSION, extension, { recursive: true });
+  const background = join(extension, "background.js");
+  const backgroundSource = readFileSync(background, "utf8");
+  if (!backgroundSource.includes('"com.aisidepanel.helper"')) throw new Error("Could not isolate the extension's native host name");
+  writeFileSync(background, backgroundSource.replace('"com.aisidepanel.helper"', JSON.stringify(hostName)));
   const localAppData = join(dir, "localappdata");
   mkdirSync(join(localAppData, "ai-side-panel"), { recursive: true });
   const log = join(dir, "agent.jsonl"), trace = join(dir, "nm-trace.jsonl");
@@ -249,23 +311,41 @@ async function launch(site: Site, setup: Setup, testInfo: TestInfo): Promise<Ext
   const providers = Object.fromEntries((["claude", "codex", "gemini"] as const).map(p => [p, { command: process.execPath, args: [stub, p, log, setup.flags[p] ?? ""] }]));
   writeFileSync(join(localAppData, "ai-side-panel/config.json"), JSON.stringify({ idleSeconds: 0, ...setup.config, providers: { ...providers, ...(setup.config.providers as object | undefined) } }));
 
-  const host = join(dir, "host.sh");
-  writeFileSync(host, `#!/bin/sh\nexport LOCALAPPDATA='${localAppData}' AISP_TRACE='${trace}'\nexec '${process.execPath}' --import '${join(HERE, "nm-tap.mjs")}' '${HELPER_ENTRY}' 2>>'${join(dir, "helper.stderr.log")}'\n`);
-  chmodSync(host, 0o755);
+  const host = join(dir, WINDOWS ? "host.cmd" : "host.sh");
+  if (WINDOWS) {
+    const literal = (value: string) => value.replaceAll("%", "%%");
+    writeFileSync(host, `@echo off\r\nsetlocal\r\nset "LOCALAPPDATA=${literal(localAppData)}"\r\nset "AISP_TRACE=${literal(trace)}"\r\n"${literal(process.execPath)}" --import "${literal(pathToFileURL(join(HERE, "nm-tap.mjs")).href)}" "${literal(HELPER_ENTRY)}" --e2e-owner "${literal(dir)}" 2>>"${literal(join(dir, "helper.stderr.log"))}"\r\n`);
+  } else {
+    const quote = (value: string) => "'" + value.replaceAll("'", "'\\''") + "'";
+    writeFileSync(host, `#!/bin/sh\nexport LOCALAPPDATA=${quote(localAppData)} AISP_TRACE=${quote(trace)}\nexec ${quote(process.execPath)} --import ${quote(pathToFileURL(join(HERE, "nm-tap.mjs")).href)} ${quote(HELPER_ENTRY)} --e2e-owner ${quote(dir)} 2>>${quote(join(dir, "helper.stderr.log"))}\n`);
+    chmodSync(host, 0o755);
+  }
 
   const profile = join(dir, "profile");
   // A sanitized environment: nothing from the caller's shell (tokens, API keys) reaches the browser or the helper.
-  const env = { PATH: process.env.PATH ?? "", HOME: join(dir, "home"), DISPLAY: process.env.DISPLAY ?? "", XAUTHORITY: process.env.XAUTHORITY ?? "", LANG: "C.UTF-8", TMPDIR: dir, XDG_RUNTIME_DIR: dir };
+  const env: Record<string, string> = { PATH: process.env.PATH ?? "", HOME: join(dir, "home"), DISPLAY: process.env.DISPLAY ?? "", XAUTHORITY: process.env.XAUTHORITY ?? "", LANG: "C.UTF-8", TMPDIR: dir, XDG_RUNTIME_DIR: dir, TMP: dir, TEMP: dir, LOCALAPPDATA: localAppData };
+  if (WINDOWS) Object.assign(env, { SystemRoot: process.env.SystemRoot ?? "C:\\Windows", WINDIR: process.env.WINDIR ?? "C:\\Windows", ComSpec: process.env.ComSpec ?? "C:\\Windows\\System32\\cmd.exe", USERPROFILE: env.HOME, APPDATA: join(dir, "appdata") });
   mkdirSync(env.HOME, { recursive: true });
-  const headless = !process.env.DISPLAY || process.env.E2E_HEADLESS === "1";
+  const headless = (!WINDOWS && !process.env.DISPLAY) || process.env.E2E_HEADLESS === "1";
   const context = await chromium.launchPersistentContext(profile, {
     headless: false, env, viewport: { width: 1000, height: 700 },
-    args: [`--disable-extensions-except=${EXTENSION}`, `--load-extension=${EXTENSION}`, "--no-first-run", "--no-default-browser-check", "--disable-background-timer-throttling", "--disable-renderer-backgrounding", "--disable-backgrounding-occluded-windows",
+    args: [`--disable-extensions-except=${extension}`, `--load-extension=${extension}`, "--no-first-run", "--no-default-browser-check", "--disable-background-timer-throttling", "--disable-renderer-backgrounding", "--disable-backgrounding-occluded-windows",
       ...(headless ? ["--headless=new"] : []), ...setup.args],
+  }).catch(error => {
+    if (!process.env.E2E_KEEP) removeTestDirectory(dir);
+    throw error;
   });
-  const sw = context.serviceWorkers()[0] ?? await context.waitForEvent("serviceworker");
+  const isExtensionWorker = (worker: Worker) => worker.url().startsWith("chrome-extension://") && new URL(worker.url()).pathname === "/background.js";
+  const sw = context.serviceWorkers().find(isExtensionWorker) ?? await context.waitForEvent("serviceworker", { predicate: isExtensionWorker, timeout: 20_000 }).catch(async error => {
+    await context.close().catch(() => {});
+    if (!process.env.E2E_KEEP) removeTestDirectory(dir);
+    throw error;
+  });
   const id = new URL(sw.url()).host;
-  const ext = new Ext(context, id, dir, site, setup);
+  const ext = new Ext(context, id, dir, site, setup, hostName);
+  try {
+  // The worker target can appear before Chrome has exposed extension APIs.
+  await expect.poll(() => ext.sw.evaluate(() => Boolean(globalThis.chrome?.runtime?.id && globalThis.chrome?.tabs?.create)).catch(() => false), { timeout: 15_000 }).toBe(true);
   if (!setup.noHost) ext.installHost();
   if (Object.keys(setup.sync).length) await ext.until("extension storage", () => ext.sw.evaluate((s) => chrome.storage.sync.set(s).then(() => true), setup.sync).catch(() => false));
   // Fixture-site tabs only: block anything else so a test can never reach the real internet.
@@ -290,6 +370,13 @@ async function launch(site: Site, setup: Setup, testInfo: TestInfo): Promise<Ext
   });
   void testInfo;
   return ext;
+  } catch (error) {
+    await context.close().catch(() => {});
+    ext.stopOwnedProcesses();
+    ext.removeHost();
+    if (!process.env.E2E_KEEP) removeTestDirectory(dir);
+    throw error;
+  }
 }
 
 export const test = base.extend<{ setup: Setup; ext: Ext }, { site: Site }>({
@@ -297,16 +384,21 @@ export const test = base.extend<{ setup: Setup; ext: Ext }, { site: Site }>({
   setup: [{ flags: {}, config: {}, sync: {}, noHost: false, args: [] }, { option: true }],
   ext: async ({ site, setup }, use, testInfo) => {
     const ext = await launch(site, structuredClone(setup), testInfo); // never share the option object between tests
+    try {
     await use(ext);
     if (testInfo.status !== testInfo.expectedStatus || process.env.E2E_KEEP) {
       for (const [name, file] of [["agent.jsonl", ext.agentLog], ["nm-trace.jsonl", ext.traceLog], ["helper.stderr.log", ext.helperStderr]] as const)
         if (existsSync(file)) await testInfo.attach(name, { path: file });
     }
+    } finally {
     await ext.context.close().catch(() => {});
+    ext.stopOwnedProcesses();
+    ext.removeHost();
     // The helper may still be appending to timing.log while it exits: retry once it has.
     if (!process.env.E2E_KEEP) for (let i = 0; i < 10; i++) {
-      try { rmSync(ext.dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); break; }
+      try { removeTestDirectory(ext.dir); break; }
       catch { await new Promise(r => setTimeout(r, 300)); }
+    }
     }
   },
 });

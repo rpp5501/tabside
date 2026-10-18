@@ -3,7 +3,7 @@
 export const DEFAULT_SETTINGS = {
   pcAccess: false,
   autoAllowReadTools: true,
-  keepReady: "15m",
+  keepReady: "1m",
 };
 
 let saveTimer = null;

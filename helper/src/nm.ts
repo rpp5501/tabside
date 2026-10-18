@@ -1,12 +1,23 @@
 // Native messaging framing: 4-byte little-endian length + UTF-8 JSON, over stdin/stdout.
 import type { HelperToPanel } from "../../shared/protocol.js";
+import type { Readable } from "node:stream";
+
+function writeFrame(json: string): void {
+  const length = Buffer.byteLength(json, "utf8");
+  const frame = Buffer.allocUnsafe(length + 4);
+  frame.writeUInt32LE(length);
+  frame.write(json, 4, "utf8");
+  process.stdout.write(frame);
+}
 
 export function send(msg: HelperToPanel): void {
+  const json = JSON.stringify(msg);
+  if (Buffer.byteLength(json, "utf8") <= MAX_NATIVE_BYTES) {
+    writeFrame(json);
+    return;
+  }
   for (const part of splitMessage(msg)) {
-    const body = Buffer.from(JSON.stringify(part), "utf8");
-    const header = Buffer.alloc(4);
-    header.writeUInt32LE(body.length);
-    process.stdout.write(Buffer.concat([header, body]));
+    writeFrame(JSON.stringify(part));
   }
 }
 
@@ -34,39 +45,46 @@ export function splitMessage(msg: HelperToPanel): HelperToPanel[] {
 
 export function nativeMessageReader(handler: (msg: unknown) => void, onError: (error: Error) => void): (chunk: Buffer) => void {
   const header = Buffer.alloc(4);
-  let headerBytes = 0, body: Buffer | undefined, bodyBytes = 0, failed = false;
-  return chunk => {
+  let headerBytes = 0;
+  let length: number | undefined;
+  let received = 0;
+  let chunks: Buffer[] = [];
+  let failed = false;
+  return (chunk: Buffer) => {
     if (failed) return;
     let offset = 0;
     while (offset < chunk.length) {
-      if (!body) {
+      if (length === undefined) {
         const count = Math.min(4 - headerBytes, chunk.length - offset);
         chunk.copy(header, headerBytes, offset, offset + count);
         headerBytes += count; offset += count;
-        if (headerBytes < 4) continue;
-        const length = header.readUInt32LE(0);
+        if (headerBytes !== 4) continue;
+        length = header.readUInt32LE(0);
+        headerBytes = 0;
+        // Allow ten 20 MB attachments with base64 expansion and JSON overhead.
         if (length > 300 * 1024 * 1024) {
           failed = true;
           onError(new RangeError("Native message exceeds 300 MB; send fewer or smaller attachments and reconnect the panel."));
           return;
         }
-        // Allocate once: repeated concatenation made large PDF attachments quadratic.
-        body = Buffer.allocUnsafe(length); bodyBytes = 0;
       }
-      const count = Math.min(body.length - bodyBytes, chunk.length - offset);
-      chunk.copy(body, bodyBytes, offset, offset + count);
-      bodyBytes += count; offset += count;
-      if (bodyBytes < body.length) continue;
+      const count = Math.min(length - received, chunk.length - offset);
+      if (count) chunks.push(chunk.subarray(offset, offset + count));
+      received += count; offset += count;
+      if (received !== length) continue;
+      // Keep fragments until complete, then copy once. Repeatedly concatenating
+      // the accumulated prefix makes large attachment messages quadratic.
+      const body = chunks.length === 1 ? chunks[0] : Buffer.concat(chunks, length);
       const json = body.toString("utf8");
-      body = undefined; headerBytes = 0;
+      length = undefined; received = 0; chunks = [];
       try { handler(JSON.parse(json)); } catch (error) { onError(error as Error); }
     }
   };
 }
 
-export function onMessage(handler: (msg: unknown) => void, onError: (error: Error) => void): void {
-  process.stdin.on("data", nativeMessageReader(handler, error => {
+export function onMessage(handler: (msg: unknown) => void, onError: (error: Error) => void, input: Readable = process.stdin): void {
+  input.on("data", nativeMessageReader(handler, error => {
     onError(error);
-    if (error instanceof RangeError) process.stdin.destroy();
+    if (error instanceof RangeError) input.destroy();
   }));
 }

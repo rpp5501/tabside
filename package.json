@@ -4,7 +4,12 @@
   "type": "module",
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "test": "node --test \"dist/helper/test/**/*.test.js\"",
+    "test": "node --test \"dist/helper/test/**/*.test.js\" \"extension/test/*.test.js\"",
+    "test:extension": "node --test \"extension/test/*.test.js\"",
+    "benchmark:runtime": "node scripts/benchmark-runtime.mjs",
+    "benchmark:native": "node scripts/benchmark-native.mjs",
+    "benchmark:docs": "node --expose-gc scripts/benchmark-docs.mjs",
+    "benchmark:render": "node extension/test/benchmark-render.mjs",
     "test:e2e": "node e2e/run.mjs"
   },
   "devDependencies": {

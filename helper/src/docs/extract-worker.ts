@@ -1,6 +1,6 @@
 // worker_threads entry for converter.ts: the only place pdfjs-dist is loaded, so the main thread stays
 // free of it. Worker k of N extracts the raw text lines of its contiguous page range; worker 0 also reads
-// page labels, the outline and the metadata title. The result is posted back and the main thread terminates us.
+// page labels, the outline and the metadata title. Release pdfjs before posting the result and exiting.
 import { parentPort, workerData } from "node:worker_threads";
 import type { DocumentOutlineItem } from "./types.js";
 
@@ -37,9 +37,12 @@ export interface ExtractResult {
 }
 
 const { bytes, k, count } = workerData as ExtractJob;
+async function extract(): Promise<ExtractResult> {
 const pdfjsLib = await import("pdfjs-dist/legacy/build/pdf.mjs");
 // verbosity 0: pdfjs warnings go to console.log, which would end up on the helper's native-messaging stdout.
-const doc = await pdfjsLib.getDocument({ data: bytes, useSystemFonts: true, verbosity: 0 }).promise;
+const task = pdfjsLib.getDocument({ data: bytes, useSystemFonts: true, verbosity: 0 });
+try {
+const doc = await task.promise;
 const numPages = doc.numPages;
 const result: ExtractResult = { numPages, pages: [], fontSizes: [], totalChars: 0 };
 
@@ -155,6 +158,14 @@ for (let p = Math.floor((k * numPages) / count) + 1; p <= Math.floor(((k + 1) * 
   }
 
   result.pages.push(lineBuckets);
+  page.cleanup();
 }
 
-parentPort!.postMessage(result);
+return result;
+} finally {
+  await task.destroy();
+}
+}
+
+parentPort!.postMessage(await extract());
+parentPort!.close();

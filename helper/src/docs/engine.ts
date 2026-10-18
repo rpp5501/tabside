@@ -15,22 +15,53 @@ function escapeRegex(s: string): string {
 
 export class DocumentEngine {
   private docs = new Map<string, LoadedDoc>();
+  private loading = new Map<string, Promise<LoadedDoc>>();
+  private cachedChars = 0;
+
+  private remember(doc: LoadedDoc): LoadedDoc {
+    const docId = doc.metadata.docId;
+    const previous = this.docs.get(docId);
+    if (previous) {
+      this.cachedChars -= previous.markdown.length;
+      this.docs.delete(docId);
+    }
+    // Bound retained text and search indexes; evicted documents remain on disk.
+    if (doc.markdown.length > 8_000_000) return doc;
+    this.docs.set(docId, doc);
+    this.cachedChars += doc.markdown.length;
+    while (this.docs.size > 4 || this.cachedChars > 8_000_000) {
+      const oldestId = this.docs.keys().next().value!;
+      this.cachedChars -= this.docs.get(oldestId)!.markdown.length;
+      this.docs.delete(oldestId);
+    }
+    return doc;
+  }
 
   async getOrConvert(pdfBytes: Uint8Array, title?: string): Promise<{ metadata: DocumentMetadata; markdown: string }> {
     const res = await getOrConvertDocument(pdfBytes, title);
-    this.docs.set(res.metadata.docId, { metadata: res.metadata, markdown: res.markdown });
+    const previous = this.docs.get(res.metadata.docId);
+    this.remember(previous ?? { metadata: res.metadata, markdown: res.markdown });
     return { metadata: res.metadata, markdown: res.markdown };
   }
 
   async get(docId: string): Promise<LoadedDoc> {
-    let doc = this.docs.get(docId);
-    if (!doc) {
+    const doc = this.docs.get(docId);
+    if (doc) {
+      // Map insertion order doubles as the least-recently-used queue.
+      this.docs.delete(docId);
+      this.docs.set(docId, doc);
+      return doc;
+    }
+    const existing = this.loading.get(docId);
+    if (existing) return existing;
+    const pending = (async () => {
       const loaded = await loadCachedDocument(docId);
       if (!loaded) throw new Error(`Document ${docId} not found in cache`);
-      doc = { metadata: loaded.metadata, markdown: loaded.markdown };
-      this.docs.set(docId, doc);
-    }
-    return doc;
+      return this.remember({ metadata: loaded.metadata, markdown: loaded.markdown });
+    })();
+    this.loading.set(docId, pending);
+    void pending.then(() => this.loading.delete(docId), () => this.loading.delete(docId));
+    return pending;
   }
 
   private ensureIndex(doc: LoadedDoc): { miniSearch: MiniSearch; pageTexts: Map<number, string> } {
@@ -107,8 +138,9 @@ export class DocumentEngine {
 
       // Generate snippet around match
       let matchIdx = -1;
+      const lowerPageText = pageText.toLowerCase();
       for (const term of queryTerms) {
-        const idx = pageText.toLowerCase().indexOf(term);
+        const idx = lowerPageText.indexOf(term);
         if (idx >= 0 && (matchIdx === -1 || idx < matchIdx)) {
           matchIdx = idx;
         }

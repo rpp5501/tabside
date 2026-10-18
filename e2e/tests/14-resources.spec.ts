@@ -3,6 +3,7 @@
 import { spawn } from "node:child_process";
 import { readdirSync } from "node:fs";
 import { createInterface } from "node:readline";
+import { fileURLToPath } from "node:url";
 import { test, expect, knownBug, metric, pidAlive, rssMb, type Ext } from "../fixtures";
 
 const sessionDirs = (ext: Ext) => readdirSync(ext.dir).filter(n => n.startsWith("ai-side-panel-")); // helper's per-session cwd, TMPDIR=ext.dir
@@ -45,10 +46,10 @@ test.describe("with idle suspend", () => {
     await panel.ready();
     expect(sessionDirs(ext)).toHaveLength(1);
 
-    // Idle: claude/codex adapters go, gemini's stays (it never idles out, startup is slow).
-    await ext.until("claude+codex adapters exit", () => ext.adapterPids("claude").length + ext.adapterPids("codex").length === 0, 15_000);
-    const idle = report("after idle (claude/codex adapters gone, gemini kept)", ext);
-    expect(idle.n).toBe(1);
+    // Every provider here advertises session resume, so each can release its idle process.
+    await ext.until("all resumable adapters exit", () => ext.adapterPids().length === 0, 15_000);
+    const idle = report("after idle (all resumable adapters stopped)", ext);
+    expect(idle.n).toBe(0);
 
     expect(busy.helper).toBeLessThan(400);
     expect(idle.helper).toBeLessThan(open.helper + 100);
@@ -82,7 +83,7 @@ test("the real Claude adapter (no session, no sign-in): resident memory right af
   test.setTimeout(60_000);
   const bin = new URL("../../node_modules/@agentclientprotocol/claude-agent-acp/package.json", import.meta.url);
   const pkg = JSON.parse((await import("node:fs")).readFileSync(bin, "utf8"));
-  const script = new URL(`../../node_modules/@agentclientprotocol/claude-agent-acp/${typeof pkg.bin === "string" ? pkg.bin : pkg.bin["claude-agent-acp"]}`, import.meta.url).pathname;
+  const script = fileURLToPath(new URL(`../../node_modules/@agentclientprotocol/claude-agent-acp/${typeof pkg.bin === "string" ? pkg.bin : pkg.bin["claude-agent-acp"]}`, import.meta.url));
   // Same sanitized environment as the helper gives adapters: no credentials from this shell.
   const child = spawn(process.execPath, [script], { env: { PATH: process.env.PATH ?? "", HOME: ext.dir, LANG: "C.UTF-8" }, stdio: ["pipe", "pipe", "ignore"] });
   try {

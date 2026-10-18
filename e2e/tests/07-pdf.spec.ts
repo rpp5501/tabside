@@ -1,6 +1,7 @@
 // Feature 7: PDFs - served over http and opened from a file:// path, section injection, document_ready, clickable [p. N] citations, a 550-page book.
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { test, expect, metric, BENCH_BOOK, ensureBenchBook, knownBug, rssMb, samplePdfBytes, type Ext, type Panel } from "../fixtures";
 
 /** Resource blocks (the injected document context) of the last prompt the agent received. */
@@ -10,7 +11,7 @@ const openPdf = (ext: Ext, url: string) => ext.openPdf(url);
 
 for (const kind of ["http", "http (no .pdf in the url, detected by content type)", "file"] as const) {
   test(`${kind} PDF: "summarize 7.1" injects that section, document_ready reaches the panel, [p. N] citations open the PDF at that page`, async ({ ext }) => {
-    const url = kind === "file" ? `file://${join(ext.dir, "notes.pdf")}` : `${ext.site.url}/${kind === "http" ? "sample.pdf" : "viewer/sample"}`;
+    const url = kind === "file" ? pathToFileURL(join(ext.dir, "notes.pdf")).href : `${ext.site.url}/${kind === "http" ? "sample.pdf" : "viewer/sample"}`;
     if (kind === "file") writeFileSync(join(ext.dir, "notes.pdf"), await samplePdfBytes());
     const pdf = await openPdf(ext, url);
     const panel = await ext.openPanel({ over: pdf });
@@ -30,7 +31,7 @@ for (const kind of ["http", "http (no .pdf in the url, detected by content type)
     expect(fetches.length).toBeGreaterThanOrEqual(1);
     const result = ext.nm("tool_result", "in").find(r => r.msg.callId === fetches[0].msg.callId)!.msg;
     expect(result.ok).toBe(true);
-    if (kind === "file") expect(result.result.filePath).toBe(join(ext.dir, "notes.pdf"));
+    if (kind === "file") expect(result.result.filePath).toBe(fileURLToPath(url));
     else expect(result.result.data).toBeTruthy(); // http: the extension downloaded it and sent base64
 
     // Section 7.1 (and only the section) went into the prompt, with page markers and the citation instruction.
@@ -56,7 +57,7 @@ for (const kind of ["http", "http (no .pdf in the url, detected by content type)
     const fetchResults = ext.nm("tool_result", "in").filter(r => r.msg.ok && r.msg.result?.contentType === "application/pdf");
     expect(fetchResults.length).toBeGreaterThanOrEqual(2);
     const second = fetchResults.at(-1)!.msg.result;
-    if (kind === "file") expect(second.filePath).toBe(join(ext.dir, "notes.pdf"));
+    if (kind === "file") expect(second.filePath).toBe(fileURLToPath(url));
     else { expect(second.cached).toBe(true); expect(second.data).toBeUndefined(); expect(ext.nm("tool_call", "out").filter(r => r.msg.tool === "fetch_document").at(-1)!.msg.args.cachedUrls).toContain(url); }
     // BUG helper.ts:535 (cancelPending in prompt()'s finally) -> browser-mcp.ts:237 (cancelSession empties sentDocs): the
     // end of every turn forgets which documents were announced, so each later question sends document_ready again and
@@ -95,7 +96,7 @@ test.describe("550-page book", () => {
   for (const kind of ["file"] as const) {
     test(`${kind}: first question, second question, and a second new chat on the same PDF`, async ({ ext }) => {
       test.setTimeout(Number(process.env.E2E_BIG_TIMEOUT ?? 420_000));
-      const url = kind === "file" ? `file://${BENCH_BOOK}` : `${ext.site.url}/bench.pdf`;
+      const url = kind === "file" ? pathToFileURL(BENCH_BOOK).href : `${ext.site.url}/bench.pdf`;
       const pdf = await openPdf(ext, url);
       const panel = await ext.openPanel({ over: pdf });
       await panel.ready();

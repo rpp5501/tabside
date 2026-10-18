@@ -1,5 +1,7 @@
 // Gemini-in-Chrome style features: PDF view attachment, select-an-area, right-click "Ask AI", Alt+G command, PDF reuse across chats, lazy math.
 import { test, expect, knownBug, metric, type Ext } from "../fixtures";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 
 const images = (ext: Ext) => ext.prompts().at(-1)!.blocks.filter((b: any) => b.type === "image");
 const png = (b64: string) => { const buf = Buffer.from(b64, "base64"); return { w: buf.readUInt32BE(16), h: buf.readUInt32BE(20), bytes: buf.length }; };
@@ -54,8 +56,9 @@ test.describe("current PDF view", () => {
   test("a file:// PDF: the screenshot needs 'Allow access to file URLs'; without it the question still goes through", async ({ ext }) => {
     const { writeFileSync } = await import("node:fs");
     const { samplePdfBytes } = await import("../fixtures");
-    writeFileSync(`${ext.dir}/local.pdf`, await samplePdfBytes());
-    const pdf = await ext.openPdf(`file://${ext.dir}/local.pdf`);
+    const path = join(ext.dir, "local.pdf");
+    writeFileSync(path, await samplePdfBytes());
+    const pdf = await ext.openPdf(pathToFileURL(path).href);
     const panel = await ext.openPanel({ over: pdf });
     await panel.ready();
     const a = await panel.askTimed("summarize 7.1");
@@ -199,7 +202,7 @@ test("an http PDF is not downloaded again for the next chat: cachedUrls + {cache
   const q1 = await panel.askTimed("summarize 7.1");
   const gets = () => ext.site.hits.filter(h => h === "GET /sample.pdf").length;
   const afterFirst = gets();
-  const firstFetch = ext.nm("tool_call", "out").filter(r => r.msg.tool === "fetch_document").at(-1)!.msg;
+  const firstFetch = ext.nm("tool_call", "out").filter(r => r.msg.tool === "fetch_document").at(0)!.msg;
   expect(firstFetch.args.cachedUrls).toBeUndefined(); // helper has nothing yet
 
   await panel.press(panel.page.locator("#new-chat"));

@@ -5,8 +5,8 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ContentBlock, McpServer, NewSessionRequest, RequestPermissionRequest, RequestPermissionResponse, ResumeSessionResponse, LoadSessionResponse, SessionConfigOption, SessionNotification } from "@agentclientprotocol/sdk";
 import { PROTOCOL_VERSION, type ConfigOption, type PanelToHelper, type HelperToPanel, type ProviderId, type SignInState, type Attachment } from "../../shared/protocol.js";
-import { Adapter } from "./acp.js";
-import { BrowserBridge } from "./browser-mcp.js";
+import type { Adapter } from "./acp.js";
+import type { BrowserBridge } from "./browser-mcp.js";
 import { loadConfig, PROVIDER_IDS, providerStatuses } from "./providers.js";
 import { buildDocumentContext } from "./docs/context.js";
 import { since, timing } from "./timing.js";
@@ -137,8 +137,8 @@ export class Helper {
   private sessions = new Map<string, Session>();
   private states = new Map<ProviderId, SignInState>();
   private permissions = new Map<string, { sessionId: string; finish: (allow: boolean) => void }>();
-  private bridge: BrowserBridge;
-  private bridgeReady?: Promise<void>;
+  private bridge?: BrowserBridge;
+  private bridgeReady?: Promise<BrowserBridge>;
   private closing = false;
   private lifetime = new AbortController();
   private active = new Map<ProviderId, number>();
@@ -148,16 +148,37 @@ export class Helper {
   private autoAllowReadTools = true;
   private removals = new Set<Promise<unknown>>();
 
-  constructor(private send: (msg: HelperToPanel) => void) {
-    this.bridge = new BrowserBridge(send, id => this.sessions.has(id));
+  constructor(private send: (msg: HelperToPanel) => void) {}
+
+  private browserBridge(): Promise<BrowserBridge> {
+    return this.bridgeReady ??= (async () => {
+      const { BrowserBridge } = await import("./browser-mcp.js");
+      this.lifetime.signal.throwIfAborted();
+      const bridge = this.bridge = new BrowserBridge(this.send, id => this.sessions.has(id));
+      try {
+        await bridge.start();
+        this.lifetime.signal.throwIfAborted();
+        return bridge;
+      } catch (error) { bridge.close(); throw error; }
+    })();
   }
 
   async handle(value: unknown): Promise<void> {
     if (this.closing) return;
     let sessionId: string | undefined;
     let provider: ProviderId | undefined;
+    let isPrompt = false;
+    let operation: "new_session" | "resume_session" | "sign_in" | "prewarm" | "close_session" | undefined;
+    let operationProvider: ProviderId | undefined;
+    let operationSessionId: string | undefined;
     try {
       validateMessage(value);
+      isPrompt = value.type === "prompt";
+      if (value.type === "new_session" || value.type === "resume_session" || value.type === "sign_in" || value.type === "prewarm" || value.type === "close_session") {
+        operation = value.type;
+        operationProvider = "provider" in value ? value.provider : undefined;
+        operationSessionId = "sessionId" in value ? value.sessionId : undefined;
+      }
       if ("sessionId" in value) sessionId = value.sessionId;
       const target = sessionId ?? (value.type === "permission_response" ? this.permissions.get(value.requestId)?.sessionId : undefined);
       provider = value.type === "new_session" || value.type === "sign_in" || value.type === "resume_session" ? value.provider :
@@ -193,18 +214,25 @@ export class Helper {
         case "prewarm": await this.prewarm(value); break;
         case "permission_response": this.permissions.get(value.requestId)?.finish(value.allow); break;
         case "tool_result": {
-          const id = this.bridge.result(value.callId, value.ok, value.ok ? value.result : value.error);
+          const id = this.bridge?.result(value.callId, value.ok, value.ok ? value.result : value.error);
           provider = id ? this.sessions.get(id)?.adapter.provider : undefined;
           if (provider) this.active.set(provider, (this.active.get(provider) ?? 0) + 1);
           break;
         }
       }
-    } catch (error) { this.send({ type: "error", ...(sessionId ? { sessionId } : {}), message: (error as Error).message || "Adapter failed; start a new session." }); }
+    } catch (error) {
+      this.send({ type: "error", ...(sessionId ? { sessionId } : {}), message: (error as Error).message || "Adapter failed; start a new session." });
+      if (isPrompt && sessionId && !this.sessions.has(sessionId)) this.send({ type: "turn_done", sessionId, stopReason: "error" });
+    }
     finally {
       if (provider) {
         this.active.set(provider, (this.active.get(provider) ?? 1) - 1);
         void this.adapters.get(provider)?.then(adapter => this.scheduleIdle(adapter), () => {});
       }
+      if (operation) this.send({ type: "operation_done", operation,
+        ...(operationProvider ? { provider: operationProvider } : {}),
+        ...(operationSessionId ? { sessionId: operationSessionId } : {}),
+      });
     }
   }
 
@@ -219,7 +247,7 @@ export class Helper {
     let pending = this.adapters.get(provider);
     if (!pending) {
       let launched: Adapter | undefined;
-      pending = Adapter.launch(provider, {
+      pending = import("./acp.js").then(({ Adapter }) => Adapter.launch(provider, {
         update: params => this.update(provider, params),
         permission: params => this.permission(provider, params),
         url: url => this.send({ type: "sign_in_required", provider, url }),
@@ -232,7 +260,7 @@ export class Helper {
             if (!this.closing && !session.busy) this.send({ type: "error", sessionId: id, message: `${provider} adapter disconnected; start a new session.` });
           }
         },
-      }, this.lifetime.signal).then(adapter => { launched = adapter; this.scheduleIdle(adapter); return adapter; });
+      }, this.lifetime.signal)).then(adapter => { launched = adapter; this.scheduleIdle(adapter); return adapter; });
       this.adapters.set(provider, pending);
       void pending.catch(() => { if (this.adapters.get(provider) === pending) this.adapters.delete(provider); });
     }
@@ -243,6 +271,8 @@ export class Helper {
     clearTimeout(this.idleTimers.get(adapter)); this.idleTimers.delete(adapter);
     const protectedAdapter = () => this.closing || adapter.connection.signal.aborted || adapter.authenticating ||
       (this.active.get(adapter.provider) ?? 0) > 0 ||
+      ((!adapter.capabilities.loadSession && adapter.capabilities.sessionCapabilities?.resume == null) &&
+        [...this.sessions.values()].some(s => s.adapter === adapter)) ||
       [...this.sessions.values()].some(s => s.adapter === adapter && s.busy) ||
       [...this.permissions.values()].some(p => this.sessions.get(p.sessionId)?.adapter === adapter);
     if (!adapter.idleMs || protectedAdapter()) return;
@@ -261,9 +291,10 @@ export class Helper {
   }
 
   private mcpServers(id: string, adapter: Adapter): McpServer[] {
-    return adapter.capabilities.mcpCapabilities?.http ? [this.bridge.http(id)] : [{
+    const bridge = this.bridge!;
+    return adapter.capabilities.mcpCapabilities?.http ? [bridge.http(id)] : [{
       // Codex's own browser plugin shadows a server named "browser".
-      name: "aisp_browser", command: process.execPath, args: [fileURLToPath(new URL("./index.js", import.meta.url)), "--mcp"], env: this.bridge.env(id),
+      name: "aisp_browser", command: process.execPath, args: [fileURLToPath(new URL("./index.js", import.meta.url)), "--mcp"], env: bridge.env(id),
     }];
   }
 
@@ -306,8 +337,7 @@ export class Helper {
 
   private async newSession(provider: ProviderId): Promise<void> {
     const requested = performance.now();
-    const adapter = await this.adapter(provider);
-    await (this.bridgeReady ??= this.bridge.start());
+    const [adapter] = await Promise.all([this.adapter(provider), this.browserBridge()]);
     const id = randomUUID();
     const cwd = await mkdtemp(join(tmpdir(), "ai-side-panel-"));
     const config = await loadConfig();
@@ -344,15 +374,17 @@ export class Helper {
     let id: string | undefined;
     let createdCwd: string | undefined;
     try {
-      const adapter = await this.adapter(provider);
-      await (this.bridgeReady ??= this.bridge.start());
-      id = randomUUID();
-      for (const [oldId, oldSession] of this.sessions) {
-        if (oldSession.adapter.provider === provider && oldSession.remoteId === remoteSessionId) {
-          this.cancelPending(oldId, true);
-          this.sessions.delete(oldId);
-        }
+      const existing = [...this.sessions].find(([, session]) => session.adapter.provider === provider && session.remoteId === remoteSessionId);
+      if (existing) {
+        const [sessionId, session] = existing;
+        await this.resume(sessionId, session);
+        this.states.set(provider, "signed_in");
+        this.send({ type: "session_started", sessionId, provider, promptCapabilities: session.adapter.promptCapabilities, remoteSessionId });
+        this.send({ type: "session_config", sessionId, options: session.options });
+        return;
       }
+      const [adapter] = await Promise.all([this.adapter(provider), this.browserBridge()]);
+      id = randomUUID();
       const cwd = await mkdtemp(join(tmpdir(), "ai-side-panel-"));
       createdCwd = cwd;
       const config = await loadConfig();
@@ -425,7 +457,8 @@ export class Helper {
     const session = msg.sessionId ? this.sessions.get(msg.sessionId) : undefined;
     if (msg.sessionId && session && !session.busy) {
       work.push(this.resume(msg.sessionId, session));
-      for (const tabId of new Set(msg.contextTabIds ?? [])) work.push(this.bridge.tabDocId(msg.sessionId, tabId));
+      const bridge = await this.browserBridge();
+      for (const tabId of new Set(msg.contextTabIds ?? [])) work.push(bridge.tabDocId(msg.sessionId, tabId));
     }
     await Promise.allSettled(work); // failures resurface when the user actually sends
   }
@@ -433,18 +466,22 @@ export class Helper {
   private async closeSession(id: string): Promise<void> {
     const session = this.sessions.get(id);
     if (!session) return;
+    session.cancelled = true;
     this.sessions.delete(id);
     this.cancelPending(id, true);
     // Without this the agent's process for the chat (Claude: a CLI, ~300 MB) lives until the adapter idles out.
     if (!session.suspended && session.adapter.capabilities.sessionCapabilities?.close != null) {
       await session.adapter.connection.agent.request("session/close", { sessionId: session.remoteId }).catch(() => {});
+    } else if (session.busy && !session.suspended) {
+      await session.adapter.connection.agent.notify("session/cancel", { sessionId: session.remoteId }).catch(() => {});
     }
+    if (session.busy) this.send({ type: "turn_done", sessionId: id, stopReason: "cancelled" });
     await rm(session.cwd, { recursive: true, force: true }).catch(() => {});
   }
 
   // Internal pre-conversion hook; the extension can wire attachment receipt here later.
-  preconvertDocument(bytes: Uint8Array, title?: string) {
-    return this.bridge.getDocEngine().getOrConvert(bytes, title);
+  async preconvertDocument(bytes: Uint8Array, title?: string) {
+    return (await this.browserBridge()).getDocEngine().getOrConvert(bytes, title);
   }
 
   private async prompt(msg: Extract<PanelToHelper, { type: "prompt" }>): Promise<void> {
@@ -496,9 +533,9 @@ export class Helper {
       // PDF tabs get the same context injection as attachments; tabDocId caches per tab and sends document_ready once.
       // Web pages: their text is read in parallel with the PDF check and sent with the prompt, as Gemini in Chrome does.
       const pendingTabs = [...new Set(msg.contextTabIds ?? [])].map(async tabId => {
-        const page = this.bridge.pageText(msg.sessionId, tabId).catch(() => undefined);
+        const page = this.bridge!.pageText(msg.sessionId, tabId).catch(() => undefined);
         try {
-          return { tabId, doc: await this.bridge.getDocEngine().get(await this.bridge.tabDocId(msg.sessionId, tabId)) };
+          return { tabId, doc: await this.bridge!.getDocEngine().get(await this.bridge!.tabDocId(msg.sessionId, tabId)) };
         } catch (error) {
           // Not a PDF, closed, or unreachable: the question still goes out; an unread tab keeps the get_page_text hint.
           if (!/not a PDF/i.test((error as Error).message)) this.send({ type: "error", sessionId: msg.sessionId, message: `Couldn't read tab ${tabId}: ${(error as Error).message}` });
@@ -607,18 +644,21 @@ export class Helper {
   // ended: the session is gone (not just a turn), so the bridge also forgets which documents it announced.
   private cancelPending(id: string, ended = false): void {
     for (const permission of this.permissions.values()) if (permission.sessionId === id) permission.finish(false);
-    this.bridge.cancelSession(id, ended);
+    this.bridge?.cancelSession(id, ended);
   }
 
   async close(): Promise<void> {
     if (this.closing) return;
     this.closing = true;
+    // Abort callbacks can remove adapters before the first awaited operation.
+    const adapters = [...this.adapters.values()];
     for (const timer of this.idleTimers.values()) clearTimeout(timer);
     this.idleTimers.clear();
     this.lifetime.abort();
-    this.bridge.close();
+    await this.bridgeReady?.catch(() => {});
+    this.bridge?.close();
     for (const permission of this.permissions.values()) permission.finish(false);
-    await Promise.all([...this.adapters.values()].map(async adapter => {
+    await Promise.all(adapters.map(async adapter => {
       try { const a = await adapter; a.close(); await a.stopped; } catch { /* failed launch already stops its child */ }
     }));
     await Promise.all([...this.stopping].map(adapter => adapter.stopped));

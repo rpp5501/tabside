@@ -9,30 +9,31 @@ import type { DocumentMetadata, DocumentOutlineItem } from "./types.js";
 const WORKER_COUNT = Math.min(4, availableParallelism());
 const WORKER_URL = new URL("./extract-worker.js", import.meta.url);
 
-function extractInWorkers(pdfBytes: Uint8Array): Promise<ExtractResult[]> {
-  const workers: Worker[] = [];
-  const stopAll = () => workers.forEach(w => void w.terminate());
-  return new Promise((resolve, reject) => {
-    const results: ExtractResult[] = new Array(WORKER_COUNT);
-    let pending = WORKER_COUNT;
-    for (let k = 0; k < WORKER_COUNT; k++) {
+async function extractInWorkers(pdfBytes: Uint8Array): Promise<ExtractResult[]> {
+  const jobs = Array.from({ length: WORKER_COUNT }, (_, k) =>
+    new Promise<ExtractResult>((resolve, reject) => {
       // Each worker needs its own copy, transferred (not structured-cloned: 66 MB x N clones are slow).
       const bytes = new Uint8Array(pdfBytes);
       const job: ExtractJob = { bytes, k, count: WORKER_COUNT };
       const worker = new Worker(WORKER_URL, { workerData: job, transferList: [bytes.buffer] });
-      workers.push(worker);
-      worker.once("message", (result: ExtractResult) => {
-        results[k] = result;
-        void worker.terminate(); // frees its pdfjs heap and the byte copy right away
-        if (--pending === 0) resolve(results);
-      });
+      let result: ExtractResult | undefined;
+      let failure: Error | undefined;
+      worker.once("message", (message: ExtractResult) => { result = message; });
       // pdfjs exceptions (InvalidPDFException...) arrive as plain objects with name and message; keep them Errors.
-      worker.once("error", error => { stopAll(); reject(error instanceof Error ? error : Object.assign(new Error(), error)); });
+      worker.once("error", error => { failure = error instanceof Error ? error : Object.assign(new Error(), error); });
       worker.once("exit", code => {
-        if (!results[k]) { stopAll(); reject(new Error(`PDF extraction worker exited with code ${code}`)); }
+        if (failure) reject(failure);
+        else if (code !== 0 || !result) reject(new Error(`PDF extraction worker exited with code ${code}`));
+        else resolve(result);
       });
-    }
-  });
+    }),
+  );
+  // Do not interrupt siblings while pdfjs/native modules initialize or clean up.
+  // Both success and failure return only after every worker has released its heap.
+  const results = await Promise.allSettled(jobs);
+  const failure = results.find(result => result.status === "rejected");
+  if (failure?.status === "rejected") throw failure.reason;
+  return results.map(result => (result as PromiseFulfilledResult<ExtractResult>).value);
 }
 
 export function dehyphenateLines(lines: string[]): string[] {

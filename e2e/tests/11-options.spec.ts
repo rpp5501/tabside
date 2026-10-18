@@ -10,7 +10,7 @@ test("toggles on the Options page are stored, shown again after reload, and sent
   await options.goto(ext.url("options.html"));
   await expect(options.locator("#pcAccess")).not.toBeChecked();
   await expect(options.locator("#autoAllowReadTools")).toBeChecked();
-  await expect(options.locator("#keepReady")).toHaveValue("15m");
+  await expect(options.locator("#keepReady")).toHaveValue("1m");
 
   await options.locator("#pcAccess").check();
   await expect(options.locator("#status")).toHaveText("Saved");

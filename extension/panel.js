@@ -39,7 +39,7 @@ const messagesEl = $("messages");
 const input = $("input");
 
 // ---- safe markdown -> DOM ----
-import { renderMarkdown, safeUrl } from "./markdown.js";
+import { renderMarkdown, safeUrl, mathReady } from "./markdown.js";
 
 // ---- state ----
 const state = {
@@ -48,7 +48,7 @@ const state = {
   sessionId: null,
   promptCapabilities: null,
   configOptions: [],
-  pendingConfig: new Set(),
+  pendingConfig: new Map(), // option id -> requested value, until the agent confirms it
   sessionConfigApplied: false,
   sessionPending: true, // "Connecting…": the first session is on its way
   attachments: [], // array of { id, file, isImg, thumbUrl }
@@ -132,34 +132,50 @@ async function saveCurrentChat() {
 }
 
 // ---- storage helpers for provider configs ----
-async function getSavedConfig(provider, optionId) {
-  const key = `config:${provider}:${optionId}`;
+const savedConfigValues = new Map();
+let configWriteQueue = Promise.resolve();
+async function getSavedConfigs(provider, options) {
+  await configWriteQueue;
+  const keys = options.map(opt => `config:${provider}:${opt.id}`);
+  let values = {};
   if (!isMock && globalThis.chrome?.storage?.local) {
     try {
-      const res = await chrome.storage.local.get([key]);
-      return res ? res[key] : null;
-    } catch {
-      return null;
-    }
-  }
-  try {
-    return localStorage.getItem(key);
-  } catch {
-    return null;
-  }
-}
-
-async function saveConfig(provider, optionId, value) {
-  const key = `config:${provider}:${optionId}`;
-  if (!isMock && globalThis.chrome?.storage?.local) {
-    try {
-      await chrome.storage.local.set({ [key]: value });
+      values = await chrome.storage.local.get(keys) || {};
     } catch {}
   } else {
-    try {
-      localStorage.setItem(key, value);
-    } catch {}
+    for (const key of keys) {
+      try { values[key] = localStorage.getItem(key); } catch {}
+    }
   }
+  for (const key of keys) savedConfigValues.set(key, values[key]);
+  return values;
+}
+
+async function saveConfigs(provider, options) {
+  const values = {};
+  for (const [id, value] of Object.entries(options)) {
+    const key = `config:${provider}:${id}`;
+    if (savedConfigValues.get(key) === value) continue;
+    values[key] = value;
+    savedConfigValues.set(key, value);
+  }
+  if (!Object.keys(values).length) return;
+  configWriteQueue = configWriteQueue.then(async () => {
+    if (!isMock && globalThis.chrome?.storage?.local) {
+      try {
+        await chrome.storage.local.set(values);
+      } catch {
+        for (const [key, value] of Object.entries(values)) {
+          if (savedConfigValues.get(key) === value) savedConfigValues.delete(key);
+        }
+      }
+    } else {
+      for (const [key, value] of Object.entries(values)) {
+        try { localStorage.setItem(key, value); } catch { savedConfigValues.delete(key); }
+      }
+    }
+  });
+  await configWriteQueue;
 }
 
 // ---- session settings bar ----
@@ -204,7 +220,7 @@ function renderSettings() {
         o.value = choice.value;
         select.append(o);
       }
-      select.value = opt.currentValue;
+      select.value = state.pendingConfig.get(opt.id) ?? opt.currentValue;
 
       if (state.pendingConfig.has(opt.id)) {
         select.disabled = true;
@@ -213,9 +229,9 @@ function renderSettings() {
       select.onfocus = prewarm;
       select.onchange = () => {
         const val = select.value;
-        state.pendingConfig.add(opt.id);
+        state.pendingConfig.set(opt.id, val);
         select.disabled = true;
-        saveConfig(state.provider, opt.id, val);
+        saveConfigs(state.provider, { [opt.id]: val });
         send({ type: "set_config", sessionId: state.sessionId, optionId: opt.id, value: val });
       };
 
@@ -227,22 +243,28 @@ function renderSettings() {
 
 async function handleSessionConfig(m) {
   if (m.sessionId !== state.sessionId) return;
+  const provider = state.provider;
   state.configOptions = m.options || [];
 
   if (!state.sessionConfigApplied) {
     state.sessionConfigApplied = true;
+    const savedValues = await getSavedConfigs(provider, state.configOptions);
+    if (m.sessionId !== state.sessionId || provider !== state.provider) return;
     for (const opt of state.configOptions) {
-      const saved = await getSavedConfig(state.provider, opt.id);
+      const saved = savedValues[`config:${provider}:${opt.id}`];
       if (saved && saved !== opt.currentValue && opt.options?.some((o) => o.value === saved)) {
-        state.pendingConfig.add(opt.id);
+        state.pendingConfig.set(opt.id, saved);
         send({ type: "set_config", sessionId: state.sessionId, optionId: opt.id, value: saved });
       }
     }
   } else {
+    const confirmed = {};
     for (const opt of state.configOptions) {
+      if (state.pendingConfig.has(opt.id) && state.pendingConfig.get(opt.id) !== opt.currentValue) continue;
       state.pendingConfig.delete(opt.id);
-      saveConfig(state.provider, opt.id, opt.currentValue);
+      confirmed[opt.id] = opt.currentValue;
     }
+    saveConfigs(provider, confirmed);
   }
   renderSettings();
   flushQueued();
@@ -342,7 +364,7 @@ function assistant() {
     const e = el("div", "msg assistant");
     e.setAttribute("aria-busy", "true"); // announce once the turn is done, not per delta
     stickyScroll(() => messagesEl.append(e));
-    state.cur = { el: e, seg: null, dirty: new Set(), allRawText: "" };
+    state.cur = { el: e, seg: null, segments: [], dirty: new Set(), allRawText: "" };
   }
   return state.cur;
 }
@@ -355,13 +377,36 @@ function addPart(node) {
 
 let renderTimer = 0;
 function renderDirty() {
+  clearTimeout(renderTimer);
   renderTimer = 0;
   const cur = state.cur;
   if (!cur) return;
   stickyScroll(() => {
-    for (const seg of cur.dirty) seg.el.replaceChildren(seg.kind === "text" ? renderMarkdown(seg.raw, { docUrl: state.docUrl }) : seg.raw);
+    for (const seg of cur.dirty) {
+      if (seg.kind === "text") {
+        const progress = {};
+        const fragment = renderMarkdown(seg.raw.slice(seg.stableLength), { docUrl: state.docUrl }, progress);
+        while (seg.el.childNodes.length > seg.stableNodes) seg.el.childNodes[seg.stableNodes].remove();
+        seg.el.append(fragment);
+        seg.stableLength += progress.stableLength;
+        seg.stableNodes += progress.stableNodes;
+      } else {
+        seg.textNode.appendData(seg.raw.slice(seg.renderedLength));
+        seg.renderedLength = seg.raw.length;
+      }
+    }
     cur.dirty.clear();
   });
+}
+
+function refreshCurrentMarkdown() {
+  if (!state.cur) return;
+  for (const seg of state.cur.segments) {
+    if (seg.kind !== "text") continue;
+    seg.stableLength = seg.stableNodes = 0;
+    state.cur.dirty.add(seg);
+  }
+  renderDirty();
 }
 
 function appendDelta(kind, text) {
@@ -376,15 +421,21 @@ function appendDelta(kind, text) {
       const d = el("details", "thinking", el("summary", "", "Thinking"), body);
       cur.el.append(d);
     }
-    cur.seg = { kind, el: body, raw: "" };
+    cur.seg = { kind, el: body, raw: "", stableLength: 0, stableNodes: 0, renderedLength: 0 };
+    cur.segments.push(cur.seg);
+    if (kind !== "text") {
+      cur.seg.textNode = document.createTextNode("");
+      body.append(cur.seg.textNode);
+    }
   }
   cur.seg.raw += text;
   if (kind === "text") {
     cur.allRawText = (cur.allRawText || "") + text;
   }
   cur.dirty.add(cur.seg);
-  // Re-rendering parses the whole segment, so redraw less often as it grows (30 ms -> 250 ms max).
-  renderTimer ||= setTimeout(renderDirty, Math.min(250, 30 + (cur.seg.raw.length >> 8)));
+  // Completed blocks are retained; batch only the changing tail for smooth updates.
+  const mutableLength = cur.seg.raw.length - cur.seg.stableLength;
+  renderTimer ||= setTimeout(renderDirty, kind === "text" ? Math.min(250, 30 + (mutableLength >> 8)) : 30);
 }
 
 const TOOL_ICON = { running: "…", done: "✓", failed: "✗" };
@@ -503,7 +554,7 @@ function handleDocumentReady(m) {
     messagesEl.append(chip);
   });
   if (state.cur) {
-    renderDirty();
+    refreshCurrentMarkdown();
   }
 }
 
@@ -700,6 +751,8 @@ async function deleteChat(id) {
 }
 
 async function openChat(chat) {
+  clearTimeout(renderTimer);
+  renderTimer = 0;
   closeHistory();
   if (state.sessionId) send({ type: "close_session", sessionId: state.sessionId });
   state.queued = null;
@@ -759,6 +812,8 @@ async function openChat(chat) {
 
 // ---- sessions ----
 function newChat() {
+  clearTimeout(renderTimer);
+  renderTimer = 0;
   const early = !state.currentChat && state.queued; // sent while the panel still said "Connecting…"
   closeHistory();
   if (state.sessionId) send({ type: "close_session", sessionId: state.sessionId });
@@ -813,6 +868,7 @@ function newChat() {
 $("new-chat").onclick = newChat;
 
 // ---- incoming messages ----
+let configQueue = Promise.resolve();
 function onMessage(m) {
   // Drop events from a previous / not-yet-started session.
   if ("sessionId" in m && m.sessionId !== undefined && m.sessionId !== state.sessionId && m.type !== "session_started") return;
@@ -876,7 +932,7 @@ function onMessage(m) {
       handleDocumentReady(m);
       break;
     case "session_config":
-      handleSessionConfig(m);
+      configQueue = configQueue.then(() => handleSessionConfig(m)).catch(err => console.error("Could not apply session settings:", err));
       break;
     case "text_delta":
       appendDelta("text", m.text);
@@ -1687,5 +1743,6 @@ renderAttachmentChips();
 setEmpty("Connecting…");
 updateSendEnabled();
 updateShareCapabilities();
-send({ type: "hello", version: PROTOCOL_VERSION });
+void mathReady.then(refreshCurrentMarkdown).catch(err => console.error("Could not load math rendering:", err));
+if (isMock) send({ type: "hello", version: PROTOCOL_VERSION });
 send({ type: "list_providers" });

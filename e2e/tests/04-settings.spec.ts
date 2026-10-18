@@ -82,4 +82,26 @@ test.describe("slow set_config", () => {
     expect(a.text).toContain("claude-large");
     expect(ext.agent().map(r => r.method).filter(m => /set_config|prompt/.test(m))).toEqual(["session/set_config_option", "session/prompt"]);
   });
+
+  test("a prompt waits for both saved model and reasoning choices on a new session", async ({ ext }) => {
+    await ext.sw.evaluate(() => chrome.storage.local.set({ "config:claude:model": "claude-large", "config:claude:effort": "high" }));
+    const panel = await ext.openPanel();
+    await panel.ready();
+    await expect(panel.page.locator("#config-opt-model")).toBeDisabled();
+    await expect(panel.page.locator("#config-opt-effort")).toBeDisabled();
+    const answer = await panel.askTimed("use both saved choices");
+    expect(answer.text).toContain("echo(claude claude-large high)");
+    await expect(panel.page.locator("#config-opt-model")).toBeEnabled();
+    await expect(panel.page.locator("#config-opt-effort")).toBeEnabled();
+    expect(await stored(ext, "config:claude:model")).toBe("claude-large");
+    expect(await stored(ext, "config:claude:effort")).toBe("high");
+    expect(ext.agent("session/set_config_option").map(r => [r.params.configId, r.params.value])).toEqual([["model", "claude-large"], ["effort", "high"]]);
+    const frames = ext.nm();
+    const confirmed = frames.findIndex(r => r.dir === "out" && r.msg.type === "session_config" &&
+      r.msg.options.some((o: any) => o.id === "model" && o.currentValue === "claude-large") &&
+      r.msg.options.some((o: any) => o.id === "effort" && o.currentValue === "high"));
+    expect(confirmed).toBeGreaterThanOrEqual(0);
+    expect(frames.findIndex(r => r.dir === "in" && r.msg.type === "prompt")).toBeGreaterThan(confirmed);
+    expect(panel.errors).toEqual([]);
+  });
 });

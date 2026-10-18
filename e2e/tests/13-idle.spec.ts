@@ -54,14 +54,19 @@ test.describe("idle adapter", () => {
     await expect(panel.assistant.last()).not.toHaveAttribute("aria-busy", "true");
   });
 
-  test("Gemini's adapter never idles out", async ({ ext }) => {
+  test("Gemini's resumable adapter exits when idle and wakes the same conversation", async ({ ext }) => {
     const panel = await ext.openPanel();
     await panel.ready();
     await panel.press(panel.provider("gemini"));
     await panel.ready();
     const [pid] = ext.adapterPids("gemini");
-    await new Promise(r => setTimeout(r, 4_500));
-    expect(pidAlive(pid)).toBe(true);
+    expect(pid).toBeGreaterThan(0);
+    const remote = ext.nm("session_started", "out").filter(r => r.msg.provider === "gemini").at(-1)!.msg.remoteSessionId;
+    expect(remote).toBeTruthy();
+    await ext.until("resumable Gemini adapter idle exit", () => !pidAlive(pid), 10_000);
+    expect((await panel.askTimed("wake the same Gemini conversation")).text).toContain("wake the same Gemini conversation");
+    expect(ext.agent("session/new").filter(r => r.provider === "gemini")).toHaveLength(1);
+    expect(ext.agent("session/resume").filter(r => r.provider === "gemini").map(r => r.params.sessionId)).toEqual([remote]);
   });
 });
 

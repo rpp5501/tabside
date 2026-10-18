@@ -24,12 +24,17 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
 // Active panel connections (one per window)
 const panelPorts = new Set();
 let nativePort = null;
+let nativeReady = Promise.resolve();
+let helloAck = null;
 let idleTimer = null;
+let idleGeneration = 0;
+const activeTurns = new Set();
+const pendingOperations = new Map();
 
 export const DEFAULT_SETTINGS = {
   pcAccess: false,
   autoAllowReadTools: true,
-  keepReady: "15m",
+  keepReady: "1m",
 };
 
 export async function getSettings() {
@@ -58,16 +63,18 @@ export function getIdleDelayMs(keepReady) {
     case "always":
       return -1; // Never release
     default:
-      return 900_000;
+      return 60_000;
   }
 }
 
 async function sendSettingsToHelper() {
-  if (!nativePort) return;
+  const port = nativePort;
+  if (!port) return;
+  await nativeReady;
   const settings = await getSettings();
-  if (nativePort) {
+  if (nativePort === port) {
     try {
-      nativePort.postMessage({
+      port.postMessage({
         type: "settings",
         pcAccess: Boolean(settings.pcAccess),
         autoAllowReadTools: Boolean(settings.autoAllowReadTools),
@@ -79,20 +86,50 @@ async function sendSettingsToHelper() {
 }
 
 async function sendHelloAndSettings(port) {
-  try {
-    port.postMessage({ type: "hello", version: PROTOCOL_VERSION });  } catch (err) {
-    nativePort = null;
-    return;
-  }
-  await sendSettingsToHelper();
+  port.postMessage({ type: "hello", version: PROTOCOL_VERSION });
+  const settings = await getSettings();
+  if (nativePort !== port) throw new Error("Helper disconnected during initialization");
+  port.postMessage({ type: "settings", pcAccess: settings.pcAccess, autoAllowReadTools: settings.autoAllowReadTools });
 }
 
 chrome.storage.onChanged.addListener((changes, areaName) => {
-  if (areaName !== "sync") return;
+  if (areaName !== (chrome.storage.sync ? "sync" : "local")) return;
   if ("pcAccess" in changes || "autoAllowReadTools" in changes) {
-    sendSettingsToHelper();
+    sendSettingsToHelper().catch(err => console.error("Could not update helper settings:", err));
   }
+  if ("keepReady" in changes) scheduleIdle();
 });
+
+function cancelIdle() {
+  idleGeneration++;
+  clearTimeout(idleTimer);
+  idleTimer = null;
+}
+
+function isBusy() {
+  return activeTurns.size || pendingOperations.size;
+}
+
+function operationKey(operation, provider, sessionId) {
+  return `${operation}:${sessionId ? `session:${sessionId}` : `provider:${provider || ""}`}`;
+}
+
+async function scheduleIdle() {
+  cancelIdle();
+  if (panelPorts.size || !nativePort || isBusy()) return;
+  const generation = idleGeneration;
+  const { keepReady } = await getSettings();
+  if (generation !== idleGeneration || panelPorts.size || !nativePort || isBusy()) return;
+  const delayMs = getIdleDelayMs(keepReady);
+  if (delayMs < 0) return;
+  idleTimer = setTimeout(() => {
+    if (generation !== idleGeneration || panelPorts.size || !nativePort || isBusy()) return;
+    const port = nativePort;
+    nativePort = null;
+    helloAck = null;
+    port.disconnect();
+  }, delayMs);
+}
 
 function getHelperNotInstalledMessage(detail) {
   const extId = chrome.runtime?.id || "<extension-id>";
@@ -110,30 +147,49 @@ function broadcastToPanels(msg) {
   }
 }
 
-function sendToHelper(msg) {
-  if (!nativePort) {
-    const native = ensureNativeConnected();
-    if (native) {
-      sendHelloAndSettings(native);
-    }
+async function sendToHelper(msg, expectedPort) {
+  const port = expectedPort || ensureNativeConnected();
+  if (!port) throw new Error("Helper is not connected");
+  await nativeReady;
+  if (nativePort !== port) throw new Error("Helper disconnected");
+  if (msg.type === "prompt") activeTurns.add(msg.sessionId);
+  if (["new_session", "resume_session", "sign_in", "prewarm", "close_session"].includes(msg.type)) {
+    const key = operationKey(msg.type, msg.provider, msg.sessionId);
+    pendingOperations.set(key, (pendingOperations.get(key) || 0) + 1);
   }
-  if (nativePort) {
-    try {
-      nativePort.postMessage(msg);
-    } catch (err) {
-      console.error("Failed to post message to native helper:", err);
-      if (msg.type === "tool_result" && msg.ok && /length/i.test(err?.message || "")) {
-        // Over Chrome's 64 MiB native-message limit: answer with an error instead of dropping the port and leaving the helper waiting 60 s.
-        sendToHelper({ type: "tool_result", callId: msg.callId, ok: false, error: "The result was too large to send to the helper." });
-        return;
-      }
+  cancelIdle();
+  try {
+    port.postMessage(msg);
+  } catch (err) {
+    if (msg.type === "tool_result" && msg.ok && /length/i.test(err?.message || "")) {
+      // Answer Chrome's native-message size failure so the helper does not wait for its timeout.
+      await sendToHelper({ type: "tool_result", callId: msg.callId, ok: false, error: "The result was too large to send to the helper." }, port);
+      return;
+    }
+    if (nativePort === port) {
       nativePort = null;
+      helloAck = null;
+      activeTurns.clear();
+      pendingOperations.clear();
+      port.disconnect();
     }
+    throw err;
   }
+  if (!panelPorts.size) scheduleIdle();
 }
 
-async function handleHelperMessage(msg) {
-  if (!msg || typeof msg !== "object") return;
+async function handleHelperMessage(msg, sourcePort) {
+  if (nativePort !== sourcePort || !msg || typeof msg !== "object") return;
+  if (msg.type === "hello_ack") helloAck = msg;
+  if (msg.type === "turn_done") activeTurns.delete(msg.sessionId);
+  if (msg.type === "operation_done") {
+    const key = operationKey(msg.operation, msg.provider, msg.sessionId);
+    const count = pendingOperations.get(key) || 0;
+    if (count > 1) pendingOperations.set(key, count - 1);
+    else pendingOperations.delete(key);
+    if (!panelPorts.size) scheduleIdle();
+    return;
+  }
 
   // Intercept helper tool_call: run it via tools.js and reply with tool_result.
   // Do not forward tool_call to the panel.
@@ -145,20 +201,22 @@ async function handleHelperMessage(msg) {
     }
     try {
       const result = await executeTool(tool, args);
-      sendToHelper({ type: "tool_result", callId, ok: true, result });
+      await sendToHelper({ type: "tool_result", callId, ok: true, result }, sourcePort);
     } catch (err) {
-      sendToHelper({
+      if (nativePort !== sourcePort) return;
+      await sendToHelper({
         type: "tool_result",
         callId,
         ok: false,
         error: err?.message || String(err),
-      });
+      }, sourcePort);
     }
     return;
   }
 
   // Relay all other helper -> panel messages unchanged to connected panels
   broadcastToPanels(msg);
+  if (!panelPorts.size) scheduleIdle();
 }
 
 function ensureNativeConnected() {
@@ -169,19 +227,33 @@ function ensureNativeConnected() {
   try {
     const port = chrome.runtime.connectNative(HOST_NAME);
     nativePort = port;
+    helloAck = null;
 
     port.onMessage.addListener((msg) => {
-      handleHelperMessage(msg);
+      handleHelperMessage(msg, port).catch(err => console.error("Could not handle helper message:", err));
     });
 
     port.onDisconnect.addListener(() => {
       const lastError =
         chrome.runtime.lastError?.message || "Helper process disconnected";
+      if (nativePort !== port) return;
       nativePort = null;
+      helloAck = null;
+      activeTurns.clear();
+      pendingOperations.clear();
+      cancelIdle();
       broadcastToPanels({
         type: "error",
         message: getHelperNotInstalledMessage(lastError),
       });
+    });
+
+    nativeReady = sendHelloAndSettings(port);
+    nativeReady.catch(err => {
+      if (nativePort !== port) return;
+      nativePort = null;
+      port.disconnect();
+      broadcastToPanels({ type: "error", message: getHelperNotInstalledMessage(err?.message) });
     });
 
     return port;
@@ -195,32 +267,14 @@ function ensureNativeConnected() {
   }
 }
 
-function handlePanelMessage(msg, port) {
-  // Reconnect on the next panel message if currently disconnected
-  if (!nativePort) {
-    const native = ensureNativeConnected();
-    if (native) {
-      sendHelloAndSettings(native);
-    }
-  }
-
-  if (nativePort) {
-    try {
-      nativePort.postMessage(msg);
-    } catch (err) {
-      nativePort = null;
-      try {
-        port.postMessage({
-          type: "error",
-          message: getHelperNotInstalledMessage(err?.message),
-        });
-      } catch {}
-    }
-  } else {
+async function handlePanelMessage(msg, port) {
+  try {
+    await sendToHelper(msg);
+  } catch (err) {
     try {
       port.postMessage({
         type: "error",
-        message: getHelperNotInstalledMessage(),
+        message: getHelperNotInstalledMessage(err?.message),
       });
     } catch {}
   }
@@ -230,26 +284,12 @@ chrome.runtime.onConnect.addListener((port) => {
   if (port.name !== "panel") return;
 
   panelPorts.add(port);
-  clearTimeout(idleTimer);
+  cancelIdle();
 
-  port.onDisconnect.addListener(async () => {
+  port.onDisconnect.addListener(() => {
     panelPorts.delete(port);
-    // No panel left: release the helper (and its agents) after a grace period, so a quick reopen stays instant.
-    if (panelPorts.size === 0) {
-      const { keepReady } = await getSettings();
-      if (panelPorts.size !== 0) return;
-      const delayMs = getIdleDelayMs(keepReady);
-      if (delayMs < 0) {
-        // "always" -> keep ready indefinitely
-        return;
-      }
-      idleTimer = setTimeout(() => {
-        if (panelPorts.size === 0 && nativePort) {
-          nativePort.disconnect();
-          nativePort = null;
-        }
-      }, delayMs);
-    }
+    // Active turns, startup and sign-in finish before the grace period starts.
+    scheduleIdle();
   });
 
   port.onMessage.addListener((msg) => {
@@ -257,9 +297,6 @@ chrome.runtime.onConnect.addListener((port) => {
   });
 
   // Lazily connect to native helper on panel connect and send hello + settings
-  const isNewConnection = !nativePort;
-  const native = ensureNativeConnected();
-  if (native && isNewConnection) {
-    sendHelloAndSettings(native);
-  }
+  ensureNativeConnected();
+  if (helloAck) port.postMessage(helloAck);
 });

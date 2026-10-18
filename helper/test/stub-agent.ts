@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import assert from "node:assert/strict";
 import { isAbsolute, join } from "node:path";
 import { appendFileSync } from "node:fs";
+import { spawn } from "node:child_process";
 import { readFile, writeFile } from "node:fs/promises";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
@@ -13,6 +14,10 @@ import type { McpServer, SessionConfigOption } from "@agentclientprotocol/sdk";
 const mode = process.argv[2];
 const log = process.argv[3];
 if (log) appendFileSync(log, JSON.stringify({ method: "launch", pid: process.pid }) + "\n");
+if (mode === "process-tree") {
+  const descendant = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore", windowsHide: true });
+  if (log) appendFileSync(log, JSON.stringify({ method: "descendant", pid: descendant.pid }) + "\n");
+}
 let authenticated = mode !== "auth";
 let sequence = 100;
 const sessions = new Map<string, McpServer>();
@@ -49,7 +54,7 @@ async function handle(m: any): Promise<void> {
       assert.equal(process.env.OPENAI_API_KEY, undefined);
       result = { protocolVersion: 1, agentCapabilities: {
         mcpCapabilities: mode === "stdio" || mode === "no-capabilities" ? undefined : { http: true, sse: false },
-        loadSession: true, sessionCapabilities: mode === "load" ? {} : { resume: {}, close: {} },
+        loadSession: mode !== "no-resume", sessionCapabilities: mode === "load" || mode === "no-resume" ? {} : { resume: {}, close: {} },
         promptCapabilities: mode === "no-capabilities" ? undefined : {
         image: mode !== "no-image", audio: mode === "audio" ? true : undefined, embeddedContext: mode !== "no-context",
       } }, authMethods: [{ id: "chat-gpt", name: "ChatGPT" }, { id: "oauth-personal", name: "Google" }] }; break;
@@ -191,7 +196,10 @@ async function handle(m: any): Promise<void> {
 }
 
 const input = createInterface({ input: process.stdin });
-input.on("line", line => { void handle(JSON.parse(line)).catch(error => { process.stderr.write(String(error)); process.exit(2); }); });
+input.on("line", line => { void handle(JSON.parse(line)).catch(error => {
+  if (log) appendFileSync(log, JSON.stringify({ method: "stub-error", error: String(error), stack: (error as Error).stack }) + "\n");
+  process.stderr.write(String(error)); process.exit(2);
+}); });
 async function close(): Promise<void> { await Promise.all([...clients].map(c => c.close())); process.exit(0); }
 input.on("close", () => { void close(); });
 process.on("SIGTERM", () => { void close(); });
