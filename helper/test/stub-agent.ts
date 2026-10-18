@@ -49,7 +49,7 @@ async function handle(m: any): Promise<void> {
       assert.equal(process.env.OPENAI_API_KEY, undefined);
       result = { protocolVersion: 1, agentCapabilities: {
         mcpCapabilities: mode === "stdio" || mode === "no-capabilities" ? undefined : { http: true, sse: false },
-        loadSession: true, sessionCapabilities: mode === "load" ? {} : { resume: {} },
+        loadSession: true, sessionCapabilities: mode === "load" ? {} : { resume: {}, close: {} },
         promptCapabilities: mode === "no-capabilities" ? undefined : {
         image: mode !== "no-image", audio: mode === "audio" ? true : undefined, embeddedContext: mode !== "no-context",
       } }, authMethods: [{ id: "chat-gpt", name: "ChatGPT" }, { id: "oauth-personal", name: "Google" }] }; break;
@@ -73,6 +73,8 @@ async function handle(m: any): Promise<void> {
         modes: { currentModeId: "legacy", availableModes: [{ id: "legacy", name: "Ignore legacy mode" }] },
       }; break;
     }
+    case "session/close":
+      assert.ok(sessions.delete(m.params.sessionId)); cancelled.get(m.params.sessionId)?.(); break;
     case "session/resume": case "session/load": {
       assert.equal(m.method, mode === "load" ? "session/load" : "session/resume");
       assert.deepEqual(Object.keys(m.params).sort(), ["cwd", "mcpServers", "sessionId"]);

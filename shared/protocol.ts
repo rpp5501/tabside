@@ -44,6 +44,9 @@ export type PanelToHelper =
   | { type: "prompt"; sessionId: string; text: string; contextTabIds?: number[]; attachments?: Attachment[] }
   | { type: "set_config"; sessionId: string; optionId: string; value: string } // change model / effort / mode
   | { type: "cancel"; sessionId: string } // Stop button: abort the current turn
+  | { type: "close_session"; sessionId: string } // chat left (new chat / switch / history): free the agent's session
+  // User is about to act (typing, hovering a provider): launch the provider's adapter, wake a suspended session, prepare PDF tabs.
+  | { type: "prewarm"; provider?: ProviderId; sessionId?: string; contextTabIds?: number[] }
   | { type: "permission_response"; requestId: string; allow: boolean }
   | { type: "tool_result"; callId: string; ok: true; result: unknown }
   | { type: "tool_result"; callId: string; ok: false; error: string };

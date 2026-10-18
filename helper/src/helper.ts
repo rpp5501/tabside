@@ -9,6 +9,7 @@ import { Adapter } from "./acp.js";
 import { BrowserBridge } from "./browser-mcp.js";
 import { loadConfig, PROVIDER_IDS, providerStatuses } from "./providers.js";
 import { buildDocumentContext } from "./docs/context.js";
+import { since, timing } from "./timing.js";
 
 interface Session {
   adapter: Adapter;
@@ -22,6 +23,7 @@ interface Session {
   options: ConfigOption[];
   documentCitationSent?: boolean;
   pcAccess: boolean;
+  promptStarted?: number; // set until the first reply text, for the timing log
 }
 
 const LEAN_DISALLOWED_TOOLS = [
@@ -120,7 +122,10 @@ function validateMessage(value: unknown): asserts value is PanelToHelper {
     case "settings": valid = typeof m.pcAccess === "boolean" && typeof m.autoAllowReadTools === "boolean"; break;
     case "prompt": valid = string("sessionId") && typeof m.text === "string" && (m.contextTabIds === undefined || (Array.isArray(m.contextTabIds) && m.contextTabIds.every(Number.isSafeInteger))); break;
     case "set_config": valid = string("sessionId") && string("optionId") && typeof m.value === "string"; break;
-    case "cancel": valid = string("sessionId"); break;
+    case "cancel": case "close_session": valid = string("sessionId"); break;
+    case "prewarm": valid = (m.provider === undefined || PROVIDER_IDS.includes(m.provider as ProviderId)) &&
+      (m.sessionId === undefined || string("sessionId")) && (m.provider !== undefined || m.sessionId !== undefined) &&
+      (m.contextTabIds === undefined || (Array.isArray(m.contextTabIds) && m.contextTabIds.every(Number.isSafeInteger))); break;
     case "permission_response": valid = string("requestId") && typeof m.allow === "boolean"; break;
     case "tool_result": valid = string("callId") && (m.ok === true || (m.ok === false && typeof m.error === "string")); break;
   }
@@ -154,7 +159,8 @@ export class Helper {
       validateMessage(value);
       if ("sessionId" in value) sessionId = value.sessionId;
       const target = sessionId ?? (value.type === "permission_response" ? this.permissions.get(value.requestId)?.sessionId : undefined);
-      provider = value.type === "new_session" || value.type === "sign_in" || value.type === "resume_session" ? value.provider : target ? this.sessions.get(target)?.adapter.provider : undefined;
+      provider = value.type === "new_session" || value.type === "sign_in" || value.type === "resume_session" ? value.provider :
+        target ? this.sessions.get(target)?.adapter.provider : value.type === "prewarm" ? value.provider : undefined;
       if (provider) this.active.set(provider, (this.active.get(provider) ?? 0) + 1);
       switch (value.type) {
         case "hello": this.send({ type: "hello_ack", version: PROTOCOL_VERSION }); break;
@@ -182,6 +188,8 @@ export class Helper {
           this.cancelPending(value.sessionId);
           if (!session.suspended) await session.adapter.connection.agent.notify("session/cancel", { sessionId: session.remoteId }); break;
         }
+        case "close_session": await this.closeSession(value.sessionId); break;
+        case "prewarm": await this.prewarm(value); break;
         case "permission_response": this.permissions.get(value.requestId)?.finish(value.allow); break;
         case "tool_result": {
           const id = this.bridge.result(value.callId, value.ok, value.ok ? value.result : value.error);
@@ -276,10 +284,12 @@ export class Helper {
           } : {}),
         };
         session.adapter = adapter;
+        const started = performance.now();
         const reply = adapter.capabilities.sessionCapabilities?.resume != null ?
           await adapter.connection.agent.request<ResumeSessionResponse>("session/resume", request) :
           await adapter.connection.agent.request<LoadSessionResponse>("session/load", request);
         if (this.closing || adapter.connection.signal.aborted) throw new Error("Adapter disconnected");
+        timing(`${adapter.provider} wake suspended session ${since(started)}`);
         session.suspended = false;
         if (reply.configOptions != null) session.options = configOptions(reply.configOptions);
         if (JSON.stringify(session.options) !== JSON.stringify(previous)) {
@@ -294,6 +304,7 @@ export class Helper {
   }
 
   private async newSession(provider: ProviderId): Promise<void> {
+    const requested = performance.now();
     const adapter = await this.adapter(provider);
     await (this.bridgeReady ??= this.bridge.start());
     const id = randomUUID();
@@ -311,8 +322,10 @@ export class Helper {
           disallowedTools: LEAN_DISALLOWED_TOOLS,
         } } };
       }
+      const started = performance.now();
       const reply = await adapter.connection.agent.request("session/new", request);
       if (this.closing || adapter.connection.signal.aborted) throw new Error("Adapter disconnected; start a new session.");
+      timing(`${provider} session/new ${since(started)} (since request ${since(requested)})`);
       session.remoteId = reply.sessionId;
       this.states.set(provider, "signed_in");
       session.options = configOptions(reply.configOptions);
@@ -393,14 +406,39 @@ export class Helper {
       const option = session.options.find(o => o.id === msg.optionId);
       if (!option) throw new Error("Setting not found; choose an available setting.");
       if (!option.options.some(o => o.value === msg.value)) throw new Error(`Invalid value for ${option.name}; choose one of its available options.`);
+      const started = performance.now();
       const reply = await session.adapter.connection.agent.request("session/set_config_option", {
         sessionId: session.remoteId, configId: msg.optionId, value: msg.value,
       });
       session.options = configOptions(reply.configOptions);
+      timing(`${session.adapter.provider} set ${msg.optionId}=${msg.value} ${since(started)}`);
     } catch (error) {
       this.send({ type: "error", sessionId: msg.sessionId, message: `Could not change ${msg.optionId} for ${session.adapter.provider}: ${(error as Error).message}. Choose an available value and try again.` });
     }
     this.send({ type: "session_config", sessionId: msg.sessionId, options: session.options });
+  }
+
+  private async prewarm(msg: Extract<PanelToHelper, { type: "prewarm" }>): Promise<void> {
+    const work: Promise<unknown>[] = [];
+    if (msg.provider) work.push(this.adapter(msg.provider));
+    const session = msg.sessionId ? this.sessions.get(msg.sessionId) : undefined;
+    if (msg.sessionId && session && !session.busy) {
+      work.push(this.resume(msg.sessionId, session));
+      for (const tabId of new Set(msg.contextTabIds ?? [])) work.push(this.bridge.tabDocId(msg.sessionId, tabId));
+    }
+    await Promise.allSettled(work); // failures resurface when the user actually sends
+  }
+
+  private async closeSession(id: string): Promise<void> {
+    const session = this.sessions.get(id);
+    if (!session) return;
+    this.sessions.delete(id);
+    this.cancelPending(id);
+    // Without this the agent's process for the chat (Claude: a CLI, ~300 MB) lives until the adapter idles out.
+    if (!session.suspended && session.adapter.capabilities.sessionCapabilities?.close != null) {
+      await session.adapter.connection.agent.request("session/close", { sessionId: session.remoteId }).catch(() => {});
+    }
+    await rm(session.cwd, { recursive: true, force: true }).catch(() => {});
   }
 
   // Internal pre-conversion hook; the extension can wire attachment receipt here later.
@@ -411,7 +449,7 @@ export class Helper {
   private async prompt(msg: Extract<PanelToHelper, { type: "prompt" }>): Promise<void> {
     const session = this.session(msg.sessionId);
     if (session.busy) throw new Error("A turn is already running; wait or press Stop.");
-    session.busy = true; session.cancelled = false;
+    session.busy = true; session.cancelled = false; session.promptStarted = performance.now();
     let prompt: ContentBlock[] | undefined;
     try {
       const rawAttachments = msg.attachments;
@@ -484,7 +522,9 @@ export class Helper {
       const pageTabIds = tabDocuments.filter(t => !t.doc).map(t => t.tabId);
       const context = pageTabIds.length ? `The user attached browser tab ids: ${pageTabIds.join(", ")}. Read them with the get_page_text tool of the aisp_browser MCP server; these ids are tabs in the user's own browser, which no other browser tool can see.\n\n` : "";
       prompt = [{ type: "text", text: citationInstruction + context + msg.text }, ...pdfBlocks, ...otherBlocks];
+      timing(`${session.adapter.provider} prompt prepared ${since(session.promptStarted!)}`);
       const result = await session.adapter.connection.agent.request("session/prompt", { sessionId: session.remoteId, prompt });
+      timing(`${session.adapter.provider} turn done ${since(session.promptStarted!)}`);
       if ((result as { _meta?: unknown })._meta) {
         process.stderr.write(`[prompt_meta] ${JSON.stringify((result as { _meta?: unknown })._meta)}\n`);
       }
@@ -492,7 +532,7 @@ export class Helper {
     } catch (error) {
       this.send({ type: "error", sessionId: msg.sessionId, message: prompt ? `${session.adapter.provider} prompt failed: ${(error as Error).message}. Start a new session if the adapter disconnected.` : (error as Error).message });
       this.send({ type: "turn_done", sessionId: msg.sessionId, stopReason: "error" });
-    } finally { session.busy = false; this.cancelPending(msg.sessionId); }
+    } finally { session.busy = false; session.promptStarted = undefined; this.cancelPending(msg.sessionId); }
   }
 
   private findSession(provider: ProviderId, remoteId: string): [string, Session] | undefined {
@@ -510,6 +550,9 @@ export class Helper {
       return;
     }
     if ((u.sessionUpdate === "agent_message_chunk" || u.sessionUpdate === "agent_thought_chunk") && u.content.type === "text") {
+      if (session.promptStarted !== undefined && u.sessionUpdate === "agent_message_chunk") {
+        timing(`${provider} first words ${since(session.promptStarted)}`); session.promptStarted = undefined;
+      }
       this.send({ type: u.sessionUpdate === "agent_message_chunk" ? "text_delta" : "thought_delta", sessionId, text: u.content.text });
     } else if (u.sessionUpdate === "usage_update") {
       process.stderr.write(`[usage_update] ${JSON.stringify(u)}\n`);

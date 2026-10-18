@@ -209,6 +209,7 @@ function renderSettings() {
         select.disabled = true;
       }
 
+      select.onfocus = prewarm;
       select.onchange = () => {
         const val = select.value;
         state.pendingConfig.add(opt.id);
@@ -243,6 +244,7 @@ async function handleSessionConfig(m) {
     }
   }
   renderSettings();
+  flushQueued();
 }
 
 // ---- providers + sign-in ----
@@ -260,6 +262,8 @@ function renderProviders() {
       b.title = `${p.label}: ${label}`;
       b.disabled = !!missing;
       b.setAttribute("aria-pressed", String(p.id === state.provider));
+      // Launch the provider's adapter while the pointer is on its button.
+      b.onpointerenter = b.onfocus = () => p.id !== state.provider && !missing && send({ type: "prewarm", provider: p.id });
       b.onclick = () => {
         if (p.id === state.provider && state.sessionId) return;
         state.provider = p.id;
@@ -457,7 +461,7 @@ function updateSendEnabled() {
   }
   const hasText = Boolean(input.value.trim().length > 0);
   const hasAttachments = state.attachments.length > 0;
-  $("send").disabled = !state.sessionId || (!hasText && !hasAttachments && !isSharingScreen);
+  $("send").disabled = !hasText && !hasAttachments && !isSharingScreen;
   updateAttachCapabilities();
   updateShareCapabilities();
 }
@@ -535,7 +539,10 @@ async function openOrFocusTab(targetUrl) {
   }
 }
 
-$("stop").onclick = () => state.sessionId && send({ type: "cancel", sessionId: state.sessionId });
+$("stop").onclick = () => {
+  if (state.queued) return dropQueued();
+  if (state.sessionId) send({ type: "cancel", sessionId: state.sessionId });
+};
 
 // ---- history UI ----
 function formatDate(ts) {
@@ -692,9 +699,9 @@ async function deleteChat(id) {
 
 async function openChat(chat) {
   closeHistory();
-  if (state.running && state.sessionId) {
-    send({ type: "cancel", sessionId: state.sessionId });
-  }
+  if (state.sessionId) send({ type: "close_session", sessionId: state.sessionId });
+  state.queued = null;
+  lastPrewarm = 0;
   state.currentChat = chat;
   state.provider = chat.provider;
   state.sessionId = null;
@@ -749,7 +756,9 @@ async function openChat(chat) {
 // ---- sessions ----
 function newChat() {
   closeHistory();
-  if (state.running && state.sessionId) send({ type: "cancel", sessionId: state.sessionId });
+  if (state.sessionId) send({ type: "close_session", sessionId: state.sessionId });
+  state.queued = null;
+  lastPrewarm = 0;
   state.sessionId = null;
   state.cur = null;
   state.signInNote = "";
@@ -815,6 +824,7 @@ function onMessage(m) {
     }
     case "sign_in_required":
       if (m.provider !== state.provider) break;
+      dropQueued();
       if (m.url && safeUrl(m.url)) {
         openUrl(safeUrl(m.url));
         state.signInNote = "Sign-in page opened in a new tab. Finish there, then come back.";
@@ -865,6 +875,7 @@ function onMessage(m) {
       break;
     case "error":
       showError(m.message);
+      if (!state.sessionId) dropQueued();
       if (state.resuming) {
         state.resuming = false;
         setReadOnly(true);
@@ -1210,6 +1221,7 @@ function autosize() {
 }
 
 input.addEventListener("input", () => {
+  prewarm();
   autosize();
   updateMention();
   updateSendEnabled();
@@ -1448,7 +1460,7 @@ async function submit() {
   if (state.isReadOnly) return;
   const text = input.value.trim();
   const hasAtts = state.attachments.length > 0;
-  if ((!text && !hasAtts && !isSharingScreen) || state.running || !state.sessionId) return;
+  if ((!text && !hasAtts && !isSharingScreen) || state.running) return;
 
   const rawAtts = [...state.attachments];
   input.value = "";
@@ -1495,10 +1507,33 @@ async function submit() {
   addUser(text, processed);
   setRunning(true);
 
-  const msg = { type: "prompt", sessionId: state.sessionId, text };
+  const msg = { type: "prompt", text };
   if (state.chips.size) msg.contextTabIds = [...state.chips.keys()];
   if (processed.length > 0) msg.attachments = processed;
-  send(msg);
+  state.queued = msg;
+  flushQueued();
+}
+
+// Typing can start before the session (and the saved model choice) is ready; the prompt waits here until it is.
+function flushQueued() {
+  if (!state.queued || !state.sessionId || state.pendingConfig.size > 0) return;
+  send({ ...state.queued, sessionId: state.sessionId });
+  state.queued = null;
+}
+
+function dropQueued() {
+  if (!state.queued) return;
+  if (!input.value) { input.value = state.queued.text; autosize(); }
+  state.queued = null;
+  setRunning(false);
+}
+
+// The user is about to send: wake a suspended session and prepare PDF tabs while they type.
+let lastPrewarm = 0;
+function prewarm() {
+  if (!state.sessionId || state.running || Date.now() - lastPrewarm < 15_000) return;
+  lastPrewarm = Date.now();
+  send({ type: "prewarm", sessionId: state.sessionId, ...(state.chips.size ? { contextTabIds: [...state.chips.keys()] } : {}) });
 }
 
 // ---- start ----

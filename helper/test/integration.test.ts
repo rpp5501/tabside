@@ -401,6 +401,33 @@ test("one active session protects its provider's other sessions and they resume 
   assert.equal(h.messages.some(m => m.type === "error"), false);
 });
 
+test("close_session closes the agent session and forgets it", { timeout: 20_000 }, async t => {
+  const h = await harness(t);
+  const sessionId = await h.session();
+  const remote = (await h.records()).find(r => r.method === "session/new");
+  h.send({ type: "close_session", sessionId });
+  await until(async () => (await h.records()).some(r => r.method === "session/close"));
+  h.send({ type: "prompt", sessionId, text: "gone" });
+  assert.match((await h.next("error")).message, /Session not found/);
+  assert.ok(remote);
+});
+
+test("prewarm launches a provider and wakes a suspended session without prompting", { timeout: 20_000 }, async t => {
+  const h = await harness(t, "normal", false, 0.15);
+  const sessionId = await h.session();
+  const original = (await h.records()).find(r => r.method === "launch").pid;
+  await until(async () => !alive(original));
+  h.send({ type: "prewarm", sessionId });
+  await until(async () => (await h.records()).some(r => r.method === "session/resume"));
+  h.send({ type: "prewarm", provider: "claude" });
+  await until(async () => (await h.records()).filter(r => r.method === "initialize").length === 3);
+  h.send({ type: "prompt", sessionId, text: "after prewarm" });
+  assert.equal((await h.next("turn_done")).stopReason, "end_turn");
+  const methods = (await h.records()).map(r => r.method);
+  assert.ok(methods.indexOf("session/resume") < methods.indexOf("session/prompt")); // woken before the prompt arrived
+  assert.equal(h.messages.some(m => m.type === "error"), false);
+});
+
 test("panel session messages reset the idle deadline", { timeout: 20_000 }, async t => {
   const h = await harness(t, "normal", false, 0.6);
   const sessionId = await h.session();

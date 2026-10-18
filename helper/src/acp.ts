@@ -3,6 +3,7 @@ import { Readable, Writable } from "node:stream";
 import { ClientApp, ndJsonStream, type AgentCapabilities, type ClientConnection, type RequestPermissionRequest, type RequestPermissionResponse, type SessionNotification } from "@agentclientprotocol/sdk";
 import type { PromptCapabilities, ProviderId } from "../../shared/protocol.js";
 import { adapterEnvironment, loadConfig, providerCommand, resolveCommand } from "./providers.js";
+import { since, timing } from "./timing.js";
 
 export function adapterInitTimeout(provider: ProviderId): number {
   return provider === "gemini" ? 180_000 : 60_000;
@@ -61,6 +62,7 @@ export class Adapter {
     };
     child.stderr.setEncoding("utf8");
     child.stderr.on("data", (chunk: string) => {
+      for (const line of chunk.match(/\[session\/\w+\][^\r\n]*/g) ?? []) timing(`${provider} ${line}`); // Claude adapter phase timings
       if (!this.authenticating) { this.stderrLine = ""; return; }
       this.stderrLine = (this.stderrLine + chunk).slice(-16_384);
       scanUrls();
@@ -71,6 +73,7 @@ export class Adapter {
   }
 
   static async launch(provider: ProviderId, hooks: ConstructorParameters<typeof Adapter>[2], signal: AbortSignal): Promise<Adapter> {
+    const started = performance.now();
     const config = await loadConfig();
     const command = providerCommand(provider, config);
     const executable = command && await resolveCommand(command.command);
@@ -107,6 +110,7 @@ export class Adapter {
         audio: capabilities?.audio ?? false,
         embeddedContext: capabilities?.embeddedContext ?? false,
       };
+      timing(`${provider} adapter launch+initialize ${since(started)}`);
       return adapter;
     } catch (error) { adapter.close(error); await adapter.stopped; throw error; } finally { clearTimeout(timer); }
   }
