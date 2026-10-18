@@ -1489,6 +1489,9 @@ async function submit() {
     }
   }
 
+  const view = isSharingScreen ? null : await captureActivePdfView();
+  if (view) processed.push(view);
+
   if (state.currentChat) {
     const isFirstUserMsg = !state.currentChat.messages.some((m) => m.role === "user");
     if (isFirstUserMsg && text) {
@@ -1507,7 +1510,7 @@ async function submit() {
   addUser(text, processed);
   setRunning(true);
 
-  const msg = { type: "prompt", text };
+  const msg = { type: "prompt", text: view ? `${text}\n\n(${PDF_VIEW_NOTE})` : text };
   if (state.chips.size) msg.contextTabIds = [...state.chips.keys()];
   if (processed.length > 0) msg.attachments = processed;
   state.queued = msg;
@@ -1517,6 +1520,12 @@ async function submit() {
 // Typing can start before the session (and the saved model choice) is ready; the prompt waits here until it is.
 function flushQueued() {
   if (!state.queued || !state.sessionId || state.pendingConfig.size > 0) return;
+  // Queued before the session reported its capabilities: drop the PDF view if this provider takes no images.
+  if (!state.promptCapabilities?.image && state.queued.attachments?.some((a) => a.name === PDF_VIEW_NAME)) {
+    state.queued.attachments = state.queued.attachments.filter((a) => a.name !== PDF_VIEW_NAME);
+    state.queued.text = state.queued.text.replace(`\n\n(${PDF_VIEW_NOTE})`, "");
+    if (!state.queued.attachments.length) delete state.queued.attachments;
+  }
   send({ ...state.queued, sessionId: state.sessionId });
   state.queued = null;
 }
@@ -1526,6 +1535,23 @@ function dropQueued() {
   if (!input.value) { input.value = state.queued.text; autosize(); }
   state.queued = null;
   setRunning(false);
+}
+
+// Like Gemini in Chrome, know where the user is in a PDF without asking: attach what the viewer shows
+// (captureVisibleTab needs no prompt with the <all_urls> host permission). Its toolbar shows the page number.
+const PDF_VIEW_NAME = "current-pdf-view.jpg";
+const PDF_VIEW_NOTE = "Attached: a screenshot of what the user currently sees in the PDF viewer; its toolbar shows the current page number.";
+async function captureActivePdfView() {
+  const chip = state.chips.get(state.autoTabId);
+  if (isMock || !chip || state.promptCapabilities?.image === false) return null;
+  try {
+    const tab = await chrome.tabs.get(chip.id);
+    if (!tab.active || !(/\.pdf$/i.test(new URL(tab.url).pathname) || tab.url === state.docUrl)) return null;
+    const dataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, { format: "jpeg", quality: 70 });
+    return { kind: "image", name: PDF_VIEW_NAME, mimeType: "image/jpeg", data: dataUrl.slice(dataUrl.indexOf(",") + 1) };
+  } catch {
+    return null; // e.g. file:// without "Allow access to file URLs"
+  }
 }
 
 // The user is about to send: wake a suspended session and prepare PDF tabs while they type.
