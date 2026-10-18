@@ -62,7 +62,8 @@ test("warm reopen: closing and reopening the panel reuses the running helper and
   expect(ext.helperPid()).toBe(helper);
   expect(ext.nm("helper_launch")).toHaveLength(1);
   expect(ext.agent("initialize")).toHaveLength(1);
-  expect(ext.agent("session/new")).toHaveLength(2);
+  expect(ext.agent("session/new")).toHaveLength(1); // the reopened panel resumes the open chat instead of starting a new one
+  expect(ext.agent("session/resume")).toHaveLength(1);
   expect(warm).toBeLessThan(2_000);
   const a = await second.askTimed("again");
   metric("startup", "warm reopen: first question -> first words", a.first);

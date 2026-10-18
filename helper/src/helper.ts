@@ -564,14 +564,14 @@ export class Helper {
       const hash = (text: string) => createHash("sha1").update(text).digest("hex");
       const chars = (bs: ContentBlock[]) => bs.reduce((n, b) => n + (b.type === "text" ? b.text.length : b.type === "resource" && "text" in b.resource ? b.resource.text.length : 0), 0);
       let remaining = contextBudget(await loadConfig(), session.adapter.provider);
-      const pdfBlocks: ContentBlock[] = [], notes: string[] = [];
+      const pdfBlocks: ContentBlock[] = [], notes: string[] = [], cut: string[] = [], omitted: string[] = [];
       for (const doc of [...documents, ...tabDocuments.flatMap(t => t.doc ? [t.doc] : [])]) {
         const { docId, title } = doc.metadata, key = `doc:${docId}`;
         if (sent.get(key) === docId) notes.push(`The document ${JSON.stringify(title)} (docId=${docId}) was sent earlier in this chat and has not changed.`);
         else {
           const whole = buildWholeDocument(doc, remaining);
           const blocks = whole ? [whole] : buildDocumentContext(doc, msg.text, remaining);
-          if (whole) newlySent.push([key, docId]);
+          if (whole) newlySent.push([key, docId]); else cut.push(title);
           remaining -= chars(blocks);
           pdfBlocks.push(...blocks);
         }
@@ -592,12 +592,14 @@ export class Helper {
         if (!page?.text) continue;
         const label = `tab ${tabId} (${JSON.stringify(page.title ?? "")}, ${page.url ?? ""})`, key = `tab:${tabId}:${page.url ?? ""}`, digest = hash(page.text);
         if (sent.get(key) === digest) { notes.push(`The text of ${label} was sent earlier in this chat and has not changed.`); handled.add(tabId); continue; }
-        if (remaining < 500) continue;
+        if (remaining < 500) { omitted.push(page.title || page.url || `Tab ${tabId}`); continue; }
         const text = page.text.slice(0, remaining);
+        if (text.length < page.text.length) cut.push(page.title || page.url || `Tab ${tabId}`);
         remaining -= text.length; included.push(tabId); handled.add(tabId); newlySent.push([key, digest]);
         const more = text.length < page.text.length ? `\n[Included the first ${text.length} of ${page.text.length} characters; get_page_text has the rest.]` : page.truncated ? "\n[Truncated; get_page_text has the rest.]" : "";
         pageBlocks.push({ type: "text", text: `<page tabId="${tabId}" title=${JSON.stringify(page.title ?? "")} url=${JSON.stringify(page.url ?? "")}>\n${text}${more}\n</page>` });
       }
+      if (cut.length || omitted.length) this.send({ type: "context_trimmed", sessionId: msg.sessionId, cut, omitted }); // the model is told in the prompt; the user is told here
       const pageTabIds = tabDocuments.filter(t => !t.doc && !handled.has(t.tabId)).map(t => t.tabId);
       const context = (included.length ? `The text of the user's browser tab${included.length > 1 ? "s" : ""} (id ${included.join(", ")}) is included below; answer from it.\n\n` : "") +
         (pageTabIds.length ? `The user attached browser tab ids: ${pageTabIds.join(", ")}. Read them with the get_page_text tool of the aisp_browser MCP server; these ids are tabs in the user's own browser, which no other browser tool can see.\n\n` : "") +

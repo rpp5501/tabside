@@ -364,6 +364,9 @@ details.thinking div { white-space: pre-wrap; margin-top: 4px; padding-left: 8px
 #composer { border-top: 1px solid var(--border); padding: 8px; display: flex; flex-direction: column; gap: 6px; }
 #chips, .attachment-chips { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px; }
 #chips:empty, .attachment-chips:empty { display: none; }
+#tab-note { margin: 0; font-size: 12px; color: var(--muted); }
+#tab-note:empty { display: none; }
+.msg.notice { color: var(--muted); font-size: 12px; }
 #chips li { display: inline-flex; align-items: center; max-width: 100%; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 0 2px 0 8px; }
 #chips li span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 200px; }
 #chips li button { border: 0; background: none; padding: 0 6px; }
