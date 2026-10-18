@@ -80,6 +80,7 @@ async function prompt(sessionId, blocks) {
     return (await stream(sessionId, Array.from({ length: 50 }, (_, i) => `tick${i} `), 100)) ? "end_turn" : "cancelled";
   }
   if (body.includes("#md")) return (await stream(sessionId, chunked(MARKDOWN, 11), 15)) ? "end_turn" : "cancelled";
+  if (body.includes("#xss")) { text(sessionId, 'x <img src=x onerror="window.__pwn=1"> <script>window.__pwn=2</script> [bad](javascript:window.__pwn=3) $\\href{javascript:window.__pwn=4}{y}$ $\\includegraphics{http://127.0.0.1:1/x.png}$ end'); return "end_turn"; }
   if (body.includes("#cite")) { text(sessionId, "Convex sets are defined on [p. 3]; the SVM margin is on [p. 4]."); return "end_turn"; }
   if (body.includes("#attach")) {
     text(sessionId, "attachments: " + JSON.stringify(blocks.slice(1).map(b => b.type === "image" ? { type: "image", mime: b.mimeType, bytes: Buffer.from(b.data, "base64").length } :
