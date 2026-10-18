@@ -702,6 +702,7 @@ async function openChat(chat) {
   state.signInNote = "";
   state.chips.clear();
   state.autoTabId = null;
+  state.autoDismissed = false;
   state.configOptions = [];
   state.pendingConfig.clear();
   state.sessionConfigApplied = false;
@@ -735,6 +736,8 @@ async function openChat(chat) {
     messagesEl.querySelector(".empty")?.remove();
   }
   updateSendEnabled();
+  // Same as newChat: a resumed chat should still see the tab the user is on.
+  queryTabs({ active: true, lastFocusedWindow: true }).then((t) => setAutoTab(t[0]), () => {});
 
   if (chat.remoteSessionId) {
     send({ type: "resume_session", provider: chat.provider, remoteSessionId: chat.remoteSessionId });
