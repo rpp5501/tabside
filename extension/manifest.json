@@ -8,5 +8,9 @@
   "host_permissions": ["<all_urls>"],
   "background": { "service_worker": "background.js", "type": "module" },
   "side_panel": { "default_path": "panel.html" },
+  "options_ui": {
+    "page": "options.html",
+    "open_in_tab": true
+  },
   "action": { "default_title": "AI Side Panel" }
 }

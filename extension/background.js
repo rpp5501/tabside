@@ -14,8 +14,75 @@ chrome.sidePanel
 // Active panel connections (one per window)
 const panelPorts = new Set();
 let nativePort = null;
-const HELPER_IDLE_MS = 60_000;
 let idleTimer = null;
+
+export const DEFAULT_SETTINGS = {
+  pcAccess: false,
+  autoAllowReadTools: true,
+  keepReady: "15m",
+};
+
+export async function getSettings() {
+  try {
+    if (chrome.storage?.sync) {
+      const stored = await chrome.storage.sync.get(DEFAULT_SETTINGS);
+      return {
+        pcAccess: stored.pcAccess ?? DEFAULT_SETTINGS.pcAccess,
+        autoAllowReadTools: stored.autoAllowReadTools ?? DEFAULT_SETTINGS.autoAllowReadTools,
+        keepReady: stored.keepReady ?? DEFAULT_SETTINGS.keepReady,
+      };
+    }
+  } catch (err) {
+    console.error("Failed to get settings from storage:", err);
+  }
+  return { ...DEFAULT_SETTINGS };
+}
+
+export function getIdleDelayMs(keepReady) {
+  switch (keepReady) {
+    case "1m":
+      return 60_000;
+    case "15m":
+      return 900_000;
+    case "always":
+      return -1; // Never release
+    default:
+      return 900_000;
+  }
+}
+
+async function sendSettingsToHelper() {
+  if (!nativePort) return;
+  const settings = await getSettings();
+  if (nativePort) {
+    try {
+      nativePort.postMessage({
+        type: "settings",
+        pcAccess: Boolean(settings.pcAccess),
+        autoAllowReadTools: Boolean(settings.autoAllowReadTools),
+      });
+    } catch (err) {
+      console.error("Failed to post settings to native helper:", err);
+    }
+  }
+}
+
+async function sendHelloAndSettings(port) {
+  try {
+    port.postMessage({ type: "hello", version: PROTOCOL_VERSION });
+  } catch (err) {
+    nativePort = null;
+    return;
+  }
+  await sendSettingsToHelper();
+}
+
+chrome.storage.onChanged.addListener((changes, areaName) => {
+  if (areaName !== "sync") return;
+  if ("pcAccess" in changes || "autoAllowReadTools" in changes) {
+    sendSettingsToHelper();
+  }
+});
 
 function getHelperNotInstalledMessage(detail) {
   const extId = chrome.runtime?.id || "<extension-id>";
@@ -35,7 +102,10 @@ function broadcastToPanels(msg) {
 
 function sendToHelper(msg) {
   if (!nativePort) {
-    ensureNativeConnected();
+    const native = ensureNativeConnected();
+    if (native) {
+      sendHelloAndSettings(native);
+    }
   }
   if (nativePort) {
     try {
@@ -113,11 +183,9 @@ function ensureNativeConnected() {
 function handlePanelMessage(msg, port) {
   // Reconnect on the next panel message if currently disconnected
   if (!nativePort) {
-    ensureNativeConnected();
-    if (nativePort) {
-      try {
-        nativePort.postMessage({ type: "hello", version: PROTOCOL_VERSION });
-      } catch {}
+    const native = ensureNativeConnected();
+    if (native) {
+      sendHelloAndSettings(native);
     }
   }
 
@@ -149,13 +217,23 @@ chrome.runtime.onConnect.addListener((port) => {
   panelPorts.add(port);
   clearTimeout(idleTimer);
 
-  port.onDisconnect.addListener(() => {
+  port.onDisconnect.addListener(async () => {
     panelPorts.delete(port);
     // No panel left: release the helper (and its agents) after a grace period, so a quick reopen stays instant.
     if (panelPorts.size === 0) {
+      const { keepReady } = await getSettings();
+      if (panelPorts.size !== 0) return;
+      const delayMs = getIdleDelayMs(keepReady);
+      if (delayMs < 0) {
+        // "always" -> keep ready indefinitely
+        return;
+      }
       idleTimer = setTimeout(() => {
-        if (panelPorts.size === 0 && nativePort) { nativePort.disconnect(); nativePort = null; }
-      }, HELPER_IDLE_MS);
+        if (panelPorts.size === 0 && nativePort) {
+          nativePort.disconnect();
+          nativePort = null;
+        }
+      }, delayMs);
     }
   });
 
@@ -163,19 +241,10 @@ chrome.runtime.onConnect.addListener((port) => {
     handlePanelMessage(msg, port);
   });
 
-  // Lazily connect to native helper on panel connect and send hello
+  // Lazily connect to native helper on panel connect and send hello + settings
+  const isNewConnection = !nativePort;
   const native = ensureNativeConnected();
-  if (native) {
-    try {
-      native.postMessage({ type: "hello", version: PROTOCOL_VERSION });
-    } catch (err) {
-      nativePort = null;
-      try {
-        port.postMessage({
-          type: "error",
-          message: getHelperNotInstalledMessage(err?.message),
-        });
-      } catch {}
-    }
+  if (native && isNewConnection) {
+    sendHelloAndSettings(native);
   }
 });
