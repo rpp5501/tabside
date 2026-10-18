@@ -24,12 +24,13 @@ export const DEFAULT_SETTINGS = {
 
 export async function getSettings() {
   try {
-    if (chrome.storage?.sync) {
-      const stored = await chrome.storage.sync.get(DEFAULT_SETTINGS);
+    const storage = chrome.storage?.sync || chrome.storage?.local;
+    if (storage) {
+      const stored = await storage.get(DEFAULT_SETTINGS);
       return {
-        pcAccess: stored.pcAccess ?? DEFAULT_SETTINGS.pcAccess,
-        autoAllowReadTools: stored.autoAllowReadTools ?? DEFAULT_SETTINGS.autoAllowReadTools,
-        keepReady: stored.keepReady ?? DEFAULT_SETTINGS.keepReady,
+        pcAccess: typeof stored?.pcAccess === "boolean" ? stored.pcAccess : DEFAULT_SETTINGS.pcAccess,
+        autoAllowReadTools: typeof stored?.autoAllowReadTools === "boolean" ? stored.autoAllowReadTools : DEFAULT_SETTINGS.autoAllowReadTools,
+        keepReady: typeof stored?.keepReady === "string" ? stored.keepReady : DEFAULT_SETTINGS.keepReady,
       };
     }
   } catch (err) {
@@ -69,8 +70,7 @@ async function sendSettingsToHelper() {
 
 async function sendHelloAndSettings(port) {
   try {
-    port.postMessage({ type: "hello", version: PROTOCOL_VERSION });
-  } catch (err) {
+    port.postMessage({ type: "hello", version: PROTOCOL_VERSION });  } catch (err) {
     nativePort = null;
     return;
   }

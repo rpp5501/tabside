@@ -507,6 +507,17 @@ test("settings autoAllowReadTools auto-allows read tools without forwarding to p
   await h.next("turn_done");
 });
 
+test("helper defaults to autoAllowReadTools=true before settings message arrives", { timeout: 20_000 }, async t => {
+  const h = await harness(t);
+  // Start session WITHOUT sending any settings message
+  const sessionId = await h.session();
+
+  h.send({ type: "prompt", sessionId, text: "permission-read-tool:doc_read" });
+  assert.deepEqual(JSON.parse((await h.next("text_delta")).text), { outcome: "selected", optionId: "once" });
+  assert.equal(h.messages.some(m => m.type === "permission_request"), false);
+  await h.next("turn_done");
+});
+
 test("gemini adapter is exempt from idle shutdown", { timeout: 20_000 }, async t => {
   const h = await harness(t, "normal", false, 0.15);
   await h.session("gemini");

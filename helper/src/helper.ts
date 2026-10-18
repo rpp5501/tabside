@@ -74,59 +74,36 @@ export const READ_ONLY_AISP_TOOLS = [
   "doc_read",
 ] as const;
 
-export function isAispBrowserToolCall(toolCall: { title?: string | null; name?: string | null; rawInput?: unknown; _meta?: unknown }): boolean {
-  if (toolCall.title && /aisp_browser/i.test(toolCall.title)) return true;
-  if (toolCall.name && /aisp_browser/i.test(toolCall.name)) return true;
-  const raw = toolCall.rawInput;
-  if (raw && typeof raw === "object") {
-    const r = raw as Record<string, unknown>;
-    if (typeof r.server === "string" && /aisp_browser/i.test(r.server)) return true;
-    if (typeof r.serverName === "string" && /aisp_browser/i.test(r.serverName)) return true;
-    if (typeof r.server_name === "string" && /aisp_browser/i.test(r.server_name)) return true;
-    if (typeof r.mcp_server === "string" && /aisp_browser/i.test(r.mcp_server)) return true;
-  }
-  const meta = toolCall._meta as Record<string, unknown> | null | undefined;
-  if ((meta?.claudeCode as Record<string, unknown> | undefined)?.mcpServer &&
-      ((meta!.claudeCode as Record<string, unknown>).mcpServer as Record<string, unknown>).name === "aisp_browser") return true;
-  return false;
+export const ALL_AISP_TOOLS = [
+  ...READ_ONLY_AISP_TOOLS,
+  "navigate",
+  "click",
+  "type",
+  "scroll",
+  "screenshot",
+  "fetch_document",
+] as const;
+
+type ToolCallInfo = { title?: string | null; name?: string | null; rawInput?: unknown; _meta?: unknown };
+
+// Only adapter-supplied names count: rawInput is the model's own arguments, and a shell call's title can contain
+// arbitrary command text, so neither may grant a permission. Anchored: Claude "mcp__aisp_browser__x", Codex "mcp.aisp_browser.x".
+function namesAispTool(toolCall: ToolCallInfo, tools: readonly string[]): boolean {
+  const claudeCode = (toolCall._meta as { claudeCode?: { toolName?: unknown; mcpServer?: { name?: unknown } } } | null | undefined)?.claudeCode;
+  const prefixed = String.raw`(?:mcp__aisp_browser__|mcp\.aisp_browser\.|aisp_browser[.:] ?)`;
+  const test = (val: unknown, prefix: string) => typeof val === "string" && tools.some(tool =>
+    new RegExp(String.raw`^${prefix}${tool}(?: \(MCP\))?$`, "i").test(val.trim()));
+  // A bare name is trusted only from the adapter's name field, never from a display title.
+  return test(toolCall.name, `${prefixed}?`) || test(toolCall.title, prefixed) || test(claudeCode?.toolName, prefixed) ||
+    (claudeCode?.mcpServer?.name === "aisp_browser" && test(claudeCode?.toolName, ""));
 }
 
-export function isReadOnlyAispBrowserToolCall(toolCall: { title?: string | null; name?: string | null; rawInput?: unknown; _meta?: unknown }): boolean {
-  if (!isAispBrowserToolCall(toolCall)) return false;
+export function isAispBrowserToolCall(toolCall: ToolCallInfo): boolean {
+  return namesAispTool(toolCall, ALL_AISP_TOOLS);
+}
 
-  const matchesTool = (val: unknown): boolean => {
-    if (typeof val !== "string") return false;
-    for (const tool of READ_ONLY_AISP_TOOLS) {
-      if (val === tool) return true;
-      const pattern: RegExp = new RegExp(`(?:^|[^a-zA-Z0-9_])${tool}(?:$|[^a-zA-Z0-9_])`, "i");
-      if (pattern.test(val)) return true;
-    }
-    return false;
-  };
-
-  if (matchesTool(toolCall.name) || matchesTool(toolCall.title)) return true;
-
-  const raw = toolCall.rawInput;
-  if (raw && typeof raw === "object") {
-    const r = raw as Record<string, unknown>;
-    for (const key of ["tool", "name", "toolName", "tool_name", "method"]) {
-      if (matchesTool(r[key])) return true;
-    }
-  }
-
-  const meta = toolCall._meta as Record<string, unknown> | null | undefined;
-  if (meta && typeof meta === "object") {
-    for (const sub of Object.values(meta)) {
-      if (sub && typeof sub === "object") {
-        const s = sub as Record<string, unknown>;
-        for (const key of ["tool", "name", "toolName", "tool_name", "method"]) {
-          if (matchesTool(s[key])) return true;
-        }
-      }
-    }
-  }
-
-  return false;
+export function isReadOnlyAispBrowserToolCall(toolCall: ToolCallInfo): boolean {
+  return namesAispTool(toolCall, READ_ONLY_AISP_TOOLS);
 }
 
 function validateMessage(value: unknown): asserts value is PanelToHelper {
@@ -162,7 +139,7 @@ export class Helper {
   private idleTimers = new Map<Adapter, NodeJS.Timeout>();
   private stopping = new Set<Adapter>();
   private runtimePcAccess?: boolean;
-  private autoAllowReadTools = false;
+  private autoAllowReadTools = true;
 
   constructor(private send: (msg: HelperToPanel) => void) {
     this.bridge = new BrowserBridge(send, id => this.sessions.has(id));
@@ -472,7 +449,7 @@ export class Helper {
         });
         pdfBlocks.push({
           type: "text",
-          text: `Attached document "${metadata.title}" (docId=${metadata.docId}, ${metadata.pages} pages). Use doc_outline, doc_search and doc_read to answer; cite pages as [p. N].`,
+          text: `Attached document "${metadata.title}" (docId=${metadata.docId}, ${metadata.pages} pages). Use doc_outline, doc_search and doc_read to answer; cite as [p. N] using the physical page number N from the markers (you may add the printed page after, e.g. "[p. 153] (printed 131)").`,
         });
       }
 
@@ -482,7 +459,7 @@ export class Helper {
       let citationInstruction = "";
       if (hasDoc && !session.documentCitationSent) {
         session.documentCitationSent = true;
-        citationInstruction = "Use doc_outline, doc_search and doc_read to answer; cite pages as [p. N].\n\n";
+        citationInstruction = 'Use doc_outline, doc_search and doc_read to answer; cite as [p. N] using the physical page number N from the markers (you may add the printed page after, e.g. "[p. 153] (printed 131)").\n\n';
       }
 
       const context = msg.contextTabIds?.length ? `The user attached browser tab ids: ${msg.contextTabIds.join(", ")}. Read them with the get_page_text tool of the aisp_browser MCP server; these ids are tabs in the user's own browser, which no other browser tool can see.\n\n` : "";

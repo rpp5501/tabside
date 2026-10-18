@@ -91,13 +91,16 @@ export async function convertPdfToMarkdown(
 
       const title = typeof item.title === "string" ? item.title.trim() : "";
       if (pageNumber !== null && title.length > 0) {
-        const idMatch = title.match(/^(\d+(?:\.\d+)*)\b/);
+        const idMatch = title.match(/^(?:(?:Chapter|Section)\s+)?(\d+(?:\.\d+)*)\b/i);
+        const label = pageLabels?.[pageNumber - 1]?.trim();
         flatOutline.push({
           ...(idMatch ? { id: idMatch[1] } : {}),
           title,
           level,
+          page: pageNumber,
           fromPage: pageNumber,
           toPage: pageNumber,
+          ...(label ? { label } : {}),
         });
       }
 
@@ -220,13 +223,16 @@ export async function convertPdfToMarkdown(
           else if (/^\d+\.\d+\b/.test(text)) level = 2;
           else if (level > 3) level = 3;
 
-          const idMatch = text.match(/^(\d+(?:\.\d+)*)\b/);
+          const idMatch = text.match(/^(?:(?:Chapter|Section)\s+)?(\d+(?:\.\d+)*)\b/i);
+          const label = pageLabels?.[pageNum - 1]?.trim();
           fallbackOutline.push({
             ...(idMatch ? { id: idMatch[1] } : {}),
             title: text,
             level,
+            page: pageNum,
             fromPage: pageNum,
             toPage: pageNum,
+            ...(label ? { label } : {}),
           });
         }
       }
@@ -256,8 +262,8 @@ export async function convertPdfToMarkdown(
 
   for (let p = 1; p <= numPages; p++) {
     pageOffsets.push(currentOffset);
-    const label = pageLabels?.[p - 1];
-    const pageMarker = `<!-- p. ${p}${label && label !== String(p) ? ` (${label})` : ""} -->\n`;
+    const label = pageLabels?.[p - 1]?.trim();
+    const pageMarker = `<!-- p. ${p}${label ? ` (printed ${label})` : ""} -->\n`;
 
     const raw = pageRawLines[p - 1];
     const textLines: string[] = [];
@@ -351,8 +357,8 @@ export async function convertPdfToMarkdown(
   let pos = 0;
   for (let p = 1; p <= numPages; p++) {
     charOffsets.push(pos);
-    const label = pageLabels?.[p - 1];
-    const marker = `<!-- p. ${p}${label && label !== String(p) ? ` (${label})` : ""} -->`;
+    const label = pageLabels?.[p - 1]?.trim();
+    const marker = `<!-- p. ${p}${label ? ` (printed ${label})` : ""} -->`;
     const nextIdx = markdown.indexOf(`<!-- p. ${p + 1}`, pos + marker.length);
     pos = nextIdx >= 0 ? nextIdx : markdown.length;
   }
