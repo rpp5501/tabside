@@ -2,9 +2,9 @@
 // Model output is untrusted: only Temml's MathML output is inserted via template;
 // all other text is added via textContent / text nodes.
 
-import temmlModule from "./vendor/temml.mjs";
-
-const temml = globalThis.temml || temmlModule;
+// Temml (~480 KB) loads right after the panel is up instead of delaying every open; until then math shows as TeX.
+let temml = globalThis.temml;
+export const mathReady = temml ? Promise.resolve() : import("./vendor/temml.mjs").then((m) => { temml = m.default; });
 
 export const el = (tag, cls, ...kids) => {
   const e = document.createElement(tag);
