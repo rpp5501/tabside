@@ -1158,6 +1158,8 @@ const MAX_IMAGE_INPUT = 100 * 1024 * 1024; // images are shrunk before the 20 MB
 const MAX_EDGE = 2000;
 const RESHRINK_ABOVE = 1024 * 1024; // images this small and within MAX_EDGE are left untouched
 const isPdf = (f) => f.type === "application/pdf" || /\.pdf$/i.test(f.name);
+// Images the providers actually read; other image/* types are sent as opaque base64 and are refused up front.
+const SUPPORTED_IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
 let attCounter = 0;
 
 const TEXT_EXTS = new Set([
@@ -1192,6 +1194,11 @@ function isImage(file) {
   if (file.type && file.type.startsWith("image/")) return true;
   const ext = file.name.split(".").pop()?.toLowerCase();
   return ["png", "jpg", "jpeg", "gif", "webp", "bmp", "ico", "avif"].includes(ext);
+}
+
+// Allow-list: raster images, PDF, and text-like files. Anything else (e.g. a .exe) is refused.
+function isSupportedFile(file) {
+  return SUPPORTED_IMAGE_TYPES.has(file.type) || isPdf(file) || isTextLike(file);
 }
 
 function formatSize(bytes) {
@@ -1288,6 +1295,10 @@ async function addFiles(fileList) {
   }
 
   for (const file of files) {
+    if (!isSupportedFile(file)) {
+      showError(`Can't attach ${file.name}: this file type isn't supported.`);
+      return;
+    }
     const img = isImage(file);
     const limit = img ? MAX_IMAGE_INPUT : isPdf(file) ? MAX_PDF_SIZE : MAX_FILE_SIZE;
     if (file.size > limit) {
@@ -1810,7 +1821,7 @@ function pickArea(max) {
     const finish = (ok) => {
       shade.remove(); removeEventListener("keydown", key, true);
       // Let the overlay leave the page before the screenshot is taken.
-      requestAnimationFrame(() => requestAnimationFrame(() => resolve(ok && rects.length ? { rects, vw: innerWidth } : null)));
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve(ok && rects.length ? { rects, vw: innerWidth, vh: innerHeight } : null)));
     };
     const key = (e) => {
       if (e.key !== "Escape" && e.key !== "Enter") return;
@@ -1847,14 +1858,15 @@ function pickArea(max) {
 }
 
 // Crop rects (CSS px of the viewport) out of a screenshot. Scale from the screenshot/viewport ratio (DPI and page zoom);
-// edges are rounded once so adjacent boxes and sizes stay consistent.
-async function cropRects(blob, { rects, vw }) {
+// x and y get separate factors so a capture whose aspect differs from the viewport still crops correctly.
+// Edges are rounded once so adjacent boxes and sizes stay consistent.
+async function cropRects(blob, { rects, vw, vh }) {
   const image = await createImageBitmap(blob);
-  const s = image.width / vw; // one uniform scale: the page is never stretched
+  const sx = image.width / vw, sy = image.height / vh;
   const out = [];
   for (const r of rects) {
-    const x0 = Math.max(0, Math.round(r.x * s)), y0 = Math.max(0, Math.round(r.y * s));
-    const x1 = Math.min(image.width, Math.round((r.x + r.w) * s)), y1 = Math.min(image.height, Math.round((r.y + r.h) * s));
+    const x0 = Math.max(0, Math.round(r.x * sx)), y0 = Math.max(0, Math.round(r.y * sy));
+    const x1 = Math.min(image.width, Math.round((r.x + r.w) * sx)), y1 = Math.min(image.height, Math.round((r.y + r.h) * sy));
     const canvas = new OffscreenCanvas(Math.max(1, x1 - x0), Math.max(1, y1 - y0));
     canvas.getContext("2d").drawImage(image, x0, y0, canvas.width, canvas.height, 0, 0, canvas.width, canvas.height);
     out.push(await canvas.convertToBlob({ type: "image/png" }));
