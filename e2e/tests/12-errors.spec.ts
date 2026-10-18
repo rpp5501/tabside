@@ -91,7 +91,7 @@ test("the adapter is killed while idle: the panel is told and recovers with a ne
 });
 
 test.describe("adapter fails while starting a session", () => {
-  test.use({ setup: { flags: { claude: "exit-on-new" }, config: {}, sync: {}, noHost: false, args: [] } });
+  test.use({ setup: { flags: { claude: "delay-new=1500,exit-on-new" }, config: {}, sync: {}, noHost: false, args: [] } });
   test("the error is shown and a queued prompt goes back into the input", async ({ ext }) => {
     const panel = await ext.openPanel();
     await expect(panel.messages).toContainText("Starting session"); // (typing earlier, while "Connecting...", is a separate bug below)
@@ -153,6 +153,20 @@ test.describe("adapter command missing", () => {
     await expect(panel.provider("claude")).toHaveAttribute("title", "Claude: not installed");
     await expect(panel.provider("codex")).toHaveAttribute("aria-pressed", "true");
     expect((await panel.askTimed("hi")).text).toContain("echo(codex");
+  });
+});
+
+test.describe("session start failed earlier", () => {
+  test.use({ setup: { flags: { claude: "exit-on-new" }, config: {}, sync: {}, noHost: false, args: [] } });
+  test("a prompt sent after the session failed to start waits forever behind Stop (Stop gives the text back)", async ({ ext }) => {
+    const panel = await ext.openPanel();
+    await expect(panel.banner).toBeVisible({ timeout: 10_000 });
+    await panel.input.fill("sent too late");
+    await panel.input.press("Enter");
+    // UX gap panel.js:1459/1518: Send stays enabled with no session and no way to get one, so the message sits in state.queued.
+    await knownBug("send-enabled-after-failed-session-start", async () => { await expect(panel.send).toBeVisible({ timeout: 1_000 }); });
+    await panel.press(panel.stop);
+    await expect(panel.input).toHaveValue("sent too late");
   });
 });
 
