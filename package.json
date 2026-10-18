@@ -4,9 +4,11 @@
   "type": "module",
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "test": "node --test \"dist/helper/test/**/*.test.js\""
+    "test": "node --test \"dist/helper/test/**/*.test.js\"",
+    "test:e2e": "node e2e/run.mjs"
   },
   "devDependencies": {
+    "@playwright/test": "1.56.1",
     "@types/node": "^22.0.0",
     "pdf-lib": "1.17.1",
     "typescript": "^5.6.0"

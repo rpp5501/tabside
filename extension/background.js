@@ -122,6 +122,11 @@ function sendToHelper(msg) {
       nativePort.postMessage(msg);
     } catch (err) {
       console.error("Failed to post message to native helper:", err);
+      if (msg.type === "tool_result" && msg.ok && /length/i.test(err?.message || "")) {
+        // Over Chrome's 64 MiB native-message limit: answer with an error instead of dropping the port and leaving the helper waiting 60 s.
+        sendToHelper({ type: "tool_result", callId: msg.callId, ok: false, error: "The result was too large to send to the helper." });
+        return;
+      }
       nativePort = null;
     }
   }
