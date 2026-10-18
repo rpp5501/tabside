@@ -184,6 +184,16 @@ header {
 .md pre { margin: 0 0 8px; padding: 8px; background: var(--surface); border: 1px solid var(--border); border-radius: 6px; overflow-x: auto; }
 .md pre code { background: none; padding: 0; }
 .md a { color: var(--accent); }
+.md hr { border: 0; border-top: 1px solid var(--border); margin: 10px 0; }
+.md li > blockquote { margin: 4px 0 6px; }
+.md math[display="block"], math[display="block"] {
+  display: block;
+  margin: 0.5em auto;
+  text-align: center;
+  overflow-x: auto;
+  overflow-y: hidden;
+  max-width: 100%;
+}
 
 details.thinking { color: var(--muted); font-size: 12px; }
 details.thinking summary { cursor: pointer; }
