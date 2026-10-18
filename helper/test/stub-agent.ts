@@ -2,15 +2,31 @@
 import { createInterface } from "node:readline";
 import { randomUUID } from "node:crypto";
 import assert from "node:assert/strict";
-import { isAbsolute } from "node:path";
+import { isAbsolute, join } from "node:path";
+import { appendFileSync } from "node:fs";
+import { readFile, writeFile } from "node:fs/promises";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import type { McpServerStdio } from "@agentclientprotocol/sdk";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import type { McpServer, SessionConfigOption } from "@agentclientprotocol/sdk";
 
 const mode = process.argv[2];
+const log = process.argv[3];
+if (log) appendFileSync(log, JSON.stringify({ method: "launch", pid: process.pid }) + "\n");
 let authenticated = mode !== "auth";
 let sequence = 100;
-const sessions = new Map<string, McpServerStdio>();
+const sessions = new Map<string, McpServer>();
+const directories = new Map<string, string>();
+const configs = new Map<string, SessionConfigOption[]>();
+function configOptions(): SessionConfigOption[] {
+  return [
+    { id: "model", name: "Model", category: "model", type: "select", description: "Drop this", currentValue: "small", options: [
+      { value: "small", name: "Small", description: "Drop this too" }, { value: "large", name: "Large" }, { value: "unavailable", name: "Unavailable" },
+    ] },
+    { id: "effort", name: "Reasoning effort", type: "select", currentValue: "low", options: [{ value: "low", name: "Low" }, { value: "high", name: "High" }] },
+    { id: "toggle", name: "Toggle", type: "boolean", currentValue: false },
+  ];
+}
 const pending = new Map<number, (result: any) => void>();
 const cancelled = new Map<string, () => void>();
 const clients = new Set<Client>();
@@ -22,6 +38,7 @@ function call(method: string, params: unknown): Promise<any> {
 }
 
 async function handle(m: any): Promise<void> {
+  if (log && m.method) appendFileSync(log, JSON.stringify({ method: m.method, params: m.params, pid: process.pid }) + "\n");
   if (!m.method) { pending.get(m.id)?.(m.result); pending.delete(m.id); return; }
   if (m.method === "session/cancel") { cancelled.get(m.params.sessionId)?.(); return; }
   let result: unknown = {};
@@ -30,7 +47,12 @@ async function handle(m: any): Promise<void> {
       assert.equal(m.params.protocolVersion, 1);
       assert.deepEqual(m.params.clientCapabilities, { fs: { readTextFile: false, writeTextFile: false }, terminal: false });
       assert.equal(process.env.OPENAI_API_KEY, undefined);
-      result = { protocolVersion: 1, agentCapabilities: {}, authMethods: [{ id: "chat-gpt", name: "ChatGPT" }, { id: "oauth-personal", name: "Google" }] }; break;
+      result = { protocolVersion: 1, agentCapabilities: {
+        mcpCapabilities: mode === "stdio" || mode === "no-capabilities" ? undefined : { http: true, sse: false },
+        loadSession: true, sessionCapabilities: mode === "load" ? {} : { resume: {} },
+        promptCapabilities: mode === "no-capabilities" ? undefined : {
+        image: mode !== "no-image", audio: mode === "audio" ? true : undefined, embeddedContext: mode !== "no-context",
+      } }, authMethods: [{ id: "chat-gpt", name: "ChatGPT" }, { id: "oauth-personal", name: "Google" }] }; break;
     case "authenticate":
       assert.ok(["chat-gpt", "oauth-personal"].includes(m.params.methodId));
       process.stderr.write("Sign in: https://accounts.google.com/");
@@ -42,13 +64,68 @@ async function handle(m: any): Promise<void> {
       assert.ok(isAbsolute(m.params.cwd));
       assert.equal(m.params.mcpServers.length, 1);
       assert.equal(m.params.mcpServers[0].name, "aisp_browser");
-      const sessionId = randomUUID(); sessions.set(sessionId, m.params.mcpServers[0]); result = { sessionId }; break;
+      const sessionId = randomUUID(); sessions.set(sessionId, m.params.mcpServers[0]);
+      configs.set(sessionId, configOptions());
+      directories.set(sessionId, m.params.cwd);
+      await writeFile(join(m.params.cwd, sessionId + ".json"), JSON.stringify(configs.get(sessionId)));
+      result = { sessionId, configOptions: mode === "no-capabilities" ? undefined : configs.get(sessionId),
+        models: { currentModelId: "legacy", availableModels: [{ modelId: "legacy", name: "Ignore legacy model" }] },
+        modes: { currentModeId: "legacy", availableModes: [{ id: "legacy", name: "Ignore legacy mode" }] },
+      }; break;
+    }
+    case "session/resume": case "session/load": {
+      assert.equal(m.method, mode === "load" ? "session/load" : "session/resume");
+      assert.deepEqual(Object.keys(m.params).sort(), ["cwd", "mcpServers", "sessionId"]);
+      if (mode === "resume-fail") {
+        send({ jsonrpc: "2.0", id: m.id, error: { code: -32603, message: "Session unavailable" } }); return;
+      }
+      const sessionId = m.params.sessionId;
+      if (mode === "slow-resume") await new Promise(resolve => setTimeout(resolve, 300));
+      const options = JSON.parse(await readFile(join(m.params.cwd, sessionId + ".json"), "utf8"));
+      sessions.set(sessionId, m.params.mcpServers[0]); configs.set(sessionId, options);
+      directories.set(sessionId, m.params.cwd);
+      if (mode === "resume-config") options.find((o: SessionConfigOption) => o.id === "effort").currentValue = "high";
+      if (m.method === "session/load") update(sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "old history" } });
+      result = { configOptions: options }; break;
+    }
+    case "session/set_config_option": {
+      assert.deepEqual(Object.keys(m.params).sort(), ["configId", "sessionId", "value"]);
+      const options = configs.get(m.params.sessionId)!;
+      assert.ok(options);
+      const option = options.find(o => o.id === m.params.configId)!;
+      assert.ok(option && option.type === "select" && option.options.some(o => "value" in o && o.value === m.params.value));
+      if (m.params.value === "unavailable") {
+        send({ jsonrpc: "2.0", id: m.id, error: { code: -32603, message: "Model unavailable; choose another model" } }); return;
+      }
+      option.currentValue = m.params.value;
+      // A model change can change other settings too. The helper must use the full response.
+      if (m.params.configId === "model") options.find(o => o.id === "effort")!.currentValue = "high";
+      await writeFile(join(directories.get(m.params.sessionId)!, m.params.sessionId + ".json"), JSON.stringify(options));
+      result = { configOptions: options }; break;
     }
     case "session/prompt": {
       const sessionId = m.params.sessionId;
       assert.ok(sessions.has(sessionId));
       const text = m.params.prompt[0].text as string;
+      if (text === "attachment-size") {
+        update(sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: String(Buffer.from(m.params.prompt[1].resource.blob, "base64").length) } });
+        result = { stopReason: "end_turn" }; break;
+      }
+      if (text === "inspect-content") {
+        update(sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: JSON.stringify(m.params.prompt) } });
+        result = { stopReason: "end_turn" }; break;
+      }
+      if (text === "push-config") {
+        const options = configs.get(sessionId)!;
+        options.find(o => o.id === "effort")!.currentValue = "high";
+        update(sessionId, { sessionUpdate: "config_option_update", configOptions: options });
+        result = { stopReason: "end_turn" }; break;
+      }
       if (text === "die") process.exit(3);
+      if (text === "inspect-mcp") {
+        update(sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: JSON.stringify(sessions.get(sessionId)) } });
+        result = { stopReason: "end_turn" }; break;
+      }
       if (text === "wait") {
         update(sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "waiting" } });
         await new Promise<void>(resolve => cancelled.set(sessionId, resolve));
@@ -65,7 +142,9 @@ async function handle(m: any): Promise<void> {
         const client = new Client({ name: "stub-agent", version: "1.0.0" });
         clients.add(client);
         try {
-          await client.connect(new StdioClientTransport({ command: spec.command, args: spec.args, env: Object.fromEntries(spec.env.map(e => [e.name, e.value])), stderr: "pipe" }));
+          if ("command" in spec) await client.connect(new StdioClientTransport({ command: spec.command, args: spec.args, env: Object.fromEntries(spec.env.map(e => [e.name, e.value])), stderr: "pipe" }));
+          else if (spec.type === "http") await client.connect(new StreamableHTTPClientTransport(new URL(spec.url), { requestInit: { headers: Object.fromEntries(spec.headers.map(h => [h.name, h.value])) } }));
+          else throw new Error("Unexpected SSE transport");
           const listing = await client.listTools();
           assert.deepEqual(listing.tools.map(t => t.name), ["list_tabs", "get_page_text", "get_selection", "get_accessibility_tree", "search_history"]);
           const reply = await client.callTool({ name: text === "mcp-invalid" ? "navigate" : "get_page_text", arguments: { tabId: 42 } });

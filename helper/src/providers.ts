@@ -1,11 +1,12 @@
 import { access, readFile, stat } from "node:fs/promises";
-import { constants } from "node:fs";
-import { delimiter, isAbsolute, join } from "node:path";
+import { constants, readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { delimiter, dirname, isAbsolute, join, resolve } from "node:path";
 import type { ProviderId, ProviderStatus, SignInState } from "../../shared/protocol.js";
 
 export const PROVIDER_IDS: ProviderId[] = ["claude", "codex", "gemini"];
 export interface Command { command: string; args: string[] }
-interface Config { geminiAcpPath?: string; providers?: Partial<Record<ProviderId, Command>> }
+interface Config { geminiAcpPath?: string; idleSeconds?: number; providers?: Partial<Record<ProviderId, Command>> }
 
 export async function loadConfig(): Promise<Config> {
   const path = join(process.env.LOCALAPPDATA ?? "", "ai-side-panel", "config.json");
@@ -13,6 +14,9 @@ export async function loadConfig(): Promise<Config> {
     const config = JSON.parse(await readFile(path, "utf8"));
     if (!config || typeof config !== "object" || Array.isArray(config)) throw new Error("expected an object");
     if (config.geminiAcpPath !== undefined && typeof config.geminiAcpPath !== "string") throw new Error("geminiAcpPath must be a path");
+    if (config.idleSeconds !== undefined && (typeof config.idleSeconds !== "number" || !Number.isFinite(config.idleSeconds) || config.idleSeconds < 0 || config.idleSeconds * 1000 > 2_147_483_647)) {
+      throw new Error("idleSeconds must be a nonnegative number no greater than 2147483.647");
+    }
     for (const id of PROVIDER_IDS) {
       const c = config.providers?.[id];
       if (c !== undefined && (!c || typeof c.command !== "string" || !c.command || !Array.isArray(c.args) || !c.args.every((a: unknown) => typeof a === "string"))) {
@@ -29,8 +33,12 @@ export async function loadConfig(): Promise<Config> {
 export function providerCommand(id: ProviderId, config: Config): Command | undefined {
   if (config.providers?.[id]) return config.providers[id];
   if (id === "gemini") return config.geminiAcpPath ? { command: config.geminiAcpPath, args: [] } : undefined;
-  const pkg = id === "claude" ? "@agentclientprotocol/claude-agent-acp@0.93.0" : "@agentclientprotocol/codex-acp@2.2.2";
-  return { command: process.platform === "win32" ? "npx.cmd" : "npx", args: ["-y", pkg] };
+  const name = id === "claude" ? "claude-agent-acp" : "codex-acp";
+  const manifest = createRequire(import.meta.url).resolve(`@agentclientprotocol/${name}/package.json`);
+  const pkg = JSON.parse(readFileSync(manifest, "utf8"));
+  const bin = typeof pkg.bin === "string" ? pkg.bin : pkg.bin?.[name];
+  if (typeof bin !== "string") throw new Error(`Missing bin script for ${name}; reinstall helper dependencies.`);
+  return { command: process.execPath, args: [resolve(dirname(manifest), bin)] };
 }
 
 export async function resolveCommand(command: string): Promise<string | undefined> {

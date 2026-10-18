@@ -138,6 +138,11 @@ const state = {
   provider: "claude",
   status: {}, // ProviderId -> ProviderStatus
   sessionId: null,
+  promptCapabilities: null,
+  configOptions: [],
+  pendingConfig: new Set(),
+  sessionConfigApplied: false,
+  attachments: [], // array of { id, file, isImg, thumbUrl }
   running: false,
   started: false,
   signInNote: "", // set by sign_in_required for the current provider
@@ -149,6 +154,121 @@ const state = {
   autoDismissed: false,
 };
 const send = (msg) => port.postMessage(msg);
+
+// ---- storage helpers for provider configs ----
+async function getSavedConfig(provider, optionId) {
+  const key = `config:${provider}:${optionId}`;
+  if (!isMock && globalThis.chrome?.storage?.local) {
+    try {
+      const res = await chrome.storage.local.get([key]);
+      return res ? res[key] : null;
+    } catch {
+      return null;
+    }
+  }
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+async function saveConfig(provider, optionId, value) {
+  const key = `config:${provider}:${optionId}`;
+  if (!isMock && globalThis.chrome?.storage?.local) {
+    try {
+      await chrome.storage.local.set({ [key]: value });
+    } catch {}
+  } else {
+    try {
+      localStorage.setItem(key, value);
+    } catch {}
+  }
+}
+
+// ---- session settings bar ----
+function getOptionRank(opt) {
+  const cat = opt.category?.toLowerCase() || "";
+  const id = opt.id?.toLowerCase() || "";
+  if (cat === "model" || id === "model") return 1;
+  if (cat === "thought_level" || id === "thought_level" || id === "reasoning" || id === "reasoning_effort" || id === "effort") return 2;
+  if (cat === "mode" || id === "mode") return 3;
+  return 4;
+}
+
+function getOptionLabel(opt) {
+  const cat = opt.category?.toLowerCase();
+  if (cat === "thought_level") return "Reasoning";
+  return opt.name || opt.id;
+}
+
+function renderSettings() {
+  const box = $("settings");
+  if (!box) return;
+  if (!state.configOptions || state.configOptions.length === 0) {
+    box.hidden = true;
+    box.replaceChildren();
+    return;
+  }
+
+  const sorted = [...state.configOptions].sort((a, b) => getOptionRank(a) - getOptionRank(b));
+  box.replaceChildren(
+    ...sorted.map((opt) => {
+      const labelText = getOptionLabel(opt);
+      const selectId = `config-opt-${opt.id}`;
+      const label = el("label", "setting-label", labelText);
+      label.setAttribute("for", selectId);
+
+      const select = el("select", "setting-select");
+      select.id = selectId;
+      select.setAttribute("aria-label", labelText);
+
+      for (const choice of opt.options || []) {
+        const o = el("option", "", choice.name);
+        o.value = choice.value;
+        select.append(o);
+      }
+      select.value = opt.currentValue;
+
+      if (state.pendingConfig.has(opt.id)) {
+        select.disabled = true;
+      }
+
+      select.onchange = () => {
+        const val = select.value;
+        state.pendingConfig.add(opt.id);
+        select.disabled = true;
+        saveConfig(state.provider, opt.id, val);
+        send({ type: "set_config", sessionId: state.sessionId, optionId: opt.id, value: val });
+      };
+
+      return el("div", "setting-group", label, select);
+    }),
+  );
+  box.hidden = false;
+}
+
+async function handleSessionConfig(m) {
+  if (m.sessionId !== state.sessionId) return;
+  state.configOptions = m.options || [];
+
+  if (!state.sessionConfigApplied) {
+    state.sessionConfigApplied = true;
+    for (const opt of state.configOptions) {
+      const saved = await getSavedConfig(state.provider, opt.id);
+      if (saved && saved !== opt.currentValue && opt.options?.some((o) => o.value === saved)) {
+        state.pendingConfig.add(opt.id);
+        send({ type: "set_config", sessionId: state.sessionId, optionId: opt.id, value: saved });
+      }
+    }
+  } else {
+    for (const opt of state.configOptions) {
+      state.pendingConfig.delete(opt.id);
+      saveConfig(state.provider, opt.id, opt.currentValue);
+    }
+  }
+  renderSettings();
+}
 
 // ---- providers + sign-in ----
 function renderProviders() {
@@ -206,10 +326,34 @@ function setEmpty(text) {
   messagesEl.replaceChildren(text ? el("div", "empty", text) : "");
 }
 
-function addUser(text) {
+function addUser(text, attachments) {
   stickyScroll(() => {
     messagesEl.querySelector(".empty")?.remove();
-    messagesEl.append(el("div", "msg user", text));
+    const bubble = el("div", "msg user");
+    if (attachments && attachments.length > 0) {
+      const attsEl = el("div", "msg-attachments");
+      for (const att of attachments) {
+        if (att.kind === "image") {
+          const img = el("img", "msg-thumb");
+          img.src = `data:${att.mimeType};base64,${att.data}`;
+          img.alt = att.name;
+          img.title = att.name;
+          attsEl.append(img);
+        } else {
+          const icon = el("span", "", "📄");
+          icon.setAttribute("aria-hidden", "true");
+          const name = el("span", "file-name", att.name);
+          const pill = el("div", "msg-file-pill", icon, name);
+          pill.title = att.name;
+          attsEl.append(pill);
+        }
+      }
+      bubble.append(attsEl);
+    }
+    if (text) {
+      bubble.append(el("div", "msg-text", text));
+    }
+    messagesEl.append(bubble);
   });
 }
 
@@ -256,7 +400,8 @@ function appendDelta(kind, text) {
   }
   cur.seg.raw += text;
   cur.dirty.add(cur.seg);
-  renderTimer ||= setTimeout(renderDirty, 30);
+  // Re-rendering parses the whole segment, so redraw less often as it grows (30 ms -> 250 ms max).
+  renderTimer ||= setTimeout(renderDirty, Math.min(250, 30 + (cur.seg.raw.length >> 8)));
 }
 
 const TOOL_ICON = { running: "…", done: "✓", failed: "✗" };
@@ -318,7 +463,10 @@ function setRunning(r) {
   updateSendEnabled();
 }
 function updateSendEnabled() {
-  $("send").disabled = !state.sessionId;
+  const hasText = Boolean(input.value.trim().length > 0);
+  const hasAttachments = state.attachments.length > 0;
+  $("send").disabled = !state.sessionId || (!hasText && !hasAttachments);
+  updateAttachCapabilities();
 }
 
 $("stop").onclick = () => state.sessionId && send({ type: "cancel", sessionId: state.sessionId });
@@ -331,6 +479,11 @@ function newChat() {
   state.signInNote = "";
   state.chips.clear();
   state.autoTabId = null;
+  state.configOptions = [];
+  state.pendingConfig.clear();
+  state.sessionConfigApplied = false;
+  clearAttachments();
+  renderSettings();
   renderChips();
   state.tools.clear();
   state.perms.clear();
@@ -379,8 +532,14 @@ function onMessage(m) {
     case "session_started":
       if (m.provider !== state.provider || state.sessionId) break;
       state.sessionId = m.sessionId;
+      state.promptCapabilities = m.promptCapabilities || { image: true, audio: false, embeddedContext: true };
+      state.sessionConfigApplied = false;
+      updateAttachCapabilities();
       setEmpty("Ask about this page. Type @ to add other tabs.");
       updateSendEnabled();
+      break;
+    case "session_config":
+      handleSessionConfig(m);
       break;
     case "text_delta":
       appendDelta("text", m.text);
@@ -399,6 +558,10 @@ function onMessage(m) {
       break;
     case "error":
       showError(m.message);
+      if (state.pendingConfig.size > 0) {
+        state.pendingConfig.clear();
+        renderSettings();
+      }
       break;
     // tool_call is handled by the background and never reaches the panel.
   }
@@ -511,6 +674,223 @@ function pickMention(tab) {
   input.focus();
 }
 
+// ---- attachments ----
+const MAX_ATTACHMENTS = 10;
+const MAX_FILE_SIZE = 20 * 1024 * 1024; // 20 MB
+let attCounter = 0;
+
+const TEXT_EXTS = new Set([
+  "txt", "md", "markdown", "mdown", "json", "jsonl", "json5", "csv", "tsv",
+  "js", "jsx", "mjs", "cjs", "ts", "tsx", "html", "htm", "css", "scss", "sass", "less",
+  "xml", "svg", "yaml", "yml", "toml", "ini", "env", "conf", "config",
+  "py", "rb", "rs", "go", "java", "c", "cpp", "cc", "cxx", "h", "hpp",
+  "cs", "php", "sh", "bash", "zsh", "fish", "ps1", "bat", "cmd",
+  "sql", "r", "swift", "kt", "kts", "lua", "dart", "scala", "clj",
+  "diff", "patch", "log", "vue", "svelte", "graphql", "gql", "proto",
+]);
+
+function isTextLike(file) {
+  if (file.type) {
+    if (file.type.startsWith("text/")) return true;
+    if (
+      file.type === "application/json" ||
+      file.type === "application/javascript" ||
+      file.type === "application/typescript" ||
+      file.type === "application/xml" ||
+      file.type.includes("yaml") ||
+      file.type.includes("csv")
+    ) {
+      return true;
+    }
+  }
+  const ext = file.name.split(".").pop()?.toLowerCase();
+  return ext ? TEXT_EXTS.has(ext) : false;
+}
+
+function isImage(file) {
+  if (file.type && file.type.startsWith("image/")) return true;
+  const ext = file.name.split(".").pop()?.toLowerCase();
+  return ["png", "jpg", "jpeg", "gif", "webp", "bmp", "ico", "avif"].includes(ext);
+}
+
+function formatSize(bytes) {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function readFileAsBase64(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = reader.result;
+      if (typeof result === "string") {
+        const commaIdx = result.indexOf(",");
+        resolve(commaIdx >= 0 ? result.slice(commaIdx + 1) : result);
+      } else {
+        reject(new Error("Expected string from readAsDataURL"));
+      }
+    };
+    reader.onerror = () => reject(reader.error || new Error("Failed to read file"));
+    reader.readAsDataURL(file);
+  });
+}
+
+function readFileAsText(file) {
+  if (typeof file.text === "function") {
+    return file.text();
+  }
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = () => reject(reader.error || new Error("Failed to read text"));
+    reader.readAsText(file);
+  });
+}
+
+function updateAttachCapabilities() {
+  const noImage = state.promptCapabilities?.image === false;
+  const attachBtn = $("attach-btn");
+  const fileInput = $("file-input");
+  if (!attachBtn || !fileInput) return;
+  if (!state.sessionId) {
+    attachBtn.disabled = true;
+    attachBtn.title = "Starting session…";
+    return;
+  }
+  attachBtn.disabled = state.running;
+  if (noImage) {
+    attachBtn.title = "Image attachments are disabled because this provider does not support images.";
+    fileInput.accept = ".txt,.pdf,.json,.md,.csv,.js,.ts,.py,.html,.css,.doc,.docx,.xml,.yaml,.zip";
+  } else {
+    attachBtn.title = "Attach files or images";
+    fileInput.removeAttribute("accept");
+  }
+}
+
+function addFiles(fileList) {
+  const files = Array.from(fileList);
+  if (!files.length) return;
+
+  if (state.attachments.length + files.length > MAX_ATTACHMENTS) {
+    showError(`Maximum ${MAX_ATTACHMENTS} attachments allowed.`);
+    return;
+  }
+
+  for (const file of files) {
+    if (file.size > MAX_FILE_SIZE) {
+      showError(`"${file.name}" exceeds the 20 MB limit (${formatSize(file.size)}).`);
+      return;
+    }
+    if (isImage(file) && state.promptCapabilities?.image === false) {
+      showError("Image attachments are not supported by the current provider.");
+      return;
+    }
+  }
+
+  for (const file of files) {
+    const img = isImage(file);
+    const thumbUrl = img ? URL.createObjectURL(file) : null;
+    state.attachments.push({
+      id: `att-${++attCounter}`,
+      file,
+      isImg: img,
+      thumbUrl,
+    });
+  }
+
+  renderAttachmentChips();
+  updateSendEnabled();
+}
+
+function removeAttachment(id) {
+  const idx = state.attachments.findIndex((a) => a.id === id);
+  if (idx !== -1) {
+    const [att] = state.attachments.splice(idx, 1);
+    if (att.thumbUrl) URL.revokeObjectURL(att.thumbUrl);
+    renderAttachmentChips();
+    updateSendEnabled();
+  }
+}
+
+function clearAttachments() {
+  for (const att of state.attachments) {
+    if (att.thumbUrl) URL.revokeObjectURL(att.thumbUrl);
+  }
+  state.attachments = [];
+  renderAttachmentChips();
+  updateSendEnabled();
+}
+
+function renderAttachmentChips() {
+  const container = $("attachment-chips");
+  if (!container) return;
+  if (state.attachments.length === 0) {
+    container.hidden = true;
+    container.replaceChildren();
+    return;
+  }
+
+  container.replaceChildren(
+    ...state.attachments.map((item) => {
+      const delBtn = el("button", "att-del", "×");
+      delBtn.type = "button";
+      delBtn.setAttribute("aria-label", `Remove attachment: ${item.file.name}`);
+      delBtn.onclick = () => removeAttachment(item.id);
+
+      const nameSpan = el("span", "att-name", item.file.name);
+      nameSpan.title = item.file.name;
+      const sizeSpan = el("span", "att-size", formatSize(item.file.size));
+      const infoDiv = el("div", "att-info", nameSpan, sizeSpan);
+
+      if (item.isImg) {
+        const img = el("img", "att-thumb");
+        img.src = item.thumbUrl;
+        img.alt = item.file.name;
+        return el("li", "att-chip image", img, infoDiv, delBtn);
+      } else {
+        const icon = el("span", "att-file-icon", "📄");
+        icon.setAttribute("aria-hidden", "true");
+        return el("li", "att-chip file", icon, infoDiv, delBtn);
+      }
+    }),
+  );
+  container.hidden = false;
+}
+
+async function processAttachments(items) {
+  const result = [];
+  for (const item of items) {
+    const { file, isImg } = item;
+    if (isImg) {
+      const data = await readFileAsBase64(file);
+      result.push({
+        kind: "image",
+        name: file.name,
+        mimeType: file.type || "image/png",
+        data,
+      });
+    } else if (isTextLike(file)) {
+      const text = await readFileAsText(file);
+      result.push({
+        kind: "file",
+        name: file.name,
+        mimeType: file.type || "text/plain",
+        text,
+      });
+    } else {
+      const data = await readFileAsBase64(file);
+      result.push({
+        kind: "file",
+        name: file.name,
+        mimeType: file.type || "application/octet-stream",
+        data,
+      });
+    }
+  }
+  return result;
+}
+
 // ---- composer ----
 function autosize() {
   input.style.height = "auto";
@@ -520,6 +900,7 @@ function autosize() {
 input.addEventListener("input", () => {
   autosize();
   updateMention();
+  updateSendEnabled();
 });
 input.addEventListener("click", updateMention);
 input.addEventListener("blur", closeMention);
@@ -546,27 +927,104 @@ input.addEventListener("keydown", (e) => {
   }
 });
 
+input.addEventListener("paste", (e) => {
+  const files = e.clipboardData?.files;
+  if (files && files.length > 0) {
+    e.preventDefault();
+    addFiles(files);
+  }
+});
+
+const dropOverlay = $("drop-overlay");
+let dragCounter = 0;
+
+window.addEventListener("dragenter", (e) => {
+  if (!e.dataTransfer?.types?.includes("Files")) return;
+  e.preventDefault();
+  dragCounter++;
+  if (dropOverlay) dropOverlay.hidden = false;
+});
+
+window.addEventListener("dragover", (e) => {
+  if (!e.dataTransfer?.types?.includes("Files")) return;
+  e.preventDefault();
+  e.dataTransfer.dropEffect = "copy";
+});
+
+window.addEventListener("dragleave", (e) => {
+  if (!e.dataTransfer?.types?.includes("Files")) return;
+  e.preventDefault();
+  dragCounter--;
+  if (dragCounter <= 0) {
+    dragCounter = 0;
+    if (dropOverlay) dropOverlay.hidden = true;
+  }
+});
+
+window.addEventListener("drop", (e) => {
+  if (!e.dataTransfer?.types?.includes("Files")) return;
+  e.preventDefault();
+  dragCounter = 0;
+  if (dropOverlay) dropOverlay.hidden = true;
+  if (e.dataTransfer.files?.length) {
+    addFiles(e.dataTransfer.files);
+  }
+});
+
+const attachBtn = $("attach-btn");
+const fileInput = $("file-input");
+if (attachBtn && fileInput) {
+  attachBtn.addEventListener("click", () => {
+    fileInput.value = "";
+    fileInput.click();
+  });
+  fileInput.addEventListener("change", () => {
+    if (fileInput.files?.length) {
+      addFiles(fileInput.files);
+    }
+  });
+}
+
 $("composer").addEventListener("submit", (e) => {
   e.preventDefault();
   submit();
 });
 
-function submit() {
+async function submit() {
   const text = input.value.trim();
-  if (!text || state.running || !state.sessionId) return;
-  const msg = { type: "prompt", sessionId: state.sessionId, text };
-  if (state.chips.size) msg.contextTabIds = [...state.chips.keys()];
+  const hasAtts = state.attachments.length > 0;
+  if ((!text && !hasAtts) || state.running || !state.sessionId) return;
+
+  const rawAtts = [...state.attachments];
   input.value = "";
   autosize();
   closeMention();
-  addUser(text);
+  clearAttachments();
+
+  let processed = [];
+  if (rawAtts.length > 0) {
+    try {
+      processed = await processAttachments(rawAtts);
+    } catch (e) {
+      showError(`Failed to process attachment: ${e?.message || e}`);
+      return;
+    }
+  }
+
+  addUser(text, processed);
   setRunning(true);
+
+  const msg = { type: "prompt", sessionId: state.sessionId, text };
+  if (state.chips.size) msg.contextTabIds = [...state.chips.keys()];
+  if (processed.length > 0) msg.attachments = processed;
   send(msg);
 }
 
 // ---- start ----
 renderProviders();
+renderSettings();
 renderChips();
+renderAttachmentChips();
 setEmpty("Connecting…");
 updateSendEnabled();
 send({ type: "hello", version: PROTOCOL_VERSION });

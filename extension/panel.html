@@ -13,6 +13,8 @@
     <button id="new-chat" type="button">New chat</button>
   </header>
 
+  <div id="settings" class="settings-bar" role="group" aria-label="Session settings" hidden></div>
+
   <div id="signin" class="bar" role="status" hidden>
     <span id="signin-text"></span>
     <button id="signin-btn" type="button">Sign in</button>
@@ -25,14 +27,32 @@
 
   <main id="messages" role="log" aria-live="polite" aria-label="Conversation" tabindex="0"></main>
 
+  <div id="drop-overlay" class="drop-overlay" hidden aria-hidden="true">
+    <div class="drop-zone-content">
+      <svg class="drop-icon" viewBox="0 0 24 24" width="32" height="32" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+        <polyline points="17 8 12 3 7 8"></polyline>
+        <line x1="12" y1="3" x2="12" y2="15"></line>
+      </svg>
+      <span>Drop files to attach</span>
+    </div>
+  </div>
+
   <form id="composer" autocomplete="off">
     <ul id="chips" aria-label="Tabs included as context"></ul>
+    <ul id="attachment-chips" class="attachment-chips" aria-label="Attached files" hidden></ul>
     <div class="field">
       <ul id="mentions" role="listbox" aria-label="Open tabs" hidden></ul>
       <textarea id="input" rows="1" aria-label="Message" placeholder="Ask about this page. Type @ to add tabs."
         role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="mentions"></textarea>
     </div>
     <div class="actions">
+      <input type="file" id="file-input" multiple hidden>
+      <button id="attach-btn" type="button" aria-label="Attach files" title="Attach files">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"></path>
+        </svg>
+      </button>
       <span class="hint">Enter to send, Shift+Enter for a new line</span>
       <button id="send" type="submit">Send</button>
       <button id="stop" type="button" hidden>Stop</button>

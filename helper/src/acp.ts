@@ -1,13 +1,16 @@
 import { execFile, spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { Readable, Writable } from "node:stream";
-import { ClientApp, ndJsonStream, type ClientConnection, type RequestPermissionRequest, type RequestPermissionResponse, type SessionNotification } from "@agentclientprotocol/sdk";
-import type { ProviderId } from "../../shared/protocol.js";
+import { ClientApp, ndJsonStream, type AgentCapabilities, type ClientConnection, type RequestPermissionRequest, type RequestPermissionResponse, type SessionNotification } from "@agentclientprotocol/sdk";
+import type { PromptCapabilities, ProviderId } from "../../shared/protocol.js";
 import { adapterEnvironment, loadConfig, providerCommand, resolveCommand } from "./providers.js";
 
 export class Adapter {
   readonly connection: ClientConnection;
   readonly stopped: Promise<void>;
+  promptCapabilities: PromptCapabilities = { image: false, audio: false, embeddedContext: false };
   authenticating = false;
+  capabilities: AgentCapabilities = {};
+  idleMs = 60_000;
   private stderrLine = "";
   private seenUrls = new Set<string>();
   private urlTimer?: NodeJS.Timeout;
@@ -49,7 +52,8 @@ export class Adapter {
   }
 
   static async launch(provider: ProviderId, hooks: ConstructorParameters<typeof Adapter>[2], signal: AbortSignal): Promise<Adapter> {
-    const command = providerCommand(provider, await loadConfig());
+    const config = await loadConfig();
+    const command = providerCommand(provider, config);
     const executable = command && await resolveCommand(command.command);
     signal.throwIfAborted();
     if (!command || !executable) throw new Error(provider === "gemini" ?
@@ -64,6 +68,7 @@ export class Adapter {
     const child = shell ? spawn([executable, ...command.args].map(quote).join(" "), [], { shell: true, windowsHide: true, env: adapterEnvironment(), stdio: "pipe" }) :
       spawn(executable, command.args, { windowsHide: true, env: adapterEnvironment(), stdio: "pipe" });
     const adapter = new Adapter(provider, child, hooks);
+    adapter.idleMs = (config.idleSeconds ?? 60) * 1000;
     const abort = () => adapter.close(new Error("Helper disconnected"));
     signal.addEventListener("abort", abort, { once: true });
     void adapter.connection.closed.then(() => signal.removeEventListener("abort", abort));
@@ -75,6 +80,13 @@ export class Adapter {
         clientInfo: { name: "ai-side-panel", version: "1.0.0" },
       });
       if (reply.protocolVersion !== 1) throw new Error("Adapter does not support ACP protocol version 1");
+      adapter.capabilities = reply.agentCapabilities ?? {};
+      const capabilities = reply.agentCapabilities?.promptCapabilities;
+      adapter.promptCapabilities = {
+        image: capabilities?.image ?? false,
+        audio: capabilities?.audio ?? false,
+        embeddedContext: capabilities?.embeddedContext ?? false,
+      };
       return adapter;
     } catch (error) { adapter.close(error); await adapter.stopped; throw error; } finally { clearTimeout(timer); }
   }
