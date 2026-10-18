@@ -163,7 +163,7 @@ export class Helper {
         target ? this.sessions.get(target)?.adapter.provider : value.type === "prewarm" ? value.provider : undefined;
       if (provider) this.active.set(provider, (this.active.get(provider) ?? 0) + 1);
       switch (value.type) {
-        case "hello": this.send({ type: "hello_ack", version: PROTOCOL_VERSION }); break;
+        case "hello": this.send({ type: "hello_ack", version: PROTOCOL_VERSION }); timing(`helper ready ${Math.round(process.uptime() * 1000)}ms after process start`); break;
         case "list_providers": await this.providers(); break;
         case "settings": {
           this.runtimePcAccess = value.pcAccess;
