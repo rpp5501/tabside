@@ -3,8 +3,9 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const file = join(dirname(fileURLToPath(import.meta.url)), ".tmp/metrics.jsonl");
+const file = join(dirname(fileURLToPath(import.meta.url)), `.tmp/metrics-${process.pid}.jsonl`);
 export default class MetricsReporter {
+  constructor() { process.env.AISP_E2E_METRICS_FILE = file; }
   onBegin() { mkdirSync(dirname(file), { recursive: true }); writeFileSync(file, ""); }
   onEnd() {
     if (!existsSync(file)) return;

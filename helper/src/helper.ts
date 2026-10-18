@@ -135,6 +135,7 @@ function validateMessage(value: unknown): asserts value is PanelToHelper {
 }
 
 export class Helper {
+  private deltas = new Map<string, { message: Extract<HelperToPanel, { type: "text_delta" | "thought_delta" }>; bytes: number; timer?: NodeJS.Timeout }>();
   private adapters = new Map<ProviderId, Promise<Adapter>>();
   private sessions = new Map<string, Session>();
   private states = new Map<ProviderId, SignInState>();
@@ -152,7 +153,34 @@ export class Helper {
   private resumingRemotes = new Set<string>();
   private signIns = new Map<ProviderId, { requestId?: string }>();
 
-  constructor(private send: (msg: HelperToPanel) => void) {}
+  constructor(private write: (msg: HelperToPanel) => void) {}
+
+  private flushDelta(id: string, ended = false): void {
+    const pending = this.deltas.get(id);
+    if (!pending) return;
+    clearTimeout(pending.timer); pending.timer = undefined;
+    if (pending.message.text) this.write({ ...pending.message });
+    pending.message.text = ""; pending.bytes = 0;
+    if (ended) this.deltas.delete(id);
+  }
+
+  private send = (msg: HelperToPanel): void => {
+    if (msg.type === "text_delta" || msg.type === "thought_delta") {
+      let pending = this.deltas.get(msg.sessionId);
+      if (pending && pending.message.type !== msg.type) { this.flushDelta(msg.sessionId, true); pending = undefined; }
+      // Lead each consecutive run immediately; only subsequent chunks wait for the window.
+      if (!pending) {
+        this.write(msg); this.deltas.set(msg.sessionId, { message: { ...msg, text: "" }, bytes: 0 }); return;
+      }
+      pending.message.text += msg.text; pending.bytes += Buffer.byteLength(msg.text, "utf8");
+      if (pending.bytes >= 16 * 1024) this.flushDelta(msg.sessionId);
+      else pending.timer ??= setTimeout(() => this.flushDelta(msg.sessionId), 30);
+      return;
+    }
+    if ("sessionId" in msg && msg.sessionId) this.flushDelta(msg.sessionId, true);
+    else if (msg.type === "error") for (const id of this.deltas.keys()) this.flushDelta(id, true);
+    this.write(msg);
+  };
 
   private browserBridge(): Promise<BrowserBridge> {
     return this.bridgeReady ??= (async () => {
@@ -676,6 +704,7 @@ export class Helper {
 
   // ended: the session is gone (not just a turn), so the bridge also forgets which documents it announced.
   private cancelPending(id: string, ended = false): void {
+    this.flushDelta(id, true);
     for (const permission of this.permissions.values()) if (permission.sessionId === id) permission.finish(false);
     this.bridge?.cancelSession(id, ended);
   }
@@ -683,6 +712,7 @@ export class Helper {
   async close(): Promise<void> {
     if (this.closing) return;
     this.closing = true;
+    for (const id of this.deltas.keys()) this.flushDelta(id, true);
     // Abort callbacks can remove adapters before the first awaited operation.
     const adapters = [...this.adapters.values()];
     for (const timer of this.idleTimers.values()) clearTimeout(timer);
@@ -695,6 +725,7 @@ export class Helper {
       try { const a = await adapter; a.close(); await a.stopped; } catch { /* failed launch already stops its child */ }
     }));
     await Promise.all([...this.stopping].map(adapter => adapter.stopped));
+    for (const id of this.deltas.keys()) this.flushDelta(id, true);
     await Promise.all([...this.sessions.values()].map(s => rm(s.cwd, { recursive: true, force: true }).catch(() => {})));
     await Promise.all(this.removals);
   }

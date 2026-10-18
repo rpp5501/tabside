@@ -72,6 +72,35 @@ async function harness(t: TestContext, mode = "normal", windowsCommand = false, 
   } };
 }
 
+test("tiny ACP chunks coalesce without changing text, thought, tool or turn ordering", { timeout: 20_000 }, async t => {
+  const h = await harness(t); const sessionId = await h.session();
+  h.send({ type: "prompt", sessionId, text: "coalesce-turn" });
+  await h.next("turn_done");
+  const events = h.messages.filter(m => m.type === "text_delta" || m.type === "thought_delta" || m.type === "tool_status");
+  const tool = events.findIndex(m => m.type === "tool_status");
+  const thought = events.findIndex(m => m.type === "thought_delta");
+  const tail = events.findIndex((m, i) => i > thought && m.type === "text_delta");
+  const text = (items: typeof events) => items.map(m => "text" in m ? m.text : "").join("");
+  assert.equal(text(events.slice(0, tool)), Array.from({ length: 640 }, (_, i) => `${i}:😀\n`).join(""));
+  assert.equal(text(events.slice(thought, tail)), Array.from({ length: 300 }, (_, i) => `think${i} `).join(""));
+  assert.equal(text(events.slice(tail)), Array.from({ length: 640 }, (_, i) => `tail${i} `).join(""));
+  assert.ok(tool > 0 && thought === tool + 1 && tail > thought);
+  assert.ok(events.length < 50, `1580 chunks should coalesce, got ${events.length} frames`);
+  assert.equal(h.received.at(-1), "turn_done");
+});
+
+for (const action of ["cancel", "close_session"] as const) test(`${action} retains every ACP chunk already received`, { timeout: 20_000 }, async t => {
+  const h = await harness(t); const sessionId = await h.session();
+  h.send({ type: "prompt", sessionId, text: "coalesce-wait" });
+  const first = await h.next("text_delta");
+  assert.equal(first.text, "0:😀\n", "the first chunk is sent immediately");
+  h.send({ type: action, sessionId });
+  assert.equal((await h.next("turn_done")).stopReason, "cancelled");
+  const rest = h.messages.filter(m => m.type === "text_delta").map(m => m.text).join("");
+  assert.equal(first.text + rest, Array.from({ length: 640 }, (_, i) => `${i}:😀\n`).join(""));
+  assert.ok(h.received.filter(type => type === "text_delta").length < 30);
+});
+
 test("session advertises prompt capabilities followed by only select config options", { timeout: 20_000 }, async t => {
   const h = await harness(t);
   h.send({ type: "new_session", provider: "codex" });
