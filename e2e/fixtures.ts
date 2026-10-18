@@ -167,6 +167,8 @@ export class Panel {
   readonly chips = this.page.locator("#chips li");
   readonly attach = this.page.locator("#attach-btn");
   readonly share = this.page.locator("#share-screen-btn");
+  readonly selectArea = this.page.locator("#select-area-btn");
+  async stopShare() { await this.press(this.page.locator("#stop-share-btn")); }
   constructor(readonly page: Page, readonly ext: Ext, readonly over?: Page) {
     page.on("pageerror", e => this.errors.push(`pageerror: ${e.message}`));
     page.on("console", m => { if (m.type() === "error") this.errors.push(`console.error: ${m.text()}`); });
