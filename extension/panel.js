@@ -226,7 +226,7 @@ function renderSettings() {
         select.disabled = true;
       }
 
-      select.onfocus = prewarm;
+      select.onfocus = () => prewarm();
       select.onchange = () => {
         const val = select.value;
         state.pendingConfig.set(opt.id, val);
@@ -1010,7 +1010,7 @@ function setAutoTab(tab) {
 }
 
 if (!isMock && chrome.tabs?.onActivated) {
-  chrome.tabs.onActivated.addListener(({ tabId }) => chrome.tabs.get(tabId).then(setAutoTab, () => {}));
+  chrome.tabs.onActivated.addListener(({ tabId }) => chrome.tabs.get(tabId).then((tab) => { setAutoTab(tab); prewarm(1000); }, () => {})); // a PDF tab is fetched before the question
   // Keep chips current when a tab navigates (the chip shows the page the AI will read).
   chrome.tabs.onUpdated?.addListener((tabId, change, tab) => {
     if (state.chips.has(tabId) && (change.title || change.url)) { state.chips.set(tabId, tab); renderChips(); }
@@ -1783,8 +1783,8 @@ async function captureActivePdfView() {
 
 // The user is about to send: wake a suspended session and prepare PDF tabs while they type.
 let lastPrewarm = 0;
-function prewarm() {
-  if (!state.sessionId || state.running || Date.now() - lastPrewarm < 15_000) return;
+function prewarm(minGapMs = 15_000) {
+  if (!state.sessionId || state.running || Date.now() - lastPrewarm < minGapMs) return;
   lastPrewarm = Date.now();
   send({ type: "prewarm", sessionId: state.sessionId, ...(state.chips.size ? { contextTabIds: [...state.chips.keys()] } : {}) });
 }
