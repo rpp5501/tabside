@@ -9,6 +9,7 @@ export function createDocument() {
       this.childNodes = [];
       this.parentNode = null;
       this.attributes = new Map();
+      this.dataset = {};
       this.style = {};
       this.listeners = new Map();
       this.value = "";
@@ -65,6 +66,7 @@ export function createDocument() {
   }
   const ids = new Map();
   return {
+    compatMode: "CSS1Compat",
     createElement: tag => new Node(tag),
     createDocumentFragment: () => new Node("#fragment"),
     createTextNode: text => new Node("#text", text),

@@ -2,22 +2,23 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createDocument, serialize } from "./dom-harness.js";
-import { renderMarkdown, safeUrl } from "../markdown.js";
+import { renderMarkdown, safeUrl, mathReady } from "../markdown.js";
+await mathReady;
 
 globalThis.document = createDocument();
 
-function checkStream(source, step = 1) {
+function checkStream(source, step = 1, ctx) {
   const target = document.createElement("div");
   let offset = 0, nodes = 0;
   const progress = {};
   for (let end = step; end < source.length + step; end += step) {
     const raw = source.slice(0, end);
-    const fragment = renderMarkdown(raw.slice(offset), progress);
+    const fragment = renderMarkdown(raw.slice(offset), ctx, progress);
     while (target.childNodes.length > nodes) target.childNodes[nodes].remove();
     target.append(fragment);
     offset += progress.stableLength;
     nodes += progress.stableNodes;
-    assert.equal(target.childNodes.map(serialize).join(""), serialize(renderMarkdown(raw)), `prefix: ${JSON.stringify(raw)}`);
+    assert.equal(target.childNodes.map(serialize).join(""), serialize(renderMarkdown(raw, ctx)), `prefix: ${JSON.stringify(raw)}`);
   }
   return { target, offset, nodes };
 }
@@ -45,7 +46,7 @@ test("streaming checkpoints preserve completed nodes and bound repeated parsing"
   const first = "# First\n\nparagraph\n\n# Third\n\nlast";
   const progress = {};
   const root = document.createElement("div");
-  root.append(renderMarkdown(first, progress));
+  root.append(renderMarkdown(first, undefined, progress));
   assert.ok(progress.stableLength > 0);
   const node = root.firstChild;
   const { target, offset } = checkStream("# First\n\nparagraph\n\n# Third\n\nlast\n\n".repeat(20), 30);
@@ -74,4 +75,12 @@ test("random markdown token streams preserve parser behavior", () => {
 test("unsafe model URLs remain rejected", () => {
   for (const url of ["javascript:alert(1)", "data:text/html,x", "file:///C:/secret", "chrome://extensions"]) assert.equal(safeUrl(url), null);
   assert.equal(safeUrl("https://example.com"), "https://example.com/");
+});
+
+test("stream checkpoints preserve PDF citations in all markdown block types", () => {
+  const ctx = { docUrl: "file:///C:/reading/paper.pdf#zoom=100" };
+  const source = "# Heading [p. 1]\n\nParagraph [pp. 2-3].\n\n- Item [p. 4]\n- Next [p. 5]\n\n> Quote [p. 6]\n\n| Source | Page |\n|---|---|\n| A | [p. 7] |\n\nEnd [p. 8]\n\nLast.";
+  const { target } = checkStream(source, 3, ctx);
+  const output = serialize(target);
+  for (const page of [1, 2, 4, 5, 6, 7, 8]) assert.ok(output.includes(`file:///C:/reading/paper.pdf#page=${page}`));
 });

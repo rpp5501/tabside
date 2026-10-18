@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { PDFDocument } from "pdf-lib";
+import { Worker } from "node:worker_threads";
 import { DocumentEngine } from "../src/docs/engine.js";
 import { convertPdfToMarkdown } from "../src/docs/converter.js";
 
@@ -95,4 +96,24 @@ test("a malformed PDF releases its loading task and does not prevent subsequent 
   pdf.addPage().drawText("Conversion still works", { x: 20, y: 200 });
   const result = await convertPdfToMarkdown(await pdf.save(), "Recovered");
   assert.match(result.markdown, /Conversion still works/);
+});
+
+test("conversion settles after extraction workers release their resources, including errors", async t => {
+  const activeWorkers = new Set<Worker>();
+  const once = Worker.prototype.once;
+  const emit = Worker.prototype.emit;
+  t.mock.method(Worker.prototype, "once", function (this: Worker, ...args: Parameters<Worker["once"]>) {
+    activeWorkers.add(this);
+    return once.apply(this, args);
+  });
+  t.mock.method(Worker.prototype, "emit", function (this: Worker, ...args: Parameters<Worker["emit"]>) {
+    if (args[0] === "exit") activeWorkers.delete(this);
+    return emit.apply(this, args);
+  });
+  const pdf = await PDFDocument.create();
+  pdf.addPage().drawText("Worker cleanup", { x: 20, y: 200 });
+  await convertPdfToMarkdown(await pdf.save());
+  assert.equal(activeWorkers.size, 0, "successful conversion must wait for worker exit");
+  await assert.rejects(convertPdfToMarkdown(new TextEncoder().encode("invalid PDF")), /Invalid PDF/i);
+  assert.equal(activeWorkers.size, 0, "failed conversion must wait for every worker exit");
 });

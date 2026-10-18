@@ -9,9 +9,11 @@
     "benchmark:runtime": "node scripts/benchmark-runtime.mjs",
     "benchmark:native": "node scripts/benchmark-native.mjs",
     "benchmark:docs": "node --expose-gc scripts/benchmark-docs.mjs",
-    "benchmark:render": "node extension/test/benchmark-render.mjs"
+    "benchmark:render": "node extension/test/benchmark-render.mjs",
+    "test:e2e": "node e2e/run.mjs"
   },
   "devDependencies": {
+    "@playwright/test": "1.56.1",
     "@types/node": "^22.0.0",
     "pdf-lib": "1.17.1",
     "typescript": "^5.6.0"

@@ -44,6 +44,9 @@ export type PanelToHelper =
   | { type: "prompt"; sessionId: string; text: string; contextTabIds?: number[]; attachments?: Attachment[] }
   | { type: "set_config"; sessionId: string; optionId: string; value: string } // change model / effort / mode
   | { type: "cancel"; sessionId: string } // Stop button: abort the current turn
+  | { type: "close_session"; sessionId: string } // chat left (new chat / switch / history): free the agent's session
+  // User is about to act (typing, hovering a provider): launch the provider's adapter, wake a suspended session, prepare PDF tabs.
+  | { type: "prewarm"; provider?: ProviderId; sessionId?: string; contextTabIds?: number[] }
   | { type: "permission_response"; requestId: string; allow: boolean }
   | { type: "tool_result"; callId: string; ok: true; result: unknown }
   | { type: "tool_result"; callId: string; ok: false; error: string };
@@ -52,7 +55,7 @@ export type PanelToHelper =
 export type HelperToPanel =
   | { type: "hello_ack"; version: number }
   | { type: "providers"; providers: ProviderStatus[] }
-  | { type: "operation_done"; provider: ProviderId; operation: "new_session" | "resume_session" | "sign_in" }
+  | { type: "operation_done"; provider?: ProviderId; sessionId?: string; operation: "new_session" | "resume_session" | "sign_in" | "prewarm" | "close_session" }
   | { type: "sign_in_required"; provider: ProviderId; url?: string } // url: vendor sign-in page the panel opens in a tab
   | { type: "session_started"; sessionId: string; provider: ProviderId; promptCapabilities: PromptCapabilities; remoteSessionId: string } // remoteSessionId: the agent's id, saved by the panel for chat history
   | { type: "document_ready"; sessionId: string; docId: string; title: string; pages: number; source: string } // a PDF (tab or attachment) was converted to Markdown and indexed
@@ -111,9 +114,10 @@ export const BROWSER_TOOLS: ToolSpec[] = [
   { name: "screenshot", phase: 2, mutating: false, description: "PNG screenshot of a tab (base64).",
     inputSchema: { type: "object", properties: { tabId } } },
   // Used by the helper (not offered to agents): get a tab's document, e.g. a PDF open in Chrome's viewer.
-  // Result: { url, title, contentType, filePath? } for file:// (the helper reads the file itself) or { ..., data: base64 } for http(s).
+  // Result: { url, title, contentType, filePath? } for file:// (the helper reads the file itself) or { ..., data: base64 } for http(s),
+  // or { url, title, contentType, cached: true } without data when the http(s) URL is in cachedUrls (the helper already has it).
   { name: "fetch_document", phase: 1, mutating: false, description: "Fetch the document shown in a tab (PDF).",
-    inputSchema: { type: "object", properties: { tabId } } },
+    inputSchema: { type: "object", properties: { tabId, cachedUrls: { type: "array" } } } },
 ];
 
 // ---- document tools (served by the helper itself; offered to agents via the aisp_browser MCP server) ----

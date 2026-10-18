@@ -11,6 +11,16 @@ chrome.sidePanel
   .setPanelBehavior({ openPanelOnActionClick: true })
   .catch((err) => console.error("Failed to set side panel behavior:", err));
 
+// Right-click "Ask AI" on selected text, as in Gemini in Chrome: open the panel with the selection ready to ask about.
+chrome.runtime.onInstalled.addListener(() => {
+  chrome.contextMenus.create({ id: "ask-selection", title: "Ask AI about \"%s\"", contexts: ["selection"] });
+});
+chrome.contextMenus.onClicked.addListener((info, tab) => {
+  if (info.menuItemId !== "ask-selection" || !tab) return;
+  chrome.sidePanel.open({ windowId: tab.windowId }).catch(() => {}); // must stay synchronous inside the click gesture
+  void chrome.storage.session.set({ askSelection: info.selectionText });
+});
+
 // Active panel connections (one per window)
 const panelPorts = new Set();
 let nativePort = null;
@@ -100,6 +110,10 @@ function isBusy() {
   return activeTurns.size || pendingOperations.size;
 }
 
+function operationKey(operation, provider, sessionId) {
+  return `${operation}:${sessionId ? `session:${sessionId}` : `provider:${provider || ""}`}`;
+}
+
 async function scheduleIdle() {
   cancelIdle();
   if (panelPorts.size || !nativePort || isBusy()) return;
@@ -139,14 +153,19 @@ async function sendToHelper(msg, expectedPort) {
   await nativeReady;
   if (nativePort !== port) throw new Error("Helper disconnected");
   if (msg.type === "prompt") activeTurns.add(msg.sessionId);
-  if (msg.type === "new_session" || msg.type === "resume_session" || msg.type === "sign_in") {
-    const key = `${msg.type}:${msg.provider}`;
+  if (["new_session", "resume_session", "sign_in", "prewarm", "close_session"].includes(msg.type)) {
+    const key = operationKey(msg.type, msg.provider, msg.sessionId);
     pendingOperations.set(key, (pendingOperations.get(key) || 0) + 1);
   }
   cancelIdle();
   try {
     port.postMessage(msg);
   } catch (err) {
+    if (msg.type === "tool_result" && msg.ok && /length/i.test(err?.message || "")) {
+      // Answer Chrome's native-message size failure so the helper does not wait for its timeout.
+      await sendToHelper({ type: "tool_result", callId: msg.callId, ok: false, error: "The result was too large to send to the helper." }, port);
+      return;
+    }
     if (nativePort === port) {
       nativePort = null;
       helloAck = null;
@@ -164,7 +183,7 @@ async function handleHelperMessage(msg, sourcePort) {
   if (msg.type === "hello_ack") helloAck = msg;
   if (msg.type === "turn_done") activeTurns.delete(msg.sessionId);
   if (msg.type === "operation_done") {
-    const key = `${msg.operation}:${msg.provider}`;
+    const key = operationKey(msg.operation, msg.provider, msg.sessionId);
     const count = pendingOperations.get(key) || 0;
     if (count > 1) pendingOperations.set(key, count - 1);
     else pendingOperations.delete(key);

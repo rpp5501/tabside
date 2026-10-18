@@ -1,20 +1,39 @@
 import { createHash } from "node:crypto";
-import type { PDFDocumentProxy } from "pdfjs-dist/legacy/build/pdf.mjs";
+import { availableParallelism } from "node:os";
+import { Worker } from "node:worker_threads";
+import type { ExtractJob, ExtractResult, RawLine } from "./extract-worker.js";
 import type { DocumentMetadata, DocumentOutlineItem } from "./types.js";
 
-interface RawTextItem {
-  str: string;
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-  fontSize: number;
-}
+// pdfjs runs only inside these workers (see extract-worker.ts) so the helper's event loop stays free
+// and its memory goes back when they exit.
+const WORKER_COUNT = Math.min(4, availableParallelism());
+const WORKER_URL = new URL("./extract-worker.js", import.meta.url);
 
-interface RawLine {
-  y: number;
-  items: RawTextItem[];
-  fontSize: number;
+async function extractInWorkers(pdfBytes: Uint8Array): Promise<ExtractResult[]> {
+  const jobs = Array.from({ length: WORKER_COUNT }, (_, k) =>
+    new Promise<ExtractResult>((resolve, reject) => {
+      // Each worker needs its own copy, transferred (not structured-cloned: 66 MB x N clones are slow).
+      const bytes = new Uint8Array(pdfBytes);
+      const job: ExtractJob = { bytes, k, count: WORKER_COUNT };
+      const worker = new Worker(WORKER_URL, { workerData: job, transferList: [bytes.buffer] });
+      let result: ExtractResult | undefined;
+      let failure: Error | undefined;
+      worker.once("message", (message: ExtractResult) => { result = message; });
+      // pdfjs exceptions (InvalidPDFException...) arrive as plain objects with name and message; keep them Errors.
+      worker.once("error", error => { failure = error instanceof Error ? error : Object.assign(new Error(), error); });
+      worker.once("exit", code => {
+        if (failure) reject(failure);
+        else if (code !== 0 || !result) reject(new Error(`PDF extraction worker exited with code ${code}`));
+        else resolve(result);
+      });
+    }),
+  );
+  // Do not interrupt siblings while pdfjs/native modules initialize or clean up.
+  // Both success and failure return only after every worker has released its heap.
+  const results = await Promise.allSettled(jobs);
+  const failure = results.find(result => result.status === "rejected");
+  if (failure?.status === "rejected") throw failure.reason;
+  return results.map(result => (result as PromiseFulfilledResult<ExtractResult>).value);
 }
 
 export function dehyphenateLines(lines: string[]): string[] {
@@ -48,85 +67,10 @@ function normalizeTitle(s: string): string {
 export async function convertPdfToMarkdown(
   pdfBytes: Uint8Array,
   fallbackTitle?: string,
+  sha: string = createHash("sha256").update(pdfBytes).digest("hex"),
 ): Promise<{ markdown: string; metadata: DocumentMetadata }> {
-  const cleanBytes = new Uint8Array(pdfBytes.buffer.slice(pdfBytes.byteOffset, pdfBytes.byteOffset + pdfBytes.byteLength));
-  const sha = createHash("sha256").update(cleanBytes).digest("hex");
-  // Ordinary chats and cached documents do not need to load the PDF parser.
-  const { getDocument } = await import("pdfjs-dist/legacy/build/pdf.mjs");
-  const task = getDocument({ data: cleanBytes, useSystemFonts: true });
-  try {
-    return await extractDocument(await task.promise, sha, fallbackTitle);
-  } finally {
-    await task.destroy();
-  }
-}
-
-async function extractDocument(
-  doc: PDFDocumentProxy,
-  sha: string,
-  fallbackTitle?: string,
-): Promise<{ markdown: string; metadata: DocumentMetadata }> {
-  const numPages = doc.numPages;
-
-  let pageLabels: string[] | undefined;
-  try {
-    const rawLabels = await doc.getPageLabels();
-    if (Array.isArray(rawLabels) && rawLabels.length === numPages) {
-      pageLabels = rawLabels;
-    }
-  } catch {
-    // Page labels are optional
-  }
-
-  // Extract outline / bookmarks
-  const rawOutline = await doc.getOutline().catch(() => null);
-  const flatOutline: DocumentOutlineItem[] = [];
-
-  async function walkOutline(items: any[], level = 1): Promise<void> {
-    for (const item of items) {
-      if (!item || typeof item !== "object") continue;
-      let dest = item.dest;
-      if (typeof dest === "string") {
-        dest = await doc.getDestination(dest).catch(() => null);
-      }
-      let pageNumber: number | null = null;
-      if (Array.isArray(dest) && dest.length > 0) {
-        if (typeof dest[0] === "number") {
-          pageNumber = dest[0] + 1;
-        } else if (dest[0] && typeof dest[0] === "object") {
-          try {
-            const pageIndex = await doc.getPageIndex(dest[0]);
-            pageNumber = pageIndex + 1;
-          } catch {
-            // Cannot resolve page ref
-          }
-        }
-      }
-
-      const title = typeof item.title === "string" ? item.title.trim() : "";
-      if (pageNumber !== null && title.length > 0) {
-        const idMatch = title.match(/^(?:(?:Chapter|Section)\s+)?(\d+(?:\.\d+)*)\b/i);
-        const label = pageLabels?.[pageNumber - 1]?.trim();
-        flatOutline.push({
-          ...(idMatch ? { id: idMatch[1] } : {}),
-          title,
-          level,
-          page: pageNumber,
-          fromPage: pageNumber,
-          toPage: pageNumber,
-          ...(label ? { label } : {}),
-        });
-      }
-
-      if (Array.isArray(item.items) && item.items.length > 0) {
-        await walkOutline(item.items, level + 1);
-      }
-    }
-  }
-
-  if (Array.isArray(rawOutline) && rawOutline.length > 0) {
-    await walkOutline(rawOutline, 1);
-  }
+  const parts = await extractInWorkers(pdfBytes);
+  const { numPages, pageLabels, outline: flatOutline = [], metaTitle } = parts[0];
 
   // Calculate toPage for each outline item
   for (let i = 0; i < flatOutline.length; i++) {
@@ -154,51 +98,12 @@ async function extractDocument(
     outlineByPage.set(item.fromPage, list);
   }
 
-  // Extract raw lines per page
-  const pageRawLines: { pageNum: number; lines: RawLine[] }[] = [];
-  const allFontSizes: number[] = [];
-  let totalChars = 0;
-
-  for (let p = 1; p <= numPages; p++) {
-    const page = await doc.getPage(p);
-    const content = await page.getTextContent();
-    const rawItems: RawTextItem[] = [];
-
-    for (const item of content.items) {
-      if (!("str" in item) || typeof item.str !== "string" || item.str.length === 0) continue;
-      const x = item.transform[4];
-      const y = item.transform[5];
-      const width = item.width || 0;
-      const height = item.height || 0;
-      const fontSize = Math.hypot(item.transform[0], item.transform[1]) || height || 10;
-      rawItems.push({ str: item.str, x, y, width, height, fontSize });
-      allFontSizes.push(fontSize);
-      totalChars += item.str.trim().length;
-    }
-
-    // Group items into lines by y coordinate (threshold: 2-3 points)
-    const lineBuckets: RawLine[] = [];
-    for (const item of rawItems) {
-      let bucket = lineBuckets.find(b => Math.abs(b.y - item.y) <= Math.max(2, item.height * 0.3));
-      if (!bucket) {
-        bucket = { y: item.y, items: [], fontSize: item.fontSize };
-        lineBuckets.push(bucket);
-      }
-      bucket.items.push(item);
-      if (item.fontSize > bucket.fontSize) bucket.fontSize = item.fontSize;
-    }
-
-    // Sort lines descending by y (top of page to bottom)
-    lineBuckets.sort((a, b) => b.y - a.y);
-
-    // Sort items within each line ascending by x (left to right)
-    for (const line of lineBuckets) {
-      line.items.sort((a, b) => a.x - b.x);
-    }
-
-    pageRawLines.push({ pageNum: p, lines: lineBuckets });
-    page.cleanup();
-  }
+  // Merge the workers' page ranges (they are contiguous and in order)
+  const pageRawLines: { pageNum: number; lines: RawLine[] }[] = parts
+    .flatMap(part => part.pages)
+    .map((lines, i) => ({ pageNum: i + 1, lines }));
+  const allFontSizes = parts.flatMap(part => part.fontSizes);
+  const totalChars = parts.reduce((sum, part) => sum + part.totalChars, 0);
 
   // Scanned PDF check: no text layer
   if (totalChars === 0) {
@@ -348,16 +253,7 @@ async function extractDocument(
   }
 
   // Derive document title
-  let title = fallbackTitle;
-  try {
-    const meta = (await doc.getMetadata().catch(() => null)) as { info?: Record<string, unknown> } | null;
-    const metaTitle = meta?.info?.Title;
-    if (typeof metaTitle === "string" && metaTitle.trim().length > 0) {
-      title = metaTitle.trim();
-    }
-  } catch {
-    // metadata is optional
-  }
+  let title = metaTitle ?? fallbackTitle;
   if (!title && effectiveOutline.length > 0) {
     title = effectiveOutline[0].title;
   }

@@ -23,7 +23,8 @@ function harness({ settings = {}, getSettings } = {}) {
   const chrome = {
     sidePanel: { setPanelBehavior: () => Promise.resolve() },
     storage: { sync: { get: getSettings || (async defaults => ({ ...defaults, ...settings })) }, onChanged },
-    runtime: { id: "test", onConnect, connectNative: () => { const p = port("native"); natives.push(p); return p; } },
+    runtime: { id: "test", onInstalled: event(), onConnect, connectNative: () => { const p = port("native"); natives.push(p); return p; } },
+    contextMenus: { create() {}, onClicked: event() },
   };
   vm.runInNewContext(source, {
     chrome, console,
@@ -167,4 +168,36 @@ test("stale native disconnect and tool responses cannot affect a new helper", as
   assert.equal(h.natives.length, 2);
   old.onMessage.emit({ type: "tool_call", callId: "stale", tool: "list_tabs", args: {} }); await flush();
   assert.equal(h.natives[1].messages.some(m => m.callId === "stale"), false);
+});
+
+test("provider and session prewarm plus close_session protect helper until exact completion", async () => {
+  const h = harness(); const panel = h.connect(); await flush();
+  panel.onMessage.emit({ type: "prewarm", provider: "claude" });
+  panel.onMessage.emit({ type: "prewarm", sessionId: "chat" });
+  panel.onMessage.emit({ type: "close_session", sessionId: "chat" }); await flush();
+  panel.disconnect(); await flush();
+  for (const msg of [
+    { type: "operation_done", operation: "prewarm", provider: "claude" },
+    { type: "operation_done", operation: "prewarm", provider: "claude", sessionId: "chat" },
+  ]) {
+    h.natives[0].onMessage.emit(msg); await flush();
+    assert.equal(h.timers.size, 0);
+  }
+  h.natives[0].onMessage.emit({ type: "operation_done", operation: "close_session", sessionId: "chat" }); await flush();
+  assert.equal(h.timers.size, 1);
+});
+
+test("oversized native tool results return a small error without disconnecting helper", async () => {
+  const h = harness(); h.connect(); await flush();
+  const native = h.natives[0];
+  const postMessage = native.postMessage;
+  native.postMessage = msg => {
+    if (msg.type === "tool_result" && msg.ok) throw new Error("Message length exceeded maximum allowed length");
+    postMessage(msg);
+  };
+  native.onMessage.emit({ type: "tool_call", callId: "big", tool: "fetch_document", args: {} }); await flush();
+  assert.equal(native.disconnected, false);
+  const reply = native.messages.find(m => m.type === "tool_result");
+  assert.equal(reply.ok, false);
+  assert.match(reply.error, /too large/);
 });

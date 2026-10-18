@@ -4,6 +4,7 @@ import { setImmediate } from "node:timers/promises";
 import { Helper } from "../src/helper.js";
 import type { Adapter } from "../src/acp.js";
 import type { ProviderId } from "../../shared/protocol.js";
+import type { HelperToPanel } from "../../shared/protocol.js";
 
 test("helper shutdown awaits adapters removed during abort", async t => {
   const helper = new Helper(() => {});
@@ -24,4 +25,17 @@ test("helper shutdown awaits adapters removed during abort", async t => {
   finishStopped();
   await closing;
   assert.equal(closed, true);
+});
+
+test("no-op session operations always complete with the request's correlation fields", async () => {
+  const messages: HelperToPanel[] = [];
+  const helper = new Helper(message => messages.push(message));
+  try {
+    await helper.handle({ type: "prewarm", sessionId: "gone" });
+    await helper.handle({ type: "close_session", sessionId: "gone" });
+    assert.deepEqual(messages, [
+      { type: "operation_done", operation: "prewarm", sessionId: "gone" },
+      { type: "operation_done", operation: "close_session", sessionId: "gone" },
+    ]);
+  } finally { await helper.close(); }
 });

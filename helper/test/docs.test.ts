@@ -144,12 +144,31 @@ test("PDF converter detects scanned PDF with no text layer", async () => {
   assert.equal(markdown, "no text layer (scanned PDF); OCR not supported yet");
 });
 
+test("PDF converter merges page ranges from every extraction worker in order and rejects invalid PDFs", async () => {
+  const doc = await PDFDocument.create();
+  const pages = 37; // more than any worker count, and not a multiple of it
+  for (let p = 1; p <= pages; p++) doc.addPage([600, 400]).drawText(`Token${p}end content of page ${p}`, { x: 50, y: 300, size: 12 });
+  const { markdown, metadata } = await convertPdfToMarkdown(await doc.save(), "Long", "custom-sha");
+
+  assert.equal(metadata.docId, "custom-sha");
+  assert.equal(metadata.pages, pages);
+  assert.equal(metadata.pageOffsets.length, pages);
+  for (let p = 1; p <= pages; p++) {
+    const start = metadata.pageOffsets[p - 1];
+    const end = p < pages ? metadata.pageOffsets[p] : markdown.length;
+    assert.ok(markdown.slice(start, end).startsWith(`<!-- p. ${p} -->\n`), `marker for page ${p} at its offset`);
+    assert.ok(markdown.slice(start, end).includes(`Token${p}end `), `page ${p} text sits in page ${p}`);
+  }
+
+  await assert.rejects(convertPdfToMarkdown(Buffer.from("not a pdf"), "x"), (error: Error) => error instanceof Error && error.name === "InvalidPDFException");
+});
+
 test("Cache stores SHA-256 .json and .md files and returns instant cache hit", async (t) => {
   const tempDir = await mkdtemp(join(tmpdir(), "docs-cache-test-"));
   const origLocal = process.env.LOCALAPPDATA;
   process.env.LOCALAPPDATA = tempDir;
   t.after(async () => {
-    process.env.LOCALAPPDATA = origLocal;
+    if (origLocal === undefined) delete process.env.LOCALAPPDATA; else process.env.LOCALAPPDATA = origLocal;
     await rm(tempDir, { recursive: true, force: true });
   });
 
@@ -190,7 +209,7 @@ test("DocumentEngine handles doc_outline, doc_search and doc_read including sect
   const origLocal = process.env.LOCALAPPDATA;
   process.env.LOCALAPPDATA = tempDir;
   t.after(async () => {
-    process.env.LOCALAPPDATA = origLocal;
+    if (origLocal === undefined) delete process.env.LOCALAPPDATA; else process.env.LOCALAPPDATA = origLocal;
     await rm(tempDir, { recursive: true, force: true });
   });
 
@@ -339,6 +358,66 @@ test("PDF attachment is converted, cached, emits document_ready and adds a bound
   await h.next("turn_done");
 });
 
+test("explicit PDF reference embeds the section before the agent can request tools", { timeout: 20_000 }, async t => {
+  const h = await docHarness(t);
+  const started = await h.session();
+  h.send({ type: "prompt", sessionId: started.sessionId, text: "inspect-content: summarize §7.1", attachments: [
+    { kind: "file", name: "book.pdf", mimeType: "application/pdf", data: Buffer.from(await createSamplePdf(true, true)).toString("base64") },
+  ] });
+  await h.next("document_ready");
+  const blocks = JSON.parse((await h.next("text_delta")).text);
+  const excerpt = blocks.find((b: any) => b.type === "resource");
+  assert.ok(excerpt);
+  assert.match(decodeURIComponent(excerpt.resource.uri), /section 7\.1 \(pp\. 3–3\)\.md/);
+  assert.match(excerpt.resource.text, /<!-- p\. 3 \(printed 130\) -->/);
+  assert.ok(!excerpt.resource.text.includes("<!-- p. 4"));
+  assert.ok(h.messages.every(m => m.type !== "tool_call"));
+  await h.next("turn_done");
+});
+
+test("prompt pre-converts PDF tabs and embeds context before contacting the agent", { timeout: 20_000 }, async t => {
+  const h = await docHarness(t);
+  const started = await h.session();
+  h.send({ type: "prompt", sessionId: started.sessionId, text: "inspect-content: summarize section 7.1", contextTabIds: [42] });
+  const pageText = await h.next("tool_call");
+  assert.equal(pageText.tool, "get_page_text");
+  h.send({ type: "tool_result", callId: pageText.callId, ok: false, error: "This tab is a PDF document." });
+  const fetch = await h.next("tool_call");
+  assert.equal(fetch.tool, "fetch_document");
+  assert.deepEqual(fetch.args, { tabId: 42 });
+  h.send({ type: "tool_result", callId: fetch.callId, ok: true, result: { title: "Tab Book", contentType: "application/pdf", data: Buffer.from(await createSamplePdf()).toString("base64") } });
+  await h.next("document_ready");
+  const blocks = JSON.parse((await h.next("text_delta")).text);
+  assert.match(JSON.stringify(blocks), /7\.1 Convex sets/);
+  assert.ok(blocks.some((b: any) => b.type === "resource"));
+  assert.ok(!blocks[0].text.includes("Read them with the get_page_text"));
+  await h.next("turn_done");
+});
+
+for (const readable of [true, false]) test(`ordinary context tabs: page text ${readable ? "inlined" : "unreadable -> get_page_text hint"}, no document references`, { timeout: 20_000 }, async t => {
+  const h = await docHarness(t);
+  const started = await h.session();
+  h.send({ type: "prompt", sessionId: started.sessionId, text: "inspect-content: version 6.5", contextTabIds: [43] });
+  for (let i = 0; i < 2; i++) {
+    const call = await h.next("tool_call");
+    // The unreadable case also covers a tab that closed: the prompt must still go out.
+    if (call.tool === "fetch_document") h.send({ type: "tool_result", callId: call.callId, ok: false, error: readable ? "This tab is not a PDF" : "Tab 43 not found: No tab with id: 43." });
+    else if (readable) h.send({ type: "tool_result", callId: call.callId, ok: true, result: { title: "Release notes", url: "https://example.com/notes", text: "Version 6.5 adds speed." } });
+    else h.send({ type: "tool_result", callId: call.callId, ok: false, error: "Cannot access a chrome:// URL" });
+  }
+  const blocks = JSON.parse((await h.next("text_delta")).text);
+  if (readable) {
+    assert.equal(blocks.length, 2);
+    assert.match(blocks[0].text, /\(id 43\) is included below/);
+    assert.doesNotMatch(blocks[0].text, /Read them with the get_page_text/);
+    assert.match(blocks[1].text, /^<page tabId="43" title="Release notes" url="https:\/\/example.com\/notes">\nVersion 6\.5 adds speed\.\n<\/page>$/);
+  } else {
+    assert.equal(blocks.length, 1);
+    assert.match(blocks[0].text, /get_page_text/);
+  }
+  await h.next("turn_done");
+});
+
 test("fetch_document flow via fake extension: filePath variant", { timeout: 20_000 }, async (t) => {
   const h = await docHarness(t);
   const started = await h.session();
@@ -403,7 +482,7 @@ test("fetch_document flow via fake extension: filePath and base64 variants in Br
   const origLocal = process.env.LOCALAPPDATA;
   process.env.LOCALAPPDATA = tempDir;
   t.after(async () => {
-    process.env.LOCALAPPDATA = origLocal;
+    if (origLocal === undefined) delete process.env.LOCALAPPDATA; else process.env.LOCALAPPDATA = origLocal;
     await rm(tempDir, { recursive: true, force: true });
   });
 
@@ -526,7 +605,7 @@ test("first call to doc_read/doc_search with only a tabId, conversion not cached
   const origLocal = process.env.LOCALAPPDATA;
   process.env.LOCALAPPDATA = tempDir;
   t.after(async () => {
-    process.env.LOCALAPPDATA = origLocal;
+    if (origLocal === undefined) delete process.env.LOCALAPPDATA; else process.env.LOCALAPPDATA = origLocal;
     await rm(tempDir, { recursive: true, force: true });
   });
 
@@ -551,10 +630,42 @@ test("first call to doc_read/doc_search with only a tabId, conversion not cached
   assert.ok(readResult.includes("<!-- p. 3"));
   assert.ok(readResult.includes("7.1 Convex sets"));
 
-  // Subsequent call to doc_search with tabId
-  const searchResult = await (bridge as any).handleDocTool("session-1", "doc_search", { tabId: 101, query: "hyperplane" });
+  // Subsequent call to doc_search with tabId: the tab is asked again (it may have navigated), the conversion is reused.
+  const searchPromise = (bridge as any).handleDocTool("session-1", "doc_search", { tabId: 101, query: "hyperplane" });
+  const toolCall2 = messages.filter(m => m.type === "tool_call").at(-1);
+  assert.ok(toolCall2 && toolCall2.type === "tool_call" && toolCall2.callId !== toolCall1.callId);
+  bridge.result(toolCall2.callId, true, { filePath: sampleFilePath, title: "First Call Doc" });
+  const searchResult = await searchPromise;
   assert.ok(Array.isArray(searchResult));
   assert.ok(searchResult.some((h: any) => h.page === 2 || h.page === 4));
+  assert.equal(messages.filter(m => m.type === "document_ready").length, 1);
+});
+
+test("an http PDF already converted is not downloaded again in a new chat", async (t) => {
+  const tempDir = await mkdtemp(join(tmpdir(), "url-cache-test-"));
+  const origLocal = process.env.LOCALAPPDATA;
+  process.env.LOCALAPPDATA = tempDir;
+  t.after(async () => {
+    if (origLocal === undefined) delete process.env.LOCALAPPDATA; else process.env.LOCALAPPDATA = origLocal;
+    await rm(tempDir, { recursive: true, force: true });
+  });
+  const messages: HelperToPanel[] = [];
+  const bridge = new (await import("../src/browser-mcp.js")).BrowserBridge(msg => messages.push(msg), () => true);
+  await bridge.start();
+  t.after(() => bridge.close());
+  const url = "https://example.com/book.pdf";
+  const first = bridge.tabDocId("chat-1", 5);
+  const call1 = messages.filter(m => m.type === "tool_call").at(-1)!;
+  assert.ok(call1.type === "tool_call" && !("cachedUrls" in call1.args));
+  bridge.result(call1.callId, true, { url, title: "Book", data: Buffer.from(await createSamplePdf(true)).toString("base64") });
+  const docId = await first;
+  const second = bridge.tabDocId("chat-2", 5);
+  const call2 = messages.filter(m => m.type === "tool_call").at(-1)!;
+  assert.ok(call2.type === "tool_call");
+  assert.deepEqual(call2.args, { tabId: 5, cachedUrls: [url] });
+  bridge.result(call2.callId, true, { url, title: "Book", contentType: "application/pdf", cached: true });
+  assert.equal(await second, docId);
+  assert.deepEqual(messages.filter(m => m.type === "document_ready").map(m => m.sessionId), ["chat-1", "chat-2"]);
 });
 
 test("concurrent first calls for the same document share one conversion", async (t) => {
@@ -562,7 +673,7 @@ test("concurrent first calls for the same document share one conversion", async 
   const origLocal = process.env.LOCALAPPDATA;
   process.env.LOCALAPPDATA = tempDir;
   t.after(async () => {
-    process.env.LOCALAPPDATA = origLocal;
+    if (origLocal === undefined) delete process.env.LOCALAPPDATA; else process.env.LOCALAPPDATA = origLocal;
     await rm(tempDir, { recursive: true, force: true });
   });
 

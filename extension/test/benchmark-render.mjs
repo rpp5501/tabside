@@ -16,7 +16,7 @@ function run(incremental) {
     const raw = text.slice(0, end);
     const suffix = incremental ? raw.slice(offset) : raw;
     parsedChars += suffix.length;
-    const fragment = renderMarkdown(suffix, incremental ? progress : undefined);
+    const fragment = renderMarkdown(suffix, undefined, incremental ? progress : undefined);
     if (incremental) {
       while (target.childNodes.length > nodes) target.childNodes[nodes].remove();
       target.append(fragment);

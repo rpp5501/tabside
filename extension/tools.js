@@ -772,7 +772,7 @@ export async function searchHistory(args = {}) {
  *
  * Results:
  * - file:// -> { url, title, contentType: "application/pdf", filePath }
- * - http(s) -> { url, title, contentType, data: base64 } (capped at 100 MB)
+ * - http(s) -> { url, title, contentType, data: base64 } (capped at 48 MB)
  * - Not a PDF -> throws "This tab is not a PDF"
  */
 export async function fetchDocument(args = {}) {
@@ -810,7 +810,8 @@ export async function fetchDocument(args = {}) {
     if (!isPdfExtension && !isViewer) {
       throw new Error("This tab is not a PDF");
     }
-    const filePath = fileUrlToWindowsPath(url);
+    // Windows is the shipped platform; elsewhere the helper needs the plain POSIX path (fileUrlToWindowsPath would give "\\tmp\\a.pdf").
+    const filePath = /Windows/i.test(globalThis.navigator?.userAgent ?? "") ? fileUrlToWindowsPath(url) : decodeURIComponent(parsedUrl.pathname);
     return {
       url,
       title,
@@ -823,25 +824,34 @@ export async function fetchDocument(args = {}) {
   if (parsedUrl.protocol === "http:" || parsedUrl.protocol === "https:") {
     // If not already known to be a PDF, check via HEAD request
     if (!isPdfExtension && !isViewer) {
+      let headCt = "";
       try {
         const headResp = await fetch(url, { method: "HEAD", credentials: "include" });
-        const headCt = headResp.headers.get("content-type") || "";
-        if (headCt.toLowerCase().includes("application/pdf")) {
-          isViewer = true;
-        }
+        if (headResp.ok) headCt = (headResp.headers.get("content-type") || "").toLowerCase();
       } catch {
         // HEAD failed; will fall back to GET check
       }
+      if (headCt.includes("application/pdf")) isViewer = true;
+      // An ordinary web page: don't download it just to learn that.
+      else if (headCt) throw new Error("This tab is not a PDF");
+    }
+
+    // The helper already converted this URL; skip the download.
+    if (Array.isArray(args?.cachedUrls) && args.cachedUrls.includes(url)) {
+      return { url, title, contentType: "application/pdf", cached: true };
     }
 
     let response;
     try {
       response = await fetch(url, { credentials: "include" });
     } catch (err) {
+      // An unreachable ordinary page (error page, offline server) is just "not a PDF"; only real PDFs report fetch failures.
+      if (!isPdfExtension && !isViewer) throw new Error("This tab is not a PDF");
       throw new Error(`Failed to fetch document: ${err?.message || err}`);
     }
 
     if (!response.ok) {
+      if (!isPdfExtension && !isViewer) throw new Error("This tab is not a PDF");
       throw new Error(`Failed to fetch document (HTTP ${response.status} ${response.statusText})`);
     }
 
@@ -852,14 +862,16 @@ export async function fetchDocument(args = {}) {
       throw new Error("This tab is not a PDF");
     }
 
-    const MAX_BYTES = 100 * 1024 * 1024; // 100 MB
+    // Chrome refuses native messages over 64 MiB, and base64 adds a third: larger PDFs must be opened from disk (file://) instead.
+    const MAX_BYTES = 48 * 1024 * 1024;
+    // Too big to pass over native messaging: the helper downloads it itself (public PDFs; no browser cookies there).
+    const tooLarge = { url, title, contentType: "application/pdf", tooLarge: true };
     const contentLength = response.headers.get("content-length");
     if (contentLength) {
       const len = parseInt(contentLength, 10);
       if (!Number.isNaN(len) && len > MAX_BYTES) {
-        throw new Error(
-          `Document exceeds 100 MB limit (${(len / (1024 * 1024)).toFixed(1)} MB)`
-        );
+        await response.body?.cancel();
+        return tooLarge;
       }
     }
 
@@ -874,7 +886,7 @@ export async function fetchDocument(args = {}) {
         totalBytes += value.byteLength;
         if (totalBytes > MAX_BYTES) {
           await reader.cancel();
-          throw new Error("Document exceeds 100 MB limit");
+          return tooLarge;
         }
         chunks.push(value);
       }
@@ -887,7 +899,7 @@ export async function fetchDocument(args = {}) {
     } else {
       const buffer = await response.arrayBuffer();
       if (buffer.byteLength > MAX_BYTES) {
-        throw new Error("Document exceeds 100 MB limit");
+        return tooLarge;
       }
       uint8Array = new Uint8Array(buffer);
     }

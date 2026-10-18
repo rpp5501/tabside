@@ -43,13 +43,15 @@ export function splitMessage(msg: HelperToPanel): HelperToPanel[] {
   return parts;
 }
 
-export function onMessage(handler: (msg: unknown) => void, onError: (error: Error) => void, input: Readable = process.stdin): void {
+export function nativeMessageReader(handler: (msg: unknown) => void, onError: (error: Error) => void): (chunk: Buffer) => void {
   const header = Buffer.alloc(4);
   let headerBytes = 0;
   let length: number | undefined;
   let received = 0;
   let chunks: Buffer[] = [];
-  input.on("data", (chunk: Buffer) => {
+  let failed = false;
+  return (chunk: Buffer) => {
+    if (failed) return;
     let offset = 0;
     while (offset < chunk.length) {
       if (length === undefined) {
@@ -61,8 +63,9 @@ export function onMessage(handler: (msg: unknown) => void, onError: (error: Erro
         headerBytes = 0;
         // Allow ten 20 MB attachments with base64 expansion and JSON overhead.
         if (length > 300 * 1024 * 1024) {
-          onError(new Error("Native message exceeds 300 MB; send fewer or smaller attachments and reconnect the panel."));
-          input.destroy(); return;
+          failed = true;
+          onError(new RangeError("Native message exceeds 300 MB; send fewer or smaller attachments and reconnect the panel."));
+          return;
         }
       }
       const count = Math.min(length - received, chunk.length - offset);
@@ -76,5 +79,12 @@ export function onMessage(handler: (msg: unknown) => void, onError: (error: Erro
       length = undefined; received = 0; chunks = [];
       try { handler(JSON.parse(json)); } catch (error) { onError(error as Error); }
     }
-  });
+  };
+}
+
+export function onMessage(handler: (msg: unknown) => void, onError: (error: Error) => void, input: Readable = process.stdin): void {
+  input.on("data", nativeMessageReader(handler, error => {
+    onError(error);
+    if (error instanceof RangeError) input.destroy();
+  }));
 }

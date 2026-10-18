@@ -33,6 +33,7 @@ Set up the repo, `shared/protocol.ts`, the extension manifest, the helper skelet
 ### Phase 2: Auto browse (2 agents + me; ~2–4 days, mostly tuning)
 - **D, browser tools:** `chrome.debugger`-based navigate / click / type / scroll / screenshot / read page, all confined to a dedicated colored tab group.
 - **E, safety:** confirmations before purchase, post, send or delete; a blocklist of sensitive domains; a prompt-injection test page; a Stop button that kills the agent session.
+- **Read-only by default:** an Options toggle "Let the AI click, type and navigate in your tabs", off by default. While it is off, the mutating tools are not listed to the agent at all (not just prompted for), and the helper rejects them if called anyway. Permission matching trusts only adapter-supplied tool names, never tool arguments.
 - **Me:** task evals on ~10 real tasks for each provider, then iterate. This part doesn't parallelize well.
 
 ### Phase 3: Extras (up to 3 agents; ~3–5 days)

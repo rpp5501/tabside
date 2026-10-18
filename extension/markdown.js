@@ -2,9 +2,9 @@
 // Model output is untrusted: only Temml's MathML output is inserted via template;
 // all other text is added via textContent / text nodes.
 
-import temmlModule from "./vendor/temml.mjs";
-
-const temml = globalThis.temml || temmlModule;
+// Temml (~480 KB) loads right after the panel is up instead of delaying every open; until then math shows as TeX.
+let temml = globalThis.temml;
+export const mathReady = temml ? Promise.resolve() : import("./vendor/temml.mjs").then((m) => { temml = m.default; });
 
 export const el = (tag, cls, ...kids) => {
   const e = document.createElement(tag);
@@ -43,10 +43,11 @@ function renderMath(tex, displayMode) {
 // 6. bold **...**
 // 7. italic *...*
 // 8. strikethrough ~~...~~
-// 9. link [text](url)
-const INLINE = /`([^`\n]+)`|\\\[([\s\S]+?)\\\]|\$\$([\s\S]+?)\$\$|\\\(([\s\S]+?)\\\)|\$(?!\s)([^\$\n]+?)(?<!\s)\$|\*\*(.+?)\*\*|(?<![*\w])\*(?!\s)(.+?)(?<!\s)\*(?!\*)|~~([^~\n]+?)~~|\[([^\]\n]+)\]\(((?:[^()\s]|\([^()\s]*\))+)\)/g;
+// 9. citation [p. N] / [pp. N-M]
+// 10. link [text](url)
+const INLINE = /`([^`\n]+)`|\\\[([\s\S]+?)\\\]|\$\$([\s\S]+?)\$\$|\\\(([\s\S]+?)\\\)|\$(?!\s)([^\$\n]+?)(?<!\s)\$|\*\*(.+?)\*\*|(?<![*\w])\*(?!\s)(.+?)(?<!\s)\*(?!\*)|~~([^~\n]+?)~~|\[(pp?\.\s*\d+(?:\s*[\u2013\u2014\-]\s*\d+)?)\](?!\()|\[([^\]\n]+)\]\(((?:[^()\s]|\([^()\s]*\))+)\)/g;
 
-export function inline(parent, text) {
+export function inline(parent, text, ctx) {
   let last = 0;
   for (const m of text.matchAll(INLINE)) {
     parent.append(text.slice(last, m.index));
@@ -55,49 +56,67 @@ export function inline(parent, text) {
     else if (m[3] != null) parent.append(renderMath(m[3], true));
     else if (m[4] != null) parent.append(renderMath(m[4], false));
     else if (m[5] != null) parent.append(renderMath(m[5], false));
-    else if (m[6] != null) inline(parent.appendChild(el("strong")), m[6]);
-    else if (m[7] != null) inline(parent.appendChild(el("em")), m[7]);
-    else if (m[8] != null) inline(parent.appendChild(el("del")), m[8]);
-    else {
-      const href = safeUrl(m[10]);
+    else if (m[6] != null) inline(parent.appendChild(el("strong")), m[6], ctx);
+    else if (m[7] != null) inline(parent.appendChild(el("em")), m[7], ctx);
+    else if (m[8] != null) inline(parent.appendChild(el("del")), m[8], ctx);
+    else if (m[9] != null) {
+      const citText = m[0];
+      const pageMatch = m[9].match(/\d+/);
+      const pageNum = pageMatch ? pageMatch[0] : "1";
+      const docUrl = typeof ctx === "string" ? ctx : ctx?.docUrl;
+      if (docUrl) {
+        const a = parent.appendChild(el("a", "citation link citation-link"));
+        const targetUrl = `${docUrl.split("#")[0]}#page=${pageNum}`;
+        a.href = targetUrl;
+        a.dataset.page = pageNum;
+        a.dataset.url = targetUrl;
+        a.target = "_blank";
+        a.rel = "noopener noreferrer";
+        a.textContent = citText;
+      } else {
+        const badge = parent.appendChild(el("span", "citation badge citation-badge"));
+        badge.textContent = citText;
+      }
+    } else {
+      const href = safeUrl(m[11]);
       if (href) {
         const a = parent.appendChild(el("a"));
         a.href = href;
         a.target = "_blank";
         a.rel = "noopener noreferrer";
-        inline(a, m[9]);
-      } else parent.append(m[9]);
+        inline(a, m[10], ctx);
+      } else parent.append(m[10]);
     }
     last = m.index + m[0].length;
   }
   parent.append(text.slice(last));
 }
 
-function renderItemContent(parent, raw) {
+function renderItemContent(parent, raw, ctx) {
   const lines = raw.split("\n");
   let i = 0;
   while (i < lines.length) {
     const line = lines[i];
     let m;
     if ((m = /^([^>]*?:\s*)>\s?(.*)$/.exec(line))) {
-      if (m[1].trim()) inline(parent, m[1]);
+      if (m[1].trim()) inline(parent, m[1], ctx);
       const q = [m[2]];
       for (i++; i < lines.length && /^\s*>\s?(.*)$/.test(lines[i]); i++) {
         q.push(lines[i].replace(/^\s*>\s?/, ""));
       }
-      inline(parent.appendChild(el("blockquote")), q.join("\n"));
+      inline(parent.appendChild(el("blockquote")), q.join("\n"), ctx);
     } else if (/^\s*>\s?(.*)$/.test(line)) {
       const q = [];
       for (; i < lines.length && /^\s*>\s?(.*)$/.test(lines[i]); i++) {
         q.push(lines[i].replace(/^\s*>\s?/, ""));
       }
-      inline(parent.appendChild(el("blockquote")), q.join("\n"));
+      inline(parent.appendChild(el("blockquote")), q.join("\n"), ctx);
     } else {
       const textLines = [];
       for (; i < lines.length && !/^\s*>\s?/.test(lines[i]) && !/^[^>]*?:\s*>\s?/.test(lines[i]); i++) {
         textLines.push(lines[i]);
       }
-      inline(parent, textLines.join("\n"));
+      inline(parent, textLines.join("\n"), ctx);
     }
   }
 }
@@ -149,7 +168,7 @@ function parseAlignments(delimStr) {
 const LIST = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/;
 const HR = /^\s*([-*_])(?:\s*\1){2,}\s*$/;
 
-export function renderMarkdown(src, progress) {
+export function renderMarkdown(src, ctx, progress) {
   const frag = document.createDocumentFragment();
   const lines = src.replace(/\r\n?/g, "\n").split("\n");
   // Keep two trailing blocks mutable: an incomplete list marker can still join
@@ -164,7 +183,7 @@ export function renderMarkdown(src, progress) {
   let para = [];
   let paraStart = 0;
   const flush = () => {
-    if (para.length) inline(appendBlock(el("p"), paraStart), para.join("\n"));
+    if (para.length) inline(appendBlock(el("p"), paraStart), para.join("\n"), ctx);
     para = [];
   };
   let i = 0;
@@ -247,7 +266,7 @@ export function renderMarkdown(src, progress) {
           const th = el("th");
           const align = alignments[colIdx];
           if (align) th.style.textAlign = align;
-          inline(th, cellText);
+          inline(th, cellText, ctx);
           hTr.append(th);
         });
         thead.append(hTr);
@@ -261,7 +280,7 @@ export function renderMarkdown(src, progress) {
             const align = alignments[c];
             if (align) td.style.textAlign = align;
             const text = rowCells[c] != null ? rowCells[c] : "";
-            inline(td, text);
+            inline(td, text, ctx);
             tr.append(td);
           }
           tbody.append(tr);
@@ -276,7 +295,7 @@ export function renderMarkdown(src, progress) {
       i++;
     } else if ((m = /^(#{1,6})\s+(.*)$/.exec(line))) {
       flush();
-      inline(appendBlock(el(`h${m[1].length}`), blockLine), m[2]);
+      inline(appendBlock(el(`h${m[1].length}`), blockLine), m[2], ctx);
       i++;
     } else if (LIST.test(line)) {
       flush();
@@ -396,7 +415,7 @@ export function renderMarkdown(src, progress) {
       for (const item of allItems) {
         if (item.raw) {
           const contentFrag = document.createDocumentFragment();
-          renderItemContent(contentFrag, item.raw);
+          renderItemContent(contentFrag, item.raw, ctx);
           item.prepend(contentFrag);
           delete item.raw;
         }
@@ -406,7 +425,7 @@ export function renderMarkdown(src, progress) {
       flush();
       const q = [];
       for (; i < lines.length && /^\s*>/.test(lines[i]); i++) q.push(lines[i].replace(/^\s*>\s?/, ""));
-      inline(appendBlock(el("blockquote"), blockLine), q.join("\n"));
+      inline(appendBlock(el("blockquote"), blockLine), q.join("\n"), ctx);
     } else if (line.trim() === "") {
       flush();
       i++;
