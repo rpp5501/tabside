@@ -57,6 +57,22 @@ test("overlapping helper starts echo their exact IDs even when responses finish 
   assert.deepEqual(h.messages.filter(m => m.type === "operation_done").map(m => m.requestId), ["second", "first"]);
 });
 
+test("background preparation stays paused until every overlapping foreground operation finishes", async t => {
+  const h = await harness(t);
+  const runtime = h.helper as unknown as { preparation: { pause(): void; resume(): void; close(): void } };
+  runtime.preparation.close();
+  const events: string[] = [];
+  runtime.preparation = { pause: () => events.push("pause"), resume: () => events.push("resume"), close() {} };
+  const first = h.helper.handle({ type: "new_session", provider: "codex" }); await h.requested(1);
+  const second = h.helper.handle({ type: "new_session", provider: "codex" }); await h.requested(2);
+  h.requests[0].resolve({ sessionId: "first" }); await first;
+  assert.deepEqual(events, ["pause", "pause"]);
+  await h.helper.handle({ type: "settings", pcAccess: false, autoAllowReadTools: true });
+  assert.deepEqual(events, ["pause", "pause", "pause"]);
+  h.requests[1].resolve({ sessionId: "second" }); await second;
+  assert.equal(events.at(-1), "resume");
+});
+
 test("startup errors and account gates preserve request correlation and always finish the operation", async t => {
   const h = await harness(t);
   const failed = h.helper.handle({ type: "new_session", provider: "codex", requestId: "failed" });

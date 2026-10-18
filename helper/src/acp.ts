@@ -1,5 +1,6 @@
 import { execFile, spawn, spawnSync, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { Readable, Writable } from "node:stream";
+import { rm } from "node:fs/promises";
 import { ClientApp, ndJsonStream, type AgentCapabilities, type ClientConnection, type RequestPermissionRequest, type RequestPermissionResponse, type SessionNotification } from "@agentclientprotocol/sdk";
 import type { PromptCapabilities, ProviderId } from "../../shared/protocol.js";
 import { adapterEnvironment, loadConfig, providerCommand, resolveCommand } from "./providers.js";
@@ -116,10 +117,13 @@ export class Adapter {
     let stage: string | undefined;
     try { await sweepStages(root); stage = await makeStaging(root); } catch { /* unpack into the real TEMP as before */ }
     const child = spawnAdapter(stage ? { ...baseEnv, TEMP: stage, TMP: stage } : baseEnv);
-    return start(child, adapterInitTimeout(provider), stage ? (adapter => {
-      adapter.onExit = () => harvestSync(stage, key, root);
-      void adapter.stopped.then(() => harvest(stage, key, root));
+    let initialized = false;
+    const adapter = await start(child, adapterInitTimeout(provider), stage ? (adapter => {
+      adapter.onExit = () => { if (initialized) harvestSync(stage, key, root); };
+      void adapter.stopped.then(() => initialized ? harvest(stage, key, root) : rm(stage, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }).catch(() => {}));
     }) : undefined);
+    initialized = true; // cancellation during bootloader extraction must never publish a partial cache
+    return adapter;
   }
 
   private static async handshake(provider: ProviderId, child: ChildProcessWithoutNullStreams, hooks: ConstructorParameters<typeof Adapter>[2],

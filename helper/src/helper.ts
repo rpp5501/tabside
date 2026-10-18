@@ -10,6 +10,7 @@ import type { BrowserBridge } from "./browser-mcp.js";
 import { contextBudget, loadConfig, PROVIDER_IDS, providerStatuses } from "./providers.js";
 import { buildDocumentContext, buildScannedPageBlocks, buildWholeDocument } from "./docs/context.js";
 import { since, timing } from "./timing.js";
+import { GeminiPreparation } from "./prepare-gemini.js";
 
 interface Session {
   adapter: Adapter;
@@ -135,6 +136,8 @@ function validateMessage(value: unknown): asserts value is PanelToHelper {
 }
 
 export class Helper {
+  private preparation = new GeminiPreparation();
+  private foreground = 0;
   private adapters = new Map<ProviderId, Promise<Adapter>>();
   private sessions = new Map<string, Session>();
   private states = new Map<ProviderId, SignInState>();
@@ -169,6 +172,7 @@ export class Helper {
 
   async handle(value: unknown): Promise<void> {
     if (this.closing) return;
+    this.foreground++; this.preparation.pause();
     let sessionId: string | undefined;
     let provider: ProviderId | undefined;
     let isPrompt = false;
@@ -234,6 +238,7 @@ export class Helper {
       if (isPrompt && sessionId && !this.sessions.has(sessionId)) this.send({ type: "turn_done", sessionId, stopReason: "error" });
     }
     finally {
+      if (--this.foreground === 0) this.preparation.resume();
       if (provider) {
         this.active.set(provider, (this.active.get(provider) ?? 1) - 1);
         void this.adapters.get(provider)?.then(adapter => this.scheduleIdle(adapter), () => {});
@@ -688,6 +693,7 @@ export class Helper {
   async close(): Promise<void> {
     if (this.closing) return;
     this.closing = true;
+    this.preparation.close();
     // Abort callbacks can remove adapters before the first awaited operation.
     const adapters = [...this.adapters.values()];
     for (const timer of this.idleTimers.values()) clearTimeout(timer);

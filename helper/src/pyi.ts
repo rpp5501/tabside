@@ -3,14 +3,102 @@
 // bootloader's child-process env vars; everything here is best effort and falls back to a normal launch.
 import { createHash } from "node:crypto";
 import { closeSync, existsSync, mkdirSync, openSync, readSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { mkdir, readdir, rename, rm, rmdir, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, open, readdir, rename, rm, rmdir, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
+import { promisify } from "node:util";
+import { inflate } from "node:zlib";
 
 export const MEI_MARKER = "agy_acp_licenses.txt"; // present in this adapter's bundle only
 const MEI = /^_MEI[0-9a-f]+$/i; // the bootloader names them with hex digits, e.g. _MEI0000118c2
 const SWEEP = /^_MEI[0-9a-f]+(\.sweep)?$/i; // ".sweep" = renamed by an earlier sweep whose delete did not finish
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
+const unzip = promisify(inflate);
+const COOKIE = Buffer.from("4d45490c0b0a0b0e", "hex");
+type ArchiveEntry = { name: string; type: string; offset: number; length: number; size: number; compressed: boolean };
+
+/** PyInstaller 6 CArchive, big-endian cookie/TOC. Embedded Python code stays in the exe, as in the bootloader. */
+export async function readCArchive(exe: string): Promise<ArchiveEntry[]> {
+  const file = await open(exe, "r");
+  const read = async (offset: number, length: number) => {
+    const buf = Buffer.alloc(length);
+    let n = 0;
+    while (n < length) {
+      const { bytesRead } = await file.read(buf, n, length - n, offset + n);
+      if (!bytesRead) throw new Error("Truncated CArchive");
+      n += bytesRead;
+    }
+    return buf;
+  };
+  try {
+    let end = (await file.stat()).size, cookie = -1;
+    // A signed Windows exe has a certificate after the cookie. Overlap chunks for split magic bytes.
+    while (end >= 8) {
+      const start = Math.max(0, end - (1 << 20));
+      const pos = (await read(start, end - start)).lastIndexOf(COOKIE);
+      if (pos >= 0) { cookie = start + pos; break; }
+      end = start + 7;
+    }
+    if (cookie < 0) throw new Error("CArchive cookie missing");
+    const c = await read(cookie, 88), start = cookie + 88 - c.readUInt32BE(8);
+    const offset = c.readUInt32BE(12), length = c.readUInt32BE(16);
+    if (start < 0 || !length || length > 16 << 20 || start + offset + length !== cookie || c.readUInt32BE(20) < 300 || !c[24]) throw new Error("Unsupported CArchive cookie");
+    const toc = await read(start + offset, length), entries: ArchiveEntry[] = [], names = new Set<string>();
+    let total = 0;
+    for (let p = 0; p < toc.length;) {
+      if (p + 19 > toc.length) throw new Error("Truncated CArchive TOC");
+      const n = toc.readUInt32BE(p), at = toc.readUInt32BE(p + 4), len = toc.readUInt32BE(p + 8), size = toc.readUInt32BE(p + 12);
+      if (n < 19 || p + n > toc.length || at + len > offset || toc[p + 16] > 1 || (!toc[p + 16] && len !== size)) throw new Error("Invalid CArchive entry");
+      const raw = toc.subarray(p + 18, p + n), nul = raw.indexOf(0), type = String.fromCharCode(toc[p + 17]);
+      if (nul < 1 || raw.subarray(nul).some(b => b !== 0) || !"bxZzmMso".includes(type)) throw new Error("Unsupported CArchive entry");
+      const name = new TextDecoder("utf-8", { fatal: true }).decode(raw.subarray(0, nul)).replaceAll("\\", "/");
+      if ("bxZ".includes(type)) {
+        // Windows aliases (ADS, device names, trailing dots) must not escape or overwrite the private extraction.
+        if (name.split("/").some(part => !part || part === "." || part === ".." || /[<>:"|?*\x00-\x1f]|[. ]$/.test(part) || /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i.test(part)) || names.has(name.toLowerCase())) throw new Error("Unsafe CArchive path");
+        names.add(name.toLowerCase()); total += size;
+        if (size > (256 << 20) || len > (256 << 20) || total > 2 ** 31) throw new Error("CArchive too large");
+        entries.push({ name, type, offset: start + at, length: len, size, compressed: !!toc[p + 16] });
+      }
+      p += n;
+    }
+    const lib = c.subarray(24, 88).toString().replace(/\0.*$/s, "");
+    if (!entries.some(e => e.name === lib) || !entries.some(e => e.name === MEI_MARKER)) throw new Error("Not a supported Gemini bundle");
+    return entries;
+  } finally { await file.close(); }
+}
+
+/** No .ready is visible until every entry is verified and the whole staging directory is renamed. */
+export async function extractCArchive(exe: string, key: string, root: string, checkpoint: () => Promise<void> = async () => {}): Promise<void> {
+  const entries = await readCArchive(exe);
+  await mkdir(root, { recursive: true });
+  const stage = await mkdtemp(join(root, "stage-extract-")), home = join(stage, homeName(key));
+  const file = await open(exe, "r");
+  try {
+    for (const entry of entries) {
+      await checkpoint();
+      const data = Buffer.alloc(entry.length);
+      let n = 0;
+      while (n < data.length) {
+        const { bytesRead } = await file.read(data, n, data.length - n, entry.offset + n);
+        if (!bytesRead) throw new Error("Truncated CArchive data");
+        n += bytesRead;
+      }
+      const unpacked = entry.compressed ? await unzip(data, { maxOutputLength: Math.max(1, entry.size) }) : data;
+      if (unpacked.length !== entry.size) throw new Error("CArchive size mismatch");
+      await checkpoint();
+      const path = join(home, entry.name);
+      await mkdir(dirname(path), { recursive: true });
+      await writeFile(path, unpacked, { flag: "wx" });
+    }
+    await checkpoint();
+    if (cacheKey(exe) !== key) throw new Error("Adapter changed during extraction");
+    await writeFile(join(stage, ".ready"), "");
+    if (cachedHome(key, root)) return;
+    await invalidateCache(key, root);
+    try { await rename(stage, join(root, key)); }
+    catch (error) { if (!cachedHome(key, root)) throw error; }
+  } finally { await file.close(); await rm(stage, { recursive: true, force: true }); }
+}
 
 export function pyiCacheRoot(): string { return join(process.env.LOCALAPPDATA ?? tmpdir(), "ai-side-panel", "pyi-cache"); }
 
@@ -58,7 +146,7 @@ export async function harvest(stage: string, key: string, root: string): Promise
         await mkdir(join(root, key), { recursive: true });
         await rename(join(stage, mei), join(root, key, homeName(key)));
         await writeFile(join(root, key, ".ready"), "");
-        for (const other of await readdir(root)) if (other !== key && !other.startsWith("stage-")) await invalidateCache(other, root);
+        for (const other of await readdir(root)) if (other !== key && /^[a-f0-9]{12}$/.test(other)) await invalidateCache(other, root);
       }
       await rm(stage, { recursive: true, force: true });
       return;

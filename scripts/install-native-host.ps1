@@ -29,6 +29,15 @@ $json = $manifest | ConvertTo-Json -Depth 3
 [System.IO.File]::WriteAllText($manifestPath, $json + "`n", (New-Object System.Text.UTF8Encoding($false)))
 Write-Host "Wrote manifest: $manifestPath"
 
+# Extraction is optional (and honors pyiCache:false); complete it before the first panel launch.
+$helperEntry = Join-Path $repoRoot 'dist\helper\src\index.js'
+if (Test-Path -LiteralPath $helperEntry) {
+    try {
+        & node $helperEntry --prepare-gemini
+        if ($LASTEXITCODE -ne 0) { Write-Warning 'Gemini preparation failed; the helper will retry in the background.' }
+    } catch { Write-Warning "Gemini preparation failed; the helper will retry in the background. $_" }
+} else { Write-Warning 'Build the helper (npm.cmd run build) before preparing Gemini.' }
+
 $keys = @(
     "HKCU:\Software\Google\Chrome\NativeMessagingHosts\$hostName",
     "HKCU:\Software\Microsoft\Edge\NativeMessagingHosts\$hostName",

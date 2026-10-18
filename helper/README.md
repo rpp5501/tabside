@@ -52,15 +52,31 @@ Load history is suppressed because the panel already has it; changed config
 options are sent to the panel again. If restoration fails, start a new chat.
 
 The default is 600 seconds for Gemini, whose PyInstaller one-file adapter takes
-tens of seconds to start. On Windows the helper unpacks that adapter once into
+tens of seconds to start. On Windows the helper prepares that adapter once in
 `%LOCALAPPDATA%\ai-side-panel\pyi-cache` and relaunches it from there through
 PyInstaller's child-process environment variables (`"pyiCache": false` turns
-this off). While it unpacks, the adapter runs with a private `TEMP` so its
+this off, including preparation). Installation runs preparation with a visible
+one-time progress line. After installing or updating the adapter separately, run
+`node dist/helper/src/index.js --prepare-gemini` before opening the panel.
+The helper also starts preparation after 1.5 idle seconds, for any selected
+provider: a separate low-priority worker reads the CArchive directly with Node,
+pauses between files during foreground operations, and stops on helper disconnect.
+Only one preparer runs per cache root. A staging directory is published atomically
+with `.ready` only after every extracted file passes its size check. Unsupported
+archives fall back to a normal initialized launch and harvest. While it unpacks,
+the adapter runs with a private `TEMP` so its
 `_MEI` directory is kept as the cache or deleted when the adapter ends, instead
 of leaking into `%TEMP%`. `"sweepStaleMei": true` (default off) additionally
 deletes old leaked `_MEI*` directories from `%TEMP%` at helper start, only those
 containing this adapter's `agy_acp_licenses.txt`, untouched for over an hour and
 not in use.
+
+The panel prewarms the last-used provider before provider discovery, and Gemini's
+button prewarms on both hover and keyboard focus. This reuses the same adapter
+promise as session creation; Gemini remains idle-ready for ten minutes by default.
+Preparation must finish before the first selection to avoid cold unpacking; an
+immediate selection on an unprepared installation can still be slow. See
+[Gemini startup measurements](../docs/gemini-startup.md) for timings and limits.
 
 The browser bridge listens only on `127.0.0.1` at a random port. The MCP server is
 named `aisp_browser`; HTTP uses `/mcp/<helperSessionId>` with an Authorization

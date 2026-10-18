@@ -57,6 +57,16 @@ test("panel reopens on the last used provider and prewarms it", async () => {
   assert.deepEqual(h.sent.map(m => [m.type, m.provider]), [["prewarm", "gemini"], ["list_providers", undefined]]);
 });
 
+test("Gemini hover and keyboard focus prewarm before provider selection", async () => {
+  const h = await harness();
+  h.onMessage({ type: "providers", providers: ["claude", "codex", "gemini"].map(id => ({ id, installed: true, signIn: "unknown" })) });
+  const button = h.document.getElementById("providers").children.find(b => b.textContent.includes("Gemini"));
+  const count = () => h.sent.filter(m => m.type === "prewarm" && m.provider === "gemini").length;
+  button.onpointerenter(); assert.equal(count(), 1);
+  button.onfocus(); assert.equal(count(), 2);
+  assert.equal(h.state.provider, "claude");
+});
+
 test("provider settings use one storage read and one changed-value write", async () => {
   const h = await harness({ saved: { "config:claude:model": "saved", "config:claude:effort": "low", "config:claude:mode": "chat" } });
   h.state.sessionId = "chat";
