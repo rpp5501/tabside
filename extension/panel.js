@@ -1635,6 +1635,10 @@ if (!isMock && chrome.storage?.session) {
   chrome.storage.session.onChanged.addListener((c) => c.askSelection?.newValue && void takeSelection());
 }
 
+// Closing the side panel ends its chat's agent session (the chat stays in History and can be reopened);
+// otherwise every reopen would leave the previous session's process running.
+addEventListener("pagehide", () => state.sessionId && send({ type: "close_session", sessionId: state.sessionId }));
+
 // ---- start ----
 renderProviders();
 renderSettings();
