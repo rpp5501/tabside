@@ -4,7 +4,8 @@
   "type": "module",
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "test": "node --test \"dist/helper/test/**/*.test.js\""
+    "test": "node --test \"dist/helper/test/**/*.test.js\"",
+    "test:e2e": "node e2e/run.mjs"
   },
   "devDependencies": {
     "@playwright/test": "1.56.1",

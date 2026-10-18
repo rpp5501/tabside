@@ -1,7 +1,7 @@
 // Test harness: real extension + real helper (as a native messaging host) + stub ACP agent, in Playwright's Chromium.
 import { test as base, chromium, expect, type BrowserContext, type Page, type TestInfo, type Worker } from "@playwright/test";
 import { createServer, type Server } from "node:http";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -30,6 +30,19 @@ export interface Setup {
 }
 export interface AgentRecord { method: string; params?: any; t: number; pid: number; provider: ProviderId; tools?: string[] }
 export interface NmRecord { t: number; dir: "in" | "out" | "launch"; msg: any }
+
+/** Numbers for the final timing/resource report (see metrics-reporter.mjs). */
+export const METRICS_FILE = join(HERE, ".tmp/metrics.jsonl");
+export function metric(group: string, name: string, value: number, unit = "ms") {
+  mkdirSync(dirname(METRICS_FILE), { recursive: true });
+  appendFileSync(METRICS_FILE, JSON.stringify({ group, name, value: Math.round(value * 10) / 10, unit }) + "\n");
+  console.log(`[${group}] ${name}: ${Math.round(value)} ${unit}`);
+}
+export const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
+export function pidAlive(pid: number) { try { process.kill(pid, 0); return !readFileSync(`/proc/${pid}/status`, "utf8").includes("State:\tZ"); } catch { return false; } }
+export function rssMb(pid: number): number | undefined {
+  try { return Number(/VmRSS:\s+(\d+)/.exec(readFileSync(`/proc/${pid}/status`, "utf8"))?.[1]) / 1024; } catch { return undefined; }
+}
 
 // ---- local web server for fixture pages and the sample PDF ----
 export interface Site { url: string; close(): Promise<void> }
@@ -75,6 +88,20 @@ export class Ext {
     return this.agent("session/prompt").map(r => ({ blocks: r.params.prompt, text: r.params.prompt.filter((b: any) => b.type === "text").map((b: any) => b.text).join("\n") }));
   }
 
+  get timingLog() { return join(this.dir, "localappdata/ai-side-panel/timing.log"); }
+  /** Lines the helper appended to timing.log (adapter launch, session/new, wake, first words, turn done). */
+  timing(pattern?: RegExp): string[] { return (existsSync(this.timingLog) ? readFileSync(this.timingLog, "utf8").split("\n").filter(Boolean) : []).filter(l => !pattern || pattern.test(l)); }
+  /** The ms figure of the last timing.log line matching `pattern` (e.g. /claude first words (\d+)ms/). */
+  timingMs(pattern: RegExp): number | undefined { const m = this.timing().reverse().map(l => pattern.exec(l)).find(Boolean); return m ? Number(m[1]) : undefined; }
+  /** Live process ids: the helper and the stub agents (adapters), by provider. */
+  helperPid(): number | undefined { const pid = this.nm("helper_launch").at(-1)?.msg.pid; return pid && pidAlive(pid) ? pid : undefined; }
+  adapterPids(provider?: ProviderId): number[] { return [...new Set(this.agent("launch").filter(r => !provider || r.provider === provider).map(r => r.pid))].filter(pidAlive); }
+  /** Polls until `fn` returns truthy. */
+  async until<T>(what: string, fn: () => T | Promise<T>, timeout = 10_000): Promise<NonNullable<T>> {
+    const end = Date.now() + timeout;
+    for (;;) { const v = await fn(); if (v) return v as NonNullable<T>; if (Date.now() > end) throw new Error(`timed out waiting for ${what}`); await sleep(25); }
+  }
+
   async openTab(path: string, { wait = "load" as const } = {}): Promise<Page> {
     const page = await this.context.newPage();
     await page.goto(path.startsWith("http") ? path : this.site.url + path, { waitUntil: wait });
@@ -82,20 +109,17 @@ export class Ext {
   }
 
   /**
-   * Opens panel.html as a tab. With `over`, the panel loads in the background so `over` stays the active tab,
+   * Opens panel.html as a tab. It loads in the background so `over` stays the active tab (default: the alpha fixture page),
    * exactly like the real side panel sits next to the active tab instead of being one.
    */
-  async openPanel({ over, query = "" }: { over?: Page; query?: string } = {}): Promise<Panel> {
-    let page: Page;
-    if (over) {
-      const created = this.context.waitForEvent("page");
-      await this.sw.evaluate((url) => chrome.tabs.create({ url, active: false }), this.url("panel.html" + query));
-      page = await created;
-    } else {
-      page = await this.context.newPage();
-      await page.goto(this.url("panel.html" + query));
-    }
-    return new Panel(page, this);
+  async openPanel({ over, query = "" }: { over?: Page | null; query?: string } = {}): Promise<Panel> {
+    if (over === undefined) over = await this.openTab("/site/alpha.html");
+    await over?.bringToFront();
+    const created = this.context.waitForEvent("page");
+    await this.sw.evaluate((url) => chrome.tabs.create({ url, active: false }), this.url("panel.html" + query));
+    const page = await created;
+    await page.waitForLoadState("domcontentloaded"); // panel.js (a module) has run: the attach button is no longer in its pre-script enabled state
+    return new Panel(page, this, over ?? undefined);
   }
 
   async stopHelper(): Promise<number | undefined> {
@@ -117,7 +141,7 @@ export class Panel {
   readonly chips = this.page.locator("#chips li");
   readonly attach = this.page.locator("#attach-btn");
   readonly share = this.page.locator("#share-screen-btn");
-  constructor(readonly page: Page, readonly ext: Ext) {
+  constructor(readonly page: Page, readonly ext: Ext, readonly over?: Page) {
     page.on("pageerror", e => this.errors.push(`pageerror: ${e.message}`));
     page.on("console", m => { if (m.type() === "error") this.errors.push(`console.error: ${m.text()}`); });
   }
@@ -131,6 +155,16 @@ export class Panel {
     await expect(this.assistant.last()).not.toHaveAttribute("aria-busy", "true", { timeout });
     return (await this.assistant.last().innerText()).trim();
   }
+  /** Types `text`, presses Enter and returns ms until the first reply text appeared and until the turn ended. */
+  async askTimed(text: string, timeout = 20_000): Promise<{ first: number; done: number; text: string }> {
+    await this.input.fill(text);
+    const t0 = Date.now();
+    await this.input.press("Enter");
+    await expect(this.assistant.last().locator(".md").first()).toHaveText(/\S/, { timeout });
+    const first = Date.now() - t0;
+    const answer = await this.answer(timeout);
+    return { first, done: Date.now() - t0, text: answer };
+  }
   /** Epoch ms of panel navigation start and of the first moment a session was usable. */
   async marks(): Promise<{ start: number; ready: number }> { return this.page.evaluate(() => (window as any).__aisp); }
   async history(): Promise<string[]> {
@@ -138,6 +172,19 @@ export class Panel {
     await expect(this.page.locator("#history-view")).toBeVisible();
     return this.page.locator("#history-list .history-item-title").allInnerTexts();
   }
+}
+
+/** Where the time between opening the panel and a usable session went, from native-messaging frame timestamps (ms after panel start). */
+export async function startBreakdown(label: string, ext: Ext, panel: Panel): Promise<number> {
+  const { start, ready } = await panel.marks();
+  const at = (type: string, dir: "in" | "out") => ext.nm(type, dir).filter(r => r.t >= start).at(0)?.t;
+  const steps: [string, number | undefined][] = [
+    ["helper process started", ext.nm("helper_launch").filter(r => r.t >= start - 50).at(0)?.t], ["hello", at("hello", "in")],
+    ["providers", at("providers", "out")], ["new_session", at("new_session", "in")],
+    ["session_started", at("session_started", "out")], ["input usable", ready],
+  ];
+  console.log(`[breakdown] ${label}: ${steps.map(([n, t]) => `${n}=${t === undefined ? "-" : Math.round(t - start)}`).join(", ")}`);
+  return ready - start;
 }
 
 async function launch(site: Site, setup: Setup, testInfo: TestInfo): Promise<Ext> {
@@ -160,7 +207,7 @@ async function launch(site: Site, setup: Setup, testInfo: TestInfo): Promise<Ext
   const headless = !process.env.DISPLAY || process.env.E2E_HEADLESS === "1";
   const context = await chromium.launchPersistentContext(profile, {
     headless: false, env, viewport: { width: 1000, height: 700 },
-    args: [`--disable-extensions-except=${EXTENSION}`, `--load-extension=${EXTENSION}`, "--no-first-run", "--no-default-browser-check",
+    args: [`--disable-extensions-except=${EXTENSION}`, `--load-extension=${EXTENSION}`, "--no-first-run", "--no-default-browser-check", "--disable-background-timer-throttling", "--disable-renderer-backgrounding", "--disable-backgrounding-occluded-windows",
       ...(headless ? ["--headless=new"] : []), ...setup.args],
   });
   const sw = context.serviceWorkers()[0] ?? await context.waitForEvent("serviceworker");

@@ -2,7 +2,7 @@
 // Usage (set per provider in config.json): node stub-agent.mjs <provider> <log.jsonl> [flag[=value],...]
 //   flags: auth (session/new needs authenticate first), delay-init=ms, delay-new=ms, delay-resume=ms,
 //          no-image, no-context, load (session/load instead of session/resume), stdio (no HTTP MCP),
-//          exit-on-new, signin-url=URL
+//          exit-on-new, signin-url=URL, no-close (do not advertise session/close), delay-prompt=ms (before the first reply chunk)
 // The prompt text selects behaviour (see the `switch` in session/prompt). Everything the agent receives is appended
 // to <log.jsonl> so tests can assert on what actually reached the model.
 import { createInterface } from "node:readline";
@@ -72,6 +72,7 @@ async function mcpCall(sessionId, tool, args) {
 async function prompt(sessionId, blocks) {
   const body = blocks.filter(b => b.type === "text").map(b => b.text).join("\n");
   cancelled.delete(sessionId);
+  if (flags["delay-prompt"]) await sleep(Number(flags["delay-prompt"]));
   let m;
   if (body.includes("#die")) process.exit(3);
   if (body.includes("#slow")) {
@@ -107,7 +108,8 @@ async function prompt(sessionId, blocks) {
   update(sessionId, { sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "thinking" } });
   update(sessionId, { sessionUpdate: "tool_call", toolCallId: "t1", title: "Read page", status: "in_progress" });
   update(sessionId, { sessionUpdate: "tool_call_update", toolCallId: "t1", status: "completed" });
-  text(sessionId, `echo(${provider}): ` + body); text(sessionId, " [done]");
+  const opt = id => sessions.get(sessionId).options.find(o => o.id === id)?.currentValue;
+  text(sessionId, `echo(${provider} ${opt("model")} ${opt("effort")}): ` + body); text(sessionId, " [done]");
   return "end_turn";
 }
 
@@ -121,7 +123,7 @@ async function handle(m) {
       if (flags["delay-init"]) await sleep(Number(flags["delay-init"]));
       result = { protocolVersion: 1, authMethods: [{ id: "chat-gpt", name: "ChatGPT" }, { id: "oauth-personal", name: "Google" }], agentCapabilities: {
         mcpCapabilities: flags.stdio ? undefined : { http: true, sse: false }, loadSession: true,
-        sessionCapabilities: flags.load ? {} : { resume: {} },
+        sessionCapabilities: { ...(flags.load ? {} : { resume: {} }), ...(flags["no-close"] ? {} : { close: {} }) },
         promptCapabilities: { image: !flags["no-image"], audio: false, embeddedContext: !flags["no-context"] } } };
       break;
     case "authenticate":
@@ -145,6 +147,8 @@ async function handle(m) {
       sessions.set(id, { mcp: m.params.mcpServers[0], options: JSON.parse(readFileSync(file, "utf8")) });
       result = { configOptions: sessions.get(id).options }; break;
     }
+    case "session/close":
+      sessions.delete(m.params.sessionId); break;
     case "session/set_config_option": {
       const s = sessions.get(m.params.sessionId);
       s.options.find(o => o.id === m.params.configId).currentValue = m.params.value;
