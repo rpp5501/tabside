@@ -123,6 +123,13 @@ header {
 .setting-select:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .setting-select:disabled { opacity: 0.6; cursor: wait; }
 
+.messages-wrap {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
 #messages {
   flex: 1;
   min-height: 0;
@@ -132,6 +139,24 @@ header {
   flex-direction: column;
   gap: 10px;
 }
+.jump-latest {
+  position: absolute;
+  left: 50%;
+  bottom: 12px;
+  transform: translateX(-50%);
+  z-index: 2;
+  background: var(--accent);
+  color: var(--accent-fg);
+  border: 1px solid var(--accent);
+  border-radius: 14px;
+  padding: 4px 12px;
+  font-size: 11px;
+  min-height: 24px;
+  min-width: 24px;
+  cursor: pointer;
+  box-shadow: 0 2px 8px rgb(0 0 0 / 0.25);
+}
+.jump-latest:hover:not(:disabled) { opacity: 0.9; }
 .empty { color: var(--muted); text-align: center; margin: auto; padding: 16px; }
 .msg { max-width: 100%; overflow-wrap: anywhere; }
 .msg.user {
@@ -223,7 +248,7 @@ header {
   font-size: 11px;
   text-transform: lowercase;
 }
-.code-copy {
+.code-copy, .msg-copy {
   background: transparent;
   border: 1px solid transparent;
   border-radius: 4px;
@@ -236,11 +261,12 @@ header {
   cursor: pointer;
   margin-left: auto;
 }
-.code-copy:hover {
+.code-copy:hover, .msg-copy:hover {
   color: var(--fg);
   border-color: var(--border);
   background: var(--bg);
 }
+.msg-copy { align-self: flex-start; margin: 2px 0 0; }
 
 :is(.md, .msg.assistant) pre {
   margin: 0 0 8px;
