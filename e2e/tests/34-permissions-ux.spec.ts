@@ -45,8 +45,10 @@ test("no remembered 'always allow': every mutating call asks again; denial leave
   for (const decision of ["Allow", "Allow", "Deny"]) {
     const n = prompts(ext).length;
     await panel.ask("#perm:navigate:aisp");
-    await expect(panel.page.locator(".perm").last()).toBeVisible();
-    await panel.press(panel.page.locator(".perm").last().locator("button", { hasText: decision }));
+    // Settled cards from earlier turns stay in the transcript with disabled buttons: wait for this turn's live card.
+    const button = panel.page.locator(".perm button:not([disabled])", { hasText: decision });
+    await expect(button).toHaveCount(1);
+    await panel.press(button);
     await panel.answer();
     expect(prompts(ext).length).toBe(n + 1); // asked every time (no persistence)
   }

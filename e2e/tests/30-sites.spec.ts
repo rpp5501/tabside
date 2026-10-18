@@ -58,16 +58,18 @@ async function setup(ext: Ext, url: string, bg?: string) {
   return { page, panel, tabId: await ext.tabId(new URL(url.startsWith("file:") ? "http://x/" : url).pathname.split("/").pop() || "x").catch(() => undefined) };
 }
 
-test("long article (>200 KB): head and early facts inline, all of it reachable by tool via offset paging", async ({ ext, s }) => {
+test("long article (>200 KB): the whole article is inline within the provider budget, and still reachable by tool via offset paging", async ({ ext, s }) => {
   const { panel, tabId } = await setup(ext, `${s.a}/long.html`);
   const t = await ask(ext, panel, "long", "Summarize this article.");
   expect.soft(t.ms, "long: delivered under 10 s").toBeLessThan(10_000);
   const page = t.pages[0] ?? "";
   console.log(`[sites30] long: inlined page block ${page.length} chars, truncated marker=${page.includes("[Truncated")}`);
-  expect.soft(page.length, "long: page block stays inside the 30k budget").toBeLessThan(30_600);
-  await facts(ext, panel, "long", t, ["LONG-FACT-AT-0", "LONG-FACT-AT-20K"], [], tabId);
-  // Facts beyond the inline budget: must at least be flagged as truncated and be reachable through get_page_text (cap 200k chars).
-  expect.soft(page.includes("[Truncated"), "long: truncated page carries the get_page_text pointer").toBe(true);
+  // ~262 KB fits the 400k Claude budget: every fact, including those past get_page_text's 200k chunk, is inline and nothing is flagged truncated.
+  expect.soft(page.length, "long: page block holds more than one 200k get_page_text chunk").toBeGreaterThan(200_000);
+  expect.soft(page.length, "long: page block stays inside the 400k budget").toBeLessThan(400_600);
+  await facts(ext, panel, "long", t, Object.keys(LONG_FACTS), [], tabId);
+  expect.soft(/\[Truncated|\[Included the first/.test(page), "long: a page that fits the budget carries no truncation marker").toBe(false);
+  // The tool path still works for the agent: first chunk is 200k chars with a nextOffset, the rest is reachable with that offset.
   const via = await panel.askTimed(`read #mcp:get_page_text:{"tabId":${tabId}}`, 30_000);
   const next = Number(/"nextOffset\\?":(\d+)/.exec(via.text)?.[1]);
   expect.soft(next, "long: first chunk ends at 200,000 chars with a nextOffset").toBe(200_000);
@@ -154,8 +156,9 @@ test("page with 5,000 DOM links", async ({ ext, s }) => {
   const t = await ask(ext, panel, "5k-links", "What is the first fact on this page?");
   expect.soft(t.ms, "5k-links: delivered under 10 s").toBeLessThan(10_000);
   await facts(ext, panel, "5k-links-top", t, ["LINKS-TOP-FACT-7007"], [], tabId);
-  // After ~45k chars of link text: beyond the 30k inline budget (Gemini inlines 20k), so it must be reachable by tool.
-  expect.soft(t.pages[0] ?? "", "5k-links: inline block flags the truncation").toContain("[Truncated");
+  // ~45k chars of link text fit the 400k budget: the bottom fact is inline too and nothing is flagged truncated; the tool still reaches it.
+  await facts(ext, panel, "5k-links-bottom", t, ["LINKS-BOTTOM-FACT-7008"], [], tabId);
+  expect.soft(/\[Truncated|\[Included the first/.test(t.pages[0] ?? ""), "5k-links: no truncation marker when everything fits").toBe(false);
   expect.soft((await panel.askTimed(`read #mcp:get_page_text:{"tabId":${tabId}}`, 30_000)).text, "5k-links: bottom fact via get_page_text").toContain("LINKS-BOTTOM-FACT-7008");
 });
 
@@ -216,7 +219,10 @@ test("navigating the attached tab mid-conversation (link click, DOM mutation)", 
   await page.goBack();
   await expect(panel.chips).toHaveText([/Nav B/]);
   const back = await ask(ext, panel, "nav-back", "And after going back?");
-  await facts(ext, panel, "nav-back", back, ["NAV-B-FACT-3333"], ["BG-FACT-XORIGIN"], tabId);
+  // Nav B's text (same tab and url, unchanged) was already sent earlier in this chat: a one-line note stands in for it, naming the tab by its current title and url.
+  expect(b.all, "nav-b: sent inline when first visited").toContain("NAV-B-FACT-3333");
+  await facts(ext, panel, "nav-back", back, [], ["NAV-B-FACT-3333", "BG-FACT-XORIGIN", "NAV-A-FACT-1111"], tabId);
+  expect(back.all).toMatch(/The text of tab \d+ \("Nav B", [^)]*nav-b\.html\) was sent earlier in this chat and has not changed\./);
 });
 
 test("background tab vs active tab; explicit @mention of a background tab", async ({ ext, s }) => {
@@ -235,6 +241,9 @@ test("background tab vs active tab; explicit @mention of a background tab", asyn
   await panel.press(option);
   await panel.input.fill("");
   const t2 = await ask(ext, panel, "bg-mentioned", "Compare the tabs.");
-  await facts(ext, panel, "bg-mentioned", t2, ["BG-FACT-ACTIVE", "BG-FACT-BACKGROUND"], ["BG-FACT-DISCARDED"], await ext.tabId("id=BACKGROUND"));
+  // The active tab's text went out with the first prompt and is unchanged: a note replaces it; the newly mentioned tab is sent in full.
+  await facts(ext, panel, "bg-mentioned", t2, ["BG-FACT-BACKGROUND"], ["BG-FACT-ACTIVE", "BG-FACT-DISCARDED"], await ext.tabId("id=BACKGROUND"));
+  expect(t.all, "bg-implicit: active text sent inline first").toContain("BG-FACT-ACTIVE");
+  expect(t2.all).toMatch(/The text of tab \d+ \("Tab ACTIVE", [^)]*id=ACTIVE\) was sent earlier in this chat and has not changed\./);
 
 });
