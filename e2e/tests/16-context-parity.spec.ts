@@ -70,19 +70,28 @@ test("removing and then closing an explicitly attached tab excludes it from late
   await panel.press(panel.chips.filter({ hasText: "Beta Page" }).locator("button"));
   await panel.askTimed("Read the remaining page.");
   expect(ext.nm("prompt", "in").at(-1)!.msg.contextTabIds).toEqual([alphaId]);
+  // Alpha was sent with the first prompt and is unchanged: one note, and nothing at all about the removed tab.
+  expect(pages(ext)).toHaveLength(0);
+  expect(ext.prompts().at(-1)!.text).toMatch(/The text of tab \d+ \("Alpha Page", [^)]*alpha\.html\) was sent earlier in this chat and has not changed\./);
   expect(ext.prompts().at(-1)!.text).not.toContain("E2E-MARKER-BETA");
+  expect(ext.prompts().at(-1)!.text).not.toContain("Beta Page");
   await mention(panel, "Beta Page");
   await expect(panel.chips).toHaveCount(2);
   await beta.close();
   await expect(panel.chips).toHaveText([/Alpha Page/]);
   await panel.askTimed("Read after the other tab was closed.");
   expect(ext.nm("prompt", "in").at(-1)!.msg.contextTabIds).toEqual([alphaId]);
-  expect(pages(ext)).toHaveLength(1);
+  expect(pages(ext)).toHaveLength(0);
+  expect(ext.prompts().at(-1)!.text).toMatch(/The text of tab \d+ \("Alpha Page", [^)]*alpha\.html\) was sent earlier in this chat and has not changed\./);
   expect(ext.prompts().at(-1)!.text).not.toContain("E2E-MARKER-BETA");
+  expect(ext.prompts().at(-1)!.text).not.toContain("Beta Page");
   expect(ext.nm("tool_call", "out").filter(r => r.t >= ext.nm("prompt", "in").at(-1)!.t && r.msg.args.tabId === betaId)).toEqual([]);
   expect(panel.errors).toEqual([]);
 });
 
+// A small configured budget (contextChars) makes the shared-budget behavior cheap to exercise.
+test.describe("shared budget", () => {
+test.use({ setup: { flags: {}, config: { contextChars: { claude: 30_000 } }, sync: {}, noHost: false, args: [] } });
 test("multiple long Unicode pages share one context budget and omitted tabs retain a tool hint", async ({ ext }) => {
   const first = await ext.openTab("/site/alpha.html?budget=first");
   const second = await ext.openTab("/site/beta.html?budget=second");
@@ -102,11 +111,12 @@ test("multiple long Unicode pages share one context budget and omitted tabs reta
   expect(blocks[0].text).toContain(unicode);
   expect(blocks[1].text).toContain("SECOND-PAGE");
   expect(blocks[1].text).not.toContain("SECOND-TAIL");
-  expect(blocks[1].text).toContain("[Truncated; get_page_text has the rest.]");
-  expect(blocks.reduce((n: number, b: any) => n + b.text.split("\n").slice(1, -1).join("\n").replace("\n[Truncated; get_page_text has the rest.]", "").length, 0)).toBeLessThanOrEqual(30_000);
+  expect(blocks[1].text).toMatch(/\[Included the first \d+ of \d+ characters; get_page_text has the rest\.\]/);
+  expect(blocks.reduce((n: number, b: any) => n + b.text.split("\n").slice(1, -1).join("\n").replace(/\n\[Included the first[^\]]*\]$/, "").length, 0)).toBeLessThanOrEqual(30_000);
   expect(ext.prompts().at(-1)!.text).toContain(`The user attached browser tab ids: ${thirdId}. Read them with the get_page_text tool`);
   expect(ext.prompts().at(-1)!.text).not.toContain("THIRD-PAGE-EVIDENCE");
   expect(panel.errors).toEqual([]);
+});
 });
 
 test("an unreadable tab does not erase readable evidence or inherit another tab's text", async ({ ext }) => {

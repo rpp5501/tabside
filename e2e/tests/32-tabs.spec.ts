@@ -5,6 +5,8 @@ import type { Page } from "@playwright/test";
 
 const pages = (ext: Ext) => ext.prompts().at(-1)!.blocks.filter((b: any) => b.type === "text" && b.text.startsWith("<page tabId="));
 const lastIds = (ext: Ext): number[] | undefined => ext.nm("prompt", "in").at(-1)!.msg.contextTabIds;
+/** The helper's one-line stand-in for a tab whose text was already sent in this chat and is unchanged. */
+const sentNote = (title: string) => new RegExp(`The text of tab \\d+ \\("${title}", [^)]*\\) was sent earlier in this chat and has not changed\\.`);
 const num = (i: number) => String(i).padStart(2, "0");
 
 /** Opens a tab whose title is Tabfact<NN> and whose text carries a unique fact. */
@@ -103,8 +105,11 @@ test("removing a chip excludes that tab from the next prompt", async ({ ext }) =
     await panel.press(panel.chips.filter({ hasText: "Tabfact02" }).locator("button"));
     await expect(panel.chips).toHaveCount(2);
     await panel.askTimed("two only");
+    // Tabs 1 and 3 were sent with the first prompt and are unchanged: notes, no re-sent text. The removed tab leaves no trace at all.
     const text = ext.prompts().at(-1)!.blocks.map((b: any) => b.text ?? "").join("\n");
-    expect(text).toContain("FACT-01-"); expect(text).toContain("FACT-03-"); expect(text).not.toContain("FACT-02-");
+    expect(pages(ext)).toHaveLength(0);
+    expect(text).toMatch(sentNote("Tabfact01")); expect(text).toMatch(sentNote("Tabfact03"));
+    expect(text).not.toContain("FACT-02-"); expect(text).not.toContain("Tabfact02");
     expect(lastIds(ext)).toHaveLength(2);
     expect(panel.errors).toEqual([]);
   });
@@ -123,8 +128,11 @@ test("closing a referenced tab mid-chat drops its chip and later prompts keep th
     await expect(panel.chips).toHaveCount(2);
     await panel.askTimed("after close");
     expect(lastIds(ext)).not.toContain(bId);
-    expect(pages(ext)).toHaveLength(2);
-    expect(ext.prompts().at(-1)!.text).not.toContain("FACT-02-");
+    // The survivors are unchanged since the first prompt: notes only. The closed tab is absent entirely.
+    const text = ext.prompts().at(-1)!.blocks.map((b: any) => b.text ?? "").join("\n");
+    expect(pages(ext)).toHaveLength(0);
+    expect(text).toMatch(sentNote("Tabfact01")); expect(text).toMatch(sentNote("Tabfact03"));
+    expect(text).not.toContain("FACT-02-"); expect(text).not.toContain("Tabfact02");
     expect(panel.errors).toEqual([]);
   });
 });
@@ -139,9 +147,12 @@ test("navigating a referenced (non-active) tab updates its chip and the next pro
     await b.goto(`${ext.site.url}/site/beta.html`);
     await expect(panel.chips.filter({ hasText: "Beta Page" })).toHaveCount(1);
     await panel.askTimed("after");
-    expect(pages(ext)).toHaveLength(2);
-    const joined = pages(ext).map((p: any) => p.text).join("\n");
-    expect(joined).toContain("E2E-MARKER-BETA"); expect(joined).not.toContain("FACT-02-");
+    // The unchanged tab becomes a note; the navigated tab is re-sent with its new page and the old page's text is gone.
+    expect(pages(ext)).toHaveLength(1);
+    const text = ext.prompts().at(-1)!.blocks.map((b: any) => b.text ?? "").join("\n");
+    expect(pages(ext)[0].text).toContain("E2E-MARKER-BETA"); expect(pages(ext)[0].text).toContain('title="Beta Page"');
+    expect(text).toMatch(sentNote("Tabfact01"));
+    expect(text).not.toContain("FACT-02-"); expect(text).not.toContain("Tabfact02");
     expect(panel.errors).toEqual([]);
   });
 });
@@ -231,7 +242,7 @@ test("new chat resets chips to just the active tab (documented default)", async 
 
 test("a very large combined context is truncated with an announcement to the model and to the user", async ({ ext }) => {
   await timed("huge-context", async () => {
-    const big = "lorem ipsum ".repeat(5000); // 60k chars each
+    const big = "lorem ipsum ".repeat(15000); // 180k chars each: three of them exceed the 400k budget
     const a = await factTab(ext, 1, big); await factTab(ext, 2, big); await factTab(ext, 3, big); await factTab(ext, 4, "SMALL");
     const panel = await ext.openPanel({ over: a });
     await panel.ready();
@@ -239,8 +250,8 @@ test("a very large combined context is truncated with an announcement to the mod
     await panel.askTimed("summarize all");
     const prompt = ext.prompts().at(-1)!;
     const blocks = pages(ext);
-    expect(blocks.reduce((n: number, b: any) => n + b.text.length, 0)).toBeLessThan(40_000);
-    expect(blocks.some((b: any) => b.text.includes("[Truncated")), "truncation marker in a page block").toBe(true);
+    expect(blocks.reduce((n: number, b: any) => n + b.text.length, 0)).toBeLessThan(401_000); // one shared 400k budget plus <page> wrappers
+    expect(blocks.some((b: any) => /\[Included the first|\[Truncated/.test(b.text)), "truncation marker in a page block").toBe(true);
     expect(/attached browser tab ids?: /.test(prompt.text), "omitted tabs listed with a get_page_text hint").toBe(true);
     // The user, not just the model, should see that part of their tabs was cut.
     const visible = await panel.page.locator("#banner, #chips, #messages .msg.user, #messages .msg:not(.assistant):not(.user)").allInnerTexts();
