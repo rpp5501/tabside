@@ -67,6 +67,14 @@ function attachmentBlocks(attachments: unknown, adapter: Adapter): ContentBlock[
   });
 }
 
+// pdfjs signals a locked or unreadable file with its own exception names; turn them into advice the user can act on.
+export function pdfReadAdvice(name: string, error: unknown): string | undefined {
+  const text = `${(error as Error)?.name ?? ""} ${(error as Error)?.message ?? String(error)}`;
+  if (/No password given|Incorrect Password|PasswordException/i.test(text)) return `${name} is password-protected, so its text can't be read here. Paste the part you need, or attach an unprotected copy.`;
+  if (/Invalid PDF structure|file is empty|InvalidPDFException/i.test(text)) return `${name} looks damaged or empty, so its text can't be read.`;
+  return undefined;
+}
+
 export const READ_ONLY_AISP_TOOLS = [
   "get_page_text",
   "get_selection",
@@ -577,13 +585,25 @@ export class Helper {
       });
       // PDF tabs get the same context injection as attachments; tabDocId caches per tab and sends document_ready once.
       // Web pages: their text is read in parallel with the PDF check and sent with the prompt, as Gemini in Chrome does.
+      // The panel knows each context tab's title/url and the page it is showing, and passes both along.
+      const extras = msg as { tabs?: { id?: number; title?: string; url?: string }[]; pdfPage?: number };
+      const tabMeta = new Map<number, { title?: string; url?: string }>();
+      for (const t of Array.isArray(extras.tabs) ? extras.tabs : []) if (t && typeof t.id === "number") tabMeta.set(t.id, t);
+      const nameOf = (tabId: number) => {
+        const t = tabMeta.get(tabId), file = t?.url?.split("/").pop();
+        return t?.title || (file ? decodeURIComponent(file) : "") || `tab ${tabId}`;
+      };
+      const unreadablePdfs = new Set<number>();
       const pendingTabs = [...new Set(msg.contextTabIds ?? [])].map(async tabId => {
         const page = this.bridge!.pageText(msg.sessionId, tabId).catch(() => undefined);
         try {
           return { tabId, doc: await this.bridge!.getDocEngine().get(await this.bridge!.tabDocId(msg.sessionId, tabId)) };
         } catch (error) {
+          // A locked or damaged PDF is named by its tab title and gets plain advice; get_page_text cannot read it, so it keeps no tab hint.
+          const advice = pdfReadAdvice(nameOf(tabId), error);
+          if (advice) { unreadablePdfs.add(tabId); this.send({ type: "error", sessionId: msg.sessionId, message: advice }); }
           // Not a PDF, closed, or unreachable: the question still goes out; an unread tab keeps the get_page_text hint.
-          if (!/not a PDF/i.test((error as Error).message)) this.send({ type: "error", sessionId: msg.sessionId, message: `Couldn't read tab ${tabId}: ${(error as Error).message}` });
+          else if (!/not a PDF/i.test((error as Error).message)) this.send({ type: "error", sessionId: msg.sessionId, message: `Couldn't read ${nameOf(tabId)}: ${(error as Error).message}` });
           return { tabId, doc: undefined, page: await page };
         }
       });
@@ -631,8 +651,10 @@ export class Helper {
         pageBlocks.push({ type: "text", text: `<page tabId="${tabId}" title=${JSON.stringify(page.title ?? "")} url=${JSON.stringify(page.url ?? "")}>\n${text}${more}\n</page>` });
       }
       if (cut.length || omitted.length) this.send({ type: "context_trimmed", sessionId: msg.sessionId, cut, omitted }); // the model is told in the prompt; the user is told here
-      const pageTabIds = tabDocuments.filter(t => !t.doc && !handled.has(t.tabId)).map(t => t.tabId);
-      const context = (included.length ? `The text of the user's browser tab${included.length > 1 ? "s" : ""} (id ${included.join(", ")}) is included below; answer from it.\n\n` : "") +
+      const pageTabIds = tabDocuments.filter(t => !t.doc && !unreadablePdfs.has(t.tabId) && !handled.has(t.tabId)).map(t => t.tabId);
+      // The panel reads the page out of the viewer's #page=N fragment; it is only known after a page jump, not a scroll.
+      const pageHint = typeof extras.pdfPage === "number" ? `The user is viewing page ${extras.pdfPage} of this PDF.\n\n` : "";
+      const context = pageHint + (included.length ? `The text of the user's browser tab${included.length > 1 ? "s" : ""} (id ${included.join(", ")}) is included below; answer from it.\n\n` : "") +
         (pageTabIds.length ? `The user attached browser tab ids: ${pageTabIds.join(", ")}. Read them with the get_page_text tool of the aisp_browser MCP server; these ids are tabs in the user's own browser, which no other browser tool can see.\n\n` : "") +
         notes.map(n => n + "\n\n").join("");
       // Large context goes first and the question last, so the provider can cache the prefix.

@@ -66,6 +66,7 @@ const state = {
   isReadOnly: false,
   docUrl: null,
   resuming: false,
+  checkedFileAccess: false, // chrome.extension.isAllowedFileSchemeAccess is asked at most once per panel
 };
 const send = (msg) => port.postMessage(msg);
 
@@ -1823,7 +1824,7 @@ async function submit() {
   }
 
   const view = isSharingScreen ? null : await captureActivePdfView();
-  if (view) processed.push(view);
+  if (view?.attachment) processed.push(view.attachment);
 
   if (state.currentChat) {
     const isFirstUserMsg = !state.currentChat.messages.some((m) => m.role === "user");
@@ -1843,8 +1844,12 @@ async function submit() {
   addUser(text, processed);
   setRunning(true);
 
-  const msg = { type: "prompt", text: view ? `${text}\n\n(${PDF_VIEW_NOTE})` : text };
-  if (state.chips.size) msg.contextTabIds = [...state.chips.keys()];
+  const msg = { type: "prompt", text: view?.attachment ? `${text}\n\n(${PDF_VIEW_NOTE})` : text };
+  if (view?.page) msg.pdfPage = view.page;
+  if (state.chips.size) {
+    msg.contextTabIds = [...state.chips.keys()];
+    msg.tabs = [...state.chips.values()].map((t) => ({ id: t.id, title: t.title, url: t.url }));
+  }
   if (processed.length > 0) msg.attachments = processed;
   state.queued = msg;
   flushQueued();
@@ -1874,15 +1879,32 @@ function dropQueued() {
 // (captureVisibleTab needs no prompt with the <all_urls> host permission). Its toolbar shows the page number.
 const PDF_VIEW_NAME = "current-pdf-view.jpg";
 const PDF_VIEW_NOTE = "Attached: a screenshot of what the user currently sees in the PDF viewer; its toolbar shows the current page number.";
+// The viewer keeps the page in the tab URL as #page=N and rewrites it on a page jump.
+// shortcut: only #page=N is known; scroll position needs the viewer's page.
+const pdfPageOf = (url) => {
+  const page = /[#?&]page=(\d+)/i.exec(url ?? "");
+  return page ? Number(page[1]) : null;
+};
+// Returns { page, attachment? }: the page number rides along even when this provider takes no images.
 async function captureActivePdfView() {
   const chip = state.chips.get(state.autoTabId);
-  if (isMock || !chip || state.promptCapabilities?.image === false) return null;
+  if (isMock || !chip) return null;
   try {
     const tab = await chrome.tabs.get(chip.id);
-    if (!tab.active || !(/\.pdf$/i.test(new URL(tab.url).pathname) || tab.url === state.docUrl)) return null;
+    const url = new URL(tab.url);
+    if (!tab.active || !(/\.pdf$/i.test(url.pathname) || tab.url === state.docUrl)) return null;
+    const page = pdfPageOf(tab.url);
+    // A file:// PDF is invisible to captureVisibleTab until "Allow access to file URLs" is on: say so once per panel.
+    if (url.protocol === "file:" && !state.checkedFileAccess) {
+      state.checkedFileAccess = true;
+      chrome.extension?.isAllowedFileSchemeAccess?.().then((allowed) => {
+        if (!allowed) showError("To let the assistant see the page you're on in local files, turn on Allow access to file URLs for this extension in chrome://extensions.");
+      }).catch(() => {});
+    }
+    if (state.promptCapabilities?.image === false) return { page };
     const dataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, { format: "jpeg", quality: 70 });
     const shot = await shrinkImage(new File([await (await fetch(dataUrl)).blob()], PDF_VIEW_NAME, { type: "image/jpeg" }));
-    return { kind: "image", name: PDF_VIEW_NAME, mimeType: "image/jpeg", data: await readFileAsBase64(shot) };
+    return { page, attachment: { kind: "image", name: PDF_VIEW_NAME, mimeType: "image/jpeg", data: await readFileAsBase64(shot) } };
   } catch {
     return null; // e.g. file:// without "Allow access to file URLs"
   }
