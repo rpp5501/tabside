@@ -70,6 +70,8 @@ const send = (msg) => port.postMessage(msg);
 
 // ---- chat history storage ----
 const CHATS_STORAGE_KEY = "chats";
+const OPEN_CHAT_KEY = "openChat"; // id of the chat that was open when the panel closed; New chat clears it
+const RESTORE_MS = 30 * 60_000; // reopening the panel within this long of the chat's last activity resumes it
 
 function pruneChats(chats) {
   chats.sort((a, b) => (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0));
@@ -129,6 +131,7 @@ async function saveCurrentChat() {
     chats.unshift(state.currentChat);
   }
   await saveAllChats(chats);
+  try { localStorage.setItem(OPEN_CHAT_KEY, state.currentChat.id); } catch {}
 }
 
 // ---- storage helpers for provider configs ----
@@ -811,7 +814,17 @@ async function openChat(chat) {
 }
 
 // ---- sessions ----
+async function restoreOrNew() {
+  try {
+    const id = localStorage.getItem(OPEN_CHAT_KEY);
+    const chat = id && (await loadAllChats()).find((c) => c.id === id);
+    if (chat?.messages?.length && Date.now() - (chat.updatedAt || chat.createdAt || 0) < RESTORE_MS) return openChat(chat);
+  } catch {}
+  newChat();
+}
+
 function newChat() {
+  try { localStorage.removeItem(OPEN_CHAT_KEY); } catch {}
   clearTimeout(renderTimer);
   renderTimer = 0;
   const early = !state.currentChat && state.queued; // sent while the panel still said "Connecting…"
@@ -883,7 +896,7 @@ function onMessage(m) {
         if (cur && !cur.installed) state.provider = m.providers.find((p) => p.installed)?.id ?? state.provider;
         if (m.providers.some((p) => p.installed)) {
           state.started = true;
-          newChat();
+          void restoreOrNew();
         } else {
           showError("No providers found. Install Claude, Codex or Gemini and check the helper setup.");
           state.sessionPending = false;
@@ -931,6 +944,14 @@ function onMessage(m) {
     case "document_ready":
       handleDocumentReady(m);
       break;
+    case "context_trimmed": {
+      const q = (l) => l.map((t) => `"${t}"`).join(", ");
+      const parts = [m.cut.length && `Truncated: only part of ${q(m.cut)} fit`, m.omitted.length && `Omitted: ${q(m.omitted)} did not fit`].filter(Boolean);
+      const note = el("div", "msg notice", `${parts.join("; ")}; the assistant can read the rest on demand.`);
+      note.setAttribute("role", "status");
+      stickyScroll(() => messagesEl.append(note));
+      break;
+    }
     case "session_config":
       configQueue = configQueue.then(() => handleSessionConfig(m)).catch(err => console.error("Could not apply session settings:", err));
       break;
@@ -978,7 +999,10 @@ port.onDisconnect.addListener(() => {
 });
 
 // ---- tab chips ----
+const MAX_TABS = 10; // Gemini in Chrome references at most 10 tabs per chat
+const TAB_LIMIT_NOTE = `Limit reached: a chat can use at most ${MAX_TABS} tabs. Remove one to add another.`;
 function renderChips() {
+  if (state.chips.size < MAX_TABS) $("tab-note").textContent = "";
   $("chips").replaceChildren(
     ...[...state.chips.values()].map((t) => {
       const x = el("button", "", "×");
@@ -1005,8 +1029,11 @@ function setAutoTab(tab) {
   if (state.autoTabId != null) state.chips.delete(state.autoTabId);
   state.autoTabId = null;
   if (tab && !state.chips.has(tab.id)) {
-    state.chips.set(tab.id, tab);
-    state.autoTabId = tab.id;
+    if (state.chips.size >= MAX_TABS) $("tab-note").textContent = `The current tab was not added. ${TAB_LIMIT_NOTE}`;
+    else {
+      state.chips.set(tab.id, tab);
+      state.autoTabId = tab.id;
+    }
   }
   renderChips();
 }
@@ -1040,7 +1067,8 @@ function closeMention() {
 
 function renderMention() {
   const q = mention.q.toLowerCase();
-  mention.items = (tabsCache ?? [])
+  const full = state.chips.size >= MAX_TABS;
+  mention.items = full ? [] : (tabsCache ?? [])
     .filter((t) => !state.chips.has(t.id) && `${t.title} ${t.url}`.toLowerCase().includes(q))
     .slice(0, 8);
   mention.index = Math.min(mention.index, Math.max(mention.items.length - 1, 0));
@@ -1055,7 +1083,7 @@ function renderMention() {
           li.onclick = () => pickMention(t);
           return li;
         })
-      : [el("li", "none", tabsCache ? "No matching tabs" : "Loading tabs…")]),
+      : [el("li", "none", full ? TAB_LIMIT_NOTE : tabsCache ? "No matching tabs" : "Loading tabs…")]),
   );
   listEl.hidden = false;
   input.setAttribute("aria-expanded", "true");
@@ -1140,6 +1168,7 @@ function pickSkill(s) {
 }
 
 function pickMention(tab) {
+  if (state.chips.size >= MAX_TABS && !state.chips.has(tab.id)) { $("tab-note").textContent = TAB_LIMIT_NOTE; return closeMention(); }
   const pos = input.selectionStart;
   input.value = input.value.slice(0, mention.start) + input.value.slice(pos);
   input.setSelectionRange(mention.start, mention.start);
