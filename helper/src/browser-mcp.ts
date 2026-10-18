@@ -1,15 +1,20 @@
 import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { createServer, request, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
+import { fileURLToPath } from "node:url";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
-import { BROWSER_TOOLS, type BrowserToolName, type HelperToPanel } from "../../shared/protocol.js";
+import { BROWSER_TOOLS, DOC_TOOLS, type BrowserToolName, type HelperToPanel } from "../../shared/protocol.js";
+import { DocumentEngine } from "./docs/engine.js";
 
-const tools = BROWSER_TOOLS.filter(t => t.phase === 1);
+const allTools = [...BROWSER_TOOLS.filter(t => t.phase === 1), ...DOC_TOOLS];
+const agentTools = [...BROWSER_TOOLS.filter(t => t.phase === 1 && t.name !== "fetch_document"), ...DOC_TOOLS];
+
 export function validateTool(name: string, args: unknown): asserts args is Record<string, unknown> {
-  const tool = tools.find(t => t.name === name);
+  const tool = allTools.find(t => t.name === name);
   if (!tool) throw new Error(`Unknown Phase-1 browser tool: ${name}`);
   if (!args || typeof args !== "object" || Array.isArray(args)) throw new Error("Tool arguments must be an object");
   const values = args as Record<string, unknown>;
@@ -58,9 +63,17 @@ export class BrowserBridge {
     });
   });
 
-  constructor(private send: (msg: HelperToPanel) => void, private hasSession: (id: string) => boolean) {
+  constructor(
+    private send: (msg: HelperToPanel) => void,
+    private hasSession: (id: string) => boolean,
+    private docEngine: DocumentEngine = new DocumentEngine(),
+  ) {
     this.server.requestTimeout = 65_000;
     this.server.headersTimeout = 10_000;
+  }
+
+  getDocEngine(): DocumentEngine {
+    return this.docEngine;
   }
 
   private async handleMcp(sessionId: string, req: IncomingMessage, response: ServerResponse): Promise<void> {
@@ -73,7 +86,74 @@ export class BrowserBridge {
     catch { if (!response.headersSent) response.writeHead(500); response.end(); }
   }
 
-  private call(sessionId: string, tool: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<unknown> {
+  private async handleDocTool(
+    sessionId: string,
+    tool: string,
+    args: Record<string, unknown>,
+    signal?: AbortSignal,
+  ): Promise<unknown> {
+    let docId = typeof args.docId === "string" ? args.docId : undefined;
+
+    if (!docId) {
+      // Resolve tabId by calling fetch_document via tool_call to extension
+      const fetchArgs: Record<string, unknown> = {};
+      if (args.tabId !== undefined) {
+        fetchArgs.tabId = args.tabId;
+      }
+      const rawResult = await this.callBrowserTool(sessionId, "fetch_document", fetchArgs, signal);
+      const docResult = (rawResult ?? {}) as {
+        url?: string;
+        title?: string;
+        contentType?: string;
+        filePath?: string;
+        data?: string;
+      };
+
+      let pdfBytes: Uint8Array;
+      if (typeof docResult.filePath === "string") {
+        const filePath = docResult.filePath.startsWith("file://")
+          ? fileURLToPath(docResult.filePath)
+          : docResult.filePath;
+        pdfBytes = await readFile(filePath);
+      } else if (typeof docResult.data === "string") {
+        pdfBytes = Buffer.from(docResult.data, "base64");
+      } else {
+        throw new Error("fetch_document did not return filePath or data");
+      }
+
+      const title = docResult.title || (docResult.url ? docResult.url.split("/").pop() : undefined);
+      const { metadata } = await this.docEngine.getOrConvert(pdfBytes, title);
+      docId = metadata.docId;
+
+      this.send({
+        type: "document_ready",
+        sessionId,
+        docId: metadata.docId,
+        title: metadata.title,
+        pages: metadata.pages,
+        source: docResult.url ?? docResult.filePath ?? "tab",
+      });
+    }
+
+    if (tool === "doc_outline") {
+      return await this.docEngine.outline(docId);
+    }
+    if (tool === "doc_search") {
+      const query = String(args.query);
+      const limit = typeof args.limit === "number" ? args.limit : 10;
+      return await this.docEngine.search(docId, query, limit);
+    }
+    if (tool === "doc_read") {
+      const section = typeof args.section === "string" ? args.section : undefined;
+      const fromPage = typeof args.fromPage === "number" ? args.fromPage : undefined;
+      const toPage = typeof args.toPage === "number" ? args.toPage : undefined;
+      return await this.docEngine.read(docId, { section, fromPage, toPage });
+    }
+
+    throw new Error(`Unhandled doc tool: ${tool}`);
+  }
+
+  private callBrowserTool(sessionId: string, tool: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<unknown> {
     validateTool(tool, args);
     if (!this.hasSession(sessionId)) throw new Error("Browser session is no longer available");
     signal?.throwIfAborted();
@@ -88,6 +168,15 @@ export class BrowserBridge {
       signal?.addEventListener("abort", abort, { once: true });
       this.send({ type: "tool_call", sessionId, callId, tool: tool as BrowserToolName, args });
     });
+  }
+
+  private call(sessionId: string, tool: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<unknown> {
+    validateTool(tool, args);
+    if (!this.hasSession(sessionId)) throw new Error("Browser session is no longer available");
+    if (DOC_TOOLS.some(t => t.name === tool)) {
+      return this.handleDocTool(sessionId, tool, args, signal);
+    }
+    return this.callBrowserTool(sessionId, tool, args, signal);
   }
 
   async start(): Promise<void> {
@@ -155,13 +244,15 @@ function forward(tool: string, args: Record<string, unknown>): Promise<unknown> 
 
 function browserServer(call: (tool: string, args: Record<string, unknown>, signal: AbortSignal) => Promise<unknown>): Server {
   const server = new Server({ name: "aisp_browser", version: "1.0.0" }, { capabilities: { tools: {} } });
-  server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: tools.map(({ name, description, inputSchema }) => ({ name, description, inputSchema })) }));
+  server.setRequestHandler(ListToolsRequestSchema, async () => ({
+    tools: agentTools.map(({ name, description, inputSchema }) => ({ name, description, inputSchema })),
+  }));
   server.setRequestHandler(CallToolRequestSchema, async (req, extra) => {
     try {
       const args = req.params.arguments ?? {};
       validateTool(req.params.name, args);
       const result = await call(req.params.name, args, extra.signal);
-      return { content: [{ type: "text", text: JSON.stringify(result) ?? "null" }] };
+      return { content: [{ type: "text", text: typeof result === "string" ? result : (JSON.stringify(result) ?? "null") }] };
     } catch (error) { return { isError: true, content: [{ type: "text", text: (error as Error).message }] }; }
   });
   return server;

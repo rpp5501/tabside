@@ -81,9 +81,11 @@ async function handle(m: any): Promise<void> {
       }
       const sessionId = m.params.sessionId;
       if (mode === "slow-resume") await new Promise(resolve => setTimeout(resolve, 300));
-      const options = JSON.parse(await readFile(join(m.params.cwd, sessionId + ".json"), "utf8"));
+      const dir = directories.get(sessionId) ?? m.params.cwd;
+      const options = JSON.parse(await readFile(join(dir, sessionId + ".json"), "utf8"));
       sessions.set(sessionId, m.params.mcpServers[0]); configs.set(sessionId, options);
       directories.set(sessionId, m.params.cwd);
+      if (dir !== m.params.cwd) await writeFile(join(m.params.cwd, sessionId + ".json"), JSON.stringify(options));
       if (mode === "resume-config") options.find((o: SessionConfigOption) => o.id === "effort").currentValue = "high";
       if (m.method === "session/load") update(sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "old history" } });
       result = { configOptions: options }; break;
@@ -111,7 +113,7 @@ async function handle(m: any): Promise<void> {
         update(sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: String(Buffer.from(m.params.prompt[1].resource.blob, "base64").length) } });
         result = { stopReason: "end_turn" }; break;
       }
-      if (text === "inspect-content") {
+      if (text.includes("inspect-content")) {
         update(sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: JSON.stringify(m.params.prompt) } });
         result = { stopReason: "end_turn" }; break;
       }
@@ -146,7 +148,7 @@ async function handle(m: any): Promise<void> {
           else if (spec.type === "http") await client.connect(new StreamableHTTPClientTransport(new URL(spec.url), { requestInit: { headers: Object.fromEntries(spec.headers.map(h => [h.name, h.value])) } }));
           else throw new Error("Unexpected SSE transport");
           const listing = await client.listTools();
-          assert.deepEqual(listing.tools.map(t => t.name), ["list_tabs", "get_page_text", "get_selection", "get_accessibility_tree", "search_history"]);
+          assert.deepEqual(listing.tools.map(t => t.name), ["list_tabs", "get_page_text", "get_selection", "get_accessibility_tree", "search_history", "doc_outline", "doc_search", "doc_read"]);
           const reply = await client.callTool({ name: text === "mcp-invalid" ? "navigate" : "get_page_text", arguments: { tabId: 42 } });
           update(sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: JSON.stringify(reply) } });
         } finally { await client.close(); clients.delete(client); }

@@ -4,12 +4,23 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ContentBlock, McpServer, NewSessionRequest, RequestPermissionRequest, RequestPermissionResponse, ResumeSessionResponse, LoadSessionResponse, SessionConfigOption, SessionNotification } from "@agentclientprotocol/sdk";
-import { PROTOCOL_VERSION, type ConfigOption, type PanelToHelper, type HelperToPanel, type ProviderId, type SignInState } from "../../shared/protocol.js";
+import { PROTOCOL_VERSION, type ConfigOption, type PanelToHelper, type HelperToPanel, type ProviderId, type SignInState, type Attachment } from "../../shared/protocol.js";
 import { Adapter } from "./acp.js";
 import { BrowserBridge } from "./browser-mcp.js";
 import { PROVIDER_IDS, providerStatuses } from "./providers.js";
 
-interface Session { adapter: Adapter; remoteId: string; cwd: string; busy: boolean; cancelled: boolean; suspended: boolean; restoring?: Promise<void>; titles: Map<string, string>; options: ConfigOption[] }
+interface Session {
+  adapter: Adapter;
+  remoteId: string;
+  cwd: string;
+  busy: boolean;
+  cancelled: boolean;
+  suspended: boolean;
+  restoring?: Promise<void>;
+  titles: Map<string, string>;
+  options: ConfigOption[];
+  documentCitationSent?: boolean;
+}
 
 function configOptions(options: SessionConfigOption[] | null | undefined): ConfigOption[] {
   return (options ?? []).filter(o => o.type === "select").map(o => ({
@@ -52,6 +63,7 @@ function validateMessage(value: unknown): asserts value is PanelToHelper {
     case "hello": valid = Number.isInteger(m.version); break;
     case "list_providers": valid = true; break;
     case "sign_in": case "new_session": valid = PROVIDER_IDS.includes(m.provider as ProviderId); break;
+    case "resume_session": valid = PROVIDER_IDS.includes(m.provider as ProviderId) && string("remoteSessionId"); break;
     case "prompt": valid = string("sessionId") && typeof m.text === "string" && (m.contextTabIds === undefined || (Array.isArray(m.contextTabIds) && m.contextTabIds.every(Number.isSafeInteger))); break;
     case "set_config": valid = string("sessionId") && string("optionId") && typeof m.value === "string"; break;
     case "cancel": valid = string("sessionId"); break;
@@ -86,12 +98,13 @@ export class Helper {
       validateMessage(value);
       if ("sessionId" in value) sessionId = value.sessionId;
       const target = sessionId ?? (value.type === "permission_response" ? this.permissions.get(value.requestId)?.sessionId : undefined);
-      provider = value.type === "new_session" || value.type === "sign_in" ? value.provider : target ? this.sessions.get(target)?.adapter.provider : undefined;
+      provider = value.type === "new_session" || value.type === "sign_in" || value.type === "resume_session" ? value.provider : target ? this.sessions.get(target)?.adapter.provider : undefined;
       if (provider) this.active.set(provider, (this.active.get(provider) ?? 0) + 1);
       switch (value.type) {
         case "hello": this.send({ type: "hello_ack", version: PROTOCOL_VERSION }); break;
         case "list_providers": await this.providers(); break;
         case "new_session": await this.newSession(value.provider); break;
+        case "resume_session": await this.resumeSession(value.provider, value.remoteSessionId); break;
         case "sign_in": {
           const adapter = await this.adapter(value.provider);
           await adapter.authenticate();
@@ -224,13 +237,61 @@ export class Helper {
       session.remoteId = reply.sessionId;
       this.states.set(provider, "signed_in");
       session.options = configOptions(reply.configOptions);
-      this.send({ type: "session_started", sessionId: id, provider, promptCapabilities: adapter.promptCapabilities });
+      this.send({ type: "session_started", sessionId: id, provider, promptCapabilities: adapter.promptCapabilities, remoteSessionId: session.remoteId });
       this.send({ type: "session_config", sessionId: id, options: session.options });
     } catch (error) {
       this.sessions.delete(id); this.cancelPending(id); await rm(cwd, { recursive: true, force: true });
       if ((error as { code?: number }).code === -32000) {
         this.states.set(provider, "signed_out"); this.send({ type: "sign_in_required", provider });
       } else throw error;
+    }
+  }
+
+  private async resumeSession(provider: ProviderId, remoteSessionId: string): Promise<void> {
+    let id: string | undefined;
+    let createdCwd: string | undefined;
+    try {
+      const adapter = await this.adapter(provider);
+      await (this.bridgeReady ??= this.bridge.start());
+      id = randomUUID();
+      for (const [oldId, oldSession] of this.sessions) {
+        if (oldSession.adapter.provider === provider && oldSession.remoteId === remoteSessionId) {
+          this.cancelPending(oldId);
+          this.sessions.delete(oldId);
+        }
+      }
+      const cwd = await mkdtemp(join(tmpdir(), "ai-side-panel-"));
+      createdCwd = cwd;
+      const session: Session = {
+        adapter,
+        remoteId: remoteSessionId,
+        cwd,
+        busy: false,
+        cancelled: false,
+        suspended: true,
+        titles: new Map(),
+        options: [],
+      };
+      this.sessions.set(id, session);
+      const request = { sessionId: remoteSessionId, cwd, mcpServers: this.mcpServers(id, adapter) };
+      const reply = adapter.capabilities.sessionCapabilities?.resume != null
+        ? await adapter.connection.agent.request<ResumeSessionResponse>("session/resume", request)
+        : await adapter.connection.agent.request<LoadSessionResponse>("session/load", request);
+      if (this.closing || adapter.connection.signal.aborted) throw new Error("Adapter disconnected; start a new session.");
+      session.suspended = false;
+      this.states.set(provider, "signed_in");
+      if (reply.configOptions != null) session.options = configOptions(reply.configOptions);
+      this.send({ type: "session_started", sessionId: id, provider, promptCapabilities: adapter.promptCapabilities, remoteSessionId });
+      this.send({ type: "session_config", sessionId: id, options: session.options });
+    } catch {
+      if (id) {
+        this.sessions.delete(id);
+        this.cancelPending(id);
+      }
+      if (createdCwd) {
+        await rm(createdCwd, { recursive: true, force: true }).catch(() => {});
+      }
+      this.send({ type: "error", message: "could not reopen this chat; start a new one" });
     }
   }
 
@@ -259,8 +320,60 @@ export class Helper {
     try {
       await this.resume(msg.sessionId, session);
       if (session.cancelled) { this.send({ type: "turn_done", sessionId: msg.sessionId, stopReason: "cancelled" }); return; }
+
+      const rawAttachments = msg.attachments;
+      const pdfAttachments: any[] = [];
+      const otherAttachments: Attachment[] = [];
+
+      if (rawAttachments !== undefined) {
+        if (!Array.isArray(rawAttachments)) throw new Error("Attachments must be an array.");
+        if (rawAttachments.length > 10) throw new Error("Attach at most 10 attachments per prompt.");
+        for (const a of rawAttachments) {
+          if (a && typeof a === "object" && typeof a.mimeType === "string" && a.mimeType.toLowerCase() === "application/pdf") {
+            pdfAttachments.push(a);
+          } else {
+            otherAttachments.push(a as Attachment);
+          }
+        }
+      }
+
+      const pdfBlocks: ContentBlock[] = [];
+      for (const a of pdfAttachments) {
+        let bytes: Uint8Array;
+        if (typeof a.data === "string") {
+          bytes = Buffer.from(a.data, "base64");
+        } else if (typeof a.text === "string") {
+          bytes = Buffer.from(a.text, "utf8");
+        } else {
+          throw new Error("Invalid attachment; provide a name, MIME type and text or base64 data.");
+        }
+        if (bytes.length > 20 * 1024 * 1024) throw new Error(`Attachment ${a.name} exceeds 20 MB; attach a smaller file.`);
+        const { metadata } = await this.bridge.getDocEngine().getOrConvert(bytes, a.name);
+        this.send({
+          type: "document_ready",
+          sessionId: msg.sessionId,
+          docId: metadata.docId,
+          title: metadata.title,
+          pages: metadata.pages,
+          source: a.name,
+        });
+        pdfBlocks.push({
+          type: "text",
+          text: `Attached document "${metadata.title}" (docId=${metadata.docId}, ${metadata.pages} pages). Use doc_outline, doc_search and doc_read to answer; cite pages as [p. N].`,
+        });
+      }
+
+      const otherBlocks = attachmentBlocks(otherAttachments, session.adapter);
+
+      const hasDoc = pdfBlocks.length > 0;
+      let citationInstruction = "";
+      if (hasDoc && !session.documentCitationSent) {
+        session.documentCitationSent = true;
+        citationInstruction = "Use doc_outline, doc_search and doc_read to answer; cite pages as [p. N].\n\n";
+      }
+
       const context = msg.contextTabIds?.length ? `The user attached browser tab ids: ${msg.contextTabIds.join(", ")}. Read them with the get_page_text tool of the aisp_browser MCP server; these ids are tabs in the user's own browser, which no other browser tool can see.\n\n` : "";
-      prompt = [{ type: "text", text: context + msg.text }, ...attachmentBlocks(msg.attachments, session.adapter)];
+      prompt = [{ type: "text", text: citationInstruction + context + msg.text }, ...pdfBlocks, ...otherBlocks];
       const result = await session.adapter.connection.agent.request("session/prompt", { sessionId: session.remoteId, prompt });
       this.send({ type: "turn_done", sessionId: msg.sessionId, stopReason: result.stopReason === "cancelled" ? "cancelled" : "end_turn" });
     } catch (error) {

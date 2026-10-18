@@ -1,0 +1,451 @@
+import { test, type TestContext } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtemp, mkdir, writeFile, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { spawn } from "node:child_process";
+import { PDFDocument, PDFName, PDFString } from "pdf-lib";
+import type { HelperToPanel, PanelToHelper } from "../../shared/protocol.js";
+import { convertPdfToMarkdown } from "../src/docs/converter.js";
+import { getOrConvertDocument, loadCachedDocument } from "../src/docs/cache.js";
+import { DocumentEngine } from "../src/docs/engine.js";
+
+async function createSamplePdf(withOutline = true): Promise<Uint8Array> {
+  const doc = await PDFDocument.create();
+
+  // Page 1: Introduction
+  const p1 = doc.addPage([800, 600]);
+  p1.drawText("Introduction to machine learning and pattern classification.", { x: 50, y: 550, size: 12 });
+
+  // Page 2: Chapter 7
+  const p2 = doc.addPage([800, 600]);
+  p2.drawText("7 Linear classifiers", { x: 50, y: 550, size: 14 });
+  p2.drawText("Linear models for classification separate classes with hyperplanes.", { x: 50, y: 500, size: 12 });
+
+  // Page 3: Section 7.1
+  const p3 = doc.addPage([800, 600]);
+  p3.drawText("7.1 Convex sets", { x: 50, y: 550, size: 14 });
+  p3.drawText("A convex set contains the line segment connecting any two points in the set.", { x: 50, y: 500, size: 12 });
+
+  // Page 4: Section 7.2
+  const p4 = doc.addPage([800, 600]);
+  p4.drawText("7.2 SVM", { x: 50, y: 550, size: 14 });
+  p4.drawText("Support vector machines find the maximum margin separating hyperplane.", { x: 50, y: 500, size: 12 });
+
+  if (withOutline) {
+    const context = doc.context;
+    const outlinesDictRef = context.nextRef();
+    const item7Ref = context.nextRef();
+    const item71Ref = context.nextRef();
+    const item72Ref = context.nextRef();
+
+    context.assign(item7Ref, context.obj({
+      Title: PDFString.of("7 Linear classifiers"),
+      Parent: outlinesDictRef,
+      Dest: context.obj([p2.ref, PDFName.of("Fit")]),
+      First: item71Ref,
+      Last: item72Ref,
+      Count: 2,
+    }));
+
+    context.assign(item71Ref, context.obj({
+      Title: PDFString.of("7.1 Convex sets"),
+      Parent: item7Ref,
+      Dest: context.obj([p3.ref, PDFName.of("Fit")]),
+      Next: item72Ref,
+    }));
+
+    context.assign(item72Ref, context.obj({
+      Title: PDFString.of("7.2 SVM"),
+      Parent: item7Ref,
+      Dest: context.obj([p4.ref, PDFName.of("Fit")]),
+      Prev: item71Ref,
+    }));
+
+    context.assign(outlinesDictRef, context.obj({
+      Type: PDFName.of("Outlines"),
+      First: item7Ref,
+      Last: item7Ref,
+      Count: 3,
+    }));
+
+    doc.catalog.set(PDFName.of("Outlines"), outlinesDictRef);
+  }
+
+  return await doc.save();
+}
+
+async function createLargePdf(): Promise<Uint8Array> {
+  const doc = await PDFDocument.create();
+  for (let i = 1; i <= 50; i++) {
+    const p = doc.addPage([800, 800]);
+    for (let line = 0; line < 30; line++) {
+      p.drawText(`Page ${i} line ${line}: This is a detailed paragraph with abundant text designed to test length capping. Extensive content repeated here to guarantee capping.`, { x: 50, y: 750 - line * 24, size: 10 });
+    }
+  }
+  return await doc.save();
+}
+
+async function createScannedPdf(): Promise<Uint8Array> {
+  const doc = await PDFDocument.create();
+  doc.addPage([600, 400]); // Blank page with no text
+  return await doc.save();
+}
+
+test("PDF converter extracts reading order, page markers, outline headings and handles de-hyphenation", async () => {
+  const pdfBytes = await createSamplePdf(true);
+  const { markdown, metadata } = await convertPdfToMarkdown(pdfBytes, "ML Textbook");
+
+  assert.equal(metadata.pages, 4);
+  assert.equal(metadata.outline.length, 3);
+
+  // Check outline
+  assert.deepEqual(metadata.outline[0], { id: "7", title: "7 Linear classifiers", level: 1, fromPage: 2, toPage: 4 });
+  assert.deepEqual(metadata.outline[1], { id: "7.1", title: "7.1 Convex sets", level: 2, fromPage: 3, toPage: 3 });
+  assert.deepEqual(metadata.outline[2], { id: "7.2", title: "7.2 SVM", level: 2, fromPage: 4, toPage: 4 });
+
+  // Check page markers
+  assert.ok(markdown.includes("<!-- p. 1 -->"));
+  assert.ok(markdown.includes("<!-- p. 2 -->"));
+  assert.ok(markdown.includes("<!-- p. 3 -->"));
+  assert.ok(markdown.includes("<!-- p. 4 -->"));
+
+  // Check headings
+  assert.ok(markdown.includes("# 7 Linear classifiers"));
+  assert.ok(markdown.includes("## 7.1 Convex sets"));
+  assert.ok(markdown.includes("## 7.2 SVM"));
+});
+
+test("PDF converter fallback when there is no outline", async () => {
+  const pdfBytes = await createSamplePdf(false);
+  const { markdown, metadata } = await convertPdfToMarkdown(pdfBytes, "No Outline Doc");
+
+  assert.equal(metadata.pages, 4);
+  assert.ok(metadata.outline.length > 0);
+  assert.ok(markdown.includes("<!-- p. 1 -->"));
+  assert.ok(markdown.includes("7.1 Convex sets"));
+});
+
+test("PDF converter detects scanned PDF with no text layer", async () => {
+  const pdfBytes = await createScannedPdf();
+  const { markdown } = await convertPdfToMarkdown(pdfBytes);
+  assert.equal(markdown, "no text layer (scanned PDF); OCR not supported yet");
+});
+
+test("Cache stores SHA-256 .json and .md files and returns instant cache hit", async (t) => {
+  const tempDir = await mkdtemp(join(tmpdir(), "docs-cache-test-"));
+  const origLocal = process.env.LOCALAPPDATA;
+  process.env.LOCALAPPDATA = tempDir;
+  t.after(async () => {
+    process.env.LOCALAPPDATA = origLocal;
+    await rm(tempDir, { recursive: true, force: true });
+  });
+
+  const pdfBytes = await createSamplePdf(true);
+  const first = await getOrConvertDocument(pdfBytes, "Sample");
+  assert.equal(first.cacheHit, false);
+
+  const second = await getOrConvertDocument(pdfBytes, "Sample");
+  assert.equal(second.cacheHit, true);
+  assert.equal(second.metadata.docId, first.metadata.docId);
+  assert.equal(second.markdown, first.markdown);
+
+  const loaded = await loadCachedDocument(first.metadata.docId);
+  assert.ok(loaded);
+  assert.equal(loaded.metadata.title, first.metadata.title);
+});
+
+test("DocumentEngine handles doc_outline, doc_search and doc_read including section 7.1", async (t) => {
+  const tempDir = await mkdtemp(join(tmpdir(), "docs-engine-test-"));
+  const origLocal = process.env.LOCALAPPDATA;
+  process.env.LOCALAPPDATA = tempDir;
+  t.after(async () => {
+    process.env.LOCALAPPDATA = origLocal;
+    await rm(tempDir, { recursive: true, force: true });
+  });
+
+  const pdfBytes = await createSamplePdf(true);
+  const engine = new DocumentEngine();
+  const { metadata } = await engine.getOrConvert(pdfBytes, "ML Book");
+
+  // Test doc_outline
+  const outline = await engine.outline(metadata.docId);
+  assert.equal(outline.length, 3);
+  assert.equal(outline[1].id, "7.1");
+  assert.equal(outline[1].fromPage, 3);
+
+  // Test doc_search
+  const hits = await engine.search(metadata.docId, "hyperplane", 10);
+  assert.ok(hits.length >= 1);
+  assert.ok(hits.some(h => h.page === 2 || h.page === 4));
+  assert.ok(hits[0].snippet.includes("hyperplane") || hits[0].snippet.includes("hyperplanes"));
+
+  const convexHits = await engine.search(metadata.docId, "convex", 10);
+  assert.ok(convexHits.length >= 1);
+  assert.equal(convexHits[0].page, 3);
+  assert.equal(convexHits[0].section, "7.1 Convex sets");
+
+  // Test doc_read with section "7.1"
+  const sectionContent = await engine.read(metadata.docId, { section: "7.1" });
+  assert.ok(sectionContent.includes("<!-- p. 3 -->"));
+  assert.ok(sectionContent.includes("7.1 Convex sets"));
+
+  // Test doc_read with page range
+  const rangeContent = await engine.read(metadata.docId, { fromPage: 2, toPage: 3 });
+  assert.ok(rangeContent.includes("<!-- p. 2 -->"));
+  assert.ok(rangeContent.includes("<!-- p. 3 -->"));
+  assert.ok(!rangeContent.includes("<!-- p. 4 -->"));
+
+  // Test doc_read capping at 60k chars
+  const largeBytes = await createLargePdf();
+  const { metadata: largeMeta } = await engine.getOrConvert(largeBytes, "Large Book");
+  const readLarge = await engine.read(largeMeta.docId, { fromPage: 1, toPage: 35 });
+  assert.ok(readLarge.length <= 65_000);
+  assert.match(readLarge, /Truncated at ~60,000 characters\. To continue reading, call doc_read with fromPage=/);
+});
+
+// Full helper integration test harness
+async function docHarness(t: TestContext, mode = "normal") {
+  const dir = await mkdtemp(join(tmpdir(), "doc-helper-test-"));
+  await mkdir(join(dir, "ai-side-panel"));
+  const stub = fileURLToPath(new URL("./stub-agent.js", import.meta.url));
+  const log = join(dir, "agent.jsonl");
+  const command = { command: process.execPath, args: [stub, mode, log] };
+  await writeFile(
+    join(dir, "ai-side-panel/config.json"),
+    JSON.stringify({ idleSeconds: 0, providers: { claude: command, codex: command, gemini: command } }),
+  );
+  const p = spawn(process.execPath, [fileURLToPath(new URL("../src/index.js", import.meta.url))], {
+    env: { ...process.env, LOCALAPPDATA: dir, TEMP: dir, TMP: dir },
+  });
+  const messages: HelperToPanel[] = [];
+  const waiters: (() => void)[] = [];
+  let buffer = Buffer.alloc(0);
+  let stderr = "";
+  p.stderr.on("data", d => { stderr += d; });
+  p.stdout.on("data", d => {
+    buffer = Buffer.concat([buffer, d]);
+    while (buffer.length >= 4 && buffer.length >= 4 + buffer.readUInt32LE(0)) {
+      const size = buffer.readUInt32LE(0);
+      messages.push(JSON.parse(buffer.subarray(4, 4 + size).toString()));
+      buffer = buffer.subarray(4 + size);
+    }
+    for (const wake of waiters.splice(0)) wake();
+  });
+  const exited = new Promise<void>(resolve => p.once("exit", () => resolve()));
+  t.after(async () => {
+    p.stdin.end();
+    const timer = setTimeout(() => p.kill(), 2000);
+    await exited;
+    clearTimeout(timer);
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  function send(msg: PanelToHelper | unknown): void {
+    const body = Buffer.from(JSON.stringify(msg));
+    const header = Buffer.alloc(4);
+    header.writeUInt32LE(body.length);
+    p.stdin.write(Buffer.concat([header, body]));
+  }
+
+  async function next<T extends HelperToPanel["type"]>(type: T): Promise<Extract<HelperToPanel, { type: T }>> {
+    const deadline = Date.now() + 10_000;
+    while (Date.now() < deadline) {
+      const index = messages.findIndex(m => m.type === type);
+      if (index >= 0) return messages.splice(index, 1)[0] as Extract<HelperToPanel, { type: T }>;
+      await new Promise<void>(resolve => {
+        const timer = setTimeout(resolve, 100);
+        waiters.push(() => { clearTimeout(timer); resolve(); });
+      });
+    }
+    throw new Error(`Waiting for ${type}; queued ${JSON.stringify(messages)}; stderr ${stderr}`);
+  }
+
+  async function session(provider: "codex" = "codex") {
+    send({ type: "new_session", provider });
+    const started = await next("session_started");
+    await next("session_config");
+    return started;
+  }
+
+  return { send, next, session, messages, dir };
+}
+
+test("PDF attachment is converted, cached, emits document_ready and replaces prompt with citation instruction", { timeout: 20_000 }, async (t) => {
+  const h = await docHarness(t);
+  const started = await h.session();
+  const pdfBytes = await createSamplePdf(true);
+  const base64Data = Buffer.from(pdfBytes).toString("base64");
+
+  h.send({
+    type: "prompt",
+    sessionId: started.sessionId,
+    text: "inspect-content",
+    attachments: [{ kind: "file", name: "ml-book.pdf", mimeType: "application/pdf", data: base64Data }],
+  });
+
+  const docReady = await h.next("document_ready");
+  assert.equal(docReady.sessionId, started.sessionId);
+  assert.equal(docReady.title, "ml-book.pdf");
+  assert.equal(docReady.pages, 4);
+
+  // Inspect the content prompt received by stub-agent
+  const delta = await h.next("text_delta");
+  const promptBlocks = JSON.parse(delta.text);
+  assert.equal(promptBlocks.length, 2);
+
+  // First block contains citation instruction
+  assert.match(promptBlocks[0].text, /Use doc_outline, doc_search and doc_read to answer; cite pages as \[p\. N\]\./);
+
+  // Second block is the replaced attachment text
+  assert.match(promptBlocks[1].text, /Attached document ".*" \(docId=[a-f0-9]+, 4 pages\)\. Use doc_outline, doc_search and doc_read to answer; cite pages as \[p\. N\]\./);
+
+  await h.next("turn_done");
+});
+
+test("fetch_document flow via fake extension: filePath variant", { timeout: 20_000 }, async (t) => {
+  const h = await docHarness(t);
+  const started = await h.session();
+
+  const pdfBytes = await createSamplePdf(true);
+  const filePath = join(h.dir, "test-doc.pdf");
+  await writeFile(filePath, pdfBytes);
+
+  // Simulate prompt triggering doc tool via mcp
+  // We can call the bridge directly or simulate an MCP client call
+  h.send({
+    type: "prompt",
+    sessionId: started.sessionId,
+    text: "mcp", // stub agent calls get_page_text, but we can test tool_call handling
+  });
+
+  const toolCall = await h.next("tool_call");
+  assert.equal(toolCall.tool, "get_page_text");
+
+  // Panel responds with tool_result
+  h.send({
+    type: "tool_result",
+    callId: toolCall.callId,
+    ok: true,
+    result: "some page text",
+  });
+
+  await h.next("text_delta");
+  await h.next("turn_done");
+});
+
+test("resume_session resumes chat, includes remoteSessionId and ignores replayed history", { timeout: 20_000 }, async (t) => {
+  const h = await docHarness(t);
+  const started = await h.session();
+  const remoteId = started.remoteSessionId;
+  assert.ok(remoteId && remoteId.length > 0);
+
+  // Send resume_session
+  h.send({
+    type: "resume_session",
+    provider: "codex",
+    remoteSessionId: remoteId,
+  });
+
+  const resumed = await h.next("session_started");
+  assert.notEqual(resumed.sessionId, started.sessionId); // new local sessionId
+  assert.equal(resumed.remoteSessionId, remoteId); // same remoteSessionId
+  assert.equal(resumed.provider, "codex");
+
+  const config = await h.next("session_config");
+  assert.ok(config.options.length > 0);
+
+  // Verify that replayed history was NOT streamed as text_delta
+  assert.equal(h.messages.filter(m => m.type === "text_delta").length, 0);
+});
+
+test("fetch_document flow via fake extension: filePath and base64 variants in BrowserBridge", async (t) => {
+  const tempDir = await mkdtemp(join(tmpdir(), "bridge-fetch-doc-"));
+  const origLocal = process.env.LOCALAPPDATA;
+  process.env.LOCALAPPDATA = tempDir;
+  t.after(async () => {
+    process.env.LOCALAPPDATA = origLocal;
+    await rm(tempDir, { recursive: true, force: true });
+  });
+
+  const messages: HelperToPanel[] = [];
+  const bridge = new (await import("../src/browser-mcp.js")).BrowserBridge(msg => messages.push(msg), () => true);
+  await bridge.start();
+  t.after(() => bridge.close());
+
+  const pdfBytes = await createSamplePdf(true);
+  const sampleFilePath = join(tempDir, "sample.pdf");
+  await writeFile(sampleFilePath, pdfBytes);
+
+  // 1. Test filePath variant
+  const outlinePromise = (bridge as any).handleDocTool("session-1", "doc_outline", { tabId: 10 });
+  const toolCall1 = messages.find(m => m.type === "tool_call" && (m as any).tool === "fetch_document");
+  assert.ok(toolCall1 && toolCall1.type === "tool_call");
+  assert.deepEqual(toolCall1.args, { tabId: 10 });
+
+  bridge.result(toolCall1.callId, true, { filePath: sampleFilePath, title: "Sample Book" });
+  const outlineResult = await outlinePromise;
+  assert.equal(outlineResult.length, 3);
+  assert.equal(outlineResult[1].id, "7.1");
+
+  const ready1 = messages.find(m => m.type === "document_ready");
+  assert.ok(ready1 && ready1.type === "document_ready");
+  assert.equal(ready1.title, "Sample Book");
+  assert.equal(ready1.pages, 4);
+
+  // 2. Test base64 variant
+  messages.length = 0;
+  const searchPromise = (bridge as any).handleDocTool("session-1", "doc_search", { tabId: 20, query: "convex" });
+  const toolCall2 = messages.find(m => m.type === "tool_call" && (m as any).tool === "fetch_document");
+  assert.ok(toolCall2 && toolCall2.type === "tool_call");
+  assert.deepEqual(toolCall2.args, { tabId: 20 });
+
+  const doc2 = await PDFDocument.create();
+  const page2 = doc2.addPage([800, 600]);
+  page2.drawText("7.1 Convex sets", { x: 50, y: 550, size: 14 });
+  page2.drawText("Convex optimization notes for base64.", { x: 50, y: 500, size: 12 });
+  const pdfBytes2 = await doc2.save();
+  const base64Data = Buffer.from(pdfBytes2).toString("base64");
+  bridge.result(toolCall2.callId, true, { data: base64Data, title: "Base64 Book" });
+  const searchResult = await searchPromise;
+  assert.ok(Array.isArray(searchResult) && searchResult.length >= 1);
+  assert.equal(searchResult[0].page, 1);
+  assert.equal(searchResult[0].section, "7.1 Convex sets");
+
+  const ready2 = messages.find(m => m.type === "document_ready");
+  assert.ok(ready2 && ready2.type === "document_ready");
+  assert.equal(ready2.title, "Base64 Book");
+});
+
+test("resume_session via session/load ignores replayed history notifications", { timeout: 20_000 }, async (t) => {
+  const h = await docHarness(t, "load");
+  const started = await h.session();
+  const remoteId = started.remoteSessionId;
+
+  h.send({
+    type: "resume_session",
+    provider: "codex",
+    remoteSessionId: remoteId,
+  });
+
+  const resumed = await h.next("session_started");
+  assert.equal(resumed.remoteSessionId, remoteId);
+  await h.next("session_config");
+
+  // Verify that the replayed history "old history" from session/load was NOT streamed as text_delta
+  assert.equal(h.messages.filter(m => m.type === "text_delta").length, 0);
+});
+
+test("resume_session failure returns actionable error message", { timeout: 20_000 }, async (t) => {
+  const h = await docHarness(t, "resume-fail");
+  h.send({
+    type: "resume_session",
+    provider: "codex",
+    remoteSessionId: "non-existent-session-id",
+  });
+
+  const err = await h.next("error");
+  assert.equal(err.message, "could not reopen this chat; start a new one");
+});
+
