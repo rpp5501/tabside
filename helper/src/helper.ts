@@ -517,7 +517,7 @@ export class Helper {
         } else {
           throw new Error("Invalid attachment; provide a name, MIME type and text or base64 data.");
         }
-        if (bytes.length > 100 * 1024 * 1024) throw new Error(`PDF attachment ${a.name} exceeds 100 MB; attach a smaller file.`);
+        if (bytes.length > 45 * 1024 * 1024) throw new Error(`PDF attachment ${a.name} exceeds the 45 MB limit; attach a smaller file.`);
         const doc = await this.preconvertDocument(bytes, a.name);
         const { metadata } = doc;
         this.send({
