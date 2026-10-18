@@ -9,7 +9,6 @@ import { Adapter } from "./acp.js";
 import { BrowserBridge } from "./browser-mcp.js";
 import { loadConfig, PROVIDER_IDS, providerStatuses } from "./providers.js";
 import { buildDocumentContext } from "./docs/context.js";
-import { prepareDocumentTab } from "./docs/preconvert.js";
 
 interface Session {
   adapter: Adapter;
@@ -409,11 +408,6 @@ export class Helper {
     return this.bridge.getDocEngine().getOrConvert(bytes, title);
   }
 
-  preconvertDocumentTab(sessionId: string, tabId: number) {
-    this.session(sessionId);
-    return prepareDocumentTab(this.bridge, sessionId, tabId);
-  }
-
   private async prompt(msg: Extract<PanelToHelper, { type: "prompt" }>): Promise<void> {
     const session = this.session(msg.sessionId);
     if (session.busy) throw new Error("A turn is already running; wait or press Stop.");
@@ -459,10 +453,14 @@ export class Helper {
         });
         return doc;
       });
+      // PDF tabs get the same context injection as attachments; tabDocId caches per tab and sends document_ready once.
       const pendingTabs = [...new Set(msg.contextTabIds ?? [])].map(async tabId => {
-        const doc = await this.preconvertDocumentTab(msg.sessionId, tabId);
-        if (doc) this.send({ type: "document_ready", sessionId: msg.sessionId, docId: doc.metadata.docId, title: doc.metadata.title, pages: doc.metadata.pages, source: `tab:${tabId}` });
-        return { tabId, doc };
+        try {
+          return { tabId, doc: await this.bridge.getDocEngine().get(await this.bridge.tabDocId(msg.sessionId, tabId)) };
+        } catch (error) {
+          if (/not a PDF/i.test((error as Error).message)) return { tabId, doc: undefined };
+          throw error;
+        }
       });
       const [documents, tabDocuments] = await Promise.all([Promise.all(pendingDocuments), Promise.all(pendingTabs), this.resume(msg.sessionId, session)]);
       if (session.cancelled) { this.send({ type: "turn_done", sessionId: msg.sessionId, stopReason: "cancelled" }); return; }

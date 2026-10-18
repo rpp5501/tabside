@@ -12,14 +12,11 @@ page markers and printed labels, sharing a 40,000-character budget per prompt.
 Missing or unspecified references get a compact outline (at most 6,000 characters
 per document). Excerpts ask the agent to answer directly and cite `[p. N]`.
 
-`Helper.preconvertDocument(bytes, title)` and
-`Helper.preconvertDocumentTab(sessionId, tabId)` are internal hooks for future
-extension integration. Prompt receipt already invokes them, overlapping work
-with session resume. Tab preparation uses the existing authenticated bridge
-`/call` endpoint and `fetch_document`; ordinary tabs retain `get_page_text`
-instructions. Concurrent tab preparations share their fetch, and cache lookup
-and conversion share a pending promise by cache directory and document hash.
-The shared protocol and browser bridge are unchanged.
+`Helper.preconvertDocument(bytes, title)` converts attachments as soon as a
+prompt arrives, overlapping with session resume. PDF tabs go through
+`BrowserBridge.tabDocId`, the same per-tab cache the doc tools use, so a tab is
+fetched and converted once per session; ordinary tabs keep `get_page_text`
+instructions. Cache lookup and conversion share a pending promise by document hash.
 
 PDF attachments accept up to 100 MB, matching the existing tab fetch limit;
 other attachments keep their 20 MB limit. Native input frames keep their 300 MB

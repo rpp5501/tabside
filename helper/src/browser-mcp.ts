@@ -88,69 +88,71 @@ export class BrowserBridge {
     catch { if (!response.headersSent) response.writeHead(500); response.end(); }
   }
 
+  // One fetch + conversion per session and tab; reused by the doc tools and by prompt preparation.
+  async tabDocId(sessionId: string, tabId: unknown, signal?: AbortSignal): Promise<string> {
+    const args = { tabId };
+    const tabKey = `${sessionId}:${args.tabId !== undefined ? String(args.tabId) : "active"}`;
+    const cached = this.tabDocs.get(tabKey);
+    if (cached) return cached;
+    {
+      let pending = this.inFlightTabs.get(tabKey);
+      if (!pending) {
+        pending = (async () => {
+          const fetchArgs: Record<string, unknown> = {};
+          if (args.tabId !== undefined) {
+            fetchArgs.tabId = args.tabId;
+          }
+          const rawResult = await this.callBrowserTool(sessionId, "fetch_document", fetchArgs, signal);
+          const docResult = (rawResult ?? {}) as {
+            url?: string;
+            title?: string;
+            contentType?: string;
+            filePath?: string;
+            data?: string;
+          };
+
+          let pdfBytes: Uint8Array;
+          if (typeof docResult.filePath === "string") {
+            const filePath = docResult.filePath.startsWith("file://")
+              ? fileURLToPath(docResult.filePath)
+              : docResult.filePath;
+            pdfBytes = await readFile(filePath);
+          } else if (typeof docResult.data === "string") {
+            pdfBytes = Buffer.from(docResult.data, "base64");
+          } else {
+            throw new Error("fetch_document did not return filePath or data");
+          }
+
+          const title = docResult.title || (docResult.url ? docResult.url.split("/").pop() : undefined);
+          const { metadata } = await this.docEngine.getOrConvert(pdfBytes, title);
+          this.tabDocs.set(tabKey, metadata.docId);
+
+          this.send({
+            type: "document_ready",
+            sessionId,
+            docId: metadata.docId,
+            title: metadata.title,
+            pages: metadata.pages,
+            source: docResult.url ?? docResult.filePath ?? "tab",
+          });
+
+          return metadata.docId;
+        })();
+        this.inFlightTabs.set(tabKey, pending);
+        const clear = () => { this.inFlightTabs.delete(tabKey); };
+        void pending.then(clear, clear); // not finally(): its derived promise would reject unhandled
+      }
+      return await pending;
+    }
+  }
+
   private async handleDocTool(
     sessionId: string,
     tool: string,
     args: Record<string, unknown>,
     signal?: AbortSignal,
   ): Promise<unknown> {
-    let docId = typeof args.docId === "string" ? args.docId : undefined;
-
-    if (!docId) {
-      const tabKey = `${sessionId}:${args.tabId !== undefined ? String(args.tabId) : "active"}`;
-      docId = this.tabDocs.get(tabKey);
-      if (!docId) {
-        let pending = this.inFlightTabs.get(tabKey);
-        if (!pending) {
-          pending = (async () => {
-            const fetchArgs: Record<string, unknown> = {};
-            if (args.tabId !== undefined) {
-              fetchArgs.tabId = args.tabId;
-            }
-            const rawResult = await this.callBrowserTool(sessionId, "fetch_document", fetchArgs, signal);
-            const docResult = (rawResult ?? {}) as {
-              url?: string;
-              title?: string;
-              contentType?: string;
-              filePath?: string;
-              data?: string;
-            };
-
-            let pdfBytes: Uint8Array;
-            if (typeof docResult.filePath === "string") {
-              const filePath = docResult.filePath.startsWith("file://")
-                ? fileURLToPath(docResult.filePath)
-                : docResult.filePath;
-              pdfBytes = await readFile(filePath);
-            } else if (typeof docResult.data === "string") {
-              pdfBytes = Buffer.from(docResult.data, "base64");
-            } else {
-              throw new Error("fetch_document did not return filePath or data");
-            }
-
-            const title = docResult.title || (docResult.url ? docResult.url.split("/").pop() : undefined);
-            const { metadata } = await this.docEngine.getOrConvert(pdfBytes, title);
-            this.tabDocs.set(tabKey, metadata.docId);
-
-            this.send({
-              type: "document_ready",
-              sessionId,
-              docId: metadata.docId,
-              title: metadata.title,
-              pages: metadata.pages,
-              source: docResult.url ?? docResult.filePath ?? "tab",
-            });
-
-            return metadata.docId;
-          })();
-          this.inFlightTabs.set(tabKey, pending);
-          pending.finally(() => {
-            this.inFlightTabs.delete(tabKey);
-          });
-        }
-        docId = await pending;
-      }
-    }
+    const docId = typeof args.docId === "string" ? args.docId : await this.tabDocId(sessionId, args.tabId, signal);
 
     if (tool === "doc_outline") {
       return await this.docEngine.outline(docId);
