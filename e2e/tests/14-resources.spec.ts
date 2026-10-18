@@ -66,11 +66,11 @@ test("closing the panel for good leaves no processes or working directories behi
   await panel.ready();
   const pids = [ext.helperPid()!, ...ext.adapterPids()];
   expect(pids.length).toBe(3);
-  report("panel closed but helper still within keepReady", ext); // sessions are NOT closed when the panel closes: see the note in the report
+  report("panel closed but helper still within keepReady", ext);
   await panel.page.close();
   await new Promise(r => setTimeout(r, 1000));
   metric("resources", "after the panel page closed (1 s): live helper/adapter processes", pids.filter(pidAlive).length, "procs");
-  expect(sessionDirs(ext).length).toBeGreaterThan(0);
+  expect(sessionDirs(ext)).toHaveLength(0); // closing the panel closes its session
   await ext.context.close(); // quitting the browser disconnects the helper, which must take everything with it
   await ext.until("all processes gone", () => pids.every(p => !pidAlive(p)), 10_000);
   // BUG helper.ts:229-231: when an adapter dies during helper shutdown, dead() starts `void rm(session.cwd)` and deletes the session,

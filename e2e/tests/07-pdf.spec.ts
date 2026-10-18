@@ -81,17 +81,15 @@ for (const kind of ["http", "http (no .pdf in the url, detected by content type)
 
 test.describe("550-page book", () => {
   test.skip(!ensureBenchBook(), "scripts/bench.mjs could not generate /tmp/aisp-bench-book.pdf");
-  test("http: a 69 MB PDF is over Chrome's 64 MiB native-message limit and fails fast with a clear message", async ({ ext }) => {
+  test("http: a 69 MB PDF is over Chrome's 64 MiB native-message limit, so the helper downloads it itself", async ({ ext }) => {
+    test.setTimeout(60_000);
     const pdf = await openPdf(ext, `${ext.site.url}/bench.pdf`);
     const panel = await ext.openPanel({ over: pdf });
     await panel.ready();
-    await panel.input.fill("summarize 3.2");
-    const t0 = Date.now();
-    await panel.input.press("Enter");
-    await expect(panel.banner).toContainText("48 MB limit", { timeout: 30_000 });
-    metric("pdf-large", "http 69 MB PDF: time to the 'too large' error", Date.now() - t0);
-    await expect(panel.send).toBeVisible(); // the composer is usable again, the helper did not wait for its 60 s tool timeout
-    expect(ext.nm("tool_result", "in").some(r => r.msg.ok === false && /48 MB/.test(r.msg.error))).toBe(true);
+    const { done } = await panel.askTimed("summarize 3.2", 45_000);
+    metric("pdf-large", "http 69 MB PDF (helper download + convert): ask -> answer", done);
+    expect(ext.nm("tool_result", "in").some(r => r.msg.ok === true && r.msg.result?.tooLarge === true)).toBe(true);
+    expect(ext.nm("document_ready", "out").length).toBeGreaterThan(0);
   });
 
   for (const kind of ["file"] as const) {

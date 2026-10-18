@@ -113,11 +113,10 @@ test.describe("sign in required", () => {
     await expect(panel.page.locator("#signin")).toBeVisible();
     await expect(panel.page.locator("#signin-text")).toHaveText("Sign in required.");
     await expect(panel.attach).toBeDisabled(); // no session
-    // Send is enabled even though no session can start until the user signs in: the prompt waits (Stop shown) and Stop hands it back.
+    // No session can start until the user signs in: Send is disabled and Enter keeps the text in the composer.
     await panel.input.fill("wait for sign-in");
     await panel.input.press("Enter");
-    await expect(panel.stop).toBeVisible();
-    await panel.press(panel.stop);
+    await expect(panel.send).toBeDisabled();
     await expect(panel.input).toHaveValue("wait for sign-in");
 
     const vendor = ext.context.waitForEvent("page"); // the vendor sign-in page opens in a new tab (its load is not interesting here)
@@ -158,14 +157,13 @@ test.describe("adapter command missing", () => {
 
 test.describe("session start failed earlier", () => {
   test.use({ setup: { flags: { claude: "exit-on-new" }, config: {}, sync: {}, noHost: false, args: [] } });
-  test("a prompt sent after the session failed to start waits forever behind Stop (Stop gives the text back)", async ({ ext }) => {
+  test("after the session failed to start, Send is disabled and Enter keeps the text instead of queueing it", async ({ ext }) => {
     const panel = await ext.openPanel();
     await expect(panel.banner).toBeVisible({ timeout: 10_000 });
     await panel.input.fill("sent too late");
     await panel.input.press("Enter");
-    // UX gap panel.js:1459/1518: Send stays enabled with no session and no way to get one, so the message sits in state.queued.
-    await knownBug("send-enabled-after-failed-session-start", async () => { await expect(panel.send).toBeVisible({ timeout: 1_000 }); });
-    await panel.press(panel.stop);
+    await expect(panel.send).toBeVisible();
+    await expect(panel.send).toBeDisabled();
     await expect(panel.input).toHaveValue("sent too late");
   });
 });

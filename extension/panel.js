@@ -50,6 +50,7 @@ const state = {
   configOptions: [],
   pendingConfig: new Set(),
   sessionConfigApplied: false,
+  sessionPending: true, // "Connecting…": the first session is on its way
   attachments: [], // array of { id, file, isImg, thumbUrl }
   running: false,
   started: false,
@@ -119,7 +120,7 @@ async function saveAllChats(chats) {
 }
 
 async function saveCurrentChat() {
-  if (!state.currentChat?.id) return;
+  if (!state.currentChat?.id || !state.currentChat.messages?.length) return; // empty chats stay out of History
   const chats = await loadAllChats();
   const idx = chats.findIndex((c) => c.id === state.currentChat.id);
   if (idx >= 0) {
@@ -461,7 +462,8 @@ function updateSendEnabled() {
   }
   const hasText = Boolean(input.value.trim().length > 0);
   const hasAttachments = state.attachments.length > 0;
-  $("send").disabled = !hasText && !hasAttachments && !isSharingScreen;
+  // A prompt may wait for a session that is starting, but not for one that will never come (signed out, failed).
+  $("send").disabled = (!state.sessionId && !state.sessionPending) || (!hasText && !hasAttachments && !isSharingScreen);
   updateAttachCapabilities();
   updateShareCapabilities();
 }
@@ -751,10 +753,13 @@ async function openChat(chat) {
   } else {
     send({ type: "new_session", provider: chat.provider });
   }
+  state.sessionPending = true;
+  updateSendEnabled();
 }
 
 // ---- sessions ----
 function newChat() {
+  const early = !state.currentChat && state.queued; // sent while the panel still said "Connecting…"
   closeHistory();
   if (state.sessionId) send({ type: "close_session", sessionId: state.sessionId });
   state.queued = null;
@@ -790,10 +795,20 @@ function newChat() {
     messages: [],
     docUrl: null,
   };
+  if (early) {
+    const text = early.text.replace(`\n\n(${PDF_VIEW_NOTE})`, "");
+    state.queued = early;
+    state.currentChat.title = text.slice(0, 60) || "New chat";
+    state.currentChat.messages.push({ role: "user", text, attachments: (early.attachments || []).map((a) => ({ name: a.name, kind: a.kind })), time: Date.now() });
+    addUser(text, early.attachments || []);
+    setRunning(true);
+  }
   saveCurrentChat();
 
   queryTabs({ active: true, lastFocusedWindow: true }).then((t) => setAutoTab(t[0]), () => {});
   send({ type: "new_session", provider: state.provider });
+  state.sessionPending = true;
+  updateSendEnabled();
 }
 $("new-chat").onclick = newChat;
 
@@ -815,6 +830,8 @@ function onMessage(m) {
           newChat();
         } else {
           showError("No providers found. Install Claude, Codex or Gemini and check the helper setup.");
+          state.sessionPending = false;
+          dropQueued();
           setEmpty("");
         }
       }
@@ -824,7 +841,9 @@ function onMessage(m) {
     }
     case "sign_in_required":
       if (m.provider !== state.provider) break;
+      if (!state.sessionId) state.sessionPending = false;
       dropQueued();
+      updateSendEnabled();
       if (m.url && safeUrl(m.url)) {
         openUrl(safeUrl(m.url));
         state.signInNote = "Sign-in page opened in a new tab. Finish there, then come back.";
@@ -834,6 +853,7 @@ function onMessage(m) {
     case "session_started":
       if (m.provider !== state.provider || state.sessionId) break;
       state.sessionId = m.sessionId;
+      state.sessionPending = false;
       state.promptCapabilities = m.promptCapabilities || { image: true, audio: false, embeddedContext: true };
       state.sessionConfigApplied = false;
       state.resuming = false;
@@ -875,7 +895,9 @@ function onMessage(m) {
       break;
     case "error":
       showError(m.message);
-      if (!state.sessionId) dropQueued();
+      if (!state.sessionId) { state.sessionPending = false; dropQueued(); updateSendEnabled(); }
+      // The turn cannot finish (session or helper gone): give the composer back instead of a stuck Stop button.
+      else if (state.running && (!m.sessionId || /disconnect|Session not found|start a new|prompt failed/i.test(m.message))) turnDone({ stopReason: "error" });
       if (state.resuming) {
         state.resuming = false;
         setReadOnly(true);
@@ -1326,6 +1348,9 @@ let isSharingScreen = false;
 function updateShareCapabilities() {
   const shareBtn = $("share-screen-btn");
   if (!shareBtn) return;
+  const areaBtn = $("select-area-btn");
+  areaBtn.disabled = state.isReadOnly || state.promptCapabilities?.image === false;
+  areaBtn.title = areaBtn.disabled && !state.isReadOnly ? "This provider does not accept images." : "Select an area of the page (no screen sharing needed)";
   if (state.isReadOnly) {
     shareBtn.disabled = true;
     return;
@@ -1381,8 +1406,14 @@ async function startScreenShare() {
     console.warn("Direct getDisplayMedia failed, falling back to share.html:", err);
     if (!isMock && globalThis.chrome?.tabs?.create) {
       try {
-        await chrome.tabs.create({ url: chrome.runtime.getURL("share.html") });
-        setSharingScreenActive(true);
+        // Active only once share.html reports it (screen_share_status); closing that tab ends it.
+        const shareTab = await chrome.tabs.create({ url: chrome.runtime.getURL("share.html") });
+        const closed = (tabId) => {
+          if (tabId !== shareTab.id) return;
+          chrome.tabs.onRemoved.removeListener(closed);
+          setSharingScreenActive(false);
+        };
+        chrome.tabs.onRemoved.addListener(closed);
       } catch (fbErr) {
         showError(`Failed to share screen: ${err.message || err}`);
         setSharingScreenActive(false);
@@ -1469,7 +1500,7 @@ async function submit() {
   if (state.isReadOnly) return;
   const text = input.value.trim();
   const hasAtts = state.attachments.length > 0;
-  if ((!text && !hasAtts && !isSharingScreen) || state.running) return;
+  if ((!text && !hasAtts && !isSharingScreen) || state.running || (!state.sessionId && !state.sessionPending)) return;
 
   const rawAtts = [...state.attachments];
   input.value = "";

@@ -146,6 +146,7 @@ export class Helper {
   private stopping = new Set<Adapter>();
   private runtimePcAccess?: boolean;
   private autoAllowReadTools = true;
+  private removals = new Set<Promise<unknown>>();
 
   constructor(private send: (msg: HelperToPanel) => void) {
     this.bridge = new BrowserBridge(send, id => this.sessions.has(id));
@@ -226,8 +227,8 @@ export class Helper {
           if (launched) { clearTimeout(this.idleTimers.get(launched)); this.idleTimers.delete(launched); }
           if (this.adapters.get(provider) === pending) { this.adapters.delete(provider); this.states.set(provider, "unknown"); }
           for (const [id, session] of this.sessions) if (session.adapter === launched && !session.suspended) {
-            this.cancelPending(id); this.sessions.delete(id);
-            void rm(session.cwd, { recursive: true, force: true }).catch(() => {});
+            this.cancelPending(id, true); this.sessions.delete(id);
+            this.removals.add(rm(session.cwd, { recursive: true, force: true }).catch(() => {})); // close() waits for these
             if (!this.closing && !session.busy) this.send({ type: "error", sessionId: id, message: `${provider} adapter disconnected; start a new session.` });
           }
         },
@@ -332,7 +333,7 @@ export class Helper {
       this.send({ type: "session_started", sessionId: id, provider, promptCapabilities: adapter.promptCapabilities, remoteSessionId: session.remoteId });
       this.send({ type: "session_config", sessionId: id, options: session.options });
     } catch (error) {
-      this.sessions.delete(id); this.cancelPending(id); await rm(cwd, { recursive: true, force: true });
+      this.sessions.delete(id); this.cancelPending(id, true); await rm(cwd, { recursive: true, force: true });
       if ((error as { code?: number }).code === -32000) {
         this.states.set(provider, "signed_out"); this.send({ type: "sign_in_required", provider });
       } else throw error;
@@ -348,7 +349,7 @@ export class Helper {
       id = randomUUID();
       for (const [oldId, oldSession] of this.sessions) {
         if (oldSession.adapter.provider === provider && oldSession.remoteId === remoteSessionId) {
-          this.cancelPending(oldId);
+          this.cancelPending(oldId, true);
           this.sessions.delete(oldId);
         }
       }
@@ -390,7 +391,7 @@ export class Helper {
     } catch {
       if (id) {
         this.sessions.delete(id);
-        this.cancelPending(id);
+        this.cancelPending(id, true);
       }
       if (createdCwd) {
         await rm(createdCwd, { recursive: true, force: true }).catch(() => {});
@@ -433,7 +434,7 @@ export class Helper {
     const session = this.sessions.get(id);
     if (!session) return;
     this.sessions.delete(id);
-    this.cancelPending(id);
+    this.cancelPending(id, true);
     // Without this the agent's process for the chat (Claude: a CLI, ~300 MB) lives until the adapter idles out.
     if (!session.suspended && session.adapter.capabilities.sessionCapabilities?.close != null) {
       await session.adapter.connection.agent.request("session/close", { sessionId: session.remoteId }).catch(() => {});
@@ -449,7 +450,8 @@ export class Helper {
   private async prompt(msg: Extract<PanelToHelper, { type: "prompt" }>): Promise<void> {
     const session = this.session(msg.sessionId);
     if (session.busy) throw new Error("A turn is already running; wait or press Stop.");
-    session.busy = true; session.cancelled = false; session.promptStarted = performance.now();
+    const started = performance.now();
+    session.busy = true; session.cancelled = false; session.promptStarted = started;
     let prompt: ContentBlock[] | undefined;
     try {
       const rawAttachments = msg.attachments;
@@ -499,7 +501,7 @@ export class Helper {
           return { tabId, doc: await this.bridge.getDocEngine().get(await this.bridge.tabDocId(msg.sessionId, tabId)) };
         } catch (error) {
           // Not a PDF, closed, or unreachable: the question still goes out; an unread tab keeps the get_page_text hint.
-          if (!/not a PDF/i.test((error as Error).message)) process.stderr.write(`[tab ${tabId}] ${(error as Error).message}\n`);
+          if (!/not a PDF/i.test((error as Error).message)) this.send({ type: "error", sessionId: msg.sessionId, message: `Couldn't read tab ${tabId}: ${(error as Error).message}` });
           return { tabId, doc: undefined, page: await page };
         }
       });
@@ -535,9 +537,9 @@ export class Helper {
       const context = (included.length ? `The text of the user's browser tab${included.length > 1 ? "s" : ""} (id ${included.join(", ")}) is included below; answer from it.\n\n` : "") +
         (pageTabIds.length ? `The user attached browser tab ids: ${pageTabIds.join(", ")}. Read them with the get_page_text tool of the aisp_browser MCP server; these ids are tabs in the user's own browser, which no other browser tool can see.\n\n` : "");
       prompt = [{ type: "text", text: citationInstruction + context + msg.text }, ...pageBlocks, ...pdfBlocks, ...otherBlocks];
-      timing(`${session.adapter.provider} prompt prepared ${since(session.promptStarted!)}`);
+      timing(`${session.adapter.provider} prompt prepared ${since(started)}`);
       const result = await session.adapter.connection.agent.request("session/prompt", { sessionId: session.remoteId, prompt });
-      timing(`${session.adapter.provider} turn done ${since(session.promptStarted!)}`);
+      timing(`${session.adapter.provider} turn done ${since(started)}`);
       if ((result as { _meta?: unknown })._meta) {
         process.stderr.write(`[prompt_meta] ${JSON.stringify((result as { _meta?: unknown })._meta)}\n`);
       }
@@ -602,9 +604,10 @@ export class Helper {
     });
   }
 
-  private cancelPending(id: string): void {
+  // ended: the session is gone (not just a turn), so the bridge also forgets which documents it announced.
+  private cancelPending(id: string, ended = false): void {
     for (const permission of this.permissions.values()) if (permission.sessionId === id) permission.finish(false);
-    this.bridge.cancelSession(id);
+    this.bridge.cancelSession(id, ended);
   }
 
   async close(): Promise<void> {
@@ -620,5 +623,6 @@ export class Helper {
     }));
     await Promise.all([...this.stopping].map(adapter => adapter.stopped));
     await Promise.all([...this.sessions.values()].map(s => rm(s.cwd, { recursive: true, force: true }).catch(() => {})));
+    await Promise.all(this.removals);
   }
 }

@@ -36,6 +36,17 @@ export function validateTool(name: string, args: unknown): asserts args is Recor
   }
 }
 
+// A PDF too large for Chrome's 64 MiB native-message limit, downloaded by the helper (without the browser's cookies).
+async function downloadPdf(url: string, signal?: AbortSignal): Promise<Uint8Array> {
+  const failed = (why: string) => new Error(`Couldn't download this ${why}; save the PDF and open it from disk, or attach it.`);
+  const response = await fetch(url, { signal }).catch(() => { throw failed("large PDF"); });
+  if (!response.ok) throw failed(`large PDF (HTTP ${response.status}; it may need your browser sign-in)`);
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  if (bytes.length > 300 * 1024 * 1024) throw failed("PDF: it is over 300 MB");
+  if (Buffer.from(bytes.subarray(0, 1024)).indexOf("%PDF") < 0) throw failed("large PDF: the server did not return a PDF (sign-in page?)");
+  return bytes;
+}
+
 export class BrowserBridge {
   private token = randomBytes(32).toString("hex");
   private pending = new Map<string, { sessionId: string; finish: (ok: boolean, value: unknown) => void }>();
@@ -114,7 +125,7 @@ export class BrowserBridge {
         const cachedUrls = [...this.docsByUrl.keys()].filter(k => /^https?:/.test(k)).slice(-50);
         const result = (await this.callBrowserTool(sessionId, "fetch_document", {
           ...(tabId !== undefined ? { tabId } : {}), ...(cachedUrls.length ? { cachedUrls } : {}),
-        }, signal) ?? {}) as { url?: string; title?: string; filePath?: string; data?: string; cached?: boolean };
+        }, signal) ?? {}) as { url?: string; title?: string; filePath?: string; data?: string; cached?: boolean; tooLarge?: boolean };
         let key = result.url, docId = result.cached && key ? this.docsByUrl.get(key) : undefined;
         if (!docId) {
           let bytes: Uint8Array;
@@ -125,6 +136,7 @@ export class BrowserBridge {
             docId = this.docsByUrl.get(key);
             bytes = docId ? new Uint8Array() : await readFile(path);
           } else if (typeof result.data === "string") bytes = Buffer.from(result.data, "base64");
+          else if (result.tooLarge && result.url && /^https?:/.test(result.url)) bytes = await downloadPdf(result.url, signal);
           else throw new Error("fetch_document did not return filePath or data");
           if (!docId) {
             const title = result.title || (result.url ? result.url.split("/").pop() : undefined);
@@ -231,10 +243,10 @@ export class BrowserBridge {
     return pending.sessionId;
   }
 
-  cancelSession(sessionId: string): void {
+  cancelSession(sessionId: string, ended = false): void {
     for (const [id, pending] of this.pending) if (pending.sessionId === sessionId) this.result(id, false, "Session cancelled or adapter disconnected");
     for (const key of this.inFlightTabs.keys()) if (key.startsWith(`${sessionId}:`)) this.inFlightTabs.delete(key);
-    for (const key of this.sentDocs) if (key.startsWith(`${sessionId}:`)) this.sentDocs.delete(key);
+    if (ended) for (const key of this.sentDocs) if (key.startsWith(`${sessionId}:`)) this.sentDocs.delete(key);
   }
 
   close(): void {

@@ -864,14 +864,14 @@ export async function fetchDocument(args = {}) {
 
     // Chrome refuses native messages over 64 MiB, and base64 adds a third: larger PDFs must be opened from disk (file://) instead.
     const MAX_BYTES = 48 * 1024 * 1024;
-    const TOO_BIG = "Document exceeds the 48 MB limit for PDFs opened over http(s); save it and open the file from disk, or attach it.";
+    // Too big to pass over native messaging: the helper downloads it itself (public PDFs; no browser cookies there).
+    const tooLarge = { url, title, contentType: "application/pdf", tooLarge: true };
     const contentLength = response.headers.get("content-length");
     if (contentLength) {
       const len = parseInt(contentLength, 10);
       if (!Number.isNaN(len) && len > MAX_BYTES) {
-        throw new Error(
-          `${TOO_BIG} (${(len / (1024 * 1024)).toFixed(1)} MB)`
-        );
+        await response.body?.cancel();
+        return tooLarge;
       }
     }
 
@@ -886,7 +886,7 @@ export async function fetchDocument(args = {}) {
         totalBytes += value.byteLength;
         if (totalBytes > MAX_BYTES) {
           await reader.cancel();
-          throw new Error(TOO_BIG);
+          return tooLarge;
         }
         chunks.push(value);
       }
@@ -899,7 +899,7 @@ export async function fetchDocument(args = {}) {
     } else {
       const buffer = await response.arrayBuffer();
       if (buffer.byteLength > MAX_BYTES) {
-        throw new Error(TOO_BIG);
+        return tooLarge;
       }
       uint8Array = new Uint8Array(buffer);
     }

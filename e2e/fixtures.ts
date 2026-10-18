@@ -303,7 +303,11 @@ export const test = base.extend<{ setup: Setup; ext: Ext }, { site: Site }>({
         if (existsSync(file)) await testInfo.attach(name, { path: file });
     }
     await ext.context.close().catch(() => {});
-    if (!process.env.E2E_KEEP) rmSync(ext.dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    // The helper may still be appending to timing.log while it exits: retry once it has.
+    if (!process.env.E2E_KEEP) for (let i = 0; i < 10; i++) {
+      try { rmSync(ext.dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); break; }
+      catch { await new Promise(r => setTimeout(r, 300)); }
+    }
   },
 });
 export { expect };
