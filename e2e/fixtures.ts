@@ -57,7 +57,7 @@ export function rssMb(pid: number): number | undefined {
 
 // ---- local web server for fixture pages and the sample PDF ----
 export const samplePdfBytes: () => Promise<Buffer> = samplePdf;
-export interface Site { url: string; close(): Promise<void> }
+export interface Site { url: string; hits: string[]; close(): Promise<void> }
 /** Generates the 550-page benchmark book once (scripts/bench.mjs does that first thing), if /tmp does not have it yet. */
 export function ensureBenchBook(): string | undefined {
   if (!existsSync(BENCH_BOOK)) spawnSync(process.execPath, [join(ROOT, "scripts/bench.mjs"), BENCH_BOOK], { stdio: "ignore", timeout: 240_000 });
@@ -70,8 +70,10 @@ async function startSite(): Promise<Site> {
   const serve = (prefix: string, dir: string, names: string[]) => names.forEach(n => (files[`/${prefix}/${n}`] = [join(dir, n), "text/html; charset=utf-8"]));
   serve("site", join(HERE, "site"), ["alpha.html", "beta.html"]);
   serve("fx", join(EXTENSION, "test/fixtures"), ["article.html", "no-article.html", "form.html", "long-page.html", "selection.html"]);
+  const hits: string[] = []; // "GET /sample.pdf" ... for every request the fixture server saw
   const server: Server = createServer((req, res) => {
     const path = new URL(req.url ?? "/", "http://x").pathname;
+    hits.push(`${req.method} ${path}`);
     if (path === "/bench.pdf" && existsSync(bigPdf)) { res.writeHead(200, { "Content-Type": "application/pdf", "Content-Length": statSync(bigPdf).size }); if (req.method === "HEAD") res.end(); else createReadStream(bigPdf).pipe(res); return; }
     if (path === "/sample.pdf" || path === "/viewer/sample") { res.writeHead(200, { "Content-Type": "application/pdf", "Content-Length": pdf.length }); res.end(req.method === "HEAD" ? undefined : pdf); return; }
     const file = files[path];
@@ -80,7 +82,7 @@ async function startSite(): Promise<Site> {
   });
   await new Promise<void>(r => server.listen(0, "127.0.0.1", r));
   const port = (server.address() as { port: number }).port;
-  return { url: `http://127.0.0.1:${port}`, close: () => new Promise<void>(r => { server.closeAllConnections(); server.close(() => r()); }) };
+  return { url: `http://127.0.0.1:${port}`, hits, close: () => new Promise<void>(r => { server.closeAllConnections(); server.close(() => r()); }) };
 }
 
 // ---- a running browser with the extension, its helper and the stub agents ----
@@ -124,7 +126,7 @@ export class Ext {
   async openTab(path: string, { wait = "load" as const } = {}): Promise<Page> {
     const page = await this.context.newPage();
     for (const blank of this.context.pages()) if (blank !== page && blank.url() === "about:blank") await blank.close(); // Chromium's initial tab would pollute tab lists
-    await page.goto(path.startsWith("http") ? path : this.site.url + path, { waitUntil: wait });
+    await page.goto(/^[a-z]+:/.test(path) ? path : this.site.url + path, { waitUntil: wait });
     return page;
   }
 
@@ -142,6 +144,14 @@ export class Ext {
     return new Panel(page, this, over ?? undefined);
   }
 
+  /** Opens a PDF in Chrome's viewer (navigation "fails" from Playwright's side, the viewer takes over) and waits until the tab has its url. */
+  async openPdf(url: string): Promise<Page> {
+    const page = await this.context.newPage();
+    for (const blank of this.context.pages()) if (blank !== page && blank.url() === "about:blank") await blank.close();
+    await page.goto(url, { waitUntil: "commit" }).catch(() => {});
+    await this.until("pdf tab url", async () => (await this.sw.evaluate(() => chrome.tabs.query({}))).some((t: any) => t.url === url));
+    return page;
+  }
   /** Registers the native messaging host (the wrapper script that starts the helper) for this extension id. */
   installHost() {
     const nmDir = join(this.dir, "profile/NativeMessagingHosts");
@@ -287,14 +297,14 @@ export const test = base.extend<{ setup: Setup; ext: Ext }, { site: Site }>({
   site: [async ({}, use) => { const site = await startSite(); await use(site); await site.close(); }, { scope: "worker" }],
   setup: [{ flags: {}, config: {}, sync: {}, noHost: false, args: [] }, { option: true }],
   ext: async ({ site, setup }, use, testInfo) => {
-    const ext = await launch(site, setup, testInfo);
+    const ext = await launch(site, structuredClone(setup), testInfo); // never share the option object between tests
     await use(ext);
     if (testInfo.status !== testInfo.expectedStatus || process.env.E2E_KEEP) {
       for (const [name, file] of [["agent.jsonl", ext.agentLog], ["nm-trace.jsonl", ext.traceLog], ["helper.stderr.log", ext.helperStderr]] as const)
         if (existsSync(file)) await testInfo.attach(name, { path: file });
     }
     await ext.context.close().catch(() => {});
-    if (!process.env.E2E_KEEP) rmSync(ext.dir, { recursive: true, force: true });
+    if (!process.env.E2E_KEEP) rmSync(ext.dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   },
 });
 export { expect };

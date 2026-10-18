@@ -6,13 +6,7 @@ import { test, expect, metric, BENCH_BOOK, ensureBenchBook, knownBug, rssMb, sam
 /** Resource blocks (the injected document context) of the last prompt the agent received. */
 const injected = (ext: Ext) => ext.prompts().at(-1)!.blocks.filter((b: any) => b.type === "resource").map((b: any) => b.resource.text as string).join("\n");
 
-async function openPdf(ext: Ext, url: string) {
-  const page = await ext.context.newPage();
-  // Chrome's PDF viewer navigations "fail" from Playwright's point of view (the viewer takes over the response): do not wait for load.
-  await page.goto(url, { waitUntil: "commit" }).catch(() => {});
-  await ext.until("pdf tab url", async () => (await ext.sw.evaluate(() => chrome.tabs.query({}))).some((t: any) => t.url === url));
-  return page;
-}
+const openPdf = (ext: Ext, url: string) => ext.openPdf(url);
 
 for (const kind of ["http", "http (no .pdf in the url, detected by content type)", "file"] as const) {
   test(`${kind} PDF: "summarize 7.1" injects that section, document_ready reaches the panel, [p. N] citations open the PDF at that page`, async ({ ext }) => {
