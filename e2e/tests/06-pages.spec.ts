@@ -142,7 +142,7 @@ test("page text is read by the helper and sent with the prompt: the agent needs 
   expect(panel.errors).toEqual([]);
 });
 
-test("long pages are cut to a budget with a pointer to get_page_text; pages the extension cannot read keep the tab-id hint", async ({ ext }) => {
+test("long pages are sent whole when they fit the context budget, and only noted as unchanged on a follow-up; pages the extension cannot read keep the tab-id hint", async ({ ext }) => {
   const long = await ext.openTab("/fx/long-page.html");
   await long.bringToFront();
   const panel = await ext.openPanel({ over: long });
@@ -150,7 +150,12 @@ test("long pages are cut to a budget with a pointer to get_page_text; pages the 
   await panel.askTimed("summarize");
   const blocks = ext.prompts().at(-1)!.blocks.filter((b: any) => b.text?.startsWith("<page tabId="));
   expect(blocks).toHaveLength(1);
-  expect(blocks[0].text.length).toBeLessThan(30_500);
+  expect(blocks[0].text.length).toBeGreaterThan(20_000);
+  expect(blocks[0].text).not.toContain("get_page_text has the rest");
+  await panel.askTimed("and again?");
+  const again = ext.prompts().at(-1)!;
+  expect(again.blocks.filter((b: any) => b.text?.startsWith("<page tabId="))).toHaveLength(0);
+  expect(again.text).toMatch(/Long .*was sent earlier in this chat and has not changed\./s);
 
   const internal = await ext.context.newPage();
   await internal.goto("chrome://version");
