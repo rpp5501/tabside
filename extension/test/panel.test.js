@@ -17,7 +17,10 @@ async function harness({ saved = {}, get, set } = {}) {
     runtime: { connect: () => port },
     tabs: { query: async () => [] },
     storage: { local: {
-      get: async keys => { reads.push(keys); return get ? get(keys) : saved; },
+      get: async keys => {
+        if (keys[0] === "lastProvider") return { lastProvider: saved.lastProvider }; // panel startup; not a settings read
+        reads.push(keys); return get ? get(keys) : saved;
+      },
       set: async values => { writes.push(values); if (set) await set(values); Object.assign(saved, values); },
     } },
   };
@@ -41,7 +44,17 @@ function config(sessionId, model = "default", effort = "medium", mode = "chat") 
 
 test("panel sends provider discovery once and leaves hello to background", async () => {
   const h = await harness();
-  assert.deepEqual(h.sent.map(m => m.type), ["list_providers"]);
+  // The selected provider's adapter is prewarmed first so its (possibly slow) launch overlaps provider discovery.
+  assert.deepEqual(h.sent.map(m => m.type), ["prewarm", "list_providers"]);
+  assert.equal(h.sent[0].provider, h.state.provider);
+  assert.equal(h.sent[0].sessionId, undefined);
+});
+
+test("panel reopens on the last used provider and prewarms it", async () => {
+  const h = await harness({ saved: { lastProvider: "gemini" } });
+  await new Promise(r => setTimeout(r, 0));
+  assert.equal(h.state.provider, "gemini");
+  assert.deepEqual(h.sent.map(m => [m.type, m.provider]), [["prewarm", "gemini"], ["list_providers", undefined]]);
 });
 
 test("provider settings use one storage read and one changed-value write", async () => {
@@ -178,8 +191,8 @@ test("prewarm remains throttled and does not wake an actively answering session"
   const h = await harness();
   h.state.sessionId = "chat";
   h.prewarm(); h.prewarm();
-  assert.equal(h.sent.filter(m => m.type === "prewarm").length, 1);
+  assert.equal(h.sent.filter(m => m.type === "prewarm" && m.sessionId).length, 1);
   h.state.running = true;
   h.prewarm();
-  assert.equal(h.sent.filter(m => m.type === "prewarm").length, 1);
+  assert.equal(h.sent.filter(m => m.type === "prewarm" && m.sessionId).length, 1);
 });

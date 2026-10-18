@@ -5,6 +5,10 @@ if (process.argv.includes("--mcp")) {
   const [{ onMessage, send }, { Helper }] = await Promise.all([import("./nm.js"), import("./helper.js")]);
   const helper = new Helper(send);
   onMessage(msg => { void helper.handle(msg); }, error => send({ type: "error", message: error.message }));
+  // Opt-in (config.sweepStaleMei, default off): delete this adapter's leaked PyInstaller dirs from the real temp folder.
+  void Promise.all([import("./providers.js"), import("./pyi.js"), import("node:os")]).then(async ([{ loadConfig }, { sweepStaleMei }, { tmpdir }]) => {
+    if ((await loadConfig()).sweepStaleMei === true) await sweepStaleMei(tmpdir());
+  }).catch(() => {});
   let closing = false;
   const close = () => {
     if (closing) return;

@@ -51,6 +51,17 @@ advertised, otherwise `session/load`, preserving the remote session id and cwd.
 Load history is suppressed because the panel already has it; changed config
 options are sent to the panel again. If restoration fails, start a new chat.
 
+The default is 600 seconds for Gemini, whose PyInstaller one-file adapter takes
+tens of seconds to start. On Windows the helper unpacks that adapter once into
+`%LOCALAPPDATA%\ai-side-panel\pyi-cache` and relaunches it from there through
+PyInstaller's child-process environment variables (`"pyiCache": false` turns
+this off). While it unpacks, the adapter runs with a private `TEMP` so its
+`_MEI` directory is kept as the cache or deleted when the adapter ends, instead
+of leaking into `%TEMP%`. `"sweepStaleMei": true` (default off) additionally
+deletes old leaked `_MEI*` directories from `%TEMP%` at helper start, only those
+containing this adapter's `agy_acp_licenses.txt`, untouched for over an hour and
+not in use.
+
 The browser bridge listens only on `127.0.0.1` at a random port. The MCP server is
 named `aisp_browser`; HTTP uses `/mcp/<helperSessionId>` with an Authorization
 Bearer header containing a random per-run token, checked with a timing-safe

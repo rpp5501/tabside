@@ -294,6 +294,7 @@ function renderProviders() {
       b.onclick = () => {
         if (p.id === state.provider && state.sessionId) return;
         state.provider = p.id;
+        if (!isMock) Promise.resolve(chrome.storage?.local?.set({ lastProvider: p.id })).catch(() => {});
         newChat();
       };
       return b;
@@ -1881,7 +1882,8 @@ let lastPrewarm = 0;
 function prewarm(minGapMs = 15_000) {
   if (!state.sessionId || state.running || Date.now() - lastPrewarm < minGapMs) return;
   lastPrewarm = Date.now();
-  send({ type: "prewarm", sessionId: state.sessionId, ...(state.chips.size ? { contextTabIds: [...state.chips.keys()] } : {}) });
+  // provider too: relaunches an adapter that idled out even when its session cannot be resumed (slow Gemini cold start).
+  send({ type: "prewarm", provider: state.provider, sessionId: state.sessionId, ...(state.chips.size ? { contextTabIds: [...state.chips.keys()] } : {}) });
 }
 
 // "Select from screen", as in Gemini in Chrome: drag one or more boxes on the page; each becomes an image attachment.
@@ -2011,4 +2013,12 @@ updateSendEnabled();
 updateShareCapabilities();
 void mathReady.then(refreshCurrentMarkdown).catch(err => console.error("Could not load math rendering:", err));
 if (isMock) send({ type: "hello", version: PROTOCOL_VERSION });
-send({ type: "list_providers" });
+// Reopen on the provider used last (a Gemini user otherwise waits for Claude's default, then for Gemini's slow cold start).
+(async () => {
+  try {
+    const { lastProvider } = (!isMock && await chrome.storage?.local?.get(["lastProvider"])) || {};
+    if (PROVIDERS.some((p) => p.id === lastProvider)) state.provider = lastProvider;
+  } catch { /* keep the default */ }
+  send({ type: "prewarm", provider: state.provider }); // launch the selected adapter now; the provider list round trip comes after
+  send({ type: "list_providers" });
+})();
