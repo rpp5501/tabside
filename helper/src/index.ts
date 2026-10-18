@@ -1,10 +1,9 @@
-import { onMessage, send } from "./nm.js";
-import { Helper } from "./helper.js";
-import { runMcp } from "./browser-mcp.js";
-
 if (process.argv.includes("--mcp")) {
-  await runMcp();
+  // The stdio MCP child (agents without HTTP MCP) needs only the browser bridge, not the helper and ACP SDK.
+  await (await import("./browser-mcp.js")).runMcp();
 } else {
+  const { onMessage, send } = await import("./nm.js");
+  const { Helper } = await import("./helper.js");
   const helper = new Helper(send);
   onMessage(msg => { void helper.handle(msg); }, error => send({ type: "error", message: error.message }));
   let closing = false;

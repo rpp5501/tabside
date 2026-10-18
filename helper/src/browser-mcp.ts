@@ -3,12 +3,21 @@ import { readFile } from "node:fs/promises";
 import { createServer, request, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { fileURLToPath } from "node:url";
-import { Server } from "@modelcontextprotocol/sdk/server/index.js";
-import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
-import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
+import type { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { BROWSER_TOOLS, DOC_TOOLS, type BrowserToolName, type HelperToPanel } from "../../shared/protocol.js";
 import { DocumentEngine } from "./docs/engine.js";
+
+// Loaded on first use: the MCP SDK costs ~150 ms of helper start-up and is needed only once an agent connects.
+let sdk: Promise<{
+  Server: typeof import("@modelcontextprotocol/sdk/server/index.js").Server;
+  StreamableHTTPServerTransport: typeof import("@modelcontextprotocol/sdk/server/streamableHttp.js").StreamableHTTPServerTransport;
+  types: typeof import("@modelcontextprotocol/sdk/types.js");
+}> | undefined;
+const mcpSdk = () => sdk ??= Promise.all([
+  import("@modelcontextprotocol/sdk/server/index.js"),
+  import("@modelcontextprotocol/sdk/server/streamableHttp.js"),
+  import("@modelcontextprotocol/sdk/types.js"),
+]).then(([server, http, types]) => ({ Server: server.Server, StreamableHTTPServerTransport: http.StreamableHTTPServerTransport, types }));
 
 const allTools = [...BROWSER_TOOLS.filter(t => t.phase === 1), ...DOC_TOOLS];
 const agentTools = [...BROWSER_TOOLS.filter(t => t.phase === 1 && t.name !== "fetch_document"), ...DOC_TOOLS];
@@ -80,11 +89,14 @@ export class BrowserBridge {
 
   private async handleMcp(sessionId: string, req: IncomingMessage, response: ServerResponse): Promise<void> {
     // Stateless transports must be fresh for each request (including concurrent clients).
-    const server = browserServer((tool, args, signal) => this.call(sessionId, tool, args, signal));
-    const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
-    this.mcpRequests.add(server);
-    response.once("close", () => { this.mcpRequests.delete(server); void server.close(); });
-    try { await server.connect(transport); await transport.handleRequest(req, response); }
+    try {
+      const { StreamableHTTPServerTransport } = await mcpSdk();
+      const server = await browserServer((tool, args, signal) => this.call(sessionId, tool, args, signal));
+      const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
+      this.mcpRequests.add(server);
+      response.once("close", () => { this.mcpRequests.delete(server); void server.close(); });
+      await server.connect(transport); await transport.handleRequest(req, response);
+    }
     catch { if (!response.headersSent) response.writeHead(500); response.end(); }
   }
 
@@ -199,6 +211,7 @@ export class BrowserBridge {
   }
 
   async start(): Promise<void> {
+    void mcpSdk(); // load while the agent session starts
     await new Promise<void>((resolve, reject) => {
       this.server.once("error", reject);
       this.server.listen(0, "127.0.0.1", () => { this.server.off("error", reject); resolve(); });
@@ -265,7 +278,8 @@ function forward(tool: string, args: Record<string, unknown>): Promise<unknown> 
   });
 }
 
-function browserServer(call: (tool: string, args: Record<string, unknown>, signal: AbortSignal) => Promise<unknown>): Server {
+async function browserServer(call: (tool: string, args: Record<string, unknown>, signal: AbortSignal) => Promise<unknown>): Promise<Server> {
+  const { Server, types: { CallToolRequestSchema, ListToolsRequestSchema } } = await mcpSdk();
   const server = new Server({ name: "aisp_browser", version: "1.0.0" }, { capabilities: { tools: {} } });
   server.setRequestHandler(ListToolsRequestSchema, async () => ({
     tools: agentTools.map(({ name, description, inputSchema }) => ({ name, description, inputSchema })),
@@ -282,6 +296,7 @@ function browserServer(call: (tool: string, args: Record<string, unknown>, signa
 }
 
 export async function runMcp(): Promise<void> {
-  const server = browserServer(forward);
+  const server = await browserServer(forward);
+  const { StdioServerTransport } = await import("@modelcontextprotocol/sdk/server/stdio.js");
   await server.connect(new StdioServerTransport());
 }
