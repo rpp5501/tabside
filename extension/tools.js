@@ -789,6 +789,13 @@ export async function searchHistory(args = {}) {
   }));
 }
 
+// Length alone cannot detect same-size replacements. Scope that fallback to the current load;
+// a restarted service worker also gets a fresh token rather than trusting an old helper entry.
+const pdfLoads = new Map();
+globalThis.chrome?.tabs?.onUpdated?.addListener((_tabId, change, tab) => {
+  if (change.status === "loading" && tab.url) pdfLoads.delete(tab.url);
+});
+
 /**
  * Tool: fetch_document { tabId? }
  * Resolves the tab (active tab if omitted), detects if it is a PDF:
@@ -848,28 +855,39 @@ export async function fetchDocument(args = {}) {
 
   // Handle http: and https: URLs
   if (parsedUrl.protocol === "http:" || parsedUrl.protocol === "https:") {
-    // If not already known to be a PDF, check via HEAD request
-    if (!isPdfExtension && !isViewer) {
-      let headCt = "";
-      try {
-        const headResp = await fetch(url, { method: "HEAD", credentials: "include" });
-        if (headResp.ok) headCt = (headResp.headers.get("content-type") || "").toLowerCase();
-      } catch {
-        // HEAD failed; will fall back to GET check
+    const validatorOf = response => {
+      const values = ["etag", "last-modified", "content-length"].map(name => response.headers.get(name));
+      if (!values.some(Boolean)) return undefined;
+      if (!values[0] && !values[1]) {
+        if (!pdfLoads.has(url)) pdfLoads.set(url, crypto.randomUUID());
+        values.push(pdfLoads.get(url));
       }
+      return JSON.stringify(values);
+    };
+    let headCt = "", headValidator;
+    try {
+      const headResp = await fetch(url, { method: "HEAD", credentials: "include", cache: "no-store" });
+      if (headResp.ok) {
+        headCt = (headResp.headers.get("content-type") || "").toLowerCase();
+        headValidator = validatorOf(headResp);
+      }
+    } catch {
+      // HEAD failed; fall back to GET rather than trusting an unvalidated cache entry.
+    }
+    if (!isPdfExtension && !isViewer) {
       if (headCt.includes("application/pdf")) isViewer = true;
       // An ordinary web page: don't download it just to learn that.
       else if (headCt) throw new Error("This tab is not a PDF");
     }
 
-    // The helper already converted this URL; skip the download.
-    if (Array.isArray(args?.cachedUrls) && args.cachedUrls.includes(url)) {
-      return { url, title, contentType: "application/pdf", cached: true };
+    // Reuse converted bytes only when the server still reports the same validator.
+    if (Array.isArray(args?.cachedUrls) && args.cachedUrls.includes(url) && headValidator && args.cachedValidators?.[url] === headValidator) {
+      return { url, title, contentType: "application/pdf", validator: headValidator, cached: true };
     }
 
     let response;
     try {
-      response = await fetch(url, { credentials: "include" });
+      response = await fetch(url, { credentials: "include", cache: "no-store" });
     } catch (err) {
       // An unreachable ordinary page (error page, offline server) is just "not a PDF"; only real PDFs report fetch failures.
       if (!isPdfExtension && !isViewer) throw new Error("This tab is not a PDF");
@@ -891,7 +909,8 @@ export async function fetchDocument(args = {}) {
     // Chrome refuses native messages over 64 MiB, and base64 adds a third: larger PDFs must be opened from disk (file://) instead.
     const MAX_BYTES = 48 * 1024 * 1024;
     // Too big to pass over native messaging: the helper downloads it itself (public PDFs; no browser cookies there).
-    const tooLarge = { url, title, contentType: "application/pdf", tooLarge: true };
+    const validator = validatorOf(response);
+    const tooLarge = { url, title, contentType: "application/pdf", validator, tooLarge: true };
     const contentLength = response.headers.get("content-length");
     if (contentLength) {
       const len = parseInt(contentLength, 10);
@@ -939,6 +958,7 @@ export async function fetchDocument(args = {}) {
       url,
       title,
       contentType,
+      validator,
       data: base64Data,
     };
   }

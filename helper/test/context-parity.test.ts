@@ -111,6 +111,28 @@ test("a previously converted tab resolves its new PDF URL, then rejects a non-PD
   assert.deepEqual(h.messages.filter(m => m.type === "document_ready").map(m => m.source), ["https://fixture.invalid/first.pdf", "https://fixture.invalid/second.pdf"]);
 });
 
+test("HTTP validators are sent back for reuse and changed bytes replace the cached document", async t => {
+  const h = await bridgeHarness(t), url = "https://fixture.invalid/book.pdf";
+  const firstBytes = await h.pdf("FIRST-DOCUMENT-EVIDENCE");
+  const first = h.bridge.tabDocId("chat", 8);
+  h.reply(true, { url, data: firstBytes, validator: "v1" });
+  const firstId = await first;
+  const unchanged = h.bridge.tabDocId("chat", 8);
+  const call = h.reply(true, { url, cached: true, validator: "v1" });
+  assert.deepEqual(call.args, { tabId: 8, cachedUrls: [url], cachedValidators: { [url]: "v1" } });
+  assert.equal(await unchanged, firstId);
+  const nextBytes = await h.pdf("SECOND-DOCUMENT-EVIDENCE");
+  const changed = h.bridge.tabDocId("chat", 8);
+  h.reply(true, { url, data: nextBytes, validator: "v2" });
+  const nextId = await changed;
+  assert.notEqual(nextId, firstId);
+  assert.match((await h.bridge.getDocEngine().get(nextId)).markdown, /SECOND-DOCUMENT-EVIDENCE/);
+  const reused = h.bridge.tabDocId("other-chat", 8);
+  const nextCall = h.reply(true, { url, cached: true, validator: "v2" });
+  assert.deepEqual(nextCall.args, { tabId: 8, cachedUrls: [url], cachedValidators: { [url]: "v2" } });
+  assert.equal(await reused, nextId);
+});
+
 test("a failed document fetch or conversion can be retried for the same tab without a false ready event", async t => {
   const h = await bridgeHarness(t);
   const closed = h.bridge.tabDocId("chat", 9);

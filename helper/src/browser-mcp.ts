@@ -52,7 +52,7 @@ export class BrowserBridge {
   private pending = new Map<string, { sessionId: string; finish: (ok: boolean, value: unknown) => void }>();
   private mcpRequests = new Set<Server>();
   private inFlightTabs = new Map<string, Promise<string>>();
-  private docsByUrl = new Map<string, string>(); // http URL or "path|mtime|size" -> docId, most recent last
+  private docsByUrl = new Map<string, { docId: string; validator?: string }>(); // http URL or "path|mtime|size", most recent last
   private sentDocs = new Set<string>(); // `${sessionId}:${docId}` already announced with document_ready
   private server = createServer((req, response) => {
     const supplied = Buffer.from(req.headers.authorization ?? "");
@@ -114,26 +114,30 @@ export class BrowserBridge {
     catch { if (!response.headersSent) response.writeHead(500); response.end(); }
   }
 
-  // A tab's document, converted once per helper: http(s) PDFs by URL (the extension skips re-downloading them),
+  // A tab's document, converted once per helper: http(s) PDFs by URL + validator (checked by the extension),
   // local files by path + modification time + size (no re-read or re-hash). document_ready goes once per session.
-  // shortcut: a PDF that changes at the same http URL is not re-fetched until the helper restarts (60 s after the panel closes).
   async tabDocId(sessionId: string, tabId: unknown, signal?: AbortSignal): Promise<string> {
     const tabKey = `${sessionId}:${tabId !== undefined ? String(tabId) : "active"}`;
     let pending = this.inFlightTabs.get(tabKey);
     if (!pending) {
       pending = (async () => {
         const cachedUrls = [...this.docsByUrl.keys()].filter(k => /^https?:/.test(k)).slice(-50);
+        const cachedValidators = Object.fromEntries(cachedUrls.flatMap(url => {
+          const validator = this.docsByUrl.get(url)?.validator;
+          return validator ? [[url, validator]] : [];
+        }));
         const result = (await this.callBrowserTool(sessionId, "fetch_document", {
           ...(tabId !== undefined ? { tabId } : {}), ...(cachedUrls.length ? { cachedUrls } : {}),
-        }, signal) ?? {}) as { url?: string; title?: string; filePath?: string; data?: string; cached?: boolean; tooLarge?: boolean };
-        let key = result.url, docId = result.cached && key ? this.docsByUrl.get(key) : undefined;
+          ...(Object.keys(cachedValidators).length ? { cachedValidators } : {}),
+        }, signal) ?? {}) as { url?: string; title?: string; filePath?: string; data?: string; cached?: boolean; tooLarge?: boolean; validator?: string };
+        let key = result.url, docId = result.cached && key ? this.docsByUrl.get(key)?.docId : undefined;
         if (!docId) {
           let bytes: Uint8Array;
           if (typeof result.filePath === "string") {
             const path = result.filePath.startsWith("file://") ? fileURLToPath(result.filePath) : result.filePath;
             const info = await stat(path);
             key = `${path}|${info.mtimeMs}|${info.size}`;
-            docId = this.docsByUrl.get(key);
+            docId = this.docsByUrl.get(key)?.docId;
             bytes = docId ? new Uint8Array() : await readFile(path);
           } else if (typeof result.data === "string") bytes = Buffer.from(result.data, "base64");
           else if (result.tooLarge && result.url && /^https?:/.test(result.url)) bytes = await downloadPdf(result.url, signal);
@@ -142,7 +146,7 @@ export class BrowserBridge {
             const title = result.title || (result.url ? result.url.split("/").pop() : undefined);
             docId = (await this.docEngine.getOrConvert(bytes, title)).metadata.docId;
           }
-          if (key) { this.docsByUrl.delete(key); this.docsByUrl.set(key, docId); }
+          if (key) { this.docsByUrl.delete(key); this.docsByUrl.set(key, { docId, validator: result.validator }); }
         }
         if (!this.sentDocs.has(`${sessionId}:${docId}`)) {
           this.sentDocs.add(`${sessionId}:${docId}`);

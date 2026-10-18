@@ -23,9 +23,15 @@ export function isGarbled(text: string): boolean {
 
 const BAND = 2; // lines at the top and at the bottom of a page that may be running text
 const normalize = (line: string) => line.replace(/\d+/g, "#").replace(/\s+/g, " ").toLowerCase();
+const titleKey = (line: string) => line.trim().replace(/\s+/g, " ").toLowerCase();
 
 /** Per page, the line indexes to drop: lines in the top/bottom band whose digit-normalised text repeats on many pages. */
-export function runningLines(pages: string[][], skip: Set<number>): Set<number>[] {
+export function runningLines(pages: string[][], skip: Set<number>, outlineTitles: string[] = []): Set<number>[] {
+  const titles = new Set(outlineTitles.map(titleKey));
+  const isHeading = (line: string) => titles.has(titleKey(line)) ||
+    /^(?:chapter|section|part)\s+(?:\d+(?:\.\d+)*|[ivxlcdm]+)\b/i.test(line) ||
+    // Numbered running headers with a trailing page number are still stripped.
+    (/^\d+(?:\.\d+)+\.?\s+\S/i.test(line) && !/\s\d+\s*$/.test(line));
   const counts = new Map<string, number>();
   const bands = pages.map((lines, p) => {
     // Short pages are skipped: the bands would cover the whole body.
@@ -33,7 +39,7 @@ export function runningLines(pages: string[][], skip: Set<number>): Set<number>[
     for (const key of new Set(idx.map(i => normalize(lines[i])))) counts.set(key, (counts.get(key) ?? 0) + 1);
     return idx;
   });
-  const min = Math.max(4, Math.ceil(pages.length * 0.1));
+  const min = Math.max(4, Math.ceil(pages.length * 0.5));
   // Page 1 keeps its lines (title); a repeat elsewhere is what marks a line as running.
-  return bands.map((idx, p) => new Set(p === 0 ? [] : idx.filter(i => (counts.get(normalize(pages[p][i])) ?? 0) >= min)));
+  return bands.map((idx, p) => new Set(p === 0 ? [] : idx.filter(i => !isHeading(pages[p][i]) && (counts.get(normalize(pages[p][i])) ?? 0) >= min)));
 }
