@@ -845,10 +845,13 @@ export async function fetchDocument(args = {}) {
     try {
       response = await fetch(url, { credentials: "include" });
     } catch (err) {
+      // An unreachable ordinary page (error page, offline server) is just "not a PDF"; only real PDFs report fetch failures.
+      if (!isPdfExtension && !isViewer) throw new Error("This tab is not a PDF");
       throw new Error(`Failed to fetch document: ${err?.message || err}`);
     }
 
     if (!response.ok) {
+      if (!isPdfExtension && !isViewer) throw new Error("This tab is not a PDF");
       throw new Error(`Failed to fetch document (HTTP ${response.status} ${response.statusText})`);
     }
 
