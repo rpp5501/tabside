@@ -88,6 +88,7 @@ test.describe("select an area", () => {
     await alpha.mouse.move(150, 90, { steps: 4 });
     await alpha.mouse.move(240, 180, { steps: 4 });
     await alpha.mouse.up(); // 200 x 150 CSS px
+    await alpha.keyboard.press("Enter"); // the overlay stays open for more boxes until Enter / Done
     await expect(panel.page.locator("#attachment-chips .att-name")).toHaveText("page-selection.png");
     metric("browser", "select area: mouse up -> attachment chip", Date.now() - t0);
     await overlayGone(alpha);
@@ -102,6 +103,73 @@ test.describe("select an area", () => {
     await expect(panel.user.last().locator("img.msg-thumb")).toHaveAttribute("alt", "page-selection.png");
   });
 
+  const drag = async (page: any, x0: number, y0: number, x1: number, y1: number) => {
+    await page.mouse.move(x0, y0);
+    await page.mouse.down();
+    await page.mouse.move(x1, y1, { steps: 4 });
+    await page.mouse.up();
+  };
+
+  test("several boxes in one go: numbered outlines, Done button, one correctly sized crop per box", async ({ ext }) => {
+    const alpha = await ext.openTab("/site/alpha.html");
+    const panel = await ext.openPanel({ over: alpha });
+    await panel.ready();
+    const dpr = await alpha.evaluate(() => devicePixelRatio);
+    await startPick(ext, panel, alpha);
+    await drag(alpha, 40, 30, 240, 180); // 200 x 150
+    await drag(alpha, 300, 200, 420, 260); // 120 x 60
+    const labels = () => alpha.evaluate(() => [...document.documentElement.children].filter((e: any) => e.style?.zIndex === "2147483647").flatMap((e) => [...e.querySelectorAll("span")].map((s) => s.textContent)));
+    expect(await labels()).toEqual(["1", "2"]);
+    await expect(panel.page.locator("#attachment-chips .att-chip")).toHaveCount(0); // still picking
+    const t0 = Date.now();
+    await alpha.getByRole("button", { name: /Done/ }).click();
+    await expect(panel.page.locator("#attachment-chips .att-chip")).toHaveCount(2);
+    metric("browser", "select 2 areas: Done -> 2 attachment chips", Date.now() - t0);
+    await expect(panel.page.locator("#attachment-chips .att-name")).toHaveText(["page-selection-1.png", "page-selection-2.png"]);
+    await panel.input.fill("compare #attach");
+    await panel.input.press("Enter");
+    await panel.answer();
+    const [a, b] = images(ext).map((i: any) => png(i.data));
+    // Playwright's emulated viewport makes the screenshot ~1% larger than innerWidth, hence the tolerance (exact in the DPR test below).
+    for (const [got, want] of [[a.w, 200], [a.h, 150], [b.w, 120], [b.h, 60]]) expect(Math.abs(got - want * dpr)).toBeLessThanOrEqual(2 * dpr);
+    expect(a.w).toBeGreaterThan(b.w);
+  });
+
+  test("Escape cancels all boxes", async ({ ext }) => {
+    const alpha = await ext.openTab("/site/alpha.html");
+    const panel = await ext.openPanel({ over: alpha });
+    await panel.ready();
+    await startPick(ext, panel, alpha);
+    await drag(alpha, 40, 30, 240, 180);
+    await alpha.keyboard.press("Escape");
+    await overlayGone(alpha);
+    await panel.page.waitForTimeout(400);
+    await expect(panel.page.locator("#attachment-chips .att-chip")).toHaveCount(0);
+  });
+
+  test.describe("fractional display scaling", () => {
+    test.use({ setup: { flags: {}, config: {}, sync: {}, noHost: false, args: ["--force-device-scale-factor=1.5"] } });
+    test("crops are pixel-correct at DPR 1.5, also with the page zoomed", async ({ ext }) => {
+      const alpha = await ext.openTab("/site/alpha.html");
+      const panel = await ext.openPanel({ over: alpha });
+      await panel.ready();
+      for (const zoom of [1, 1.25]) {
+        await ext.sw.evaluate(async (z) => { const [t] = await chrome.tabs.query({ active: true, lastFocusedWindow: true }); await chrome.tabs.setZoom(t.id!, z); }, zoom);
+        await expect.poll(() => alpha.evaluate(() => devicePixelRatio)).toBeCloseTo(1.5 * zoom, 2);
+        await startPick(ext, panel, alpha);
+        await drag(alpha, 41, 33, 241, 183); // 200 x 150 DIP (mouse coordinates ignore page zoom), i.e. 200 / zoom CSS px
+        await alpha.keyboard.press("Enter");
+        await expect(panel.page.locator("#attachment-chips .att-chip")).toHaveCount(1);
+        await panel.input.fill("what is this? #attach");
+        await panel.input.press("Enter");
+        await panel.answer();
+        const d = png(images(ext)[0].data);
+        expect(Math.abs(d.w - 200 * 1.5)).toBeLessThanOrEqual(1);
+        expect(Math.abs(d.h - 150 * 1.5)).toBeLessThanOrEqual(1);
+      }
+    });
+  });
+
   test("Escape or a tiny click cancels without attaching anything", async ({ ext }) => {
     const alpha = await ext.openTab("/site/alpha.html");
     const panel = await ext.openPanel({ over: alpha });
@@ -113,6 +181,7 @@ test.describe("select an area", () => {
     await alpha.mouse.move(60, 60);
     await alpha.mouse.down();
     await alpha.mouse.up();
+    await alpha.keyboard.press("Enter"); // a tiny click is no box: nothing to attach
     await overlayGone(alpha);
     await panel.page.waitForTimeout(400);
     await expect(panel.page.locator("#attachment-chips .att-chip")).toHaveCount(0);
@@ -128,6 +197,7 @@ test.describe("select an area", () => {
     await pdf.mouse.down();
     await pdf.mouse.move(350, 260, { steps: 5 });
     await pdf.mouse.up();
+    await pdf.keyboard.press("Enter");
     await expect(panel.page.locator("#attachment-chips .att-name")).toHaveText("page-selection.png", { timeout: 10_000 });
   });
 

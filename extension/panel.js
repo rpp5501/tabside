@@ -1086,7 +1086,12 @@ function pickMention(tab) {
 
 // ---- attachments ----
 const MAX_ATTACHMENTS = 10;
-const MAX_FILE_SIZE = 20 * 1024 * 1024; // 20 MB
+const MAX_FILE_SIZE = 20 * 1024 * 1024; // 20 MB, also the limit after images are downscaled
+const MAX_PDF_SIZE = 45 * 1024 * 1024; // the helper converts PDFs; 45 MB stays under Chrome's 64 MiB native-message cap after base64
+const MAX_IMAGE_INPUT = 100 * 1024 * 1024; // images are shrunk before the 20 MB check; this only bounds decoding
+const MAX_EDGE = 2000;
+const RESHRINK_ABOVE = 1024 * 1024; // images this small and within MAX_EDGE are left untouched
+const isPdf = (f) => f.type === "application/pdf" || /\.pdf$/i.test(f.name);
 let attCounter = 0;
 
 const TEXT_EXTS = new Set([
@@ -1178,8 +1183,37 @@ function updateAttachCapabilities() {
   }
 }
 
-function addFiles(fileList) {
-  const files = Array.from(fileList);
+// Long edge <= MAX_EDGE; re-encoded as JPEG when that is smaller than the PNG/original (white behind transparency).
+async function shrinkImage(file) {
+  if (!/^image\/(png|jpeg|webp|bmp)$/.test(file.type)) return file;
+  const bmp = await createImageBitmap(file);
+  try {
+    const k = Math.min(1, MAX_EDGE / Math.max(bmp.width, bmp.height));
+    if (k === 1 && file.size <= RESHRINK_ABOVE) return file;
+    const w = Math.max(1, Math.round(bmp.width * k)), h = Math.max(1, Math.round(bmp.height * k));
+    const canvas = new OffscreenCanvas(w, h);
+    const ctx = canvas.getContext("2d");
+    ctx.fillStyle = "#fff";
+    ctx.fillRect(0, 0, w, h);
+    ctx.drawImage(bmp, 0, 0, w, h);
+    const jpg = await canvas.convertToBlob({ type: "image/jpeg", quality: 0.85 });
+    let best = jpg, type = "image/jpeg";
+    if (file.type !== "image/jpeg") {
+      ctx.clearRect(0, 0, w, h);
+      ctx.drawImage(bmp, 0, 0, w, h);
+      const pngOut = await canvas.convertToBlob({ type: "image/png" }); // keeps line art and transparency
+      if (pngOut.size <= jpg.size) { best = pngOut; type = "image/png"; }
+    }
+    if (k === 1 && best.size >= file.size) return file;
+    const ext = type === "image/png" ? "png" : "jpg";
+    return new File([best], file.name.replace(/\.[^.\/]+$/, "") + "." + ext, { type });
+  } finally {
+    bmp.close();
+  }
+}
+
+async function addFiles(fileList) {
+  let files = Array.from(fileList);
   if (!files.length) return;
 
   if (state.attachments.length + files.length > MAX_ATTACHMENTS) {
@@ -1188,14 +1222,33 @@ function addFiles(fileList) {
   }
 
   for (const file of files) {
-    if (file.size > MAX_FILE_SIZE) {
-      showError(`"${file.name}" exceeds the 20 MB limit (${formatSize(file.size)}).`);
+    const img = isImage(file);
+    const limit = img ? MAX_IMAGE_INPUT : isPdf(file) ? MAX_PDF_SIZE : MAX_FILE_SIZE;
+    if (file.size > limit) {
+      showError(`"${file.name}" exceeds the ${limit / 1024 / 1024} MB limit (${formatSize(file.size)}).`);
       return;
     }
-    if (isImage(file) && state.promptCapabilities?.image === false) {
+    if (img && state.promptCapabilities?.image === false) {
       showError("Image attachments are not supported by the current provider.");
       return;
     }
+  }
+
+  try {
+    files = await Promise.all(files.map(async (f) => {
+      if (!isImage(f)) return f;
+      let out = f;
+      try { out = await shrinkImage(f); } catch { /* undecodable: send as is if small enough */ }
+      if (out.size > MAX_FILE_SIZE) throw new Error(`"${f.name}" exceeds the 20 MB limit (${formatSize(out.size)}) and could not be shrunk.`);
+      return out;
+    }));
+  } catch (e) {
+    showError(e.message);
+    return;
+  }
+  if (state.attachments.length + files.length > MAX_ATTACHMENTS) {
+    showError(`Maximum ${MAX_ATTACHMENTS} attachments allowed.`);
+    return;
   }
 
   for (const file of files) {
@@ -1644,7 +1697,8 @@ async function captureActivePdfView() {
     const tab = await chrome.tabs.get(chip.id);
     if (!tab.active || !(/\.pdf$/i.test(new URL(tab.url).pathname) || tab.url === state.docUrl)) return null;
     const dataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, { format: "jpeg", quality: 70 });
-    return { kind: "image", name: PDF_VIEW_NAME, mimeType: "image/jpeg", data: dataUrl.slice(dataUrl.indexOf(",") + 1) };
+    const shot = await shrinkImage(new File([await (await fetch(dataUrl)).blob()], PDF_VIEW_NAME, { type: "image/jpeg" }));
+    return { kind: "image", name: PDF_VIEW_NAME, mimeType: "image/jpeg", data: await readFileAsBase64(shot) };
   } catch {
     return null; // e.g. file:// without "Allow access to file URLs"
   }
@@ -1658,32 +1712,76 @@ function prewarm() {
   send({ type: "prewarm", sessionId: state.sessionId, ...(state.chips.size ? { contextTabIds: [...state.chips.keys()] } : {}) });
 }
 
-// "Select from screen", as in Gemini in Chrome: drag a box on the page; that area is attached as an image.
-// Uses captureVisibleTab (no screen-share prompt). Pages that refuse scripts (PDF viewer, Web Store) attach the whole view.
-function pickArea() {
+// "Select from screen", as in Gemini in Chrome: drag one or more boxes on the page; each becomes an image attachment.
+// Enter or "Done" finishes, Escape cancels. Uses captureVisibleTab (no screen-share prompt).
+// Pages that refuse scripts (PDF viewer, Web Store) attach the whole view.
+function pickArea(max) {
   return new Promise((resolve) => {
-    const box = document.createElement("div");
     const shade = document.createElement("div");
     shade.style.cssText = "position:fixed;inset:0;z-index:2147483647;cursor:crosshair;background:rgba(0,0,0,.15)";
-    box.style.cssText = "position:fixed;border:2px solid #1a73e8;background:rgba(26,115,232,.15);pointer-events:none";
-    shade.append(box);
+    const doneBtn = document.createElement("button");
+    doneBtn.textContent = "Done (Enter)";
+    doneBtn.style.cssText = "position:fixed;top:12px;left:50%;transform:translateX(-50%);padding:6px 14px;border:0;border-radius:16px;background:#1a73e8;color:#fff;font:14px system-ui;cursor:pointer";
+    doneBtn.onpointerdown = (e) => e.stopPropagation();
+    doneBtn.onpointerup = (e) => e.stopPropagation();
+    shade.append(doneBtn);
     document.documentElement.append(shade);
-    let x0, y0;
-    const done = (rect) => { shade.remove(); removeEventListener("keydown", esc, true); resolve(rect); };
-    const esc = (e) => e.key === "Escape" && done(null);
-    addEventListener("keydown", esc, true);
-    shade.onpointerdown = (e) => { x0 = e.clientX; y0 = e.clientY; shade.setPointerCapture(e.pointerId); };
+    const rects = [];
+    let box, x0, y0;
+    const finish = (ok) => {
+      shade.remove(); removeEventListener("keydown", key, true);
+      // Let the overlay leave the page before the screenshot is taken.
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve(ok && rects.length ? { rects, vw: innerWidth } : null)));
+    };
+    const key = (e) => {
+      if (e.key !== "Escape" && e.key !== "Enter") return;
+      e.preventDefault(); e.stopPropagation();
+      finish(e.key === "Enter");
+    };
+    addEventListener("keydown", key, true);
+    doneBtn.onclick = () => finish(true);
+    shade.onpointerdown = (e) => {
+      x0 = e.clientX; y0 = e.clientY; shade.setPointerCapture(e.pointerId);
+      box = document.createElement("div");
+      box.style.cssText = "position:fixed;border:2px solid #1a73e8;background:rgba(26,115,232,.15);pointer-events:none;box-sizing:border-box";
+      shade.append(box);
+    };
     shade.onpointermove = (e) => {
-      if (x0 === undefined) return;
+      if (!box) return;
       Object.assign(box.style, { left: `${Math.min(x0, e.clientX)}px`, top: `${Math.min(y0, e.clientY)}px`,
         width: `${Math.abs(e.clientX - x0)}px`, height: `${Math.abs(e.clientY - y0)}px` });
     };
     shade.onpointerup = (e) => {
+      if (!box) return;
       const r = { x: Math.min(x0, e.clientX), y: Math.min(y0, e.clientY), w: Math.abs(e.clientX - x0), h: Math.abs(e.clientY - y0) };
-      // Let the overlay leave the page before the screenshot is taken.
-      requestAnimationFrame(() => requestAnimationFrame(() => done(r.w > 4 && r.h > 4 ? { ...r, vw: innerWidth } : null)));
+      if (r.w > 4 && r.h > 4) {
+        rects.push(r);
+        const n = document.createElement("span");
+        n.textContent = String(rects.length);
+        n.style.cssText = "position:absolute;top:-1px;left:-1px;min-width:18px;padding:0 4px;background:#1a73e8;color:#fff;font:bold 12px/18px system-ui;text-align:center";
+        box.append(n);
+      } else box.remove();
+      box = undefined;
+      if (rects.length >= max) finish(true);
     };
   });
+}
+
+// Crop rects (CSS px of the viewport) out of a screenshot. Scale from the screenshot/viewport ratio (DPI and page zoom);
+// edges are rounded once so adjacent boxes and sizes stay consistent.
+async function cropRects(blob, { rects, vw }) {
+  const image = await createImageBitmap(blob);
+  const s = image.width / vw; // one uniform scale: the page is never stretched
+  const out = [];
+  for (const r of rects) {
+    const x0 = Math.max(0, Math.round(r.x * s)), y0 = Math.max(0, Math.round(r.y * s));
+    const x1 = Math.min(image.width, Math.round((r.x + r.w) * s)), y1 = Math.min(image.height, Math.round((r.y + r.h) * s));
+    const canvas = new OffscreenCanvas(Math.max(1, x1 - x0), Math.max(1, y1 - y0));
+    canvas.getContext("2d").drawImage(image, x0, y0, canvas.width, canvas.height, 0, 0, canvas.width, canvas.height);
+    out.push(await canvas.convertToBlob({ type: "image/png" }));
+  }
+  image.close();
+  return out;
 }
 
 async function selectArea() {
@@ -1691,23 +1789,19 @@ async function selectArea() {
   try {
     const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
     if (!tab) return;
-    let rect;
+    const room = MAX_ATTACHMENTS - state.attachments.length;
+    if (room <= 0) return showError(`Maximum ${MAX_ATTACHMENTS} attachments allowed.`);
+    let picked;
     try {
-      [{ result: rect }] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: pickArea });
-      if (!rect) return; // cancelled
+      [{ result: picked }] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: pickArea, args: [room] });
+      if (!picked) return; // cancelled
     } catch {
-      rect = undefined; // script not allowed on this page: use the whole view
+      picked = undefined; // script not allowed on this page: use the whole view
     }
     const dataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, { format: "png" });
-    let blob = await (await fetch(dataUrl)).blob();
-    if (rect) {
-      const image = await createImageBitmap(blob);
-      const scale = image.width / rect.vw; // screenshot pixels per CSS pixel (DPI and zoom)
-      const canvas = new OffscreenCanvas(Math.round(rect.w * scale), Math.round(rect.h * scale));
-      canvas.getContext("2d").drawImage(image, rect.x * scale, rect.y * scale, canvas.width, canvas.height, 0, 0, canvas.width, canvas.height);
-      blob = await canvas.convertToBlob({ type: "image/png" });
-    }
-    addFiles([new File([blob], rect ? "page-selection.png" : "page-view.png", { type: "image/png" })]);
+    const shot = await (await fetch(dataUrl)).blob();
+    const blobs = picked ? await cropRects(shot, picked) : [shot];
+    await addFiles(blobs.map((b, i) => new File([b], !picked ? "page-view.png" : blobs.length > 1 ? `page-selection-${i + 1}.png` : "page-selection.png", { type: "image/png" })));
     input.focus();
   } catch (e) {
     showError(`Couldn't capture the page: ${e?.message || e}`);
