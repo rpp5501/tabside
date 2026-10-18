@@ -7,9 +7,17 @@ import type { ContentBlock, McpServer, NewSessionRequest, RequestPermissionReque
 import { PROTOCOL_VERSION, type ConfigOption, type PanelToHelper, type HelperToPanel, type ProviderId, type SignInState } from "../../shared/protocol.js";
 import { Adapter } from "./acp.js";
 import { BrowserBridge } from "./browser-mcp.js";
-import { PROVIDER_IDS, providerStatuses } from "./providers.js";
+import { loadConfig, PROVIDER_IDS, providerStatuses } from "./providers.js";
 
-interface Session { adapter: Adapter; remoteId: string; cwd: string; busy: boolean; cancelled: boolean; suspended: boolean; restoring?: Promise<void>; titles: Map<string, string>; options: ConfigOption[] }
+interface Session { adapter: Adapter; remoteId: string; cwd: string; busy: boolean; cancelled: boolean; suspended: boolean; restoring?: Promise<void>; titles: Map<string, string>; options: ConfigOption[]; pcAccess: boolean }
+
+const LEAN_DISALLOWED_TOOLS = [
+  "Bash", "Monitor", "Terminal", "TerminalOutput", "TerminalWrite",
+  "Read", "View", "Write", "Edit", "MultiEdit", "NotebookEdit",
+  "FileRead", "FileWrite", "FileEdit",
+  "WebFetch", "Computer", "Task", "Agent", "RunAgent",
+  "Glob", "Grep", "EnterWorktree", "ExitWorktree",
+];
 
 function configOptions(options: SessionConfigOption[] | null | undefined): ConfigOption[] {
   return (options ?? []).filter(o => o.type === "select").map(o => ({
@@ -41,6 +49,21 @@ function attachmentBlocks(attachments: unknown, adapter: Adapter): ContentBlock[
       ...(typeof a.text === "string" ? { text: a.text } : { blob: a.data }),
     } };
   });
+}
+
+export function isAispBrowserToolCall(toolCall: { title?: string | null; name?: string | null; rawInput?: unknown; _meta?: unknown }): boolean {
+  if (toolCall.title && /aisp_browser/i.test(toolCall.title)) return true;
+  if (toolCall.name && /aisp_browser/i.test(toolCall.name)) return true;
+  const raw = toolCall.rawInput;
+  if (raw && typeof raw === "object") {
+    const r = raw as Record<string, unknown>;
+    if (typeof r.serverName === "string" && /aisp_browser/i.test(r.serverName)) return true;
+    if (typeof r.server_name === "string" && /aisp_browser/i.test(r.server_name)) return true;
+  }
+  const meta = toolCall._meta as Record<string, unknown> | null | undefined;
+  if ((meta?.claudeCode as Record<string, unknown> | undefined)?.mcpServer &&
+      ((meta!.claudeCode as Record<string, unknown>).mcpServer as Record<string, unknown>).name === "aisp_browser") return true;
+  return false;
 }
 
 function validateMessage(value: unknown): asserts value is PanelToHelper {
@@ -191,7 +214,16 @@ export class Helper {
       try {
         if (session.adapter.connection.signal.aborted) await session.adapter.stopped;
         const adapter = await this.adapter(session.adapter.provider);
-        const request = { sessionId: session.remoteId, cwd: session.cwd, mcpServers: this.mcpServers(id, adapter) };
+        const request = {
+          sessionId: session.remoteId, cwd: session.cwd, mcpServers: this.mcpServers(id, adapter),
+          ...(!session.pcAccess && session.adapter.provider === "claude" ? {
+            _meta: { claudeCode: { options: {
+              settingSources: [], strictMcpConfig: true,
+              skills: [], plugins: [],
+              disallowedTools: LEAN_DISALLOWED_TOOLS,
+            } } },
+          } : {}),
+        };
         session.adapter = adapter;
         const reply = adapter.capabilities.sessionCapabilities?.resume != null ?
           await adapter.connection.agent.request<ResumeSessionResponse>("session/resume", request) :
@@ -215,10 +247,19 @@ export class Helper {
     await (this.bridgeReady ??= this.bridge.start());
     const id = randomUUID();
     const cwd = await mkdtemp(join(tmpdir(), "ai-side-panel-"));
-    const session: Session = { adapter, remoteId: "", cwd, busy: false, cancelled: false, suspended: false, titles: new Map(), options: [] };
+    const config = await loadConfig();
+    const pcAccess = config.pcAccess ?? false;
+    const session: Session = { adapter, remoteId: "", cwd, busy: false, cancelled: false, suspended: false, titles: new Map(), options: [], pcAccess };
     this.sessions.set(id, session);
     try {
       const request: NewSessionRequest = { cwd, mcpServers: this.mcpServers(id, adapter) };
+      if (!pcAccess && provider === "claude") {
+        (request as NewSessionRequest & { _meta?: unknown })._meta = { claudeCode: { options: {
+          settingSources: [], strictMcpConfig: true,
+          skills: [], plugins: [],
+          disallowedTools: LEAN_DISALLOWED_TOOLS,
+        } } };
+      }
       const reply = await adapter.connection.agent.request("session/new", request);
       if (this.closing || adapter.connection.signal.aborted) throw new Error("Adapter disconnected; start a new session.");
       session.remoteId = reply.sessionId;
@@ -262,6 +303,9 @@ export class Helper {
       const context = msg.contextTabIds?.length ? `The user attached browser tab ids: ${msg.contextTabIds.join(", ")}. Read them with the get_page_text tool of the aisp_browser MCP server; these ids are tabs in the user's own browser, which no other browser tool can see.\n\n` : "";
       prompt = [{ type: "text", text: context + msg.text }, ...attachmentBlocks(msg.attachments, session.adapter)];
       const result = await session.adapter.connection.agent.request("session/prompt", { sessionId: session.remoteId, prompt });
+      if ((result as { _meta?: unknown })._meta) {
+        process.stderr.write(`[prompt_meta] ${JSON.stringify((result as { _meta?: unknown })._meta)}\n`);
+      }
       this.send({ type: "turn_done", sessionId: msg.sessionId, stopReason: result.stopReason === "cancelled" ? "cancelled" : "end_turn" });
     } catch (error) {
       this.send({ type: "error", sessionId: msg.sessionId, message: prompt ? `${session.adapter.provider} prompt failed: ${(error as Error).message}. Start a new session if the adapter disconnected.` : (error as Error).message });
@@ -285,6 +329,8 @@ export class Helper {
     }
     if ((u.sessionUpdate === "agent_message_chunk" || u.sessionUpdate === "agent_thought_chunk") && u.content.type === "text") {
       this.send({ type: u.sessionUpdate === "agent_message_chunk" ? "text_delta" : "thought_delta", sessionId, text: u.content.text });
+    } else if (u.sessionUpdate === "usage_update") {
+      process.stderr.write(`[usage_update] ${JSON.stringify(u)}\n`);
     } else if (u.sessionUpdate === "config_option_update") {
       session.options = configOptions(u.configOptions);
       this.send({ type: "session_config", sessionId, options: session.options });
@@ -298,7 +344,11 @@ export class Helper {
   private async permission(provider: ProviderId, params: RequestPermissionRequest): Promise<RequestPermissionResponse> {
     const found = this.findSession(provider, params.sessionId);
     if (!found || found[1].cancelled) return { outcome: { outcome: "cancelled" } };
-    const [sessionId] = found;
+    const [sessionId, session] = found;
+    if (!session.pcAccess && !isAispBrowserToolCall(params.toolCall)) {
+      const reject = params.options.find(o => o.kind === "reject_once") ?? params.options.find(o => o.kind === "reject_always");
+      return reject ? { outcome: { outcome: "selected", optionId: reject.optionId } } : { outcome: { outcome: "cancelled" } };
+    }
     const requestId = randomUUID();
     return new Promise(resolve => {
       this.permissions.set(requestId, { sessionId, finish: allow => {
