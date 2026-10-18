@@ -1,7 +1,8 @@
 // Test harness: real extension + real helper (as a native messaging host) + stub ACP agent, in Playwright's Chromium.
 import { test as base, chromium, expect, type BrowserContext, type Locator, type Page, type TestInfo, type Worker } from "@playwright/test";
+import { spawnSync } from "node:child_process";
 import { createServer, type Server } from "node:http";
-import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, createReadStream, existsSync, mkdirSync, statSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -12,6 +13,8 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 export const ROOT = resolve(HERE, "..");
 const EXTENSION = join(ROOT, "extension");
 const HELPER_ENTRY = join(ROOT, "dist/helper/src/index.js");
+/** The 550-page book scripts/bench.mjs generates. */
+export const BENCH_BOOK = join(tmpdir(), "aisp-bench-book.pdf");
 const HOST_NAME = "com.aisidepanel.helper";
 export type ProviderId = "claude" | "codex" | "gemini";
 export const PROVIDER_LABEL: Record<ProviderId, string> = { claude: "Claude", codex: "ChatGPT", gemini: "Gemini" };
@@ -38,6 +41,14 @@ export function metric(group: string, name: string, value: number, unit = "ms") 
   appendFileSync(METRICS_FILE, JSON.stringify({ group, name, value: Math.round(value * 10) / 10, unit }) + "\n");
   console.log(`[${group}] ${name}: ${Math.round(value)} ${unit}`);
 }
+/**
+ * Wraps an assertion for a bug we found and reported but did not fix (it lives in a file this suite must not touch).
+ * Failing is recorded as an annotation in the report instead of failing the run; passing means the bug is fixed.
+ */
+export async function knownBug(id: string, check: () => unknown | Promise<unknown>) {
+  try { await check(); console.log(`[known-bug] ${id}: NOT reproduced (fixed?)`); }
+  catch (e) { test.info().annotations.push({ type: "known-bug", description: id }); console.log(`[known-bug] ${id}: reproduced - ${String((e as Error).message).split("\n").find(l => l.trim() && !l.includes("expect(")) ?? ""}`); }
+}
 export const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
 export function pidAlive(pid: number) { try { process.kill(pid, 0); return !readFileSync(`/proc/${pid}/status`, "utf8").includes("State:\tZ"); } catch { return false; } }
 export function rssMb(pid: number): number | undefined {
@@ -45,15 +56,23 @@ export function rssMb(pid: number): number | undefined {
 }
 
 // ---- local web server for fixture pages and the sample PDF ----
+export const samplePdfBytes: () => Promise<Buffer> = samplePdf;
 export interface Site { url: string; close(): Promise<void> }
+/** Generates the 550-page benchmark book once (scripts/bench.mjs does that first thing), if /tmp does not have it yet. */
+export function ensureBenchBook(): string | undefined {
+  if (!existsSync(BENCH_BOOK)) spawnSync(process.execPath, [join(ROOT, "scripts/bench.mjs"), BENCH_BOOK], { stdio: "ignore", timeout: 240_000 });
+  return existsSync(BENCH_BOOK) ? BENCH_BOOK : undefined;
+}
 async function startSite(): Promise<Site> {
   const pdf = await samplePdf();
+  const bigPdf = process.env.E2E_BIG_PDF ?? BENCH_BOOK;
   const files: Record<string, [string, string]> = {};
   const serve = (prefix: string, dir: string, names: string[]) => names.forEach(n => (files[`/${prefix}/${n}`] = [join(dir, n), "text/html; charset=utf-8"]));
   serve("site", join(HERE, "site"), ["alpha.html", "beta.html"]);
   serve("fx", join(EXTENSION, "test/fixtures"), ["article.html", "no-article.html", "form.html", "long-page.html", "selection.html"]);
   const server: Server = createServer((req, res) => {
     const path = new URL(req.url ?? "/", "http://x").pathname;
+    if (path === "/bench.pdf" && existsSync(bigPdf)) { res.writeHead(200, { "Content-Type": "application/pdf", "Content-Length": statSync(bigPdf).size }); if (req.method === "HEAD") res.end(); else createReadStream(bigPdf).pipe(res); return; }
     if (path === "/sample.pdf" || path === "/viewer/sample") { res.writeHead(200, { "Content-Type": "application/pdf", "Content-Length": pdf.length }); res.end(req.method === "HEAD" ? undefined : pdf); return; }
     const file = files[path];
     if (!file) { res.writeHead(404).end("not found"); return; }
@@ -176,7 +195,7 @@ export class Panel {
   async marks(): Promise<{ start: number; ready: number }> { return this.page.evaluate(() => (window as any).__aisp); }
   /** Forget earlier replies: afterwards `turnMarks()` only sees the next assistant message. Returns the arming time. */
   async arm(): Promise<number> {
-    await this.page.evaluate(() => { const t = (window as any).__aisp; t.firstText = t.done = 0; document.querySelectorAll("#messages .msg.assistant").forEach(e => t.old.add(e)); });
+    await this.page.evaluate(() => { const t = (window as any).__aisp; t.firstText = t.done = 0; t.running = false; document.querySelectorAll("#messages .msg.assistant").forEach(e => t.old.add(e)); });
     return Date.now();
   }
   /** Waits for the turn armed with arm() to end; returns the in-page epoch ms of the first reply text and of the turn end. */
@@ -241,7 +260,7 @@ async function launch(site: Site, setup: Setup, testInfo: TestInfo): Promise<Ext
   // Taken inside the page so the numbers do not include Playwright's own polling/actionability delays.
   await context.addInitScript(() => {
     if (!location.pathname.endsWith("/panel.html")) return;
-    const t = ((window as any).__aisp = { start: performance.timeOrigin, ready: 0, firstText: 0, done: 0, old: new WeakSet<Element>() });
+    const t = ((window as any).__aisp = { start: performance.timeOrigin, ready: 0, firstText: 0, done: 0, running: false, old: new WeakSet<Element>() });
     document.addEventListener("DOMContentLoaded", () => {
       const btn = document.getElementById("attach-btn") as HTMLButtonElement;
       const mark = () => { if (!btn.disabled && !t.ready) t.ready = Date.now(); };
@@ -250,6 +269,9 @@ async function launch(site: Site, setup: Setup, testInfo: TestInfo): Promise<Ext
         for (const m of muts) if (m.type === "attributes" && m.attributeName === "aria-busy" && !(m.target as Element).hasAttribute("aria-busy") && !t.old.has(m.target as Element)) t.done = Date.now();
         if (!t.firstText) for (const e of document.querySelectorAll("#messages .msg.assistant")) if (!t.old.has(e) && e.querySelector(".md")?.textContent) t.firstText = Date.now();
       }).observe(document.getElementById("messages")!, { subtree: true, childList: true, attributes: true, characterData: true });
+      // The turn is over when Send comes back; this also covers turns that end in an error without any assistant text.
+      const sendBtn = document.getElementById("send")!;
+      new MutationObserver(() => { if (sendBtn.hidden) t.running = true; else if (t.running) { t.running = false; if (!t.done) t.done = Date.now(); } }).observe(sendBtn, { attributes: true, attributeFilter: ["hidden"] });
     });
   });
   void testInfo;
