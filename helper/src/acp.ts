@@ -4,10 +4,16 @@ import { ClientApp, ndJsonStream, type AgentCapabilities, type ClientConnection,
 import type { PromptCapabilities, ProviderId } from "../../shared/protocol.js";
 import { adapterEnvironment, loadConfig, providerCommand, resolveCommand } from "./providers.js";
 import { since, timing } from "./timing.js";
+import { cacheKey, cachedHome, harvest, harvestSync, invalidateCache, isPyInstallerOnefile, makeStaging, pyiCacheRoot, pyiEnv, sweepStages } from "./pyi.js";
 
 export function adapterInitTimeout(provider: ProviderId): number {
   return provider === "gemini" ? 180_000 : 60_000;
 }
+
+// Adapters whose cold start is tens of seconds stay alive longer when idle; config.idleSeconds still overrides.
+export const SLOW_START_IDLE_SECONDS: Partial<Record<ProviderId, number>> = { gemini: 600 };
+export const DEFAULT_IDLE_SECONDS = 60;
+export const idleSecondsFor = (provider: ProviderId, configured?: number) => configured ?? SLOW_START_IDLE_SECONDS[provider] ?? DEFAULT_IDLE_SECONDS;
 
 export class Adapter {
   private static activeAdapters = new Set<Adapter>();
@@ -24,6 +30,8 @@ export class Adapter {
   private urlTimer?: NodeJS.Timeout;
   private killing = false;
   private treeStopped?: Promise<void>;
+  /** Called synchronously from the process exit hook, after the process tree is killed. */
+  onExit?: () => void;
 
   constructor(readonly provider: ProviderId, private child: ChildProcessWithoutNullStreams, hooks: {
     update: (params: SessionNotification) => void;
@@ -37,6 +45,7 @@ export class Adapter {
       process.on("exit", () => {
         for (const adapter of Adapter.activeAdapters) {
           adapter.kill(true);
+          adapter.onExit?.();
         }
       });
     }
@@ -88,14 +97,39 @@ export class Adapter {
       if (/["\r\n%\^&|<>!]/.test(value)) throw new Error("Unsafe Windows command argument; use an executable command override.");
       return `"${value}"`;
     };
-    const child = shell ? spawn([executable, ...command.args].map(quote).join(" "), [], { shell: true, windowsHide: true, env: adapterEnvironment(config.pcAccess ?? false, provider), stdio: "pipe" }) :
-      spawn(executable, command.args, { windowsHide: true, env: adapterEnvironment(config.pcAccess ?? false, provider), stdio: "pipe" });
+    const spawnAdapter = (env: NodeJS.ProcessEnv) => shell ? spawn([executable, ...command.args].map(quote).join(" "), [], { shell: true, windowsHide: true, env, stdio: "pipe" }) :
+      spawn(executable, command.args, { windowsHide: true, env, stdio: "pipe" });
+    const baseEnv = adapterEnvironment(config.pcAccess ?? false, provider);
+    const idleMs = idleSecondsFor(provider, config.idleSeconds) * 1000;
+    const start = (child: ChildProcessWithoutNullStreams, initTimeout: number, attach?: (adapter: Adapter) => void) => Adapter.handshake(provider, child, hooks, signal, idleMs, initTimeout, started, attach);
+
+    // PyInstaller one-file adapter: reuse an unpacked copy, or unpack into a private TEMP we can harvest or delete.
+    let key: string | undefined;
+    const root = pyiCacheRoot();
+    try { if (provider === "gemini" && process.platform === "win32" && !shell && config.pyiCache !== false && isPyInstallerOnefile(executable)) key = cacheKey(executable); } catch { /* normal launch */ }
+    if (!key) return start(spawnAdapter(baseEnv), adapterInitTimeout(provider));
+    const home = cachedHome(key, root);
+    if (home) {
+      try { return await start(spawnAdapter({ ...baseEnv, ...pyiEnv(executable, home) }), 30_000); }
+      catch (error) { signal.throwIfAborted(); timing(`gemini cached launch failed (${(error as Error).message}); falling back`); await invalidateCache(key, root); }
+    }
+    let stage: string | undefined;
+    try { await sweepStages(root); stage = await makeStaging(root); } catch { /* unpack into the real TEMP as before */ }
+    const child = spawnAdapter(stage ? { ...baseEnv, TEMP: stage, TMP: stage } : baseEnv);
+    return start(child, adapterInitTimeout(provider), stage ? (adapter => {
+      adapter.onExit = () => harvestSync(stage, key, root);
+      void adapter.stopped.then(() => harvest(stage, key, root));
+    }) : undefined);
+  }
+
+  private static async handshake(provider: ProviderId, child: ChildProcessWithoutNullStreams, hooks: ConstructorParameters<typeof Adapter>[2],
+    signal: AbortSignal, idleMs: number, initTimeout: number, started: number, attach?: (adapter: Adapter) => void): Promise<Adapter> {
     const adapter = new Adapter(provider, child, hooks);
-    adapter.idleMs = (config.idleSeconds ?? 60) * 1000;
+    attach?.(adapter);
+    adapter.idleMs = idleMs;
     const abort = () => adapter.close(new Error("Helper disconnected"));
     signal.addEventListener("abort", abort, { once: true });
     void adapter.connection.closed.then(() => signal.removeEventListener("abort", abort));
-    const initTimeout = adapterInitTimeout(provider);
     const timer = setTimeout(() => adapter.close(new Error("Adapter initialization timed out; check the adapter installation and start a new session.")), initTimeout);
     try {
       const reply = await adapter.connection.agent.request("initialize", {

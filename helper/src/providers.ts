@@ -6,7 +6,7 @@ import type { ProviderId, ProviderStatus, SignInState } from "../../shared/proto
 
 export const PROVIDER_IDS: ProviderId[] = ["claude", "codex", "gemini"];
 export interface Command { command: string; args: string[] }
-export interface Config { pcAccess?: boolean; geminiAcpPath?: string; idleSeconds?: number; providers?: Partial<Record<ProviderId, Command>> }
+export interface Config { pcAccess?: boolean; geminiAcpPath?: string; idleSeconds?: number; pyiCache?: boolean; sweepStaleMei?: boolean; providers?: Partial<Record<ProviderId, Command>> }
 
 export async function loadConfig(): Promise<Config> {
   const path = join(process.env.LOCALAPPDATA ?? "", "ai-side-panel", "config.json");
@@ -15,6 +15,7 @@ export async function loadConfig(): Promise<Config> {
     if (!config || typeof config !== "object" || Array.isArray(config)) throw new Error("expected an object");
     if (config.geminiAcpPath !== undefined && typeof config.geminiAcpPath !== "string") throw new Error("geminiAcpPath must be a path");
     if (config.pcAccess !== undefined && typeof config.pcAccess !== "boolean") throw new Error("pcAccess must be a boolean");
+    for (const flag of ["pyiCache", "sweepStaleMei"]) if (config[flag] !== undefined && typeof config[flag] !== "boolean") throw new Error(`${flag} must be a boolean`);
     if (config.idleSeconds !== undefined && (typeof config.idleSeconds !== "number" || !Number.isFinite(config.idleSeconds) || config.idleSeconds < 0 || config.idleSeconds * 1000 > 2_147_483_647)) {
       throw new Error("idleSeconds must be a nonnegative number no greater than 2147483.647");
     }
