@@ -287,7 +287,9 @@ export async function listTabs(args = {}) {
     throw new Error("Invalid arguments: expected an object");
   }
   const tabs = await chrome.tabs.query({});
+  const focused = (await chrome.tabs.query({ active: true, lastFocusedWindow: true }))[0]?.id; // the helper resolves "the active tab" with this
   return tabs.map((t) => ({
+    focused: t.id === focused,
     id: t.id,
     title: t.title ?? "",
     url: t.url ?? "",

@@ -54,6 +54,7 @@ export class BrowserBridge {
   private inFlightTabs = new Map<string, Promise<string>>();
   private docsByUrl = new Map<string, string>(); // http URL or "path|mtime|size" -> docId, most recent last
   private sentDocs = new Set<string>(); // `${sessionId}:${docId}` already announced with document_ready
+  private attached = new Map<string, Set<number>>(); // sessionId -> tabs the agent may read
   private server = createServer((req, response) => {
     const supplied = Buffer.from(req.headers.authorization ?? "");
     const expected = Buffer.from(`Bearer ${this.token}`);
@@ -95,6 +96,14 @@ export class BrowserBridge {
   ) {
     this.server.requestTimeout = 65_000;
     this.server.headersTimeout = 10_000;
+  }
+
+  // Tabs the user attached to this chat (chips on a prompt).
+  // shortcut: only grows for the session; a chip removed after sending is not reported to the helper, so that tab stays readable until the chat ends. Upgrade by having the panel send its chip set on every change.
+  attachTabs(sessionId: string, tabIds: Iterable<number>): void {
+    const set = this.attached.get(sessionId) ?? new Set<number>();
+    for (const id of tabIds) set.add(id);
+    this.attached.set(sessionId, set);
   }
 
   getDocEngine(): DocumentEngine {
@@ -218,10 +227,30 @@ export class BrowserBridge {
   private call(sessionId: string, tool: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<unknown> {
     validateTool(tool, args);
     if (!this.hasSession(sessionId)) throw new Error("Browser session is no longer available");
-    if (DOC_TOOLS.some(t => t.name === tool)) {
-      return this.handleDocTool(sessionId, tool, args, signal);
+    return this.guarded(sessionId, tool, args, signal);
+  }
+
+  // The one gate for agent calls (MCP and /call both end here): tab-reading tools only touch tabs attached to this chat.
+  // The helper's own reads (tabDocId, pageText) use callBrowserTool directly and are for attached tabs by construction.
+  private async guarded(sessionId: string, tool: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<unknown> {
+    const allowed = this.attached.get(sessionId) ?? new Set<number>();
+    const run = () => DOC_TOOLS.some(t => t.name === tool) ? this.handleDocTool(sessionId, tool, args, signal) : this.callBrowserTool(sessionId, tool, args, signal);
+    if (tool === "list_tabs") {
+      const tabs = (await run()) as { id: number }[];
+      return tabs.filter(t => allowed.has(t.id));
     }
-    return this.callBrowserTool(sessionId, tool, args, signal);
+    const readsTab = typeof args.docId !== "string" && "tabId" in (allTools.find(t => t.name === tool)?.inputSchema.properties ?? {});
+    if (!readsTab) return run();
+    let tabId = args.tabId;
+    if (tabId === undefined) { // the active tab of the focused window, as the extension resolves it
+      const tabs = (await this.callBrowserTool(sessionId, "list_tabs", {}, signal)) as { id: number; focused?: boolean }[];
+      tabId = tabs.find(t => t.focused)?.id;
+    }
+    if (typeof tabId !== "number" || !allowed.has(tabId)) {
+      throw new Error(`${args.tabId === undefined ? "The active tab is" : `Tab ${tabId} is`} not attached to this chat, so it cannot be read. Ask the user to attach it by typing @ in the message box and choosing the tab, then try again.`);
+    }
+    args = { ...args, tabId };
+    return run();
   }
 
   async start(): Promise<void> {
@@ -255,6 +284,7 @@ export class BrowserBridge {
   cancelSession(sessionId: string, ended = false): void {
     for (const [id, pending] of this.pending) if (pending.sessionId === sessionId) this.result(id, false, "Session cancelled or adapter disconnected");
     for (const key of this.inFlightTabs.keys()) if (key.startsWith(`${sessionId}:`)) this.inFlightTabs.delete(key);
+    if (ended) this.attached.delete(sessionId);
     if (ended) for (const key of this.sentDocs) if (key.startsWith(`${sessionId}:`)) this.sentDocs.delete(key);
   }
 

@@ -277,6 +277,9 @@ test("non-browser permission is forwarded when pcAccess is true", { timeout: 20_
 
 for (const mode of ["normal", "stdio"]) for (const ok of [true, false]) test(`MCP ${mode} -> helper -> panel -> MCP result ok=${ok}`, { timeout: 20_000 }, async t => {
   const h = await harness(t, mode); const sessionId = await h.session();
+  h.send({ type: "prompt", sessionId, text: "hello", contextTabIds: [42] }); // the user attaches tab 42; only then may the agent read it
+  for (let i = 0; i < 2; i++) { const pre = await h.next("tool_call"); h.send({ type: "tool_result", callId: pre.callId, ok: false, error: "skip" }); } // the helper's own up-front reads
+  await h.next("text_delta"); await h.next("text_delta"); await h.next("turn_done");
   h.send({ type: "prompt", sessionId, text: "mcp" });
   const call = await h.next("tool_call");
   assert.equal(call.sessionId, sessionId); assert.equal(call.tool, "get_page_text"); assert.deepEqual(call.args, { tabId: 42 });
