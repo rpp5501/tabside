@@ -115,7 +115,7 @@ async function handle(m: any): Promise<void> {
     case "session/prompt": {
       const sessionId = m.params.sessionId;
       assert.ok(sessions.has(sessionId));
-      const text = m.params.prompt[0].text as string;
+      const text = m.params.prompt.filter((b: any) => b.type === "text").at(-1).text as string; // the question is the last text block
       if (text === "attachment-size") {
         update(sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: String(Buffer.from(m.params.prompt[1].resource.blob, "base64").length) } });
         result = { stopReason: "end_turn" }; break;

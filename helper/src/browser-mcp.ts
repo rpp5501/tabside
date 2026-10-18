@@ -159,8 +159,17 @@ export class BrowserBridge {
   }
 
   // Text of an ordinary web page tab, read up front so the agent needs no get_page_text round trip.
-  pageText(sessionId: string, tabId: number, signal?: AbortSignal): Promise<{ title?: string; url?: string; text?: string; truncated?: boolean }> {
-    return this.callBrowserTool(sessionId, "get_page_text", { tabId }, signal) as Promise<{ title?: string; url?: string; text?: string; truncated?: boolean }>;
+  // get_page_text returns 200k chars per call; follow nextOffset up to 1M so the per-provider budget can be filled.
+  async pageText(sessionId: string, tabId: number, signal?: AbortSignal): Promise<{ title?: string; url?: string; text?: string; truncated?: boolean }> {
+    type Page = { title?: string; url?: string; text?: string; truncated?: boolean; nextOffset?: number };
+    const first = await this.callBrowserTool(sessionId, "get_page_text", { tabId }, signal) as Page;
+    let text = first.text ?? "", next = first.nextOffset;
+    while (next !== undefined && text.length < 1_000_000) {
+      const more = await this.callBrowserTool(sessionId, "get_page_text", { tabId, offset: next }, signal) as Page;
+      if (!more.text) break; // page shrank between calls
+      text += more.text; next = more.nextOffset;
+    }
+    return { title: first.title, url: first.url, text, truncated: next !== undefined };
   }
 
   private async handleDocTool(

@@ -23,16 +23,6 @@ function excerpts(blocks: ReturnType<typeof buildDocumentContext>): string[] {
   return blocks.flatMap(b => b.type === "resource" && "text" in b.resource ? [b.resource.text] : []);
 }
 
-test("generic scanned-PDF questions explicitly disclose the missing text layer and unsupported OCR", () => {
-  const doc = document([""]);
-  // This is the converter's exact result for a PDF containing only raster images.
-  doc.markdown = "no text layer (scanned PDF); OCR not supported yet";
-  const context = buildDocumentContext(doc, "Summarize this document");
-  const text = context.filter(b => b.type === "text").map(b => b.text).join("\n");
-  assert.match(text, /no text layer \(scanned PDF\)/);
-  assert.match(text, /OCR not supported/);
-  assert.equal(excerpts(context).length, 0, "an image-only PDF must not invent an extracted passage");
-});
 
 test("repeated equivalent page references inject evidence once and preserve distinct requests", () => {
   assert.deepEqual(parseDocumentReferences("page 2, pages 2-2, page 2; then page 3", true), [
@@ -138,7 +128,7 @@ test("a failed document fetch or conversion can be retried for the same tab with
   assert.equal(h.messages.filter(m => m.type === "document_ready").length, 1);
 });
 
-test("an image-only PDF exposes the OCR limitation when its physical page is requested", async t => {
+test("an image-only PDF marks its page as scanned (image, no text layer) when that page is requested", async t => {
   const h = await bridgeHarness(t);
   const pdf = await PDFDocument.create();
   const image = await pdf.embedPng(Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAYAAADED76LAAAAEklEQVR4nGP8z8Dwn4EIwDiqEAA2YgIB8A9bvAAAAABJRU5ErkJggg==", "base64"));
@@ -146,9 +136,8 @@ test("an image-only PDF exposes the OCR limitation when its physical page is req
   const loaded = h.bridge.tabDocId("chat", 10);
   h.reply(true, { url: "https://fixture.invalid/scan.pdf", title: "Scanned page", data: Buffer.from(await pdf.save()).toString("base64") });
   const docId = await loaded;
-  assert.match(await h.bridge.getDocEngine().read(docId, { fromPage: 1, toPage: 1 }), /no text layer.*OCR not supported/);
+  assert.match(await h.bridge.getDocEngine().read(docId, { fromPage: 1, toPage: 1 }), /Scanned page: image only, no text layer/);
   const doc = await h.bridge.getDocEngine().get(docId);
-  assert.deepEqual(excerpts(buildDocumentContext(doc, "Read page 1")), ["no text layer (scanned PDF); OCR not supported yet"]);
-  assert.match(JSON.stringify(buildDocumentContext(doc, "Summarize this document")), /no text layer \(scanned PDF\); OCR not supported/);
+  assert.match(excerpts(buildDocumentContext(doc, "Read page 1")).join("\n"), /Scanned page: image only, no text layer/);
   assert.deepEqual(h.messages.filter(m => m.type === "document_ready").map(m => m.pages), [1]);
 });

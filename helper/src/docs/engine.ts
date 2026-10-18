@@ -109,7 +109,7 @@ export class DocumentEngine {
 
   async search(docId: string, query: string, limit = 10): Promise<SearchResult[]> {
     const doc = await this.get(docId);
-    if (doc.metadata.pages === 0 || doc.markdown.includes("no text layer (scanned PDF)")) {
+    if (doc.metadata.pages === 0 || doc.markdown.includes("no text layer (scanned PDF)")) { // legacy placeholder
       return [];
     }
 

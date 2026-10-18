@@ -1,5 +1,7 @@
 // Feature 8: attachments - text, image, PDF (and the limits).
-import { test, expect, samplePdfBytes } from "../fixtures";
+import { test, expect, samplePdfBytes, metric } from "../fixtures";
+import { crc32, deflateSync } from "node:zlib";
+import { randomBytes } from "node:crypto";
 
 // 8x8 solid PNG
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAYAAADED76LAAAAEklEQVR4nGP8z8Dwn4EIwDiqEAA2YgIB8A9bvAAAAABJRU5ErkJggg==", "base64");
@@ -56,6 +58,62 @@ test("a PDF attachment is converted by the helper: document_ready, and its secti
   expect(blocks.some((b: any) => b.type === "resource" && b.resource.text.includes("Support vector machines find the maximum margin"))).toBe(true);
   expect(blocks.some((b: any) => b.type === "resource" && b.resource.mimeType === "application/pdf")).toBe(false); // the raw PDF is not forwarded, only the converted section
   expect(ext.nm("document_ready", "out")[0].msg).toMatchObject({ pages: 4, source: "paper.pdf" });
+});
+
+// An incompressible RGB PNG of about `mb` MB (stored deflate blocks, so no time is spent compressing noise).
+function noisePng(w: number, h: number) {
+  const raw = Buffer.alloc((w * 3 + 1) * h);
+  for (let y = 0; y < h; y++) randomBytes(w * 3).copy(raw, y * (w * 3 + 1) + 1);
+  const chunk = (type: string, data: Buffer) => {
+    const body = Buffer.concat([Buffer.from(type), data]);
+    const out = Buffer.alloc(12 + data.length);
+    out.writeUInt32BE(data.length, 0); body.copy(out, 4); out.writeUInt32BE(crc32(body), 8 + data.length);
+    return out;
+  };
+  const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(h, 4); ihdr[8] = 8; ihdr[9] = 2;
+  return Buffer.concat([Buffer.from("89504e470d0a1a0a", "hex"), chunk("IHDR", ihdr), chunk("IDAT", deflateSync(raw, { level: 0 })), chunk("IEND", Buffer.alloc(0))]);
+}
+const jpegSize = (b: Buffer) => { // dimensions from the first SOF marker
+  for (let i = 2; i < b.length;) { const m = b[i + 1]; if (m >= 0xc0 && m <= 0xc3) return { h: b.readUInt16BE(i + 5), w: b.readUInt16BE(i + 7) }; i += 2 + b.readUInt16BE(i + 2); }
+  throw new Error("no SOF");
+};
+
+test("a 30 MB image is accepted, downscaled to <= 2000 px as JPEG, and sent", async ({ ext }) => {
+  const big = noisePng(3600, 3000);
+  expect(big.length).toBeGreaterThan(30 * 1000 * 1000);
+  const panel = await ext.openPanel();
+  await panel.ready();
+  const t0 = Date.now();
+  await panel.page.locator("#file-input").setInputFiles({ name: "huge.png", mimeType: "image/png", buffer: big });
+  await expect(panel.page.locator("#attachment-chips .att-chip")).toHaveCount(1, { timeout: 30_000 });
+  metric("attachments", "30 MB image: attach -> downscaled chip", Date.now() - t0);
+  await expect(panel.page.locator("#attachment-chips .att-name")).toHaveText("huge.jpg");
+  await panel.input.fill("what is this? #attach");
+  await panel.input.press("Enter");
+  const answer = await panel.answer();
+  const [img] = ext.prompts().at(-1)!.blocks.filter((b: any) => b.type === "image");
+  const jpg = Buffer.from(img.data, "base64");
+  expect(img.mimeType).toBe("image/jpeg");
+  expect(jpg.length).toBeLessThan(20 * 1024 * 1024);
+  expect(jpegSize(jpg)).toEqual({ w: 2000, h: Math.round(3000 * 2000 / 3600) });
+  expect(answer).toBeTruthy();
+});
+
+test("a 40 MB PDF attachment is accepted and converted; over 45 MB is refused", async ({ ext }) => {
+  test.setTimeout(150_000);
+  const panel = await ext.openPanel();
+  await panel.ready();
+  await panel.page.locator("#file-input").setInputFiles({ name: "big.pdf", mimeType: "application/pdf", buffer: Buffer.concat([await samplePdfBytes(), Buffer.alloc(40 * 1024 * 1024, 32)]) });
+  await expect(panel.page.locator("#attachment-chips .att-chip")).toHaveCount(1);
+  await panel.input.fill("summarize 7.2");
+  await panel.arm();
+  await panel.input.press("Enter");
+  const t0 = Date.now();
+  await panel.turnMarks(90_000);
+  await expect(panel.page.locator(".doc-ready-chip")).toHaveText(/Converted: .* \(4 pages\)/, { timeout: 60_000 });
+  metric("attachments", "40 MB PDF: send -> converted (incl. test-side NM tap)", Date.now() - t0);
+  await panel.page.locator("#file-input").setInputFiles({ name: "bigger.pdf", mimeType: "application/pdf", buffer: Buffer.alloc(46 * 1024 * 1024, 32) });
+  await expect(panel.banner).toContainText("exceeds the 45 MB limit");
 });
 
 test("limits: more than 10 files and files over 20 MB are refused with a message", async ({ ext }) => {

@@ -328,7 +328,8 @@ async function launch(site: Site, setup: Setup, testInfo: TestInfo): Promise<Ext
   mkdirSync(env.HOME, { recursive: true });
   const headless = (!WINDOWS && !process.env.DISPLAY) || process.env.E2E_HEADLESS === "1";
   const context = await chromium.launchPersistentContext(profile, {
-    headless: false, env, viewport: { width: 1000, height: 700 },
+    // No viewport emulation when the test forces a device scale factor: emulation would override it.
+    headless: false, env, viewport: setup.args.some(a => a.startsWith("--force-device-scale-factor")) ? null : { width: 1000, height: 700 },
     args: [`--disable-extensions-except=${extension}`, `--load-extension=${extension}`, "--no-first-run", "--no-default-browser-check", "--disable-background-timer-throttling", "--disable-renderer-backgrounding", "--disable-backgrounding-occluded-windows",
       ...(headless ? ["--headless=new"] : []), ...setup.args],
   }).catch(error => {

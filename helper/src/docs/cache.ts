@@ -34,6 +34,8 @@ export function getOrConvertDocument(
         readFile(mdPath, "utf8"),
       ]);
       const metadata = JSON.parse(jsonStr) as DocumentMetadata;
+      // Cached before scanned pages were supported: convert again so its pages can be sent as images.
+      if (!metadata.scannedPages && markdown.startsWith("no text layer (scanned PDF)")) throw new Error("stale cache entry");
       return { metadata, markdown, cacheHit: true };
     } catch {
       const result = await convertPdfToMarkdown(pdfBytes, fallbackTitle, sha);
@@ -41,6 +43,8 @@ export function getOrConvertDocument(
       await Promise.all([
         writeFile(jsonPath, JSON.stringify(result.metadata, null, 2), "utf8"),
         writeFile(mdPath, result.markdown, "utf8"),
+        // Scanned pages are rendered later, on demand, from this copy (the bytes are not kept anywhere else).
+        ...(result.metadata.scannedPages?.length ? [writeFile(join(dir, `${sha}.pdf`), pdfBytes)] : []),
       ]);
       return { metadata: result.metadata, markdown: result.markdown, cacheHit: false };
     }

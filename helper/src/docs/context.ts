@@ -1,5 +1,41 @@
 import type { ContentBlock } from "@agentclientprotocol/sdk";
 import type { LoadedDoc } from "./engine.js";
+import { renderDocumentPages } from "./render.js";
+
+export const MAX_SCANNED_IMAGES = 6;
+export const MAX_SCANNED_BYTES = 4_000_000;
+
+/** Scanned pages the question refers to (else the first ones) as images, or a text note when the provider takes none. */
+export async function buildScannedPageBlocks(doc: LoadedDoc | undefined, text: string, acceptsImages: boolean, maxImages = MAX_SCANNED_IMAGES, maxBytes = MAX_SCANNED_BYTES): Promise<ContentBlock[]> {
+  const scanned = doc?.metadata.scannedPages;
+  if (!doc || !scanned?.length) return [];
+  const title = JSON.stringify(doc.metadata.title);
+  if (!acceptsImages) return [{ type: "text", text: `Pages ${scanned.length > 20 ? `${scanned.slice(0, 20).join(", ")}, ...` : scanned.join(", ")} of ${title} are scanned images without a text layer, and this provider cannot read images, so their content is unavailable. Tell the user instead of guessing.` }];
+  const wanted = new Set<number>();
+  for (const ref of parseDocumentReferences(text, true)) {
+    const range = resolveDocumentReference(doc, ref);
+    if (range) for (const p of scanned) if (p >= range.fromPage && p <= range.toPage) wanted.add(p);
+  }
+  const pages = [...(wanted.size ? wanted : scanned)].sort((a, b) => a - b);
+  const blocks: ContentBlock[] = [], sent: number[] = [];
+  let failed = false;
+  try {
+    const images = await renderDocumentPages(doc.metadata.docId, pages.slice(0, maxImages));
+    let bytes = 0;
+    for (const p of pages.slice(0, maxImages)) {
+      const jpeg = images.get(p);
+      if (!jpeg || (sent.length && bytes + jpeg.length > maxBytes)) break;
+      bytes += jpeg.length; sent.push(p);
+      blocks.push({ type: "text", text: `[p. ${p}]` }, { type: "image", mimeType: "image/jpeg", data: Buffer.from(jpeg).toString("base64") });
+    }
+  } catch { failed = true; }
+  const more = pages.length > sent.length || (!wanted.size && scanned.length > sent.length);
+  const note = failed || !sent.length
+    ? `Scanned pages of ${title} could not be rendered as images; their content is unavailable.`
+    : `Pages ${sent.join(", ")} of ${title} are scanned (no text layer) and attached below as images; read them directly and cite [p. N].` +
+      (more ? ` At most ${maxImages} page images (about ${Math.round(maxBytes / 1e6)} MB) are attached per message; ask the user to name other pages (e.g. "page 12") to see them.` : "");
+  return [{ type: "text", text: note }, ...blocks];
+}
 
 export type DocumentReference =
   | { kind: "section" | "chapter"; number: string }
@@ -73,6 +109,15 @@ function capped(text: string, limit: number): string {
   return text.slice(0, Math.max(0, limit - notice.length)) + notice.slice(0, limit);
 }
 
+const outlineText = (doc: LoadedDoc) => doc.metadata.outline.map(e => `${e.id && !e.title.startsWith(e.id) ? e.id + " " : ""}${e.title} (pp. ${e.fromPage}–${e.toPage})`).join("\n");
+
+/** The whole document as one block (outline first) when it fits in maxChars; undefined otherwise. */
+export function buildWholeDocument(doc: LoadedDoc, maxChars: number): ContentBlock | undefined {
+  const head = `Document "${doc.metadata.title}" (docId=${doc.metadata.docId}, ${doc.metadata.pages} pages). Full text below; cite [p. N].\nOutline:\n${outlineText(doc)}\n\n`;
+  if (head.length + doc.markdown.length > maxChars) return undefined;
+  return { type: "resource", resource: { uri: `file:///documents/${doc.metadata.docId}/${encodeURIComponent(doc.metadata.title)}.md`, mimeType: "text/markdown", text: head + doc.markdown } };
+}
+
 export function buildDocumentContext(doc: LoadedDoc | undefined, text: string, maxChars = 40_000): ContentBlock[] {
   if (!doc) return [];
   const references = parseDocumentReferences(text, true);
@@ -92,9 +137,8 @@ export function buildDocumentContext(doc: LoadedDoc | undefined, text: string, m
   }
   if (blocks.length) blocks.unshift({ type: "text", text: "The relevant section is included; answer from it and cite [p. N]. Use doc_* tools only if something is missing." });
   if (!references.length || unresolved) {
-    const limitation = doc.markdown === "no text layer (scanned PDF); OCR not supported yet" ? `This document has ${doc.markdown}. ` : "";
-    const header = `${limitation}Document "${doc.metadata.title}" (docId=${doc.metadata.docId}, ${doc.metadata.pages} pages). ${unresolved ? "Some references were not resolved. " : ""}Read the needed range with doc_read; cite [p. N].\n`;
-    blocks.push({ type: "text", text: capped(header + doc.metadata.outline.map(e => `${e.id && !e.title.startsWith(e.id) ? e.id + " " : ""}${e.title} (pp. ${e.fromPage}–${e.toPage})`).join("\n"), 6000) });
+    const header = `Document "${doc.metadata.title}" (docId=${doc.metadata.docId}, ${doc.metadata.pages} pages). ${unresolved ? "Some references were not resolved. " : ""}Read the needed range with doc_read; cite [p. N].\n`;
+    blocks.push({ type: "text", text: capped(header + outlineText(doc), 6000) });
   }
   return blocks;
 }

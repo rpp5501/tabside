@@ -2,11 +2,16 @@ import { createHash } from "node:crypto";
 import { availableParallelism } from "node:os";
 import { Worker } from "node:worker_threads";
 import type { ExtractJob, ExtractResult, RawLine } from "./extract-worker.js";
+import { isGarbled, runningLines } from "./page-quality.js";
+import { since, timing } from "../timing.js";
 import type { DocumentMetadata, DocumentOutlineItem } from "./types.js";
 
 // pdfjs runs only inside these workers (see extract-worker.ts) so the helper's event loop stays free
 // and its memory goes back when they exit.
 const WORKER_COUNT = Math.min(4, availableParallelism());
+export const SCANNED_PAGE_NOTE = "[Scanned page: image only, no text layer. Its image is attached to the user's message when their question refers to this page and the provider accepts images.]";
+export const GARBLED_PAGE_NOTE = "[Unreadable text layer on this page (garbled fonts or poor embedded OCR); text omitted. Its image is attached to the user's message when their question refers to this page and the provider accepts images.]";
+export const SCANNED_PAGE_CHARS = 20;
 const WORKER_URL = new URL("./extract-worker.js", import.meta.url);
 
 async function extractInWorkers(pdfBytes: Uint8Array): Promise<ExtractResult[]> {
@@ -69,6 +74,7 @@ export async function convertPdfToMarkdown(
   fallbackTitle?: string,
   sha: string = createHash("sha256").update(pdfBytes).digest("hex"),
 ): Promise<{ markdown: string; metadata: DocumentMetadata }> {
+  const start = performance.now();
   const parts = await extractInWorkers(pdfBytes);
   const { numPages, pageLabels, outline: flatOutline = [], metaTitle } = parts[0];
 
@@ -105,21 +111,35 @@ export async function convertPdfToMarkdown(
   const allFontSizes = parts.flatMap(part => part.fontSizes);
   const totalChars = parts.reduce((sum, part) => sum + part.totalChars, 0);
 
-  // Scanned PDF check: no text layer
-  if (totalChars === 0) {
-    const scannedMsg = "no text layer (scanned PDF); OCR not supported yet";
-    return {
-      markdown: scannedMsg,
-      metadata: {
-        docId: sha,
-        title: fallbackTitle || "Scanned PDF",
-        pages: numPages,
-        outline: [],
-        pageOffsets: [0],
-        ...(pageLabels ? { pageLabels } : {}),
-      },
-    };
-  }
+  // shortcut: a page with < 20 text chars counts as scanned (also true for blank pages); no image-operator check.
+  const scannedPages = parts.flatMap(part => part.pageChars).flatMap((n, i) => (n < SCANNED_PAGE_CHARS ? [i + 1] : []));
+
+  // Text of every non-empty line, built once. Garbled pages lose their text; running headers/footers lose their lines.
+  const pageTexts = pageRawLines.map(({ lines }) => {
+    const kept: RawLine[] = [], texts: string[] = [];
+    for (const line of lines) {
+      let lineText = "";
+      for (const { str: s } of line.items) {
+        if (!s) continue;
+        lineText = lineText.length === 0 ? s : lineText.endsWith(" ") || s.startsWith(" ") ? lineText + s : lineText + " " + s;
+      }
+      const trimmed = lineText.trim();
+      if (trimmed.length > 0) { kept.push(line); texts.push(trimmed); }
+    }
+    return { kept, texts };
+  });
+  const scannedSet = new Set(scannedPages);
+  const garbledPages: number[] = [];
+  pageTexts.forEach((page, i) => {
+    if (!scannedSet.has(i + 1) && isGarbled(page.texts.join("\n"))) { garbledPages.push(i + 1); page.texts = []; page.kept = []; }
+  });
+  const imagePages = [...scannedPages, ...garbledPages].sort((a, b) => a - b);
+  const running = runningLines(pageTexts.map(p => p.texts), new Set(imagePages));
+  pageTexts.forEach((p, i) => {
+    p.kept = p.kept.filter((_, j) => !running[i].has(j));
+    p.texts = p.texts.filter((_, j) => !running[i].has(j));
+    pageRawLines[i].lines = p.kept;
+  });
 
   // Compute body median font size
   allFontSizes.sort((a, b) => a - b);
@@ -185,26 +205,7 @@ export async function convertPdfToMarkdown(
     const label = pageLabels?.[p - 1]?.trim();
     const pageMarker = `<!-- p. ${p}${label ? ` (printed ${label})` : ""} -->\n`;
 
-    const raw = pageRawLines[p - 1];
-    const textLines: string[] = [];
-
-    // Reconstruct string for each line
-    for (const line of raw.lines) {
-      let lineText = "";
-      for (const item of line.items) {
-        const s = item.str;
-        if (!s) continue;
-        if (lineText.length === 0) {
-          lineText = s;
-        } else if (lineText.endsWith(" ") || s.startsWith(" ")) {
-          lineText += s;
-        } else {
-          lineText += " " + s;
-        }
-      }
-      const trimmed = lineText.trim();
-      if (trimmed.length > 0) textLines.push(trimmed);
-    }
+    const textLines = pageTexts[p - 1].texts;
 
     // De-hyphenate line ends
     let processedLines = dehyphenateLines(textLines);
@@ -247,6 +248,8 @@ export async function convertPdfToMarkdown(
       }
     }
 
+    if (scannedSet.has(p)) processedLines.push(SCANNED_PAGE_NOTE);
+    else if (garbledPages.includes(p)) processedLines.push(GARBLED_PAGE_NOTE);
     const pageContent = pageMarker + (processedLines.length > 0 ? processedLines.join("\n") + "\n" : "");
     markdownParts.push(pageContent);
     currentOffset += Buffer.byteLength(pageContent, "utf8"); // offset tracking
@@ -258,7 +261,7 @@ export async function convertPdfToMarkdown(
     title = effectiveOutline[0].title;
   }
   if (!title) {
-    title = `Document (${numPages} pages)`;
+    title = `${imagePages.length === numPages ? "Scanned PDF" : "Document"} (${numPages} pages)`;
   }
 
   const markdown = markdownParts.join("\n");
@@ -274,6 +277,9 @@ export async function convertPdfToMarkdown(
     pos = nextIdx >= 0 ? nextIdx : markdown.length;
   }
 
+  const quality = { textPages: numPages - imagePages.length, scannedPages: scannedPages.length, garbledPages: garbledPages.length };
+  timing(`pdf convert ${sha.slice(0, 8)} pages=${numPages} text=${quality.textPages} scanned=${quality.scannedPages} garbled=${quality.garbledPages} ${since(start)}`);
+
   return {
     markdown,
     metadata: {
@@ -282,6 +288,8 @@ export async function convertPdfToMarkdown(
       pages: numPages,
       outline: effectiveOutline,
       pageOffsets: charOffsets,
+      ...(imagePages.length ? { scannedPages: imagePages } : {}),
+      quality,
       ...(pageLabels ? { pageLabels } : {}),
     },
   };

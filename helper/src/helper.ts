@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -7,8 +7,8 @@ import type { ContentBlock, McpServer, NewSessionRequest, RequestPermissionReque
 import { PROTOCOL_VERSION, type ConfigOption, type PanelToHelper, type HelperToPanel, type ProviderId, type SignInState, type Attachment } from "../../shared/protocol.js";
 import type { Adapter } from "./acp.js";
 import type { BrowserBridge } from "./browser-mcp.js";
-import { loadConfig, PROVIDER_IDS, providerStatuses } from "./providers.js";
-import { buildDocumentContext } from "./docs/context.js";
+import { contextBudget, loadConfig, PROVIDER_IDS, providerStatuses } from "./providers.js";
+import { buildDocumentContext, buildScannedPageBlocks, buildWholeDocument } from "./docs/context.js";
 import { since, timing } from "./timing.js";
 
 interface Session {
@@ -22,6 +22,7 @@ interface Session {
   titles: Map<string, string>;
   options: ConfigOption[];
   documentCitationSent?: boolean;
+  sentContext?: Map<string, string>; // source key -> content hash already sent in this chat
   pcAccess: boolean;
   promptStarted?: number; // set until the first reply text, for the timing log
 }
@@ -531,7 +532,7 @@ export class Helper {
         } else {
           throw new Error("Invalid attachment; provide a name, MIME type and text or base64 data.");
         }
-        if (bytes.length > 100 * 1024 * 1024) throw new Error(`PDF attachment ${a.name} exceeds 100 MB; attach a smaller file.`);
+        if (bytes.length > 45 * 1024 * 1024) throw new Error(`PDF attachment ${a.name} exceeds the 45 MB limit; attach a smaller file.`);
         const doc = await this.preconvertDocument(bytes, a.name);
         const { metadata } = doc;
         this.send({
@@ -558,38 +559,56 @@ export class Helper {
       });
       const [documents, tabDocuments] = await Promise.all([Promise.all(pendingDocuments), Promise.all(pendingTabs), this.resume(msg.sessionId, session)]);
       if (session.cancelled) { this.send({ type: "turn_done", sessionId: msg.sessionId, stopReason: "cancelled" }); return; }
-      const pdfBlocks: ContentBlock[] = [];
-      let remaining = 40_000;
+      // One shared character budget per provider; what was already sent in this chat is replaced by a one-line note.
+      const sent = session.sentContext ??= new Map<string, string>(), newlySent: [string, string][] = [];
+      const hash = (text: string) => createHash("sha1").update(text).digest("hex");
+      const chars = (bs: ContentBlock[]) => bs.reduce((n, b) => n + (b.type === "text" ? b.text.length : b.type === "resource" && "text" in b.resource ? b.resource.text.length : 0), 0);
+      let remaining = contextBudget(await loadConfig(), session.adapter.provider);
+      const pdfBlocks: ContentBlock[] = [], notes: string[] = [];
       for (const doc of [...documents, ...tabDocuments.flatMap(t => t.doc ? [t.doc] : [])]) {
-        const blocks = buildDocumentContext(doc, msg.text, remaining);
-        remaining -= blocks.reduce((n, b) => n + (b.type === "resource" && "text" in b.resource ? b.resource.text.length : 0), 0);
-        pdfBlocks.push(...blocks);
+        const { docId, title } = doc.metadata, key = `doc:${docId}`;
+        if (sent.get(key) === docId) notes.push(`The document ${JSON.stringify(title)} (docId=${docId}) was sent earlier in this chat and has not changed.`);
+        else {
+          const whole = buildWholeDocument(doc, remaining);
+          const blocks = whole ? [whole] : buildDocumentContext(doc, msg.text, remaining);
+          if (whole) newlySent.push([key, docId]);
+          remaining -= chars(blocks);
+          pdfBlocks.push(...blocks);
+        }
+        pdfBlocks.push(...await buildScannedPageBlocks(doc, msg.text, session.adapter.promptCapabilities.image));
       }
 
       const otherBlocks = attachmentBlocks(otherAttachments, session.adapter);
 
-      const hasDoc = pdfBlocks.length > 0;
+      const hasDoc = pdfBlocks.length > 0 || notes.length > 0;
       let citationInstruction = "";
       if (hasDoc && !session.documentCitationSent) {
         session.documentCitationSent = true;
         citationInstruction = 'Cite as [p. N] using the physical page number N from the markers (you may add the printed page after, e.g. "[p. 153] (printed 131)").\n\n';
       }
 
-      let pageBudget = 30_000;
-      const pageBlocks: ContentBlock[] = [], included: number[] = [];
+      const pageBlocks: ContentBlock[] = [], included: number[] = [], handled = new Set<number>();
       for (const { tabId, page } of tabDocuments) {
-        if (!page?.text || pageBudget < 500) continue;
-        const text = page.text.slice(0, pageBudget);
-        pageBudget -= text.length; included.push(tabId);
-        const more = page.truncated || text.length < page.text.length ? "\n[Truncated; get_page_text has the rest.]" : "";
+        if (!page?.text) continue;
+        const label = `tab ${tabId} (${JSON.stringify(page.title ?? "")}, ${page.url ?? ""})`, key = `tab:${tabId}:${page.url ?? ""}`, digest = hash(page.text);
+        if (sent.get(key) === digest) { notes.push(`The text of ${label} was sent earlier in this chat and has not changed.`); handled.add(tabId); continue; }
+        if (remaining < 500) continue;
+        const text = page.text.slice(0, remaining);
+        remaining -= text.length; included.push(tabId); handled.add(tabId); newlySent.push([key, digest]);
+        const more = text.length < page.text.length ? `\n[Included the first ${text.length} of ${page.text.length} characters; get_page_text has the rest.]` : page.truncated ? "\n[Truncated; get_page_text has the rest.]" : "";
         pageBlocks.push({ type: "text", text: `<page tabId="${tabId}" title=${JSON.stringify(page.title ?? "")} url=${JSON.stringify(page.url ?? "")}>\n${text}${more}\n</page>` });
       }
-      const pageTabIds = tabDocuments.filter(t => !t.doc && !included.includes(t.tabId)).map(t => t.tabId);
+      const pageTabIds = tabDocuments.filter(t => !t.doc && !handled.has(t.tabId)).map(t => t.tabId);
       const context = (included.length ? `The text of the user's browser tab${included.length > 1 ? "s" : ""} (id ${included.join(", ")}) is included below; answer from it.\n\n` : "") +
-        (pageTabIds.length ? `The user attached browser tab ids: ${pageTabIds.join(", ")}. Read them with the get_page_text tool of the aisp_browser MCP server; these ids are tabs in the user's own browser, which no other browser tool can see.\n\n` : "");
-      prompt = [{ type: "text", text: citationInstruction + context + msg.text }, ...pageBlocks, ...pdfBlocks, ...otherBlocks];
+        (pageTabIds.length ? `The user attached browser tab ids: ${pageTabIds.join(", ")}. Read them with the get_page_text tool of the aisp_browser MCP server; these ids are tabs in the user's own browser, which no other browser tool can see.\n\n` : "") +
+        notes.map(n => n + "\n\n").join("");
+      // Large context goes first and the question last, so the provider can cache the prefix.
+      const large = pageBlocks.length > 0 || pdfBlocks.length > 0;
+      prompt = large ? [{ type: "text", text: citationInstruction + context }, ...pageBlocks, ...pdfBlocks, ...otherBlocks, { type: "text", text: msg.text }]
+        : [{ type: "text", text: citationInstruction + context + msg.text }, ...otherBlocks];
       timing(`${session.adapter.provider} prompt prepared ${since(started)}`);
       const result = await session.adapter.connection.agent.request("session/prompt", { sessionId: session.remoteId, prompt });
+      for (const [key, value] of newlySent) sent.set(key, value);
       timing(`${session.adapter.provider} turn done ${since(started)}`);
       if ((result as { _meta?: unknown })._meta) {
         process.stderr.write(`[prompt_meta] ${JSON.stringify((result as { _meta?: unknown })._meta)}\n`);
