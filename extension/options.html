@@ -50,6 +50,23 @@
         </div>
       </section>
     </form>
+
+    <section class="settings-section skills" aria-labelledby="skills-title">
+      <h2 class="section-title" id="skills-title">Skills</h2>
+      <p class="setting-hint">Saved prompts. Type / in the panel to pick one. Use {selection} to insert text typed before the slash.</p>
+      <ul id="skills-list" class="skills-list"></ul>
+      <form id="skill-form" class="skill-form">
+        <label for="skill-name" class="setting-label">Name</label>
+        <input id="skill-name" class="select-input" maxlength="80" required>
+        <label for="skill-prompt" class="setting-label">Prompt</label>
+        <textarea id="skill-prompt" class="select-input" rows="4" maxlength="4000" required></textarea>
+        <div class="skill-actions">
+          <button type="submit" id="skill-save">Add skill</button>
+          <button type="button" id="skill-cancel" hidden>Cancel</button>
+        </div>
+        <p id="skill-error" class="skill-error" role="alert" hidden></p>
+      </form>
+    </section>
   </main>
   <script type="module" src="options.js"></script>
 </body>

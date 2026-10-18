@@ -1029,7 +1029,9 @@ const listEl = $("mentions");
 
 function closeMention() {
   mention = null;
+  skill = null;
   listEl.hidden = true;
+  listEl.setAttribute("aria-label", "Open tabs");
   input.setAttribute("aria-expanded", "false");
   input.removeAttribute("aria-activedescendant");
 }
@@ -1071,6 +1073,68 @@ async function updateMention() {
     tabsCache = await queryTabs({}).catch(() => []);
     if (mention) renderMention();
   }
+}
+
+// ---- "/" skills picker (shares the mentions list element and its styling) ----
+let skill = null; // { start, q, items, index }
+let skillsCache = null;
+
+function renderSkill() {
+  const q = skill.q.toLowerCase();
+  skill.items = (skillsCache ?? []).filter((s) => s.name.toLowerCase().includes(q)).slice(0, 8);
+  skill.index = Math.min(skill.index, Math.max(skill.items.length - 1, 0));
+  listEl.setAttribute("aria-label", "Skills");
+  listEl.replaceChildren(
+    ...(skill.items.length
+      ? skill.items.map((s, i) => {
+          const li = el("li", "", s.name);
+          li.id = `mention-${i}`;
+          li.setAttribute("role", "option");
+          li.setAttribute("aria-selected", String(i === skill.index));
+          li.onmousedown = (e) => e.preventDefault(); // keep focus in the textarea
+          li.onclick = () => pickSkill(s);
+          return li;
+        })
+      : [el("li", "none", skillsCache ? "No matching skills" : "Loading skills…")]),
+  );
+  listEl.hidden = false;
+  input.setAttribute("aria-expanded", "true");
+  if (skill.items.length) input.setAttribute("aria-activedescendant", `mention-${skill.index}`);
+  else input.removeAttribute("aria-activedescendant");
+}
+
+// Returns true when the caret is in a "/query" token (picker shown).
+function updateSkill() {
+  const pos = input.selectionStart;
+  const m = /(^|\s)\/([^\s/]*)$/.exec(input.value.slice(0, pos));
+  if (!m) return false;
+  const fresh = !skill;
+  skill = { start: pos - m[2].length - 1, q: m[2], index: fresh ? 0 : skill.index, items: [] };
+  if (fresh) skillsCache = null;
+  renderSkill();
+  if (fresh) {
+    import("./skills.js").then((s) => s.loadSkills()).catch(() => []).then((list) => {
+      skillsCache = list;
+      if (skill) renderSkill();
+    });
+  }
+  return true;
+}
+
+function pickSkill(s) {
+  const pos = input.selectionStart;
+  const before = input.value.slice(0, skill.start);
+  const after = input.value.slice(pos);
+  // Text typed before the slash becomes {selection}; it is consumed only if the prompt uses it.
+  const uses = s.prompt.includes("{selection}");
+  const text = s.prompt.replaceAll("{selection}", before.trim());
+  const value = (uses && before.trim() ? "" : before) + text;
+  input.value = value + after;
+  input.setSelectionRange(value.length, value.length);
+  closeMention();
+  autosize();
+  updateSendEnabled();
+  input.focus();
 }
 
 function pickMention(tab) {
@@ -1310,12 +1374,25 @@ function autosize() {
 input.addEventListener("input", () => {
   prewarm();
   autosize();
-  updateMention();
+  if (!updateSkill()) updateMention();
   updateSendEnabled();
 });
-input.addEventListener("click", updateMention);
+input.addEventListener("click", () => { if (!updateSkill()) updateMention(); });
 input.addEventListener("blur", closeMention);
 input.addEventListener("keydown", (e) => {
+  if (skill && !skillsCache && (e.key === "Enter" || e.key === "Tab")) return e.preventDefault(); // still loading: don't send "/query"
+  if (skill?.items?.length) {
+    const move = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+    if (move) {
+      e.preventDefault();
+      skill.index = (skill.index + move + skill.items.length) % skill.items.length;
+      return renderSkill();
+    }
+    if (e.key === "Enter" || e.key === "Tab") {
+      e.preventDefault();
+      return pickSkill(skill.items[skill.index]);
+    }
+  }
   if (mention?.items?.length) {
     const move = { ArrowDown: 1, ArrowUp: -1 }[e.key];
     if (move) {
@@ -1328,7 +1405,7 @@ input.addEventListener("keydown", (e) => {
       return pickMention(mention.items[mention.index]);
     }
   }
-  if (e.key === "Escape" && mention) {
+  if (e.key === "Escape" && (mention || skill)) {
     e.preventDefault();
     return closeMention();
   }
