@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import * as pdfjsLib from "pdfjs-dist/legacy/build/pdf.mjs";
+import type { PDFDocumentProxy } from "pdfjs-dist/legacy/build/pdf.mjs";
 import type { DocumentMetadata, DocumentOutlineItem } from "./types.js";
 
 interface RawTextItem {
@@ -51,7 +51,21 @@ export async function convertPdfToMarkdown(
 ): Promise<{ markdown: string; metadata: DocumentMetadata }> {
   const cleanBytes = new Uint8Array(pdfBytes.buffer.slice(pdfBytes.byteOffset, pdfBytes.byteOffset + pdfBytes.byteLength));
   const sha = createHash("sha256").update(cleanBytes).digest("hex");
-  const doc = await pdfjsLib.getDocument({ data: cleanBytes, useSystemFonts: true }).promise;
+  // Ordinary chats and cached documents do not need to load the PDF parser.
+  const { getDocument } = await import("pdfjs-dist/legacy/build/pdf.mjs");
+  const task = getDocument({ data: cleanBytes, useSystemFonts: true });
+  try {
+    return await extractDocument(await task.promise, sha, fallbackTitle);
+  } finally {
+    await task.destroy();
+  }
+}
+
+async function extractDocument(
+  doc: PDFDocumentProxy,
+  sha: string,
+  fallbackTitle?: string,
+): Promise<{ markdown: string; metadata: DocumentMetadata }> {
   const numPages = doc.numPages;
 
   let pageLabels: string[] | undefined;
@@ -183,6 +197,7 @@ export async function convertPdfToMarkdown(
     }
 
     pageRawLines.push({ pageNum: p, lines: lineBuckets });
+    page.cleanup();
   }
 
   // Scanned PDF check: no text layer

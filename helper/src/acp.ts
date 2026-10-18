@@ -22,6 +22,7 @@ export class Adapter {
   private seenUrls = new Set<string>();
   private urlTimer?: NodeJS.Timeout;
   private killing = false;
+  private treeStopped?: Promise<void>;
 
   constructor(readonly provider: ProviderId, private child: ChildProcessWithoutNullStreams, hooks: {
     update: (params: SessionNotification) => void;
@@ -34,14 +35,14 @@ export class Adapter {
       Adapter.exitHookRegistered = true;
       process.on("exit", () => {
         for (const adapter of Adapter.activeAdapters) {
-          adapter.kill();
+          adapter.kill(true);
         }
       });
     }
-    this.stopped = new Promise(resolve => child.once("close", () => {
+    this.stopped = new Promise<void>(resolve => child.once("close", resolve)).then(async () => {
+      await this.treeStopped;
       Adapter.activeAdapters.delete(this);
-      resolve();
-    }));
+    });
     const app = new ClientApp({ name: "ai-side-panel" });
     app.onNotification("session/update", ({ params }) => hooks.update(params));
     app.onRequest("session/request_permission", ({ params }) => hooks.permission(params));
@@ -87,7 +88,7 @@ export class Adapter {
     const child = shell ? spawn([executable, ...command.args].map(quote).join(" "), [], { shell: true, windowsHide: true, env: adapterEnvironment(config.pcAccess ?? false, provider), stdio: "pipe" }) :
       spawn(executable, command.args, { windowsHide: true, env: adapterEnvironment(config.pcAccess ?? false, provider), stdio: "pipe" });
     const adapter = new Adapter(provider, child, hooks);
-    adapter.idleMs = provider === "gemini" ? 0 : (config.idleSeconds ?? 60) * 1000;
+    adapter.idleMs = (config.idleSeconds ?? 60) * 1000;
     const abort = () => adapter.close(new Error("Helper disconnected"));
     signal.addEventListener("abort", abort, { once: true });
     void adapter.connection.closed.then(() => signal.removeEventListener("abort", abort));
@@ -119,20 +120,27 @@ export class Adapter {
     finally { this.authenticating = false; clearTimeout(this.urlTimer); this.stderrLine = ""; this.seenUrls.clear(); }
   }
 
-  private kill(): void {
+  private kill(exiting = false): void {
     clearTimeout(this.urlTimer);
-    if (this.killing) return;
+    if (this.killing && !exiting) return;
     this.killing = true;
-    Adapter.activeAdapters.delete(this);
     const pid = this.child.pid;
+    const killChild = () => {
+      try { this.child.kill(); } catch { /* already dead */ }
+    };
     if (process.platform === "win32" && pid) {
-      try {
-        spawnSync("taskkill.exe", ["/PID", String(pid), "/T", "/F"], { windowsHide: true, stdio: "ignore" });
-      } catch { /* ignore if taskkill fails or process already exited */ }
+      const args = ["/PID", String(pid), "/T", "/F"];
+      if (exiting) {
+        // Async work cannot complete in the process exit hook.
+        try { spawnSync("taskkill.exe", args, { windowsHide: true, stdio: "ignore" }); } catch { /* already dead */ }
+      } else {
+        this.treeStopped = new Promise(resolve => {
+          execFile("taskkill.exe", args, { windowsHide: true, timeout: 5000 }, () => { killChild(); resolve(); });
+        });
+        return;
+      }
     }
-    try {
-      this.child.kill();
-    } catch { /* already dead */ }
+    killChild();
   }
 
   close(error?: unknown): void { this.connection.close(error); this.kill(); }

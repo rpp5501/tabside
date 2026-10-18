@@ -52,6 +52,7 @@ export type PanelToHelper =
 export type HelperToPanel =
   | { type: "hello_ack"; version: number }
   | { type: "providers"; providers: ProviderStatus[] }
+  | { type: "operation_done"; provider: ProviderId; operation: "new_session" | "resume_session" | "sign_in" }
   | { type: "sign_in_required"; provider: ProviderId; url?: string } // url: vendor sign-in page the panel opens in a tab
   | { type: "session_started"; sessionId: string; provider: ProviderId; promptCapabilities: PromptCapabilities; remoteSessionId: string } // remoteSessionId: the agent's id, saved by the panel for chat history
   | { type: "document_ready"; sessionId: string; docId: string; title: string; pages: number; source: string } // a PDF (tab or attachment) was converted to Markdown and indexed

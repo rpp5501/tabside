@@ -167,6 +167,24 @@ test("Cache stores SHA-256 .json and .md files and returns instant cache hit", a
   assert.equal(loaded.metadata.title, first.metadata.title);
 });
 
+test("pre-conversion and foreground conversion share the same in-flight document", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "docs-preconvert-test-"));
+  const previous = process.env.LOCALAPPDATA;
+  process.env.LOCALAPPDATA = dir;
+  t.after(async () => {
+    if (previous === undefined) delete process.env.LOCALAPPDATA; else process.env.LOCALAPPDATA = previous;
+    await rm(dir, { recursive: true, force: true });
+  });
+  const bytes = await createSamplePdf();
+  const first = getOrConvertDocument(bytes, "Pre-converted");
+  const second = getOrConvertDocument(bytes, "Foreground");
+  assert.equal(first, second);
+  const [a, b] = await Promise.all([first, second]);
+  assert.equal(a, b);
+  assert.equal(a.cacheHit, false);
+  assert.equal((await getOrConvertDocument(bytes)).cacheHit, true);
+});
+
 test("DocumentEngine handles doc_outline, doc_search and doc_read including section 7.1", async (t) => {
   const tempDir = await mkdtemp(join(tmpdir(), "docs-engine-test-"));
   const origLocal = process.env.LOCALAPPDATA;
@@ -270,7 +288,9 @@ async function docHarness(t: TestContext, mode = "normal") {
         waiters.push(() => { clearTimeout(timer); resolve(); });
       });
     }
-    throw new Error(`Waiting for ${type}; queued ${JSON.stringify(messages)}; stderr ${stderr}`);
+    const agentErrors = (await readFile(log, "utf8").catch(() => "")).trim().split("\n").filter(Boolean)
+      .map(line => JSON.parse(line)).filter(entry => entry.method === "stub-error");
+    throw new Error(`Waiting for ${type}; queued ${JSON.stringify(messages)}; stderr ${stderr}; agent errors ${JSON.stringify(agentErrors)}`);
   }
 
   async function session(provider: "codex" = "codex") {
@@ -280,10 +300,10 @@ async function docHarness(t: TestContext, mode = "normal") {
     return started;
   }
 
-  return { send, next, session, messages, dir };
+  return { send, next, session, messages, dir, log };
 }
 
-test("PDF attachment is converted, cached, emits document_ready and replaces prompt with citation instruction", { timeout: 20_000 }, async (t) => {
+test("PDF attachment is converted, cached, emits document_ready and adds a bounded outline with citation instruction", { timeout: 20_000 }, async (t) => {
   const h = await docHarness(t);
   const started = await h.session();
   const pdfBytes = await createSamplePdf(true);
@@ -307,10 +327,14 @@ test("PDF attachment is converted, cached, emits document_ready and replaces pro
   assert.equal(promptBlocks.length, 2);
 
   // First block contains citation instruction
-  assert.match(promptBlocks[0].text, /cite as \[p\. N\] using the physical page number N from the markers/);
+  assert.match(promptBlocks[0].text, /Cite as \[p\. N\] using the physical page number N from the markers/);
 
-  // Second block is the replaced attachment text
-  assert.match(promptBlocks[1].text, /Attached document ".*" \(docId=[a-f0-9]+, 4 pages\)\. Use doc_outline, doc_search and doc_read to answer; cite as \[p\. N\] using the physical page number N from the markers/);
+  // The document is available by ID, with bounded outline context rather than a full PDF blob.
+  assert.equal(promptBlocks[1].type, "text");
+  assert.ok(promptBlocks[1].text.includes(`Document "ml-book.pdf" (docId=${docReady.docId}, 4 pages).`));
+  assert.match(promptBlocks[1].text, /Read the needed range with doc_read; cite \[p\. N\]/);
+  assert.match(promptBlocks[1].text, /7\.1 Convex sets \(pp\. 3–3\)/);
+  assert.ok(promptBlocks[1].text.length <= 6000);
 
   await h.next("turn_done");
 });
@@ -346,7 +370,7 @@ test("fetch_document flow via fake extension: filePath variant", { timeout: 20_0
   await h.next("turn_done");
 });
 
-test("resume_session resumes chat, includes remoteSessionId and ignores replayed history", { timeout: 20_000 }, async (t) => {
+test("resume_session reuses a warm chat and remoteSessionId without replaying history", { timeout: 20_000 }, async (t) => {
   const h = await docHarness(t);
   const started = await h.session();
   const remoteId = started.remoteSessionId;
@@ -360,7 +384,7 @@ test("resume_session resumes chat, includes remoteSessionId and ignores replayed
   });
 
   const resumed = await h.next("session_started");
-  assert.notEqual(resumed.sessionId, started.sessionId); // new local sessionId
+  assert.equal(resumed.sessionId, started.sessionId); // reuse the warm local session and its working directory
   assert.equal(resumed.remoteSessionId, remoteId); // same remoteSessionId
   assert.equal(resumed.provider, "codex");
 
@@ -369,6 +393,9 @@ test("resume_session resumes chat, includes remoteSessionId and ignores replayed
 
   // Verify that replayed history was NOT streamed as text_delta
   assert.equal(h.messages.filter(m => m.type === "text_delta").length, 0);
+  const calls = (await readFile(h.log, "utf8")).trim().split("\n").map(line => JSON.parse(line));
+  assert.equal(calls.filter(call => call.method === "session/new").length, 1);
+  assert.equal(calls.filter(call => call.method === "session/resume" || call.method === "session/load").length, 0);
 });
 
 test("fetch_document flow via fake extension: filePath and base64 variants in BrowserBridge", async (t) => {

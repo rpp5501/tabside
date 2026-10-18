@@ -413,6 +413,32 @@ test("idleSeconds zero disables shutdown and stdin end still stops the adapter",
   assert.equal(alive(original), false);
 });
 
+test("Claude sign-in reports completion even when sign-in status remains unknown", { timeout: 20_000 }, async t => {
+  const h = await harness(t);
+  h.send({ type: "sign_in", provider: "claude" });
+  const providers = await h.next("providers");
+  assert.equal(providers.providers.find(provider => provider.id === "claude")?.signIn, "unknown");
+  assert.deepEqual(await h.next("operation_done"), { type: "operation_done", provider: "claude", operation: "sign_in" });
+});
+
+test("authentication-required session startup reports completion", { timeout: 20_000 }, async t => {
+  const h = await harness(t, "auth");
+  h.send({ type: "new_session", provider: "codex" }); await h.next("sign_in_required");
+  assert.deepEqual(await h.next("operation_done"), { type: "operation_done", provider: "codex", operation: "new_session" });
+});
+
+test("disconnect during lazy session startup stops all pending work", { timeout: 20_000 }, async t => {
+  const h = await harness(t);
+  h.send({ type: "new_session", provider: "codex" });
+  h.end(); await h.exited;
+  assert.equal(h.received.includes("session_started"), false);
+  const records = await h.records().catch(error => {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+    throw error;
+  });
+  for (const record of records.filter(r => r.method === "launch")) assert.equal(alive(record.pid), false);
+});
+
 test("Phase-2 MCP tools are rejected", { timeout: 20_000 }, async t => {
   const h = await harness(t); const sessionId = await h.session();
   h.send({ type: "prompt", sessionId, text: "mcp-invalid" });
@@ -449,10 +475,21 @@ test("dead adapter and bad panel messages do not crash helper", { timeout: 20_00
   h.send({ type: "prompt", sessionId, text: "die" }); await h.next("error");
   assert.equal((await h.next("turn_done")).stopReason, "error");
   h.send({ type: "prompt", sessionId, text: "again" }); assert.match((await h.next("error")).message, /start a new session/i);
+  assert.equal((await h.next("turn_done")).stopReason, "error");
   h.send({ type: "new_session", provider: "bad" }); await h.next("error");
   h.raw("{broken JSON"); await h.next("error");
   h.send({ type: "hello", version: 1 }); await h.next("hello_ack");
   await h.session();
+});
+
+test("a duplicate prompt cannot finish the active turn", { timeout: 20_000 }, async t => {
+  const h = await harness(t); const sessionId = await h.session();
+  h.send({ type: "prompt", sessionId, text: "wait" }); await h.next("text_delta");
+  h.send({ type: "prompt", sessionId, text: "duplicate" });
+  assert.match((await h.next("error")).message, /turn is already running/i);
+  assert.equal(h.messages.some(message => message.type === "turn_done"), false);
+  h.send({ type: "cancel", sessionId });
+  assert.equal((await h.next("turn_done")).stopReason, "cancelled");
 });
 
 test("Windows .cmd adapter override works with spaces in command path", { skip: process.platform !== "win32", timeout: 20_000 }, async t => {
@@ -518,22 +555,52 @@ test("helper defaults to autoAllowReadTools=true before settings message arrives
   await h.next("turn_done");
 });
 
-test("gemini adapter is exempt from idle shutdown", { timeout: 20_000 }, async t => {
-  const h = await harness(t, "normal", false, 0.15);
-  await h.session("gemini");
+for (const provider of ["claude", "codex", "gemini"] as const) test(`${provider} nonresumable sessions stay warm while the panel is connected`, { timeout: 20_000 }, async t => {
+  const h = await harness(t, "no-resume", false, 0.15);
+  const sessionId = await h.session(provider);
   const original = (await h.records()).find(r => r.method === "launch").pid;
   await delay(400);
   assert.ok(alive(original));
+  h.send({ type: "prompt", sessionId, text: "still warm" });
+  assert.equal((await h.next("text_delta")).text, "echo:still warm"); await h.next("turn_done");
 });
 
-test("process-tree cleanup kills adapter child and descendants on helper exit", { timeout: 20_000 }, async t => {
-  const h = await harness(t, "normal", process.platform === "win32");
-  await h.session();
+test("resumable Gemini releases its process after idle", { timeout: 20_000 }, async t => {
+  const h = await harness(t, "normal", false, 0.15);
+  const sessionId = await h.session("gemini");
   const original = (await h.records()).find(r => r.method === "launch").pid;
-  assert.ok(alive(original));
+  await until(async () => !alive(original));
+  h.send({ type: "prompt", sessionId, text: "restored Gemini" });
+  assert.equal((await h.next("text_delta")).text, "echo:restored Gemini"); await h.next("turn_done");
+});
+
+for (const suspended of [false, true]) test(`reopening a ${suspended ? "suspended" : "warm"} chat reuses its local session and directory`, { timeout: 20_000 }, async t => {
+  const h = await harness(t, "normal", false, suspended ? 0.15 : 0);
+  h.send({ type: "new_session", provider: "codex" });
+  const started = await h.next("session_started"); await h.next("session_config");
+  assert.deepEqual(await h.next("operation_done"), { type: "operation_done", provider: "codex", operation: "new_session" });
+  const original = (await h.records()).find(r => r.method === "launch").pid;
+  if (suspended) await until(async () => !alive(original));
+  h.send({ type: "resume_session", provider: "codex", remoteSessionId: started.remoteSessionId });
+  assert.deepEqual(await h.next("session_started"), started); await h.next("session_config");
+  assert.deepEqual(await h.next("operation_done"), { type: "operation_done", provider: "codex", operation: "resume_session" });
+  const records = await h.records();
+  const resumed = records.filter(r => r.method === "session/resume");
+  assert.equal(resumed.length, suspended ? 1 : 0);
+  if (suspended) assert.equal(resumed[0].params.cwd, records.find(r => r.method === "session/new").params.cwd);
+  h.send({ type: "prompt", sessionId: started.sessionId, text: "same chat" });
+  assert.equal((await h.next("text_delta")).text, "echo:same chat"); await h.next("turn_done");
+});
+
+test("process-tree cleanup kills adapter child and descendants on helper exit", { skip: process.platform !== "win32", timeout: 20_000 }, async t => {
+  const h = await harness(t, "process-tree", true);
+  await h.session();
+  const pids = (await h.records()).filter(r => r.method === "launch" || r.method === "descendant").map(r => r.pid);
+  t.after(() => { for (const pid of pids) if (alive(pid)) process.kill(pid); });
+  assert.equal(pids.length, 2);
+  for (const pid of pids) assert.ok(alive(pid));
   h.end();
   await h.exited;
-  await until(async () => !alive(original));
-  assert.equal(alive(original), false);
+  await until(async () => pids.every(pid => !alive(pid)));
 });
 

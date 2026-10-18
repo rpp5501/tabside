@@ -1,10 +1,8 @@
-import { onMessage, send } from "./nm.js";
-import { Helper } from "./helper.js";
-import { runMcp } from "./browser-mcp.js";
-
 if (process.argv.includes("--mcp")) {
+  const { runMcp } = await import("./browser-mcp.js");
   await runMcp();
 } else {
+  const [{ onMessage, send }, { Helper }] = await Promise.all([import("./nm.js"), import("./helper.js")]);
   const helper = new Helper(send);
   onMessage(msg => { void helper.handle(msg); }, error => send({ type: "error", message: error.message }));
   let closing = false;

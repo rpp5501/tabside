@@ -64,33 +64,44 @@ const state = {
 const send = (msg) => port.postMessage(msg);
 
 // ---- storage helpers for provider configs ----
-async function getSavedConfig(provider, optionId) {
-  const key = `config:${provider}:${optionId}`;
+const savedConfigValues = new Map();
+async function getSavedConfigs(provider, options) {
+  const keys = options.map(opt => `config:${provider}:${opt.id}`);
+  let values = {};
   if (!isMock && globalThis.chrome?.storage?.local) {
     try {
-      const res = await chrome.storage.local.get([key]);
-      return res ? res[key] : null;
-    } catch {
-      return null;
-    }
-  }
-  try {
-    return localStorage.getItem(key);
-  } catch {
-    return null;
-  }
-}
-
-async function saveConfig(provider, optionId, value) {
-  const key = `config:${provider}:${optionId}`;
-  if (!isMock && globalThis.chrome?.storage?.local) {
-    try {
-      await chrome.storage.local.set({ [key]: value });
+      values = await chrome.storage.local.get(keys) || {};
     } catch {}
   } else {
+    for (const key of keys) {
+      try { values[key] = localStorage.getItem(key); } catch {}
+    }
+  }
+  for (const key of keys) savedConfigValues.set(key, values[key]);
+  return values;
+}
+
+async function saveConfigs(provider, options) {
+  const values = {};
+  for (const [id, value] of Object.entries(options)) {
+    const key = `config:${provider}:${id}`;
+    if (savedConfigValues.get(key) === value) continue;
+    values[key] = value;
+    savedConfigValues.set(key, value);
+  }
+  if (!Object.keys(values).length) return;
+  if (!isMock && globalThis.chrome?.storage?.local) {
     try {
-      localStorage.setItem(key, value);
-    } catch {}
+      await chrome.storage.local.set(values);
+    } catch {
+      for (const [key, value] of Object.entries(values)) {
+        if (savedConfigValues.get(key) === value) savedConfigValues.delete(key);
+      }
+    }
+  } else {
+    for (const [key, value] of Object.entries(values)) {
+      try { localStorage.setItem(key, value); } catch { savedConfigValues.delete(key); }
+    }
   }
 }
 
@@ -146,7 +157,7 @@ function renderSettings() {
         const val = select.value;
         state.pendingConfig.add(opt.id);
         select.disabled = true;
-        saveConfig(state.provider, opt.id, val);
+        saveConfigs(state.provider, { [opt.id]: val });
         send({ type: "set_config", sessionId: state.sessionId, optionId: opt.id, value: val });
       };
 
@@ -158,12 +169,15 @@ function renderSettings() {
 
 async function handleSessionConfig(m) {
   if (m.sessionId !== state.sessionId) return;
+  const provider = state.provider;
   state.configOptions = m.options || [];
 
   if (!state.sessionConfigApplied) {
     state.sessionConfigApplied = true;
+    const savedValues = await getSavedConfigs(provider, state.configOptions);
+    if (m.sessionId !== state.sessionId || provider !== state.provider) return;
     for (const opt of state.configOptions) {
-      const saved = await getSavedConfig(state.provider, opt.id);
+      const saved = savedValues[`config:${provider}:${opt.id}`];
       if (saved && saved !== opt.currentValue && opt.options?.some((o) => o.value === saved)) {
         state.pendingConfig.add(opt.id);
         send({ type: "set_config", sessionId: state.sessionId, optionId: opt.id, value: saved });
@@ -172,8 +186,8 @@ async function handleSessionConfig(m) {
   } else {
     for (const opt of state.configOptions) {
       state.pendingConfig.delete(opt.id);
-      saveConfig(state.provider, opt.id, opt.currentValue);
     }
+    saveConfigs(provider, Object.fromEntries(state.configOptions.map(opt => [opt.id, opt.currentValue])));
   }
   renderSettings();
 }
@@ -287,7 +301,19 @@ function renderDirty() {
   const cur = state.cur;
   if (!cur) return;
   stickyScroll(() => {
-    for (const seg of cur.dirty) seg.el.replaceChildren(seg.kind === "text" ? renderMarkdown(seg.raw) : seg.raw);
+    for (const seg of cur.dirty) {
+      if (seg.kind === "text") {
+        const progress = {};
+        const fragment = renderMarkdown(seg.raw.slice(seg.stableLength), progress);
+        while (seg.el.childNodes.length > seg.stableNodes) seg.el.childNodes[seg.stableNodes].remove();
+        seg.el.append(fragment);
+        seg.stableLength += progress.stableLength;
+        seg.stableNodes += progress.stableNodes;
+      } else {
+        seg.textNode.appendData(seg.raw.slice(seg.renderedLength));
+        seg.renderedLength = seg.raw.length;
+      }
+    }
     cur.dirty.clear();
   });
 }
@@ -304,12 +330,17 @@ function appendDelta(kind, text) {
       const d = el("details", "thinking", el("summary", "", "Thinking"), body);
       cur.el.append(d);
     }
-    cur.seg = { kind, el: body, raw: "" };
+    cur.seg = { kind, el: body, raw: "", stableLength: 0, stableNodes: 0, renderedLength: 0 };
+    if (kind !== "text") {
+      cur.seg.textNode = document.createTextNode("");
+      body.append(cur.seg.textNode);
+    }
   }
   cur.seg.raw += text;
   cur.dirty.add(cur.seg);
-  // Re-rendering parses the whole segment, so redraw less often as it grows (30 ms -> 250 ms max).
-  renderTimer ||= setTimeout(renderDirty, Math.min(250, 30 + (cur.seg.raw.length >> 8)));
+  // Completed blocks are retained; batch only the changing tail for smooth updates.
+  const mutableLength = cur.seg.raw.length - cur.seg.stableLength;
+  renderTimer ||= setTimeout(renderDirty, kind === "text" ? Math.min(250, 30 + (mutableLength >> 8)) : 30);
 }
 
 const TOOL_ICON = { running: "…", done: "✓", failed: "✗" };
@@ -381,6 +412,8 @@ $("stop").onclick = () => state.sessionId && send({ type: "cancel", sessionId: s
 
 // ---- sessions ----
 function newChat() {
+  clearTimeout(renderTimer);
+  renderTimer = 0;
   if (state.running && state.sessionId) send({ type: "cancel", sessionId: state.sessionId });
   state.sessionId = null;
   state.cur = null;
@@ -405,6 +438,7 @@ function newChat() {
 $("new-chat").onclick = newChat;
 
 // ---- incoming messages ----
+let configQueue = Promise.resolve();
 function onMessage(m) {
   // Drop events from a previous / not-yet-started session.
   if ("sessionId" in m && m.sessionId !== undefined && m.sessionId !== state.sessionId && m.type !== "session_started") return;
@@ -447,7 +481,7 @@ function onMessage(m) {
       updateSendEnabled();
       break;
     case "session_config":
-      handleSessionConfig(m);
+      configQueue = configQueue.then(() => handleSessionConfig(m)).catch(err => console.error("Could not apply session settings:", err));
       break;
     case "text_delta":
       appendDelta("text", m.text);
@@ -935,5 +969,5 @@ renderChips();
 renderAttachmentChips();
 setEmpty("Connecting…");
 updateSendEnabled();
-send({ type: "hello", version: PROTOCOL_VERSION });
+if (isMock) send({ type: "hello", version: PROTOCOL_VERSION });
 send({ type: "list_providers" });

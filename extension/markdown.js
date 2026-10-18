@@ -149,16 +149,27 @@ function parseAlignments(delimStr) {
 const LIST = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/;
 const HR = /^\s*([-*_])(?:\s*\1){2,}\s*$/;
 
-export function renderMarkdown(src) {
+export function renderMarkdown(src, progress) {
   const frag = document.createDocumentFragment();
   const lines = src.replace(/\r\n?/g, "\n").split("\n");
+  // Keep two trailing blocks mutable: an incomplete list marker can still join
+  // the preceding list, and a table delimiter can reinterpret its header.
+  const lineOffsets = [0];
+  if (progress) for (const m of src.matchAll(/\r\n?|\n/g)) lineOffsets.push(m.index + m[0].length);
+  const blockStarts = [];
+  const appendBlock = (node, line) => {
+    if (progress) blockStarts.push(lineOffsets[line]);
+    return frag.appendChild(node);
+  };
   let para = [];
+  let paraStart = 0;
   const flush = () => {
-    if (para.length) inline(frag.appendChild(el("p")), para.join("\n"));
+    if (para.length) inline(appendBlock(el("p"), paraStart), para.join("\n"));
     para = [];
   };
   let i = 0;
   while (i < lines.length) {
+    const blockLine = i;
     const line = lines[i];
     let m;
     if ((m = /^\s*(`{3,}|~{3,})(.*)$/.exec(line))) {
@@ -209,10 +220,10 @@ export function renderMarkdown(src) {
       const code = el("code", "", codeText);
       pre.append(code);
       codeWrap.append(pre);
-      frag.append(codeWrap);
+      appendBlock(codeWrap, blockLine);
     } else if (HR.test(line)) {
       flush();
-      frag.append(el("hr"));
+      appendBlock(el("hr"), blockLine);
       i++;
     } else if (line.includes("|") && i + 1 < lines.length && parseAlignments(lines[i + 1])) {
       const headerCells = splitTableRow(line);
@@ -257,14 +268,15 @@ export function renderMarkdown(src) {
         });
         table.append(tbody);
         wrap.append(table);
-        frag.append(wrap);
+        appendBlock(wrap, blockLine);
         continue;
       }
+      if (!para.length) paraStart = i;
       para.push(line);
       i++;
     } else if ((m = /^(#{1,6})\s+(.*)$/.exec(line))) {
       flush();
-      inline(frag.appendChild(el(`h${m[1].length}`)), m[2]);
+      inline(appendBlock(el(`h${m[1].length}`), blockLine), m[2]);
       i++;
     } else if (LIST.test(line)) {
       flush();
@@ -386,22 +398,28 @@ export function renderMarkdown(src) {
           const contentFrag = document.createDocumentFragment();
           renderItemContent(contentFrag, item.raw);
           item.prepend(contentFrag);
+          delete item.raw;
         }
       }
-      frag.append(rootList);
+      appendBlock(rootList, blockLine);
     } else if (/^\s*>/.test(line)) {
       flush();
       const q = [];
       for (; i < lines.length && /^\s*>/.test(lines[i]); i++) q.push(lines[i].replace(/^\s*>\s?/, ""));
-      inline(frag.appendChild(el("blockquote")), q.join("\n"));
+      inline(appendBlock(el("blockquote"), blockLine), q.join("\n"));
     } else if (line.trim() === "") {
       flush();
       i++;
     } else {
+      if (!para.length) paraStart = i;
       para.push(line);
       i++;
     }
   }
   flush();
+  if (progress) {
+    progress.stableNodes = Math.max(0, blockStarts.length - 2);
+    progress.stableLength = progress.stableNodes ? blockStarts[progress.stableNodes] : 0;
+  }
   return frag;
 }
