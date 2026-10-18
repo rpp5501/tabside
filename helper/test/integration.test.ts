@@ -469,3 +469,60 @@ test("missing adapters give actionable errors and installed=false", { timeout: 2
   h.send({ type: "list_providers" }); assert.equal((await h.next("providers")).providers.find(p => p.id === "codex")?.installed, false);
   h.send({ type: "hello", version: 1 }); await h.next("hello_ack");
 });
+
+test("settings message overrides pcAccess for new sessions only", { timeout: 20_000 }, async t => {
+  const h = await harness(t);
+  const s1 = await h.session();
+  h.send({ type: "settings", pcAccess: true, autoAllowReadTools: false });
+  const s2 = await h.session();
+
+  h.send({ type: "prompt", sessionId: s1, text: "permission-non-browser" });
+  assert.deepEqual(JSON.parse((await h.next("text_delta")).text), { outcome: "selected", optionId: "deny" });
+  assert.equal(h.messages.some(m => m.type === "permission_request"), false);
+  await h.next("turn_done");
+
+  h.send({ type: "prompt", sessionId: s2, text: "permission-non-browser" });
+  const req = await h.next("permission_request");
+  assert.equal(req.sessionId, s2);
+  h.send({ type: "permission_response", requestId: req.requestId, allow: true });
+  assert.deepEqual(JSON.parse((await h.next("text_delta")).text), { outcome: "selected", optionId: "allow" });
+  await h.next("turn_done");
+});
+
+test("settings autoAllowReadTools auto-allows read tools without forwarding to panel", { timeout: 20_000 }, async t => {
+  const h = await harness(t);
+  h.send({ type: "settings", pcAccess: false, autoAllowReadTools: true });
+  const sessionId = await h.session();
+
+  h.send({ type: "prompt", sessionId, text: "permission-read-tool:doc_search" });
+  assert.deepEqual(JSON.parse((await h.next("text_delta")).text), { outcome: "selected", optionId: "once" });
+  assert.equal(h.messages.some(m => m.type === "permission_request"), false);
+  await h.next("turn_done");
+
+  h.send({ type: "prompt", sessionId, text: "permission-mutating-tool:navigate" });
+  const req = await h.next("permission_request");
+  assert.equal(req.sessionId, sessionId);
+  h.send({ type: "permission_response", requestId: req.requestId, allow: true });
+  assert.deepEqual(JSON.parse((await h.next("text_delta")).text), { outcome: "selected", optionId: "allow" });
+  await h.next("turn_done");
+});
+
+test("gemini adapter is exempt from idle shutdown", { timeout: 20_000 }, async t => {
+  const h = await harness(t, "normal", false, 0.15);
+  await h.session("gemini");
+  const original = (await h.records()).find(r => r.method === "launch").pid;
+  await delay(400);
+  assert.ok(alive(original));
+});
+
+test("process-tree cleanup kills adapter child and descendants on helper exit", { timeout: 20_000 }, async t => {
+  const h = await harness(t, "normal", process.platform === "win32");
+  await h.session();
+  const original = (await h.records()).find(r => r.method === "launch").pid;
+  assert.ok(alive(original));
+  h.end();
+  await h.exited;
+  await until(async () => !alive(original));
+  assert.equal(alive(original), false);
+});
+

@@ -63,18 +63,69 @@ function attachmentBlocks(attachments: unknown, adapter: Adapter): ContentBlock[
   });
 }
 
+export const READ_ONLY_AISP_TOOLS = [
+  "get_page_text",
+  "get_selection",
+  "get_accessibility_tree",
+  "list_tabs",
+  "search_history",
+  "doc_outline",
+  "doc_search",
+  "doc_read",
+] as const;
+
 export function isAispBrowserToolCall(toolCall: { title?: string | null; name?: string | null; rawInput?: unknown; _meta?: unknown }): boolean {
   if (toolCall.title && /aisp_browser/i.test(toolCall.title)) return true;
   if (toolCall.name && /aisp_browser/i.test(toolCall.name)) return true;
   const raw = toolCall.rawInput;
   if (raw && typeof raw === "object") {
     const r = raw as Record<string, unknown>;
+    if (typeof r.server === "string" && /aisp_browser/i.test(r.server)) return true;
     if (typeof r.serverName === "string" && /aisp_browser/i.test(r.serverName)) return true;
     if (typeof r.server_name === "string" && /aisp_browser/i.test(r.server_name)) return true;
+    if (typeof r.mcp_server === "string" && /aisp_browser/i.test(r.mcp_server)) return true;
   }
   const meta = toolCall._meta as Record<string, unknown> | null | undefined;
   if ((meta?.claudeCode as Record<string, unknown> | undefined)?.mcpServer &&
       ((meta!.claudeCode as Record<string, unknown>).mcpServer as Record<string, unknown>).name === "aisp_browser") return true;
+  return false;
+}
+
+export function isReadOnlyAispBrowserToolCall(toolCall: { title?: string | null; name?: string | null; rawInput?: unknown; _meta?: unknown }): boolean {
+  if (!isAispBrowserToolCall(toolCall)) return false;
+
+  const matchesTool = (val: unknown): boolean => {
+    if (typeof val !== "string") return false;
+    for (const tool of READ_ONLY_AISP_TOOLS) {
+      if (val === tool) return true;
+      const pattern: RegExp = new RegExp(`(?:^|[^a-zA-Z0-9_])${tool}(?:$|[^a-zA-Z0-9_])`, "i");
+      if (pattern.test(val)) return true;
+    }
+    return false;
+  };
+
+  if (matchesTool(toolCall.name) || matchesTool(toolCall.title)) return true;
+
+  const raw = toolCall.rawInput;
+  if (raw && typeof raw === "object") {
+    const r = raw as Record<string, unknown>;
+    for (const key of ["tool", "name", "toolName", "tool_name", "method"]) {
+      if (matchesTool(r[key])) return true;
+    }
+  }
+
+  const meta = toolCall._meta as Record<string, unknown> | null | undefined;
+  if (meta && typeof meta === "object") {
+    for (const sub of Object.values(meta)) {
+      if (sub && typeof sub === "object") {
+        const s = sub as Record<string, unknown>;
+        for (const key of ["tool", "name", "toolName", "tool_name", "method"]) {
+          if (matchesTool(s[key])) return true;
+        }
+      }
+    }
+  }
+
   return false;
 }
 
@@ -88,6 +139,7 @@ function validateMessage(value: unknown): asserts value is PanelToHelper {
     case "list_providers": valid = true; break;
     case "sign_in": case "new_session": valid = PROVIDER_IDS.includes(m.provider as ProviderId); break;
     case "resume_session": valid = PROVIDER_IDS.includes(m.provider as ProviderId) && string("remoteSessionId"); break;
+    case "settings": valid = typeof m.pcAccess === "boolean" && typeof m.autoAllowReadTools === "boolean"; break;
     case "prompt": valid = string("sessionId") && typeof m.text === "string" && (m.contextTabIds === undefined || (Array.isArray(m.contextTabIds) && m.contextTabIds.every(Number.isSafeInteger))); break;
     case "set_config": valid = string("sessionId") && string("optionId") && typeof m.value === "string"; break;
     case "cancel": valid = string("sessionId"); break;
@@ -109,6 +161,8 @@ export class Helper {
   private active = new Map<ProviderId, number>();
   private idleTimers = new Map<Adapter, NodeJS.Timeout>();
   private stopping = new Set<Adapter>();
+  private runtimePcAccess?: boolean;
+  private autoAllowReadTools = false;
 
   constructor(private send: (msg: HelperToPanel) => void) {
     this.bridge = new BrowserBridge(send, id => this.sessions.has(id));
@@ -127,6 +181,11 @@ export class Helper {
       switch (value.type) {
         case "hello": this.send({ type: "hello_ack", version: PROTOCOL_VERSION }); break;
         case "list_providers": await this.providers(); break;
+        case "settings": {
+          this.runtimePcAccess = value.pcAccess;
+          this.autoAllowReadTools = value.autoAllowReadTools;
+          break;
+        }
         case "new_session": await this.newSession(value.provider); break;
         case "resume_session": await this.resumeSession(value.provider, value.remoteSessionId); break;
         case "sign_in": {
@@ -262,7 +321,7 @@ export class Helper {
     const id = randomUUID();
     const cwd = await mkdtemp(join(tmpdir(), "ai-side-panel-"));
     const config = await loadConfig();
-    const pcAccess = config.pcAccess ?? false;
+    const pcAccess = this.runtimePcAccess !== undefined ? this.runtimePcAccess : (config.pcAccess ?? false);
     const session: Session = { adapter, remoteId: "", cwd, busy: false, cancelled: false, suspended: false, titles: new Map(), options: [], pcAccess };
     this.sessions.set(id, session);
     try {
@@ -305,7 +364,7 @@ export class Helper {
       const cwd = await mkdtemp(join(tmpdir(), "ai-side-panel-"));
       createdCwd = cwd;
       const config = await loadConfig();
-      const pcAccess = config.pcAccess ?? false;
+      const pcAccess = this.runtimePcAccess !== undefined ? this.runtimePcAccess : (config.pcAccess ?? false);
       const session: Session = {
         adapter,
         remoteId: remoteSessionId,
@@ -474,6 +533,10 @@ export class Helper {
     if (!session.pcAccess && !isAispBrowserToolCall(params.toolCall)) {
       const reject = params.options.find(o => o.kind === "reject_once") ?? params.options.find(o => o.kind === "reject_always");
       return reject ? { outcome: { outcome: "selected", optionId: reject.optionId } } : { outcome: { outcome: "cancelled" } };
+    }
+    if (this.autoAllowReadTools && isReadOnlyAispBrowserToolCall(params.toolCall)) {
+      const allow = params.options.find(o => o.kind === "allow_once") ?? params.options.find(o => o.kind === "allow_always");
+      if (allow) return { outcome: { outcome: "selected", optionId: allow.optionId } };
     }
     const requestId = randomUUID();
     return new Promise(resolve => {

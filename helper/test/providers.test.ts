@@ -5,9 +5,9 @@ import { createRequire } from "node:module";
 import { dirname, resolve } from "node:path";
 import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { providerCommand } from "../src/providers.js";
-import { loadConfig } from "../src/providers.js";
-import { isAispBrowserToolCall } from "../src/helper.js";
+import { adapterEnvironment, loadConfig, providerCommand } from "../src/providers.js";
+import { adapterInitTimeout } from "../src/acp.js";
+import { isAispBrowserToolCall, isReadOnlyAispBrowserToolCall, READ_ONLY_AISP_TOOLS } from "../src/helper.js";
 
 test("bundled adapters launch Node with the package bin script, without npx", () => {
   const require = createRequire(import.meta.url);
@@ -45,3 +45,39 @@ test("ACP permission requests are allowlisted only for aisp_browser", () => {
   assert.equal(isAispBrowserToolCall({ title: "Bash", rawInput: { command: "whoami" } }), false);
   assert.equal(isAispBrowserToolCall({ title: "Read" }), false);
 });
+
+test("adapterEnvironment disables codex shell tools when pcAccess is false", () => {
+  const env = adapterEnvironment(false, "codex");
+  assert.equal(env.INITIAL_AGENT_MODE, "read-only");
+  assert.ok(env.CODEX_CONFIG);
+  const config = JSON.parse(env.CODEX_CONFIG);
+  assert.equal(config.sandbox_mode, "read-only");
+  assert.equal(config.approval_policy, "never");
+  assert.equal(config.features?.shell_tool, false);
+  assert.equal(config.features?.unified_exec, false);
+  assert.equal(config.features?.plugins, false);
+
+  const envWithAccess = adapterEnvironment(true, "codex");
+  assert.equal(envWithAccess.INITIAL_AGENT_MODE, undefined);
+  assert.equal(envWithAccess.CODEX_CONFIG, undefined);
+});
+
+test("adapterInitTimeout allocates 180 s for gemini and 60 s for other providers", () => {
+  assert.equal(adapterInitTimeout("gemini"), 180_000);
+  assert.equal(adapterInitTimeout("claude"), 60_000);
+  assert.equal(adapterInitTimeout("codex"), 60_000);
+});
+
+test("isReadOnlyAispBrowserToolCall allowlists all 8 read tools and rejects mutating tools", () => {
+  for (const tool of READ_ONLY_AISP_TOOLS) {
+    assert.equal(isReadOnlyAispBrowserToolCall({ title: `aisp_browser.${tool}` }), true);
+    assert.equal(isReadOnlyAispBrowserToolCall({ title: "aisp_browser", rawInput: { tool } }), true);
+    assert.equal(isReadOnlyAispBrowserToolCall({ name: tool, _meta: { claudeCode: { mcpServer: { name: "aisp_browser" } } } }), true);
+  }
+  assert.equal(isReadOnlyAispBrowserToolCall({ title: "aisp_browser.navigate" }), false);
+  assert.equal(isReadOnlyAispBrowserToolCall({ title: "aisp_browser.click" }), false);
+  assert.equal(isReadOnlyAispBrowserToolCall({ title: "aisp_browser.type_text" }), false);
+  assert.equal(isReadOnlyAispBrowserToolCall({ title: "Bash" }), false);
+  assert.equal(isReadOnlyAispBrowserToolCall({ title: "get_page_text" }), false);
+});
+

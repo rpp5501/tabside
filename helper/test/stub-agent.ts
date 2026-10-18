@@ -133,7 +133,22 @@ async function handle(m: any): Promise<void> {
         await new Promise<void>(resolve => cancelled.set(sessionId, resolve));
         cancelled.delete(sessionId); result = { stopReason: "cancelled" }; break;
       }
-      if (text === "permission-non-browser") {
+      if (text.startsWith("permission-read-tool")) {
+        const toolName = text.includes(":") ? text.split(":")[1] : "get_page_text";
+        const options = [
+          { optionId: "always", kind: "allow_always", name: "Always" }, { optionId: "once", kind: "allow_once", name: "Once" },
+        ];
+        const permission = await call("session/request_permission", { sessionId, toolCall: { toolCallId: "p1", title: `aisp_browser: ${toolName}`, name: toolName }, options });
+        update(sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: JSON.stringify(permission.outcome) } });
+      } else if (text.startsWith("permission-mutating-tool")) {
+        const toolName = text.includes(":") ? text.split(":")[1] : "navigate";
+        const options = [
+          { optionId: "allow", kind: "allow_once", name: "Allow" },
+          { optionId: "deny", kind: "reject_once", name: "Reject" },
+        ];
+        const permission = await call("session/request_permission", { sessionId, toolCall: { toolCallId: "p1", title: `aisp_browser: ${toolName}`, name: toolName }, options });
+        update(sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: JSON.stringify(permission.outcome) } });
+      } else if (text === "permission-non-browser") {
         const options = [
           { optionId: "allow", kind: "allow_once", name: "Allow" },
           { optionId: "deny", kind: "reject_once", name: "Reject" },

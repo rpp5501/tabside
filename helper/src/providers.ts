@@ -71,7 +71,12 @@ export function adapterEnvironment(pcAccess = true, provider?: ProviderId): Node
   }
   if (!pcAccess && provider === "codex") {
     env.INITIAL_AGENT_MODE = "read-only";
-    env.CODEX_CONFIG = JSON.stringify({ approval_policy: "never", sandbox_mode: "read-only", mcp_servers: {}, features: { plugins: false } });
+    env.CODEX_CONFIG = JSON.stringify({
+      approval_policy: "never",
+      sandbox_mode: "read-only",
+      mcp_servers: {},
+      features: { plugins: false, shell_tool: false, unified_exec: false },
+    });
   }
   return env;
 }
