@@ -498,8 +498,9 @@ export class Helper {
         try {
           return { tabId, doc: await this.bridge.getDocEngine().get(await this.bridge.tabDocId(msg.sessionId, tabId)) };
         } catch (error) {
-          if (/not a PDF/i.test((error as Error).message)) return { tabId, doc: undefined, page: await page };
-          throw error;
+          // Not a PDF, closed, or unreachable: the question still goes out; an unread tab keeps the get_page_text hint.
+          if (!/not a PDF/i.test((error as Error).message)) process.stderr.write(`[tab ${tabId}] ${(error as Error).message}\n`);
+          return { tabId, doc: undefined, page: await page };
         }
       });
       const [documents, tabDocuments] = await Promise.all([Promise.all(pendingDocuments), Promise.all(pendingTabs), this.resume(msg.sessionId, session)]);

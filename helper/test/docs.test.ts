@@ -395,7 +395,8 @@ for (const readable of [true, false]) test(`ordinary context tabs: page text ${r
   h.send({ type: "prompt", sessionId: started.sessionId, text: "inspect-content: version 6.5", contextTabIds: [43] });
   for (let i = 0; i < 2; i++) {
     const call = await h.next("tool_call");
-    if (call.tool === "fetch_document") h.send({ type: "tool_result", callId: call.callId, ok: false, error: "This tab is not a PDF" });
+    // The unreadable case also covers a tab that closed: the prompt must still go out.
+    if (call.tool === "fetch_document") h.send({ type: "tool_result", callId: call.callId, ok: false, error: readable ? "This tab is not a PDF" : "Tab 43 not found: No tab with id: 43." });
     else if (readable) h.send({ type: "tool_result", callId: call.callId, ok: true, result: { title: "Release notes", url: "https://example.com/notes", text: "Version 6.5 adds speed." } });
     else h.send({ type: "tool_result", callId: call.callId, ok: false, error: "Cannot access a chrome:// URL" });
   }
