@@ -4,7 +4,7 @@
 export const HOST_NAME = "com.aisidepanel.helper";
 export const PROTOCOL_VERSION = 1;
 
-export type ProviderId = "claude" | "codex" | "gemini";
+export type ProviderId = "claude" | "codex" | "gemini" | "nvidia";
 
 export type SignInState = "signed_in" | "signed_out" | "unknown";
 

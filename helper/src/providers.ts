@@ -2,14 +2,16 @@ import { access, readFile, stat } from "node:fs/promises";
 import { constants, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { delimiter, dirname, isAbsolute, join, resolve } from "node:path";
+import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import type { ProviderId, ProviderStatus, SignInState } from "../../shared/protocol.js";
 
-export const PROVIDER_IDS: ProviderId[] = ["claude", "codex", "gemini"];
+export const PROVIDER_IDS: ProviderId[] = ["claude", "codex", "gemini", "nvidia"];
 export interface Command { command: string; args: string[] }
 export interface Config { pcAccess?: boolean; geminiAcpPath?: string; idleSeconds?: number; pyiCache?: boolean; sweepStaleMei?: boolean; contextChars?: Partial<Record<ProviderId, number>>; providers?: Partial<Record<ProviderId, Command>> }
 
 // Characters of page/PDF text inlined per turn: Claude's window is 1M tokens, Codex's about 258k usable.
-const DEFAULT_CONTEXT_CHARS: Record<ProviderId, number> = { claude: 400_000, codex: 300_000, gemini: 400_000 };
+const DEFAULT_CONTEXT_CHARS: Record<ProviderId, number> = { claude: 400_000, codex: 300_000, gemini: 400_000, nvidia: 100_000 };
 export function contextBudget(config: Config, provider: ProviderId): number { return config.contextChars?.[provider] ?? DEFAULT_CONTEXT_CHARS[provider]; }
 
 export async function loadConfig(): Promise<Config> {
@@ -39,9 +41,20 @@ export async function loadConfig(): Promise<Config> {
   }
 }
 
+const NIM_URL = "https://integrate.api.nvidia.com/v1/chat/completions", NIM_MODEL = "stepfun-ai/step-5-preview";
+// The key from the environment, or (Windows) from the user's registry environment, so `setx` works without restarting Chrome.
+export function nvidiaKey(): string | undefined {
+  if (process.env.NVIDIA_API_KEY) return process.env.NVIDIA_API_KEY;
+  if (process.platform !== "win32") return undefined;
+  try { return /NVIDIA_API_KEY\s+REG_\w+\s+(\S+)/.exec(execFileSync("reg", ["query", "HKCU\\Environment", "/v", "NVIDIA_API_KEY"], { encoding: "utf8", windowsHide: true }))?.[1]; }
+  catch { return undefined; }
+}
+
 export function providerCommand(id: ProviderId, config: Config): Command | undefined {
   if (config.providers?.[id]) return config.providers[id];
   if (id === "gemini") return config.geminiAcpPath ? { command: config.geminiAcpPath, args: [] } : undefined;
+  // Comparison provider: NVIDIA NIM's OpenAI-compatible API, offered only when the user has set NVIDIA_API_KEY.
+  if (id === "nvidia") return nvidiaKey() ? { command: process.execPath, args: [fileURLToPath(new URL("./openai-acp.js", import.meta.url)), NIM_URL, NIM_MODEL, "NVIDIA_API_KEY"] } : undefined;
   const name = id === "claude" ? "claude-agent-acp" : "codex-acp";
   const manifest = createRequire(import.meta.url).resolve(`@agentclientprotocol/${name}/package.json`);
   const pkg = JSON.parse(readFileSync(manifest, "utf8"));
@@ -78,6 +91,7 @@ export function adapterEnvironment(pcAccess = true, provider?: ProviderId): Node
     if (process.env[key] !== undefined) env[key] = process.env[key];
   }
   if (provider === "claude") env.ENABLE_TOOL_SEARCH = "false";
+  if (provider === "nvidia") env.NVIDIA_API_KEY = nvidiaKey();
   if (!pcAccess && provider === "codex") {
     env.INITIAL_AGENT_MODE = "read-only";
     env.CODEX_CONFIG = JSON.stringify({

@@ -8,6 +8,7 @@ const PROVIDERS = [
   { id: "claude", label: "Claude" },
   { id: "codex", label: "ChatGPT" },
   { id: "gemini", label: "Gemini" },
+  { id: "nvidia", label: "Step 5 (NIM)" },
 ];
 const SIGN_IN_LABEL = { signed_in: "signed in", signed_out: "signed out", unknown: "sign-in unknown" };
 
@@ -879,12 +880,13 @@ async function restoreOrNew() {
   try {
     const id = localStorage.getItem(OPEN_CHAT_KEY);
     const chat = id && (await loadAllChats()).find((c) => c.id === id);
-    if (chat?.messages?.length && Date.now() - (chat.updatedAt || chat.createdAt || 0) < RESTORE_MS) return openChat(chat);
+    if (chat?.messages?.length && Date.now() - (chat.updatedAt || chat.createdAt || 0) < RESTORE_MS) { state.autoRestore = true; return openChat(chat); }
   } catch {}
   newChat();
 }
 
 function newChat() {
+  state.autoRestore = false;
   try { localStorage.removeItem(OPEN_CHAT_KEY); } catch {}
   clearTimeout(renderTimer);
   renderTimer = 0;
@@ -987,7 +989,7 @@ function onMessage(m) {
       state.sessionPending = false;
       state.promptCapabilities = m.promptCapabilities || { image: true, audio: false, embeddedContext: true };
       state.sessionConfigApplied = false;
-      state.resuming = false;
+      state.resuming = false; state.autoRestore = false;
       setReadOnly(false);
       if (state.currentChat) {
         state.currentChat.remoteSessionId = m.remoteSessionId;
@@ -1033,6 +1035,9 @@ function onMessage(m) {
       turnDone(m);
       break;
     case "error":
+      // The chat restored on reopen can still be live in another panel (OPEN_CHAT_KEY is shared): nobody asked for it
+      // here, so start a fresh chat instead of leaving the panel stuck on "Starting session…".
+      if (state.autoRestore && /another panel/i.test(m.message || "")) { newChat(); break; }
       showError(m.message);
       if (!state.sessionId) { state.sessionPending = false; dropQueued(); updateSendEnabled(); }
       // The turn cannot finish (session or helper gone): give the composer back instead of a stuck Stop button.
@@ -1938,7 +1943,7 @@ function pickArea(max) {
     const finish = (ok) => {
       shade.remove(); removeEventListener("keydown", key, true);
       // Let the overlay leave the page before the screenshot is taken.
-      requestAnimationFrame(() => requestAnimationFrame(() => resolve(ok && rects.length ? { rects, vw: innerWidth, vh: innerHeight } : null)));
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve(ok && rects.length ? { rects, vw: innerWidth } : null)));
     };
     const key = (e) => {
       if (e.key !== "Escape" && e.key !== "Enter") return;
@@ -1974,16 +1979,18 @@ function pickArea(max) {
   });
 }
 
-// Crop rects (CSS px of the viewport) out of a screenshot. Scale from the screenshot/viewport ratio (DPI and page zoom);
-// x and y get separate factors so a capture whose aspect differs from the viewport still crops correctly.
+// Crop rects (CSS px of the viewport) out of a screenshot. Scale from the screenshot/viewport ratio (DPI and page zoom).
+// A captureVisibleTab image covers the viewport, so one uniform factor (derived from width) is the right model: the page is
+// never stretched. Separate x/y factors would only "fix" a harness artifact where the captured surface's aspect differs
+// from the emulated viewport, and they distort the height (35-media PDF tab, 15-browser-integration DPR crops).
 // Edges are rounded once so adjacent boxes and sizes stay consistent.
-async function cropRects(blob, { rects, vw, vh }) {
+async function cropRects(blob, { rects, vw }) {
   const image = await createImageBitmap(blob);
-  const sx = image.width / vw, sy = image.height / vh;
+  const s = image.width / vw; // one uniform scale: the page is never stretched
   const out = [];
   for (const r of rects) {
-    const x0 = Math.max(0, Math.round(r.x * sx)), y0 = Math.max(0, Math.round(r.y * sy));
-    const x1 = Math.min(image.width, Math.round((r.x + r.w) * sx)), y1 = Math.min(image.height, Math.round((r.y + r.h) * sy));
+    const x0 = Math.max(0, Math.round(r.x * s)), y0 = Math.max(0, Math.round(r.y * s));
+    const x1 = Math.min(image.width, Math.round((r.x + r.w) * s)), y1 = Math.min(image.height, Math.round((r.y + r.h) * s));
     const canvas = new OffscreenCanvas(Math.max(1, x1 - x0), Math.max(1, y1 - y0));
     canvas.getContext("2d").drawImage(image, x0, y0, canvas.width, canvas.height, 0, 0, canvas.width, canvas.height);
     out.push(await canvas.convertToBlob({ type: "image/png" }));

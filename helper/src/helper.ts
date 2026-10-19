@@ -666,6 +666,8 @@ export class Helper {
       const large = pageBlocks.length > 0 || pdfBlocks.length > 0;
       prompt = large ? [{ type: "text", text: citationInstruction + context }, ...pageBlocks, ...pdfBlocks, ...otherBlocks, { type: "text", text: msg.text }]
         : [{ type: "text", text: citationInstruction + context + msg.text }, ...otherBlocks];
+      // A Stop during the awaits above reached the agent before this prompt existed, so the agent would ignore it.
+      if (session.cancelled) { this.send({ type: "turn_done", sessionId: msg.sessionId, stopReason: "cancelled" }); return; }
       timing(`${session.adapter.provider} prompt prepared ${since(started)}`);
       const result = await session.adapter.connection.agent.request("session/prompt", { sessionId: session.remoteId, prompt });
       for (const [key, value] of newlySent) sent.set(key, value);
