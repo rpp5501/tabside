@@ -69,7 +69,7 @@ const state = {
   resuming: false,
   checkedFileAccess: false, // chrome.extension.isAllowedFileSchemeAccess is asked at most once per panel
 };
-const send = (msg) => port.postMessage(msg);
+const send = (msg) => { if (!state.disconnected) port.postMessage(msg); }; // a dead port throws on postMessage
 
 // ---- chat history storage ----
 const CHATS_STORAGE_KEY = "chats";
@@ -1057,13 +1057,27 @@ function onMessage(m) {
   }
 }
 port.onMessage.addListener(onMessage);
-port.onDisconnect.addListener(() => {
+const RECONNECT_KEY = "reconnects", DRAFT_KEY = "draft";
+port.onDisconnect.addListener(async () => {
   void globalThis.chrome?.runtime?.lastError;
-  showError("Lost connection to the extension background. Close and reopen the panel.");
   turnDone({ stopReason: "error" }); // expire permission cards and clear aria-busy, not just the Stop button
-  state.disconnected = true; // the port is dead: keep further prompts in the composer until the panel is reopened
+  state.disconnected = true; // the port is dead: keep further prompts in the composer
   updateSendEnabled();
+  // The background worker went away (Chrome stops idle MV3 workers; the extension was reloaded). Reload the panel:
+  // restore-on-reopen brings the chat back and the draft is kept. Twice within 10 s means it is not coming back.
+  try {
+    const last = JSON.parse(sessionStorage.getItem(RECONNECT_KEY) || "null");
+    const n = last && Date.now() - last.t < 10_000 ? last.n : 0;
+    if (n < 2 && typeof location.reload === "function") {
+      sessionStorage.setItem(RECONNECT_KEY, JSON.stringify({ n: n + 1, t: Date.now() }));
+      sessionStorage.setItem(DRAFT_KEY, input.value);
+      await saveCurrentChat().catch(() => {});
+      return location.reload();
+    }
+  } catch {}
+  showError("Lost connection to the extension background. Close and reopen the panel.");
 });
+try { const draft = sessionStorage.getItem(DRAFT_KEY); if (draft) { input.value = draft; sessionStorage.removeItem(DRAFT_KEY); } } catch {}
 
 // ---- tab chips ----
 const MAX_TABS = 10; // Gemini in Chrome references at most 10 tabs per chat
