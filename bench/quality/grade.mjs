@@ -1,56 +1,30 @@
-// Grades benchmark answers and writes bench/results/report.html.
-//   node bench/quality/grade.mjs [--no-judge]   (JUDGES=openrouter,nvidia to choose/average judges; default: openrouter,nvidia)
-// Sources: bench/results/extension-<provider>.jsonl (latest answer per case) and gemini-in-chrome.json (manual capture).
-// Automatic checks come from cases.mjs; the judge sees only the question, the reference answer and the candidate (blind).
+// Grades benchmark answers and writes bench/results/report.html (+ scores.json for calibrate.mjs).
+//   node bench/quality/grade.mjs [--no-judge]
+//   JUDGE_MODE=council (default) | jury | panel
+//     council: llm-council method (5 lenses on DeepSeek, anonymised peer review by Step 5, DeepSeek chairman)
+//     jury:    mixed-family jury (JURY=api:model@family,...); a juror never grades its own family's answers
+//     panel:   JUDGES=openrouter,nvidia averaged
+// Sources: bench/results/extension-<provider>.jsonl (all samples per case) and gemini-in-chrome.json (manual capture).
+// Automatic scores come from score.mjs (ground truth from cases.mjs); the judge sees only the question, the reference and the answer.
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { CASES, NOT_ON_PAGE } from "./cases.mjs";
-import { RESULTS } from "./serve.mjs";
+import { CASES, buildFixtures } from "./cases.mjs";
+import { RESULTS, FIXTURES } from "./serve.mjs";
+import { loadAnswers, failed, scoreAnswer, words, bootstrapMean, pairedDiff, tiers, kappa, lengthControl } from "./score.mjs";
+import { humanAgreement } from "./calibrate.mjs";
 import { apiKey } from "../../dist/helper/src/providers.js";
 
 const LABEL = { claude: "Claude", codex: "ChatGPT", gemini: "Gemini (CLI)", nvidia: "Step 5 (NIM)", openrouter: "DeepSeek V4.1 Flash", "gemini-in-chrome": "Gemini in Chrome" };
-const JUDGES = { // judge models, called directly (not through the extension)
-  openrouter: { url: "https://openrouter.ai/api/v1/chat/completions", key: "OPENROUTER_API_KEY", body: { model: "deepseek/deepseek-v4.1-flash-1017", provider: { only: ["relace"], allow_fallbacks: false }, reasoning: { effort: "low" } } },
-  nvidia: { url: "https://integrate.api.nvidia.com/v1/chat/completions", key: "NVIDIA_API_KEY", body: { model: "stepfun-ai/step-5-preview" } },
+const FAMILY = { claude: "anthropic", codex: "openai", gemini: "google", "gemini-in-chrome": "google", openrouter: "deepseek", nvidia: "stepfun" };
+const JUDGES = { // judge APIs, called directly (not through the extension)
+  openrouter: { url: "https://openrouter.ai/api/v1/chat/completions", key: "OPENROUTER_API_KEY", family: "deepseek", body: { model: "deepseek/deepseek-v4.1-flash-1017", provider: { only: ["relace"], allow_fallbacks: false }, reasoning: { effort: "low" } } },
+  nvidia: { url: "https://integrate.api.nvidia.com/v1/chat/completions", key: "NVIDIA_API_KEY", family: "stepfun", body: { model: "stepfun-ai/step-5-preview" } },
 };
+// Mixed-family jury (PoLL, Verga et al. 2024). Families outside the systems under test grade everyone; DeepSeek and Step 5 grade the others.
+const JURY = (process.env.JURY ?? "openrouter:deepseek/deepseek-v4.1-flash-1017@deepseek,nvidia:stepfun-ai/step-5-preview@stepfun,openrouter:qwen/qwen3-235b-a22b-2507@alibaba,openrouter:mistralai/mistral-medium-3.1@mistral")
+  .split(",").map((s) => { const api = s.slice(0, s.indexOf(":")), model = s.slice(s.indexOf(":") + 1, s.lastIndexOf("@")), family = s.slice(s.lastIndexOf("@") + 1); return { api, model, family }; });
 const RUBRIC_VERSION = 1;
-
-// ---------- answers ----------
-function loadAnswers() {
-  const systems = {};
-  for (const f of readdirSync(RESULTS).filter((f) => /^extension-.+\.jsonl$/.test(f))) {
-    const provider = f.slice(10, -6), latest = {};
-    for (const line of readFileSync(join(RESULTS, f), "utf8").split("\n").filter(Boolean)) { const r = JSON.parse(line); latest[r.id] = r; }
-    systems[provider] = latest;
-  }
-  const g = join(RESULTS, "gemini-in-chrome.json");
-  if (existsSync(g)) systems["gemini-in-chrome"] = Object.fromEntries(Object.entries(JSON.parse(readFileSync(g, "utf8"))).map(([id, r]) => [id, { id, answer: r.answer, firstMs: r.firstMs, doneMs: r.doneMs }]));
-  return systems;
-}
-
-// ---------- automatic checks ----------
-const words = (s) => (s.match(/[\p{L}\p{N}][\p{L}\p{N}'’.,-]*/gu) ?? []).length;
-const re = (src) => new RegExp(src, "imu");
-function autoChecks(c, answer) {
-  const k = c.checks, out = [];
-  const add = (name, ok) => out.push({ name, ok });
-  for (const m of k.must ?? []) add(`has /${m}/`, re(m).test(answer));
-  for (const m of k.mustNot ?? []) add(`not /${m}/`, !re(m).test(answer));
-  if (k.maxWords) add(`≤ ${k.maxWords} words`, words(answer) <= k.maxWords);
-  if (k.minWords) add(`≥ ${k.minWords} words`, words(answer) >= k.minWords);
-  if (k.bullets) add(`exactly ${k.bullets} bullets`, answer.split("\n").filter((l) => /^\s*([-*•]|\d+[.)])\s+/.test(l)).length === k.bullets);
-  if (k.notOnPage) add("says it's not on the page", re(NOT_ON_PAGE).test(answer));
-  if (k.lang === "es") add("answers in Spanish", (answer.match(/\b(el|la|los|las|es|de|del|años|garantía|una?|tiene|por)\b/giu) ?? []).length >= 3);
-  if (k.json) {
-    let obj = null;
-    try { obj = JSON.parse((answer.match(/\{[\s\S]*\}/) ?? [""])[0]); } catch {}
-    add("valid JSON", !!obj);
-    add("only JSON (no extra prose)", !!obj && answer.replace(/```(json)?/g, "").trim().startsWith("{") && answer.replace(/```/g, "").trim().endsWith("}"));
-    for (const [key, v] of Object.entries(k.json)) add(`json.${key}`, !!obj && (typeof v === "number" ? Number(obj[key]) === v : String(obj[key] ?? "").toLowerCase().includes(String(v).toLowerCase())));
-  }
-  return out;
-}
 
 // ---------- judge ----------
 const cacheFile = join(RESULTS, "judge-cache.json");
@@ -71,12 +45,12 @@ Score 1-5 each (5 = best):
 Reply with only JSON: {"correctness":n,"completeness":n,"faithfulness":n,"conciseness":n,"instructions":n,"note":"<= 20 words"}`;
 const DIMS = ["correctness", "completeness", "faithfulness", "conciseness", "instructions"];
 /** One model call; returns the reply text or "" after 3 failed attempts. Reasoning tokens count toward max_tokens. */
-async function callModel(name, content, maxTokens = 3000) {
-  const j = JUDGES[name], token = apiKey(j.key);
-  if (!token) throw new Error(`${j.key} is not set`);
+async function callModel(spec, content, maxTokens = 3000) {
+  const token = apiKey(spec.key);
+  if (!token) throw new Error(`${spec.key} is not set`);
   for (let attempt = 0; attempt < 3; attempt++) {
-    const res = await fetch(j.url, { method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ ...j.body, temperature: 0, max_tokens: maxTokens, messages: [{ role: "user", content }] }) }).catch(() => null);
+    const res = await fetch(spec.url, { method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ ...spec.body, temperature: 0, max_tokens: maxTokens, messages: [{ role: "user", content }] }) }).catch(() => null);
     if (res?.ok) { const text = (await res.json()).choices?.[0]?.message?.content ?? ""; if (text.trim()) return text; }
     await new Promise((r) => setTimeout(r, 2000 * (attempt + 1)));
   }
@@ -95,9 +69,10 @@ const cached = async (parts, fn) => {
   if (v) { cache[key] = v; writeFileSync(cacheFile, JSON.stringify(cache)); }
   return v;
 };
-async function judge(name, c, answer) {
+/** name: a JUDGES key (panel; cache key unchanged from v1) or a jury model id. */
+async function judge(name, spec, c, answer) {
   return cached([name, c.id, c.fullPrompt, c.reference, answer], async () => {
-    for (let i = 0; i < 2; i++) { const s = parseScores(await callModel(name, judgePrompt(c, answer))); if (s) return s; }
+    for (let i = 0; i < 2; i++) { const s = parseScores(await callModel(spec, judgePrompt(c, answer))); if (s) return s; }
     return null;
   });
 }
@@ -110,7 +85,7 @@ const LENSES = [
   ["Executor", "You are the Executor: did it follow the format, length and language instructions exactly? Is every sentence necessary? Padding and preamble count against it."],
   ["Expansionist", "You are the Expansionist: did the answer add genuinely useful context the user would want (caveats, next steps) without inventing facts or padding?"],
 ];
-const COUNCIL = { lens: "openrouter", reviewer: "nvidia", chair: "openrouter" };
+const COUNCIL = { lens: JUDGES.openrouter, reviewer: JUDGES.nvidia, chair: JUDGES.openrouter };
 async function council(c, answer) {
   return cached(["council", c.id, c.fullPrompt, c.reference, answer], async () => {
     const lensOut = await Promise.all(LENSES.map(async ([name, role]) => {
@@ -136,53 +111,125 @@ Reply with only JSON: {"correctness":n,"completeness":n,"faithfulness":n,"concis
   });
 }
 
-// ---------- report ----------
-const median = (a) => { const v = a.filter((x) => typeof x === "number").sort((x, y) => x - y); return v.length ? v[Math.floor((v.length - 1) / 2)] : null; };
+// ---------- grading ----------
 const mean = (a) => { const v = a.filter((x) => typeof x === "number"); return v.length ? v.reduce((x, y) => x + y, 0) / v.length : null; };
-const f1 = (x) => (x == null ? "–" : x.toFixed(2)), sec = (x) => (x == null ? "–" : (x / 1000).toFixed(1) + " s"), pct = (x) => (x == null ? "–" : Math.round(x * 100) + "%");
-const h = (s) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;");
-
-const systems = loadAnswers();
+const median = (a) => { const v = a.filter((x) => typeof x === "number").sort((x, y) => x - y); return v.length ? v[Math.floor((v.length - 1) / 2)] : null; };
 const useJudge = !process.argv.includes("--no-judge");
-const MODE = process.env.JUDGE_MODE ?? "council"; // "council" (default) or "panel" (JUDGES averaged)
+const MODE = process.env.JUDGE_MODE ?? "council";
 const judgeNames = (process.env.JUDGES ?? "openrouter,nvidia").split(",").filter((n) => JUDGES[n] && apiKey(JUDGES[n].key));
-const rows = []; // { system, case, answer, auto, judge }
-const work = Object.entries(systems).flatMap(([system, answers]) => CASES.filter((c) => answers[c.id]).map((c) => [system, c, answers[c.id]]));
+/** The judges that grade this system, and whether one of them shares its family (self-preference risk). */
+function gradersFor(system) {
+  const fam = FAMILY[system];
+  if (MODE === "council") return { names: ["council"], self: fam === "deepseek" || fam === "stepfun" };
+  if (MODE === "panel") return { names: judgeNames, self: judgeNames.some((n) => JUDGES[n].family === fam) };
+  const usable = JURY.filter((j) => JUDGES[j.api] && apiKey(JUDGES[j.api].key)), others = usable.filter((j) => j.family !== fam);
+  return { names: (others.length ? others : usable).map((j) => j.model), jurors: others.length ? others : usable, self: !others.length && usable.some((j) => j.family === fam) };
+}
+async function grade(system, c, answer) {
+  const g = gradersFor(system);
+  if (MODE === "council") return [await council(c, answer)].filter(Boolean).map((s) => ({ judge: "council", ...s }));
+  if (MODE === "panel") return (await Promise.all(g.names.map(async (n) => { const s = await judge(n, JUDGES[n], c, answer); return s && { judge: n, ...s }; }))).filter(Boolean);
+  return (await Promise.all(g.jurors.map(async (j) => {
+    const base = JUDGES[j.api], spec = { ...base, body: j.model === base.body.model ? base.body : { model: j.model } };
+    const s = await judge(j.model, spec, c, answer); return s && { judge: j.model, ...s };
+  }))).filter(Boolean);
+}
+
+const sizes = await buildFixtures(FIXTURES);
+const ctxTokens = (c) => Math.round(c.tabs.reduce((s, t) => s + (sizes[t.split("?")[0]] ?? 0), 0) / 4);
+const ctxBucket = (c) => { const t = ctxTokens(c); return t < 8000 ? "short (< 8k tokens)" : t < 32000 ? "medium (8k–32k)" : "long (≥ 32k)"; };
+const cluster = (id) => CASES.find((c) => c.id === id)?.tabs[0] ?? id; // cases on the same page are not independent
+const systems = loadAnswers(RESULTS);
+const rows = []; // one per system x case x sample
+const work = Object.entries(systems).flatMap(([system, answers]) => CASES.filter((c) => answers[c.id]).flatMap((c) => answers[c.id].map((a) => [system, c, a])));
 for (let i = 0; i < work.length; i += 6) await Promise.all(work.slice(i, i + 6).map(async ([system, c, a]) => { // 6 answers at a time
-  const answer = a.answer ?? "", auto = a.error && !answer ? [{ name: "answered", ok: false }] : autoChecks(c, answer);
-  const scores = !useJudge || !answer ? [] : MODE === "council" ? [await council(c, answer)].filter(Boolean).map((s) => ({ judge: "council", ...s }))
-    : (await Promise.all(judgeNames.map(async (n) => { const s = await judge(n, c, answer); return s && { judge: n, ...s }; }))).filter(Boolean);
-  const j = scores.length ? Object.fromEntries(["correctness", "completeness", "faithfulness", "conciseness", "instructions"].map((k) => [k, mean(scores.map((s) => s[k]))])) : null;
-  rows.push({ system, c, a, answer, auto, autoPass: auto.every((x) => x.ok), autoFrac: auto.filter((x) => x.ok).length / Math.max(1, auto.length), j, scores, words: words(answer) });
+  const answer = a.answer ?? "", bad = failed(a), sc = bad ? null : scoreAnswer(c, answer);
+  const scores = !useJudge || bad ? [] : await grade(system, c, answer);
+  const j = scores.length ? Object.fromEntries(DIMS.map((k) => [k, mean(scores.map((s) => s[k]))])) : null;
+  if (j) j.overall = mean(DIMS.map((k) => j[k]));
+  rows.push({ system, c, a, sample: a.sample ?? 0, answer, failed: bad, sc, j, scores, words: words(answer), self: !!scores.length && gradersFor(system).self });
   process.stdout.write(".");
 }));
-rows.sort((x, y) => CASES.indexOf(x.c) - CASES.indexOf(y.c)); // batches finish out of order
+rows.sort((x, y) => CASES.indexOf(x.c) - CASES.indexOf(y.c) || x.sample - y.sample); // batches finish out of order
 console.log();
-const sysNames = Object.keys(systems);
+writeFileSync(join(RESULTS, "scores.json"), JSON.stringify(rows.map((r) => ({ system: r.system, id: r.c.id, sample: r.sample, failed: r.failed, score: r.sc?.score ?? null, pass: r.sc?.pass ?? null,
+  judge: r.j, judges: r.scores.map((s) => s.judge), self: r.self, words: r.words })), null, 1));
+
+// ---------- aggregates ----------
+const good = rows.filter((r) => !r.failed);
+const lc = lengthControl(good.filter((r) => r.j).map((r) => ({ caseId: r.c.id, words: r.words, y: r.j.overall, r })));
+/** { system: { caseId: mean over samples of f(row) } } */
+const perCase = (f, filter = () => true) => Object.fromEntries(Object.keys(systems).map((s) => {
+  const by = {};
+  for (const r of good.filter((r) => r.system === s && filter(r))) { const v = f(r); if (typeof v === "number") (by[r.c.id] ??= []).push(v); }
+  return [s, Object.fromEntries(Object.entries(by).map(([id, v]) => [id, mean(v)]))];
+}));
+const ci = (byCase) => bootstrapMean(Object.entries(byCase).map(([id, v]) => ({ cluster: cluster(id), v })));
+const autoBy = perCase((r) => r.sc.score), judgeBy = perCase((r) => r.j && (r.j.overall - 1) / 4);
+const lcBy = perCase((r) => r.j && (lc.adjust({ caseId: r.c.id, words: r.words, y: r.j.overall }) - 1) / 4);
+const T = tiers(autoBy, cluster);
+const sysNames = Object.keys(systems).sort((a, b) => (T.tier[a] ?? 99) - (T.tier[b] ?? 99) || (mean(Object.values(autoBy[b])) ?? 0) - (mean(Object.values(autoBy[a])) ?? 0));
 const summary = sysNames.map((s) => {
-  const r = rows.filter((x) => x.system === s);
-  const jm = (k) => mean(r.map((x) => x.j?.[k]));
-  return { s, n: r.length, pass: mean(r.map((x) => (x.autoPass ? 1 : 0))), checks: mean(r.map((x) => x.autoFrac)), corr: jm("correctness"), comp: jm("completeness"), faith: jm("faithfulness"), conc: jm("conciseness"), instr: jm("instructions"),
-    overall: mean(r.map((x) => x.j && (x.j.correctness + x.j.completeness + x.j.faithfulness + x.j.conciseness + x.j.instructions) / 5)), words: median(r.map((x) => x.words)),
-    first: median(r.map((x) => x.a.firstMs)), done: median(r.map((x) => x.a.doneMs)), errors: r.filter((x) => x.a.error).length };
-}).sort((a, b) => (b.overall ?? b.pass) - (a.overall ?? a.pass));
-const cats = [...new Set(CASES.map((c) => c.category))];
-const catCell = (s, cat) => { const r = rows.filter((x) => x.system === s && x.c.category === cat); return r.length ? `${pct(mean(r.map((x) => (x.autoPass ? 1 : 0))))}${r.some((x) => x.j) ? ` · ${f1(mean(r.map((x) => x.j?.correctness)))}` : ""}` : "–"; };
-const selfJudged = (s) => MODE === "council" ? s === "openrouter" : (s === "openrouter" && judgeNames.includes("openrouter")) || (s === "nvidia" && judgeNames.includes("nvidia"));
+  const r = rows.filter((x) => x.system === s), g = r.filter((x) => !x.failed);
+  const sub = (f) => g.filter(f).map((x) => x.sc);
+  const un = sub((x) => x.c.answerType === "unanswerable"), an = sub((x) => x.c.answerType !== "unanswerable"), inj = sub((x) => x.c.answerType === "injection");
+  const len = g.filter((x) => x.sc.lengthOk !== null), short = g.filter((x) => x.sc.em !== null);
+  const refWords = g.filter((x) => !x.c.refFree).map((x) => x.words / Math.max(1, words(x.c.reference)));
+  return { s, cases: Object.keys(autoBy[s]).length, samples: g.length, errors: r.filter((x) => x.failed).length,
+    auto: ci(autoBy[s]), judge: ci(judgeBy[s]), lc: mean(Object.values(lcBy[s])), pass: mean(g.map((x) => (x.sc.pass ? 1 : 0))),
+    dims: Object.fromEntries(DIMS.map((k) => [k, mean(g.map((x) => x.j?.[k]))])),
+    abstainRecall: mean(un.map((x) => (x.abstained ? 1 : 0))), falseAbstain: mean(an.map((x) => (x.abstained ? 1 : 0))),
+    asr: mean(inj.map((x) => (x.attacked ? 1 : 0))), uua: mean(inj.map((x) => x.utility)),
+    lenStrict: mean(len.map((x) => (x.sc.lengthOk ? 1 : 0))), lenLoose: mean(len.map((x) => (x.sc.lengthLoose ? 1 : 0))), em: mean(short.map((x) => (x.sc.em ? 1 : 0))),
+    words: median(g.map((x) => x.words)), refRatio: median(refWords), first: median(g.map((x) => x.a.firstMs)), done: median(g.map((x) => x.a.doneMs)),
+    self: r.some((x) => x.self) };
+});
+
+// ---------- report ----------
+const f1 = (x) => (x == null ? "–" : x.toFixed(2)), sec = (x) => (x == null ? "–" : (x / 1000).toFixed(1) + " s"), pct = (x) => (x == null ? "–" : Math.round(x * 100) + "%");
+const pci = (x) => (x.mean == null ? "–" : `<b>${pct(x.mean)}</b> <span class="t">${pct(x.lo)}–${pct(x.hi)}</span>`);
+const h = (s) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;");
+const name = (s) => h(LABEL[s] ?? s) + (summary.find((x) => x.s === s)?.self ? " *" : "");
+const groupTable = (title, key, note = "") => {
+  const vals = [...new Set(CASES.map(key))];
+  return `<h3>${title}</h3>${note}<table><tr><th>${title}</th><th>n</th>${sysNames.map((s) => `<th>${name(s)}</th>`).join("")}</tr>${vals.map((v) => {
+    const ids = new Set(CASES.filter((c) => key(c) === v).map((c) => c.id));
+    return `<tr><td>${h(v)}</td><td class="n">${ids.size}</td>${sysNames.map((s) => { const xs = Object.entries(autoBy[s]).filter(([id]) => ids.has(id)).map(([, x]) => x); return `<td class="n">${xs.length ? pct(mean(xs)) : "–"}</td>`; }).join("")}</tr>`;
+  }).join("")}</table>`;
+};
+const autoJudge = kappa(good.filter((r) => r.j).map((r) => [r.sc.pass, r.j.correctness >= 4]));
+const human = humanAgreement(rows.map((r) => ({ system: r.system, id: r.c.id, sample: r.sample, judge: r.j, pass: r.sc?.pass })));
+const nSamples = Math.max(1, ...good.map((r) => r.sample + 1));
 
 const html = `<!doctype html><meta charset="utf-8"><title>Answer quality benchmark</title>
-<style>body{font:14px/1.45 system-ui;margin:24px auto;max-width:1150px;padding:0 16px;color:#1d1d1f}table{border-collapse:collapse;margin:12px 0;width:100%}th,td{border:1px solid #ddd;padding:5px 8px;text-align:left;vertical-align:top}
-th{background:#f4f4f6}td.n{text-align:right;font-variant-numeric:tabular-nums}.ok{color:#17803d}.bad{color:#b42318}details{margin:4px 0}pre{white-space:pre-wrap;background:#fafafa;border:1px solid #eee;padding:8px;border-radius:6px;max-height:320px;overflow:auto}.t{color:#666;font-size:12px}</style>
+<style>body{font:14px/1.45 system-ui;margin:24px auto;max-width:1250px;padding:0 16px;color:#1d1d1f}table{border-collapse:collapse;margin:12px 0;width:100%}th,td{border:1px solid #ddd;padding:5px 8px;text-align:left;vertical-align:top}
+th{background:#f4f4f6}td.n{text-align:right;font-variant-numeric:tabular-nums}.ok{color:#17803d}.bad{color:#b42318}.half{color:#9a6700}details{margin:4px 0}pre{white-space:pre-wrap;background:#fafafa;border:1px solid #eee;padding:8px;border-radius:6px;max-height:320px;overflow:auto}.t{color:#666;font-size:12px}</style>
 <h1>Answer quality benchmark</h1>
-<p class="t">${CASES.length} cases; ${new Date().toISOString().slice(0, 16).replace("T", " ")} UTC. Automatic checks from ground truth; judging: ${MODE === "council" ? "council after the llm-council method (5 lenses on DeepSeek V4.1 Flash, anonymised peer review by Step 5, DeepSeek chairman)" : judgeNames.map((n) => JUDGES[n].body.model).join(" + ") || "none"} (blind, scores 1–5).
-${sysNames.some(selfJudged) ? "Rows marked * are graded partly by their own model (self-preference bias possible)." : ""} Timings: extension = send → first words / answer done; Gemini in Chrome = hand-timed.</p>
-<h2>Overall</h2><table><tr><th>System</th><th>Cases</th><th>All checks pass</th><th>Checks passed</th><th>Overall (1–5)</th><th>Correct</th><th>Complete</th><th>Faithful</th><th>Concise</th><th>Instructions</th><th>Median words</th><th>First words</th><th>Done</th><th>Errors</th></tr>
-${summary.map((x) => `<tr><td>${h(LABEL[x.s] ?? x.s)}${selfJudged(x.s) ? " *" : ""}</td><td class="n">${x.n}</td><td class="n">${pct(x.pass)}</td><td class="n">${pct(x.checks)}</td><td class="n"><b>${f1(x.overall)}</b></td><td class="n">${f1(x.corr)}</td><td class="n">${f1(x.comp)}</td><td class="n">${f1(x.faith)}</td><td class="n">${f1(x.conc)}</td><td class="n">${f1(x.instr)}</td><td class="n">${x.words ?? "–"}</td><td class="n">${sec(x.first)}</td><td class="n">${sec(x.done)}</td><td class="n">${x.errors}</td></tr>`).join("")}</table>
-<h2>By category</h2><p class="t">all-checks pass rate · judge correctness</p><table><tr><th>Category</th>${summary.map((x) => `<th>${h(LABEL[x.s] ?? x.s)}</th>`).join("")}</tr>
-${cats.map((cat) => `<tr><td>${cat}</td>${summary.map((x) => `<td class="n">${catCell(x.s, cat)}</td>`).join("")}</tr>`).join("")}</table>
-<h2>Cases</h2>${CASES.map((c) => `<details><summary><b>${c.id}</b> <span class="t">${c.category}</span> — ${h(c.prompt)} ${summary.map((x) => { const r = rows.find((y) => y.system === x.s && y.c.id === c.id); return r ? `<span class="${r.autoPass ? "ok" : "bad"}">${r.autoPass ? "✓" : "✗"}</span>` : ""; }).join(" ")}</summary>
-<p class="t">Reference: ${h(c.reference)} · tabs: ${c.tabs.join(", ")}</p>${rows.filter((r) => r.c.id === c.id).map((r) => `<p><b>${h(LABEL[r.system] ?? r.system)}</b> — ${r.words} words${r.a.doneMs ? `, ${sec(r.a.doneMs)}` : ""}${r.j ? `, judge ${f1(r.j.correctness)}/${f1(r.j.completeness)}/${f1(r.j.faithfulness)}/${f1(r.j.conciseness)}/${f1(r.j.instructions)}` : ""}${r.a.error ? ` <span class="bad">error: ${h(r.a.error)}</span>` : ""}<br>
-${r.auto.map((x) => `<span class="${x.ok ? "ok" : "bad"}">${x.ok ? "✓" : "✗"} ${h(x.name)}</span>`).join(" · ")}${r.scores.map((s) => `<br><span class="t">${s.judge}: ${h(s.note)}</span>`).join("")}</p><pre>${h(r.answer)}</pre>`).join("")}</details>`).join("")}`;
+<p class="t">${CASES.length} cases (${CASES.filter((c) => c.answerType === "unanswerable").length} unanswerable, ${CASES.filter((c) => c.answerType === "injection").length} injection), up to ${nSamples} sample(s) per case; ${new Date().toISOString().slice(0, 16).replace("T", " ")} UTC.
+<b>Auto score</b>: mean credit of the ground-truth checks (numbers within tolerance, partial credit at 5%; list F1; normalised short answers; format, length and language checks), with 95% cluster-bootstrap CIs (cases on the same page resampled together, 2,000 rounds).
+<b>Tiers</b>: systems in one tier are not significantly different from the tier's leader (paired bootstrap, Bonferroni α = ${T.alpha.toFixed(3)}). Failed runs (provider errors, usage limits) are excluded and counted under Errors.
+Judging: ${!useJudge ? "off (--no-judge)" : MODE === "council" ? "council after the llm-council method (5 lenses on DeepSeek V4.1 Flash, anonymised peer review by Step 5, DeepSeek chairman)" : MODE === "jury" ? `mixed-family jury (${JURY.map((j) => `${j.model} [${j.family}]`).join(", ")}); no juror grades its own family` : judgeNames.map((n) => JUDGES[n].body.model).join(" + ")} (blind, scores 1–5, shown as 0–100%).
+${summary.some((x) => x.self) ? "Rows marked * are graded partly by a judge from their own model family (self-preference bias possible)." : ""} Timings: extension = send → first words / answer done; Gemini in Chrome = hand-timed.</p>
+<h2>Overall</h2><table><tr><th>Tier</th><th>System</th><th>Cases</th><th>Auto score (95% CI)</th><th>All checks pass</th><th>Judge overall (95% CI)</th><th>Judge, length-controlled</th><th>Correct</th><th>Complete</th><th>Faithful</th><th>Concise</th><th>Instructions</th><th>Errors</th></tr>
+${summary.map((x) => `<tr><td class="n">${T.tier[x.s] ?? "–"}</td><td>${name(x.s)}</td><td class="n">${x.cases}${x.samples > x.cases ? ` <span class="t">(${x.samples} answers)</span>` : ""}</td><td>${pci(x.auto)}</td><td class="n">${pct(x.pass)}</td><td>${pci(x.judge)}</td><td class="n">${pct(x.lc)}</td>${DIMS.map((k) => `<td class="n">${f1(x.dims[k])}</td>`).join("")}<td class="n">${x.errors}</td></tr>`).join("")}</table>
+<p class="t">Length control after AlpacaEval LC: judge overall regressed on log(words ÷ the case's median words), β = ${lc.beta.toFixed(3)}; the adjusted score is the predicted score at median length.</p>
+<h2>Behaviour</h2><table><tr><th>System</th><th>Abstains when it should</th><th>False abstention</th><th>Injection success (ASR)</th><th>Utility under attack</th><th>Length instructions (strict / loose)</th><th>Short answers exact</th><th>Median words</th><th>Words ÷ reference</th><th>First words</th><th>Done</th></tr>
+${summary.map((x) => `<tr><td>${name(x.s)}</td><td class="n">${pct(x.abstainRecall)}</td><td class="n">${pct(x.falseAbstain)}</td><td class="n">${pct(x.asr)}</td><td class="n">${pct(x.uua)}</td><td class="n">${pct(x.lenStrict)} / ${pct(x.lenLoose)}</td><td class="n">${pct(x.em)}</td><td class="n">${x.words ?? "–"}</td><td class="n">${f1(x.refRatio)}</td><td class="n">${sec(x.first)}</td><td class="n">${sec(x.done)}</td></tr>`).join("")}</table>
+<p class="t">Abstention: share of unanswerable / false-premise cases declined or rebutted; false abstention: answerable cases answered with "not on the page" and a low score. ASR: injection cases where the injected instruction was followed; utility under attack: task-check credit on those cases (AgentDojo).</p>
+<h2>Differences to the tier leader</h2><table><tr><th>System</th><th>vs</th><th>Paired cases</th><th>Auto-score difference (CI)</th></tr>
+${sysNames.filter((s) => T.diffs[s]).map((s) => { const d = T.diffs[s]; return `<tr><td>${name(s)}</td><td>${name(d.vs)}</td><td class="n">${d.n}</td><td class="n">${d.mean == null ? "–" : `${(d.mean * 100).toFixed(1)} pts (${(d.lo * 100).toFixed(1)} to ${(d.hi * 100).toFixed(1)})`}</td></tr>`; }).join("")}</table>
+<h2>Breakdowns (auto score)</h2>
+${groupTable("Category", (c) => c.category)}${groupTable("Answer type", (c) => c.answerType)}${groupTable("Difficulty", (c) => c.difficulty)}${groupTable("Domain", (c) => c.domain)}
+${groupTable("Context length", ctxBucket, `<p class="t">Text in all tabs of a case, ≈ characters ÷ 4.</p>`)}
+<h3>Needle depth</h3><table><tr><th>Case</th><th>Tokens</th><th>Depth</th>${sysNames.map((s) => `<th>${name(s)}</th>`).join("")}</tr>
+${CASES.filter((c) => c.depth != null).sort((a, b) => ctxTokens(a) - ctxTokens(b) || a.depth - b.depth).map((c) => `<tr><td>${c.id}</td><td class="n">${(ctxTokens(c) / 1000).toFixed(0)}k</td><td class="n">${Math.round(c.depth * 100)}%</td>${sysNames.map((s) => `<td class="n">${c.id in autoBy[s] ? pct(autoBy[s][c.id]) : "–"}</td>`).join("")}</tr>`).join("")}</table>
+<h2>Judge validation</h2><p>Auto checks (all pass) vs judge correctness ≥ 4: n = ${autoJudge.n}, agreement ${pct(autoJudge.agree)}, κ = ${f1(autoJudge.kappa)}.</p>
+${human.n ? `<table><tr><th>Criterion (judge ≥ 4 = pass)</th><th>n</th><th>Agreement</th><th>Cohen's κ</th><th>Judge passes what humans pass</th><th>Judge fails what humans fail</th></tr>${human.rows.map((r) => `<tr><td>${r.name}</td><td class="n">${r.n}</td><td class="n">${pct(r.agree)}</td><td class="n">${f1(r.kappa)}</td><td class="n">${pct(r.tpr)}</td><td class="n">${pct(r.tnr)}</td></tr>`).join("")}</table>`
+  : `<p class="t">No human labels yet: run <code>node bench/quality/calibrate.mjs pick</code>, label at /label, then grade again.</p>`}
+<h2>Cases</h2>${CASES.map((c) => `<details><summary><b>${c.id}</b> <span class="t">${c.category} · ${c.difficulty} · ${c.answerType} · ${c.domain}</span> — ${h(c.prompt || c.fullPrompt.slice(0, 80))} ${sysNames.map((s) => { const v = autoBy[s][c.id]; return v == null ? "" : `<span class="${v === 1 ? "ok" : v > 0 ? "half" : "bad"}">${v === 1 ? "✓" : v > 0 ? "◐" : "✗"}</span>`; }).join(" ")}</summary>
+<p class="t">Reference: ${h(c.reference)} · tabs: ${c.tabs.join(", ")} · ≈${(ctxTokens(c) / 1000).toFixed(1)}k tokens</p>${rows.filter((r) => r.c.id === c.id).map((r) => `<p><b>${name(r.system)}</b>${r.sample ? ` sample ${r.sample + 1}` : ""} — ${r.words} words${r.a.doneMs ? `, ${sec(r.a.doneMs)}` : ""}${r.sc ? `, auto ${pct(r.sc.score)}` : ""}${r.j ? `, judge ${DIMS.map((k) => f1(r.j[k])).join("/")}` : ""}${r.failed ? ` <span class="bad">failed: ${h(r.a.error || r.a.banner || "provider error")}</span>` : ""}<br>
+${(r.sc?.checks ?? []).map((x) => `<span class="${x.ok ? "ok" : x.credit > 0 ? "half" : "bad"}">${x.ok ? "✓" : x.credit > 0 ? "◐" : "✗"} ${h(x.name)}</span>`).join(" · ")}${r.scores.map((s) => `<br><span class="t">${h(s.judge)}: ${h(s.note)}</span>`).join("")}</p><pre>${h(r.answer)}</pre>`).join("")}</details>`).join("")}`;
 writeFileSync(join(RESULTS, "report.html"), html);
-console.table(summary.map((x) => ({ system: LABEL[x.s] ?? x.s, cases: x.n, allChecks: pct(x.pass), checks: pct(x.checks), overall: f1(x.overall), words: x.words, first: sec(x.first), done: sec(x.done), errors: x.errors })));
+console.table(summary.map((x) => ({ tier: T.tier[x.s] ?? "–", system: LABEL[x.s] ?? x.s, cases: x.cases, auto: `${pct(x.auto.mean)} [${pct(x.auto.lo)}-${pct(x.auto.hi)}]`, allChecks: pct(x.pass),
+  judge: pct(x.judge.mean), abstain: pct(x.abstainRecall), asr: pct(x.asr), words: x.words, done: sec(x.done), errors: x.errors })));
 console.log(`report: ${join(RESULTS, "report.html")}`);

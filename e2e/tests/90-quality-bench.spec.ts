@@ -1,6 +1,7 @@
 // Quality benchmark runner (real AIs). Skipped unless E2E_REAL=1. One browser session per provider, every case in a new chat.
 //   E2E_REAL=1 BENCH_PROVIDERS=claude,codex BENCH_CASES=prod-json,long-multihop node e2e/run.mjs e2e/tests/90-quality-bench.spec.ts
-// Answers go to bench/results/extension-<provider>.jsonl (one line per case, newest run last).
+//   BENCH_SAMPLES=3 asks every case 3 times (in separate chats), for run-to-run variance and tighter confidence intervals.
+// Answers go to bench/results/extension-<provider>.jsonl (one line per case and sample, newest run last).
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test, expect, REAL, ROOT, type Ext, type Panel, type ProviderId } from "../fixtures";
@@ -8,11 +9,14 @@ import { test, expect, REAL, ROOT, type Ext, type Panel, type ProviderId } from 
 import { CASES } from "../../bench/quality/cases.mjs";
 // @ts-ignore
 import { startServer, BASE, RESULTS } from "../../bench/quality/serve.mjs";
+// @ts-ignore
+import { failed } from "../../bench/quality/score.mjs";
 
 const PROVIDERS = (process.env.BENCH_PROVIDERS ?? "claude,codex,gemini,nvidia,openrouter").split(",") as ProviderId[];
 const ONLY = process.env.BENCH_CASES ? new Set(process.env.BENCH_CASES.split(",")) : null;
 const cases = (CASES as any[]).filter((c) => !ONLY || ONLY.has(c.id));
 const RUN = process.env.BENCH_RUN ?? new Date().toISOString().replace(/[:.]/g, "-");
+const SAMPLES = Math.max(1, Number(process.env.BENCH_SAMPLES ?? 1) || 1);
 
 test.skip(!REAL, "quality benchmark: set E2E_REAL=1 to run with the real AIs");
 test.use({ setup: { flags: {}, config: { idleSeconds: 0 }, sync: {}, noHost: false, args: [] } });
@@ -21,10 +25,34 @@ let server: any;
 test.beforeAll(async () => { server = await startServer(); mkdirSync(RESULTS, { recursive: true }); });
 test.afterAll(async () => { if (server) await new Promise((r) => server.close(r)); });
 
-/** The answer as the user reads it: the markdown segments of the last assistant message, without thinking or buttons. */
+/**
+ * The answer as the user reads it: the markdown segments of the last assistant message, without thinking or buttons.
+ * innerText drops list markers and table pipes, so lists come back as "- " / "1. " lines and tables as markdown rows
+ * (the bullet, numbering and table checks need them).
+ */
 const answerText = (panel: Panel) => panel.page.evaluate(() => {
+  const text = (root: Element) => {
+    const out: string[] = [];
+    const walk = (n: Element) => {
+      for (const ch of [...n.children] as HTMLElement[]) {
+        if (ch.tagName === "UL" || ch.tagName === "OL") {
+          const start = Number(ch.getAttribute("start")) || 1;
+          [...ch.children].forEach((li, i) => out.push(`${ch.tagName === "OL" ? `${start + i}.` : "-"} ${(li as HTMLElement).innerText.trim()}`));
+        } else if (ch.tagName === "TABLE") {
+          [...(ch as HTMLTableElement).rows].forEach((r, i) => {
+            out.push(`| ${[...r.cells].map((c) => c.innerText.trim()).join(" | ")} |`);
+            if (i === 0) out.push(`|${[...r.cells].map(() => "---").join("|")}|`);
+          });
+        } else if (ch.classList.contains("code-block")) out.push("```\n" + (ch.querySelector("pre")?.innerText.trim() ?? "") + "\n```"); // without the language label and Copy button
+        else if (ch.children.length && !/^(P|H\d|PRE|BLOCKQUOTE)$/.test(ch.tagName)) walk(ch);
+        else out.push(ch.innerText.trim());
+      }
+    };
+    walk(root);
+    return out.filter(Boolean).join("\n");
+  };
   const last = [...document.querySelectorAll("#messages .msg.assistant")].at(-1);
-  return last ? [...last.querySelectorAll(".md")].map((e) => (e as HTMLElement).innerText.trim()).filter(Boolean).join("\n\n") : "";
+  return last ? [...last.querySelectorAll(".md")].map(text).filter(Boolean).join("\n\n") : "";
 });
 
 async function openCaseTabs(ext: Ext, c: any) {
@@ -35,13 +63,17 @@ async function openCaseTabs(ext: Ext, c: any) {
 }
 
 for (const provider of PROVIDERS) test(`quality: ${provider}`, async ({ ext }) => {
-  test.setTimeout(cases.length * 300_000);
+  test.setTimeout(cases.length * SAMPLES * 300_000);
   const out = join(RESULTS, `extension-${provider}.jsonl`);
-  // Resume: cases already answered without an error are skipped (BENCH_REDO=1 asks everything again).
-  const done = new Set(!process.env.BENCH_REDO && existsSync(out) ? readFileSync(out, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)).filter((r) => !r.error && r.answer).map((r) => r.id) : []);
+  // Resume: samples already answered (no error, no provider failure such as a usage limit) are skipped; BENCH_REDO=1 asks everything again.
+  const good = new Map<string, Set<number>>();
+  if (!process.env.BENCH_REDO && existsSync(out)) for (const r of readFileSync(out, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l))) {
+    if (!failed(r)) { if (!good.has(r.id)) good.set(r.id, new Set()); good.get(r.id)!.add(r.sample ?? 0); }
+  }
+  const todo = cases.flatMap((c) => Array.from({ length: SAMPLES }, (_, s) => [c, s] as [any, number]).filter(([, s]) => !good.get(c.id)?.has(s)));
   let panel: Panel | undefined;
-  for (const c of cases.filter((c) => !done.has(c.id))) {
-    const rec: any = { run: RUN, provider, id: c.id, category: c.category, at: new Date().toISOString() };
+  for (const [c, sample] of todo) {
+    const rec: any = { run: RUN, provider, id: c.id, sample, category: c.category, at: new Date().toISOString() };
     try {
       for (const p of ext.context.pages()) if (!p.url().startsWith("chrome-extension://") && p.url() !== "about:blank") await p.close().catch(() => {});
       const pages = await openCaseTabs(ext, c);
@@ -56,9 +88,9 @@ for (const provider of PROVIDERS) test(`quality: ${provider}`, async ({ ext }) =
         await panel.ready(240_000);
       }
       await expect(panel.provider(provider)).toHaveAttribute("aria-pressed", "true");
-      for (const p of pages.slice(1)) { // attach the other tabs with @, by title
+      for (const [i, p] of pages.slice(1).entries()) { // attach the other tabs with @: the query is the URL path (no spaces), the option shows the title
         const title = await p.title();
-        await panel.input.fill(`@${title}`);
+        await panel.input.fill(`@/f/${c.tabs[i + 1].split("?")[0]}`);
         const option = panel.page.locator("#mentions li").filter({ hasText: title });
         await expect(option.first()).toBeVisible({ timeout: 10_000 });
         await panel.press(option.first());
@@ -91,11 +123,12 @@ for (const provider of PROVIDERS) test(`quality: ${provider}`, async ({ ext }) =
       Object.assign(rec, { firstMs: r.first, doneMs: r.done, answer: await answerText(panel) });
       const banner = (await panel.banner.isVisible()) ? (await panel.banner.innerText()).trim() : "";
       if (banner) rec.banner = banner;
+      if (failed(rec)) rec.error = `provider failure: ${(banner || rec.answer || "empty answer").split("\n")[0].slice(0, 200)}`; // e.g. a usage limit; asked again on the next run
     } catch (e) {
       rec.error = String((e as Error).message).split("\n")[0].slice(0, 300);
       if (panel) rec.answer = await answerText(panel).catch(() => "");
     }
     appendFileSync(out, JSON.stringify(rec) + "\n");
-    console.log(`[bench] ${provider} ${c.id}: ${rec.error ? "ERROR " + rec.error : `${rec.doneMs} ms, ${String(rec.answer).split(/\s+/).filter(Boolean).length} words`}`);
+    console.log(`[bench] ${provider} ${c.id}${SAMPLES > 1 ? ` #${sample + 1}` : ""}: ${rec.error ? "ERROR " + rec.error : `${rec.doneMs} ms, ${String(rec.answer).split(/\s+/).filter(Boolean).length} words`}`);
   }
 });
