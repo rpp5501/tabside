@@ -27,6 +27,7 @@ interface Session {
   sentContext?: Map<string, string>; // source key -> content hash already sent in this chat
   pcAccess: boolean;
   promptStarted?: number; // set until the first reply text, for the timing log
+  saved?: boolean; // a turn finished, so the agent has stored the chat (Codex keeps nothing before that)
 }
 
 const LEAN_DISALLOWED_TOOLS = [
@@ -171,6 +172,9 @@ export class Helper {
   private autoAllowReadTools = true;
   private removals = new Set<Promise<unknown>>();
   private resumingRemotes = new Set<string>();
+  // What a closed chat had already sent, by provider:remoteId: reopening it (switching back to its tab) resumes an agent
+  // session that still has those pages, so they go as one-line notes instead of again in full.
+  private sentByRemote = new Map<string, Map<string, string>>();
   private signIns = new Map<ProviderId, { requestId?: string }>();
 
   constructor(private write: (msg: HelperToPanel) => void) {}
@@ -380,9 +384,12 @@ export class Helper {
         };
         session.adapter = adapter;
         const started = performance.now();
-        const reply = adapter.capabilities.sessionCapabilities?.resume != null ?
-          await adapter.connection.agent.request<ResumeSessionResponse>("session/resume", request) :
-          await adapter.connection.agent.request<LoadSessionResponse>("session/load", request);
+        const reply = await (adapter.capabilities.sessionCapabilities?.resume != null ?
+          adapter.connection.agent.request<ResumeSessionResponse>("session/resume", request) :
+          adapter.connection.agent.request<LoadSessionResponse>("session/load", request)).catch(error => {
+          if (session.saved) throw error;
+          return this.restart(id, session, request, previous); // nothing stored yet ("no rollout found"), so nothing to lose
+        });
         if (this.closing || adapter.connection.signal.aborted) throw new Error("Adapter disconnected");
         timing(`${adapter.provider} wake suspended session ${since(started)}`);
         session.suspended = false;
@@ -396,6 +403,26 @@ export class Helper {
       }
     })().finally(() => { session.restoring = undefined; });
     await session.restoring;
+  }
+
+  /** A fresh agent session in place of one that was never stored: same chat, directory and settings. */
+  private async restart(id: string, session: Session, request: { sessionId: string; cwd: string; mcpServers: McpServer[] }, previous: ConfigOption[]): Promise<{ configOptions?: SessionConfigOption[] | null }> {
+    const { sessionId: _, ...fresh } = request;
+    const agent = session.adapter.connection.agent;
+    const reply = await agent.request<{ sessionId: string; configOptions?: SessionConfigOption[] | null }>("session/new", fresh);
+    session.remoteId = reply.sessionId;
+    session.sentContext = undefined; // the new agent session has seen none of the pages
+    let raw = reply.configOptions;
+    for (const old of previous) {
+      const now = configOptions(raw).find(o => o.id === old.id);
+      if (now && now.currentValue !== old.currentValue && now.options.some(o => o.value === old.currentValue)) {
+        raw = (await agent.request<{ configOptions?: SessionConfigOption[] | null }>("session/set_config_option", { sessionId: session.remoteId, configId: old.id, value: old.currentValue })).configOptions ?? raw;
+      }
+    }
+    timing(`${session.adapter.provider} unsaved chat restarted as a new session`);
+    // The panel saves the new remote id for chat history.
+    this.send({ type: "session_started", sessionId: id, provider: session.adapter.provider, promptCapabilities: session.adapter.promptCapabilities, remoteSessionId: session.remoteId });
+    return { configOptions: raw };
   }
 
   private async newSession(provider: ProviderId, correlation: { requestId?: string }): Promise<void> {
@@ -465,6 +492,8 @@ export class Helper {
         titles: new Map(),
         options: [],
         pcAccess,
+        saved: true,
+        sentContext: this.sentByRemote.get(key),
       };
       this.sessions.set(id, session);
       const request = {
@@ -537,6 +566,11 @@ export class Helper {
     // and prompt()'s finally then removes the session. Otherwise remove it now.
     const draining = session.busy && !session.suspended;
     if (draining) session.closing = true; else this.sessions.delete(id);
+    if (session.saved && !session.busy && session.sentContext?.size) { // a cancelled turn may not be in the agent's history
+      const key = `${session.adapter.provider}:${session.remoteId}`;
+      this.sentByRemote.delete(key); this.sentByRemote.set(key, session.sentContext);
+      if (this.sentByRemote.size > 50) this.sentByRemote.delete(this.sentByRemote.keys().next().value!);
+    }
     this.cancelPending(id, true);
     // Without this the agent's process for the chat (Claude: a CLI, ~300 MB) lives until the adapter idles out.
     // Cancel a running turn first: a reopened panel resumes this same agent session, and the old answer must not
@@ -730,6 +764,7 @@ export class Helper {
       if (session.cancelled) { this.send({ type: "turn_done", sessionId: msg.sessionId, stopReason: "cancelled" }); return; }
       timing(`${session.adapter.provider} prompt prepared ${since(started)}`);
       const result = await session.adapter.connection.agent.request("session/prompt", { sessionId: session.remoteId, prompt });
+      if (result.stopReason !== "cancelled") session.saved = true;
       for (const [key, value] of newlySent) sent.set(key, value);
       timing(`${session.adapter.provider} turn done ${since(started)}`);
       if ((result as { _meta?: unknown })._meta) {

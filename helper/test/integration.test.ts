@@ -389,15 +389,34 @@ for (const text of ["wait", "permission"]) test(`idle timer protects active turn
   await until(async () => !alive(original));
 });
 
-test("failed resume tells the panel to start a new chat", { timeout: 20_000 }, async t => {
+test("a chat with no finished turn whose resume fails restarts as a new agent session with its settings", { timeout: 20_000 }, async t => {
+  const h = await harness(t, "resume-fail", false, 0.15); // like Codex: "no rollout found" for a chat never sent
+  const sessionId = await h.session(); await h.next("session_config");
+  h.send({ type: "set_config", sessionId, optionId: "model", value: "large" }); await h.next("session_config");
+  const original = (await h.records()).find(r => r.method === "launch").pid;
+  await until(async () => !alive(original));
+  h.send({ type: "prompt", sessionId, text: "after idle" });
+  const restarted = await h.next("session_started");
+  assert.equal(restarted.sessionId, sessionId);
+  assert.equal((await h.next("text_delta")).text, "echo:after idle"); await h.next("turn_done");
+  assert.equal(h.messages.some(m => m.type === "error"), false);
+  const records = await h.records(), fresh = records.filter(r => r.method === "session/new").at(-1);
+  assert.equal(records.filter(r => r.method === "session/new").length, 2);
+  assert.equal(restarted.remoteSessionId, records.find(r => r.method === "session/prompt").params.sessionId);
+  assert.equal(fresh.params.cwd, records.find(r => r.method === "session/new").params.cwd);
+  assert.deepEqual(records.filter(r => r.method === "session/set_config_option").at(-1).params, { sessionId: restarted.remoteSessionId, configId: "model", value: "large" });
+});
+
+test("failed resume of a stored chat tells the panel to start a new chat", { timeout: 20_000 }, async t => {
   const h = await harness(t, "resume-fail", false, 0.15);
   const sessionId = await h.session();
+  h.send({ type: "prompt", sessionId, text: "first" }); await h.next("turn_done"); // stored by the agent
   const original = (await h.records()).find(r => r.method === "launch").pid;
   await until(async () => !alive(original));
   h.send({ type: "prompt", sessionId, text: "after idle" });
   assert.match((await h.next("error")).message, /start a new (chat|session)/i);
   assert.equal((await h.next("turn_done")).stopReason, "error");
-  assert.equal((await h.records()).some(r => r.method === "session/prompt"), false);
+  assert.equal((await h.records()).filter(r => r.method === "session/prompt").length, 1);
   h.send({ type: "prompt", sessionId, text: "retry" });
   assert.match((await h.next("error")).message, /start a new (chat|session)/i);
   await h.next("turn_done");

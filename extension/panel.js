@@ -1022,6 +1022,10 @@ function onMessage(m) {
       renderSignIn();
       break;
     case "session_started":
+      if (state.sessionId && m.sessionId === state.sessionId) { // the agent replaced a chat it never stored: keep history pointing at the new one
+        if (state.currentChat) { state.currentChat.remoteSessionId = m.remoteSessionId; saveCurrentChat(); }
+        break;
+      }
       if (m.provider !== state.provider || state.sessionId) break;
       state.sessionId = m.sessionId;
       state.sessionPending = false;
@@ -1163,8 +1167,37 @@ function setAutoTab(tab) {
   renderChips();
 }
 
+// A chat belongs to the tab it was used on, as in Gemini in Chrome: another tab gets its own new chat (instead of its
+// page joining the old conversation), and coming back reopens that tab's chat. An empty chat just follows the tab.
+const tabChats = new Map(); // tabId -> { chat id, tabs the user added with @ }, for this panel's lifetime
+let shownTabId = null;
+async function tabActivated(tab) {
+  if (tab.url?.startsWith(chrome.runtime.getURL(""))) return; // the panel's own page opened in a tab is not a site
+  const left = shownTabId;
+  shownTabId = tab.id;
+  if (state.running) return; // an answer is streaming: leave the chat (and its tab) alone
+  if (state.currentChat?.messages?.length && left != null) {
+    tabChats.set(left, { id: state.currentChat.id, tabs: [...state.chips.keys()].filter((id) => id !== state.autoTabId) });
+  }
+  const own = tabChats.get(tab.id);
+  if (own && own.id !== state.currentChat?.id) {
+    const chat = (await loadAllChats()).find((c) => c.id === own.id);
+    if (chat && shownTabId === tab.id) {
+      await openChat(chat);
+      for (const t of await Promise.all(own.tabs.map((id) => chrome.tabs.get(id).catch(() => null)))) if (t && state.chips.size < MAX_TABS) state.chips.set(t.id, t);
+      return renderChips();
+    }
+  }
+  if (state.currentChat?.messages?.length && own?.id !== state.currentChat.id) return newChat();
+  setAutoTab(tab);
+  prewarm(1000); // a PDF tab is fetched before the question
+}
+
 if (!isMock && chrome.tabs?.onActivated) {
-  chrome.tabs.onActivated.addListener(({ tabId }) => chrome.tabs.get(tabId).then((tab) => { setAutoTab(tab); prewarm(1000); }, () => {})); // a PDF tab is fetched before the question
+  queryTabs({ active: true, lastFocusedWindow: true }).then((t) => { shownTabId ??= t[0]?.id ?? null; }, () => {});
+  let panelWindow = null; // the side panel belongs to one window; tab switches elsewhere are not ours
+  chrome.windows?.getCurrent?.().then((w) => { panelWindow = w.id; }, () => {});
+  chrome.tabs.onActivated.addListener(({ tabId, windowId }) => { if (panelWindow == null || windowId === panelWindow) chrome.tabs.get(tabId).then(tabActivated, () => {}); });
   // Keep chips current when a tab navigates (the chip shows the page the AI will read).
   chrome.tabs.onUpdated?.addListener((tabId, change, tab) => {
     if (state.chips.has(tabId) && (change.title || change.url)) { state.chips.set(tabId, tab); renderChips(); }

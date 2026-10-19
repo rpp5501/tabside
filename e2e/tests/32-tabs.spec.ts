@@ -258,3 +258,26 @@ test("a very large combined context is truncated with an announcement to the mod
     expect(visible.join("\n"), "user-visible truncation notice").toMatch(/truncat|omitted|too (large|long)|partial|not (fully )?included|cut/i);
   });
 });
+
+test("a chat stays with its tab: another tab gets a new chat, and coming back reopens the first one", async ({ ext }) => {
+  await timed("chat-per-tab", async () => {
+    const a = await factTab(ext, 1); const b = await factTab(ext, 2);
+    await a.bringToFront();
+    const panel = await ext.openPanel({ over: a });
+    await panel.ready();
+    await panel.askTimed("about tab one");
+    await b.bringToFront(); // the old chat must not pick up tab two
+    await panel.ready();
+    await expect(panel.page.locator("#messages .msg.user")).toHaveCount(0);
+    await expect(panel.chips).toHaveText([/Tabfact02/]);
+    await panel.askTimed("about tab two");
+    expect(lastIds(ext)).toHaveLength(1);
+    await a.bringToFront(); // back to tab one: its conversation returns
+    await expect(panel.page.locator("#messages .msg.user")).toHaveText(["about tab one"]);
+    await panel.ready();
+    await expect(panel.chips).toHaveText([/Tabfact01/]);
+    await b.bringToFront();
+    await expect(panel.page.locator("#messages .msg.user")).toHaveText(["about tab two"]);
+    expect(panel.errors).toEqual([]);
+  });
+});

@@ -16,6 +16,11 @@ test("openai-acp streams answers and thoughts, sends images and history, reports
       const body = JSON.parse(raw); bodies.push({ body, auth: req.headers.authorization });
       if (body.messages.at(-1).content[0]?.text === "fail") { res.writeHead(429); res.end("rate limited"); return; }
       res.writeHead(200, { "Content-Type": "text/event-stream" });
+      if (body.messages.at(-1).content[0]?.text === "hard sum") { // reasoning uses up max_tokens before any answer
+        res.write(`data: ${JSON.stringify({ choices: [{ delta: { reasoning_content: "step 1" } }] })}\n\n`);
+        res.write(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: "length" }] })}\n\n`);
+        res.end("data: [DONE]\n\n"); return;
+      }
       for (const delta of [{ reasoning_content: "hmm" }, { content: "Hel" }, { content: "lo" }]) res.write(`data: ${JSON.stringify({ choices: [{ delta }] })}\n\n`);
       res.end("data: [DONE]\n\n");
     });
@@ -44,10 +49,15 @@ test("openai-acp streams answers and thoughts, sends images and history, reports
   const updates = lines.filter(l => l.method === "session/update").map(l => [l.params.update.sessionUpdate, l.params.update.content.text]);
   assert.deepEqual(updates, [["agent_thought_chunk", "hmm"], ["agent_message_chunk", "Hel"], ["agent_message_chunk", "lo"]]);
   assert.equal(bodies[0].auth, "Bearer k123");
+  assert.equal(bodies[0].body.max_tokens, 32768); // room for reasoning before the answer
   assert.deepEqual(bodies[0].body.messages[0].content[1], { type: "image_url", image_url: { url: "data:image/png;base64,AAA" } });
   await call("session/prompt", { sessionId, prompt: [{ type: "text", text: "again" }] });
   assert.deepEqual(bodies[1].body.messages.map((m: any) => m.role), ["user", "assistant", "user"]); // history carried
   assert.equal(bodies[1].body.messages[1].content, "Hello");
+  // Out of output tokens while reasoning: the user is told why there is no answer, and history skips the empty turn.
+  const cut = lines.length, hard = await call("session/prompt", { sessionId, prompt: [{ type: "text", text: "hard sum" }] });
+  assert.equal(hard.result.stopReason, "max_tokens");
+  assert.match(lines.slice(cut).find(l => l.params?.update?.sessionUpdate === "agent_message_chunk").params.update.content.text, /output budget/);
   const failed = await call("session/prompt", { sessionId, prompt: [{ type: "text", text: "fail" }] });
   assert.match(failed.error.message, /HTTP 429 rate limited/);
   assert.doesNotMatch(failed.error.message, /k123/); // the key never appears in errors

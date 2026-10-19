@@ -614,7 +614,8 @@ test("switching tab PDF -> HTML -> PDF: the chip follows, the HTML page is not t
   expect(resources(ext)).toContain("MARKA-2");
   const afterPdf = hits.length;
 
-  await html.bringToFront();
+  await html.bringToFront(); // its own new chat
+  await panel.ready();
   await expect(panel.chips).toHaveText([/Alpha Page/]);
   await panel.askTimed("what is on this page?");
   expect(resources(ext), "HTML tab got a PDF resource").toBe("");
@@ -622,7 +623,8 @@ test("switching tab PDF -> HTML -> PDF: the chip follows, the HTML page is not t
   expect(lastImage(ext), "PDF screenshot attached for an HTML tab").toBeUndefined();
   expect(await bannerText(panel)).toBe("");
 
-  await pdf.bringToFront();
+  await pdf.bringToFront(); // back to the PDF tab's chat, whose agent session already has the document
+  await panel.ready();
   await expect(panel.chips).toHaveText([/doc\.pdf/]);
   const q = await panel.askTimed("and page 3?");
   metric("pdf31", "back on the PDF tab: question -> done (cached)", q.done);
@@ -630,6 +632,6 @@ test("switching tab PDF -> HTML -> PDF: the chip follows, the HTML page is not t
   // A cheap freshness check (HEAD/validators) is allowed; re-downloading the body is not.
   expect(hits.slice(afterPdf).filter(h => h.startsWith("GET")), "PDF fetched again after tab switch").toEqual([]);
   expect(fetchResults(ext).at(-1)!.msg.result.cached).toBe(true);
-  expect(ext.nm("document_ready", "out")).toHaveLength(1);
+  expect(new Set(ext.nm("document_ready", "out").map(m => m.msg.docId)).size, "one document, announced once per chat").toBe(1);
   expect(panel.errors).toEqual([]);
 });
