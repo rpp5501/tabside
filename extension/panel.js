@@ -9,6 +9,7 @@ const PROVIDERS = [
   { id: "codex", label: "ChatGPT" },
   { id: "gemini", label: "Gemini" },
   { id: "nvidia", label: "Step 5 (NIM)" },
+  { id: "openrouter", label: "DeepSeek V4.1 Flash" },
 ];
 const SIGN_IN_LABEL = { signed_in: "signed in", signed_out: "signed out", unknown: "sign-in unknown" };
 

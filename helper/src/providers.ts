@@ -6,12 +6,12 @@ import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import type { ProviderId, ProviderStatus, SignInState } from "../../shared/protocol.js";
 
-export const PROVIDER_IDS: ProviderId[] = ["claude", "codex", "gemini", "nvidia"];
+export const PROVIDER_IDS: ProviderId[] = ["claude", "codex", "gemini", "nvidia", "openrouter"];
 export interface Command { command: string; args: string[] }
 export interface Config { pcAccess?: boolean; geminiAcpPath?: string; idleSeconds?: number; pyiCache?: boolean; sweepStaleMei?: boolean; contextChars?: Partial<Record<ProviderId, number>>; providers?: Partial<Record<ProviderId, Command>> }
 
 // Characters of page/PDF text inlined per turn: Claude's window is 1M tokens, Codex's about 258k usable.
-const DEFAULT_CONTEXT_CHARS: Record<ProviderId, number> = { claude: 400_000, codex: 300_000, gemini: 400_000, nvidia: 100_000 };
+const DEFAULT_CONTEXT_CHARS: Record<ProviderId, number> = { claude: 400_000, codex: 300_000, gemini: 400_000, nvidia: 100_000, openrouter: 100_000 };
 export function contextBudget(config: Config, provider: ProviderId): number { return config.contextChars?.[provider] ?? DEFAULT_CONTEXT_CHARS[provider]; }
 
 export async function loadConfig(): Promise<Config> {
@@ -41,20 +41,27 @@ export async function loadConfig(): Promise<Config> {
   }
 }
 
-const NIM_URL = "https://integrate.api.nvidia.com/v1/chat/completions", NIM_MODEL = "stepfun-ai/step-5-preview";
+// Comparison providers on OpenAI-compatible APIs (helper/src/openai-acp.ts), offered only when the user has set the key.
+const API_PROVIDERS: Partial<Record<ProviderId, { url: string; model: string; key: string; options: string; extra?: object }>> = {
+  nvidia: { url: "https://integrate.api.nvidia.com/v1/chat/completions", model: "stepfun-ai/step-5-preview", key: "NVIDIA_API_KEY", options: "images" },
+  // DeepSeek V4.1 Flash through OpenRouter, pinned to the Relace endpoint (no fallbacks); reasoning on and handed back each turn.
+  openrouter: { url: "https://openrouter.ai/api/v1/chat/completions", model: "deepseek/deepseek-v4.1-flash-1017", key: "OPENROUTER_API_KEY", options: "reasoning",
+    extra: { provider: { only: ["relace"], allow_fallbacks: false } } },
+};
 // The key from the environment, or (Windows) from the user's registry environment, so `setx` works without restarting Chrome.
-export function nvidiaKey(): string | undefined {
-  if (process.env.NVIDIA_API_KEY) return process.env.NVIDIA_API_KEY;
+export function apiKey(name: string): string | undefined {
+  if (process.env[name]) return process.env[name];
   if (process.platform !== "win32") return undefined;
-  try { return /NVIDIA_API_KEY\s+REG_\w+\s+(\S+)/.exec(execFileSync("reg", ["query", "HKCU\\Environment", "/v", "NVIDIA_API_KEY"], { encoding: "utf8", windowsHide: true }))?.[1]; }
+  try { return new RegExp(`${name}\\s+REG_\\w+\\s+(\\S+)`).exec(execFileSync("reg", ["query", "HKCU\\Environment", "/v", name], { encoding: "utf8", windowsHide: true, stdio: ["ignore", "pipe", "ignore"] }))?.[1]; }
   catch { return undefined; }
 }
+export const nvidiaKey = () => apiKey("NVIDIA_API_KEY");
 
 export function providerCommand(id: ProviderId, config: Config): Command | undefined {
   if (config.providers?.[id]) return config.providers[id];
   if (id === "gemini") return config.geminiAcpPath ? { command: config.geminiAcpPath, args: [] } : undefined;
-  // Comparison provider: NVIDIA NIM's OpenAI-compatible API, offered only when the user has set NVIDIA_API_KEY.
-  if (id === "nvidia") return nvidiaKey() ? { command: process.execPath, args: [fileURLToPath(new URL("./openai-acp.js", import.meta.url)), NIM_URL, NIM_MODEL, "NVIDIA_API_KEY"] } : undefined;
+  const api = API_PROVIDERS[id];
+  if (api) return apiKey(api.key) ? { command: process.execPath, args: [fileURLToPath(new URL("./openai-acp.js", import.meta.url)), api.url, api.model, api.key, api.options] } : undefined;
   const name = id === "claude" ? "claude-agent-acp" : "codex-acp";
   const manifest = createRequire(import.meta.url).resolve(`@agentclientprotocol/${name}/package.json`);
   const pkg = JSON.parse(readFileSync(manifest, "utf8"));
@@ -91,7 +98,9 @@ export function adapterEnvironment(pcAccess = true, provider?: ProviderId): Node
     if (process.env[key] !== undefined) env[key] = process.env[key];
   }
   if (provider === "claude") env.ENABLE_TOOL_SEARCH = "false";
-  if (provider === "nvidia") env.NVIDIA_API_KEY = nvidiaKey();
+  const api = provider && API_PROVIDERS[provider];
+  if (api) env[api.key] = apiKey(api.key); // only that provider's own key
+  if (api?.extra) env.AISP_API_EXTRA = JSON.stringify(api.extra); // extra request fields (e.g. OpenRouter provider routing)
   if (!pcAccess && provider === "codex") {
     env.INITIAL_AGENT_MODE = "read-only";
     env.CODEX_CONFIG = JSON.stringify({

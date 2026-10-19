@@ -7,10 +7,10 @@ test("cold start: helper connects, providers are listed, a session starts, the f
   await panel.ready();
 
   await expect(panel.banner).toBeHidden();
-  for (const p of ["claude", "codex", "gemini", "nvidia"] as const) await expect(panel.provider(p)).toBeEnabled();
+  for (const p of ["claude", "codex", "gemini", "nvidia", "openrouter"] as const) await expect(panel.provider(p)).toBeEnabled();
   await expect(panel.provider("claude")).toHaveAttribute("aria-pressed", "true");
   await expect(panel.messages).toContainText("Ask about this page");
-  expect(ext.nm("providers", "out")[0].msg.providers.map((p: any) => [p.id, p.installed])).toEqual([["claude", true], ["codex", true], ["gemini", true], ["nvidia", true]]); // nvidia is stubbed in tests
+  expect(ext.nm("providers", "out")[0].msg.providers.map((p: any) => [p.id, p.installed])).toEqual([["claude", true], ["codex", true], ["gemini", true], ["nvidia", true], ["openrouter", true]]); // API providers are stubbed in tests
   expect(ext.nm("hello_ack", "out")[0].msg.version).toBe(1);
   expect(ext.nm("new_session", "in")).toHaveLength(1); // exactly one session for one panel open
   expect(ext.agent("initialize")).toHaveLength(1); // adapter launched lazily, once
