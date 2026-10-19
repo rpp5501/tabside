@@ -135,7 +135,7 @@ async function initSkills() {
       if (!s.custom) {
         const tag = document.createElement("span");
         tag.className = "tag";
-        tag.textContent = "Built-in";
+        tag.textContent = s.style ? "Built-in · answer style" : "Built-in";
         li.append(tag, button(s.hidden ? "Show" : "Hide", `${s.hidden ? "Show" : "Hide"} ${s.name}`, () => run(() => setBuiltinHidden(s.id, !s.hidden))));
       } else {
         li.append(

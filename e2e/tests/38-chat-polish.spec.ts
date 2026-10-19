@@ -73,3 +73,43 @@ test("jump to latest: appears when scrolled up, returns to the bottom and hides"
   await expect(jump).toBeHidden();
   await expect.poll(() => m.evaluate(e => e.scrollHeight - e.scrollTop - e.clientHeight)).toBeLessThan(40);
 });
+
+test("answer styles: /adhd stays on for the chat, is sent once to the AI, and can be turned off from its chip", async ({ ext }) => {
+  const panel = await ext.openPanel();
+  await panel.ready();
+  await panel.input.fill("/adhd");
+  const options = panel.page.locator("#mentions li[role=option]");
+  await expect(options).toHaveText(["ADHD-friendly answers — stays on for this chat"]);
+  await panel.input.press("Enter");
+  await expect(panel.input).toHaveValue(""); // switched on, not typed into the message
+  const chip = panel.page.locator("#styles li");
+  await expect(chip).toHaveText(/ADHD-friendly answers/);
+  const text = () => ext.prompts().at(-1)!.blocks.map((b: any) => b.text ?? "").join("\n");
+  await panel.askTimed("first question");
+  expect(text()).toContain("<answer-style>");
+  expect(text()).toContain("The reader has ADHD");
+  await panel.askTimed("second question");
+  expect(text(), "sent once per chat, not with every message").not.toContain("<answer-style>");
+  await panel.press(chip.getByRole("button", { name: "Turn off ADHD-friendly answers" }));
+  await expect(chip).toHaveCount(0);
+  await panel.askTimed("third question");
+  expect(text()).toContain("no longer apply");
+  expect(panel.errors).toEqual([]);
+});
+
+test("collapsed controls: one slim row with the current AI, expands and remembers the choice", async ({ ext }) => {
+  const panel = await ext.openPanel();
+  await panel.ready();
+  const toggle = panel.page.locator("#controls-toggle");
+  await expect(toggle).toHaveAttribute("aria-expanded", "true"); // the harness starts expanded
+  await panel.press(toggle);
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await expect(panel.page.locator("#providers")).toBeHidden();
+  await expect(panel.page.locator("#controls-summary")).toHaveText(/^Claude/);
+  expect(await panel.page.locator("header").evaluate(e => e.getBoundingClientRect().height)).toBeLessThan(44);
+  const again = await ext.openPanel();
+  await again.ready();
+  await expect(again.page.locator("#controls-toggle")).toHaveAttribute("aria-expanded", "false"); // remembered
+  await again.press(again.page.locator("#controls-toggle"));
+  await expect(again.page.locator("#providers")).toBeVisible();
+});

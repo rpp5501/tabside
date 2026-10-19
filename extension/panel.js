@@ -200,7 +200,33 @@ function getOptionLabel(opt) {
   return opt.name || opt.id;
 }
 
+// ---- collapsible controls: collapsed, the top is one slim row "● Claude · Sonnet ⌄" + History + New chat ----
+const COLLAPSE_KEY = "controlsCollapsed";
+function setCollapsed(on, save = true) {
+  document.body?.classList?.toggle("controls-collapsed", on);
+  const t = $("controls-toggle");
+  t?.setAttribute("aria-expanded", String(!on));
+  t?.setAttribute("title", on ? "Show AI and model choices" : "Hide AI and model choices");
+  if (save) Promise.resolve(isMock ? localStorage.setItem(COLLAPSE_KEY, String(on)) : chrome.storage?.local?.set({ [COLLAPSE_KEY]: on })).catch(() => {});
+}
+function renderSummary() {
+  const text = $("controls-summary");
+  if (!text) return;
+  const model = state.configOptions?.find((o) => o.category === "model" || o.id === "model");
+  const modelName = model?.options?.find((c) => c.value === model.currentValue)?.name;
+  const label = PROVIDERS.find((p) => p.id === state.provider)?.label ?? "";
+  text.textContent = modelName ? `${label} · ${modelName}` : label;
+  $("controls-dot").className = `dot ${state.status[state.provider]?.signIn ?? "unknown"}`;
+}
+$("controls-toggle")?.addEventListener("click", () => setCollapsed(!document.body.classList.contains("controls-collapsed")));
+(async () => {
+  let saved;
+  try { saved = isMock ? localStorage.getItem(COLLAPSE_KEY) : (await chrome.storage?.local?.get([COLLAPSE_KEY]))?.[COLLAPSE_KEY]; } catch {}
+  setCollapsed(saved === undefined || saved === null ? true : saved === true || saved === "true", false); // collapsed unless the user opened it
+})();
+
 function renderSettings() {
+  renderSummary();
   const box = $("settings");
   if (!box) return;
   if (!state.configOptions || state.configOptions.length === 0) {
@@ -302,6 +328,7 @@ function renderProviders() {
       return b;
     }),
   );
+  renderSummary();
   renderSignIn();
 }
 
@@ -820,6 +847,7 @@ async function openChat(chat) {
   state.queued = null;
   lastPrewarm = 0;
   state.currentChat = chat;
+  renderStyles();
   state.provider = chat.provider;
   state.sessionId = null;
   state.cur = null;
@@ -927,6 +955,7 @@ function newChat() {
     messages: [],
     docUrl: null,
   };
+  renderStyles();
   if (early) {
     const text = early.text.replace(`\n\n(${PDF_VIEW_NOTE})`, "");
     state.queued = early;
@@ -1192,13 +1221,13 @@ let skillsCache = null;
 
 function renderSkill() {
   const q = skill.q.toLowerCase();
-  skill.items = (skillsCache ?? []).filter((s) => s.name.toLowerCase().includes(q)).slice(0, 8);
+  skill.items = (skillsCache ?? []).filter((s) => s.name.toLowerCase().includes(q)).slice(0, 12);
   skill.index = Math.min(skill.index, Math.max(skill.items.length - 1, 0));
   listEl.setAttribute("aria-label", "Skills");
   listEl.replaceChildren(
     ...(skill.items.length
       ? skill.items.map((s, i) => {
-          const li = el("li", "", s.name);
+          const li = el("li", "", s.style ? `${s.name} — ${chatStyles().includes(s.id) ? "on (pick to turn off)" : "stays on for this chat"}` : s.name);
           li.id = `mention-${i}`;
           li.setAttribute("role", "option");
           li.setAttribute("aria-selected", String(i === skill.index));
@@ -1232,7 +1261,38 @@ function updateSkill() {
   return true;
 }
 
+// ---- answer styles: built-in skills that stay on for the whole chat, for every provider ----
+const STYLE_TEXT = new Map(); // style id -> instructions, loaded once
+import("./skills.js").then(({ BUILTIN_SKILLS }) => { for (const s of BUILTIN_SKILLS) if (s.style) STYLE_TEXT.set(s.id, { name: s.name, instructions: s.instructions }); renderStyles(); }).catch(() => {});
+const chatStyles = () => (state.currentChat?.styles ?? []).filter((id) => STYLE_TEXT.has(id));
+function renderStyles() {
+  $("styles")?.replaceChildren(...chatStyles().map((id) => {
+    const x = el("button", "", "×");
+    x.type = "button";
+    x.setAttribute("aria-label", `Turn off ${STYLE_TEXT.get(id).name}`);
+    x.onclick = () => toggleStyle(id);
+    return el("li", "", el("span", "", STYLE_TEXT.get(id).name), x);
+  }));
+}
+function toggleStyle(id) {
+  if (!state.currentChat) return;
+  const on = new Set(state.currentChat.styles ?? []);
+  if (on.has(id)) on.delete(id); else on.add(id);
+  state.currentChat.styles = [...on];
+  if (state.currentChat.messages.length) void saveCurrentChat();
+  renderStyles();
+}
+
 function pickSkill(s) {
+  if (s.style) { // a style is switched on (or off), not typed into the message
+    const pos = input.selectionStart;
+    input.value = input.value.slice(0, skill.start) + input.value.slice(pos);
+    input.setSelectionRange(skill.start, skill.start);
+    closeMention();
+    autosize();
+    updateSendEnabled();
+    return toggleStyle(s.id);
+  }
   const pos = input.selectionStart;
   const before = input.value.slice(0, skill.start);
   const after = input.value.slice(pos);
@@ -1870,6 +1930,8 @@ async function submit() {
     msg.tabs = [...state.chips.values()].map((t) => ({ id: t.id, title: t.title, url: t.url }));
   }
   if (processed.length > 0) msg.attachments = processed;
+  // "" once a chat has had styles tells the helper they were turned off.
+  if (state.currentChat?.styles) msg.instructions = chatStyles().map((id) => STYLE_TEXT.get(id).instructions).join("\n\n");
   state.queued = msg;
   flushQueued();
 }

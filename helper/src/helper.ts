@@ -130,7 +130,8 @@ function validateMessage(value: unknown): asserts value is PanelToHelper {
     case "sign_in": case "new_session": valid = PROVIDER_IDS.includes(m.provider as ProviderId); break;
     case "resume_session": valid = PROVIDER_IDS.includes(m.provider as ProviderId) && string("remoteSessionId"); break;
     case "settings": valid = typeof m.pcAccess === "boolean" && typeof m.autoAllowReadTools === "boolean"; break;
-    case "prompt": valid = string("sessionId") && typeof m.text === "string" && (m.contextTabIds === undefined || (Array.isArray(m.contextTabIds) && m.contextTabIds.every(Number.isSafeInteger))); break;
+    case "prompt": valid = string("sessionId") && typeof m.text === "string" && (m.contextTabIds === undefined || (Array.isArray(m.contextTabIds) && m.contextTabIds.every(Number.isSafeInteger))) &&
+      (m.instructions === undefined || (typeof m.instructions === "string" && m.instructions.length <= 20_000)); break;
     case "set_config": valid = string("sessionId") && string("optionId") && typeof m.value === "string"; break;
     case "cancel": case "close_session": valid = string("sessionId"); break;
     case "prewarm": valid = (m.provider === undefined || PROVIDER_IDS.includes(m.provider as ProviderId)) &&
@@ -526,10 +527,11 @@ export class Helper {
     this.sessions.delete(id);
     this.cancelPending(id, true);
     // Without this the agent's process for the chat (Claude: a CLI, ~300 MB) lives until the adapter idles out.
+    // Cancel a running turn first: a reopened panel resumes this same agent session, and the old answer must not
+    // keep streaming into it.
+    if (session.busy && !session.suspended) await session.adapter.connection.agent.notify("session/cancel", { sessionId: session.remoteId }).catch(() => {});
     if (!session.suspended && session.adapter.capabilities.sessionCapabilities?.close != null) {
       await session.adapter.connection.agent.request("session/close", { sessionId: session.remoteId }).catch(() => {});
-    } else if (session.busy && !session.suspended) {
-      await session.adapter.connection.agent.notify("session/cancel", { sessionId: session.remoteId }).catch(() => {});
     }
     if (session.busy) this.send({ type: "turn_done", sessionId: id, stopReason: "cancelled" });
     await rm(session.cwd, { recursive: true, force: true }).catch(() => {});
@@ -659,7 +661,13 @@ export class Helper {
       const pageTabIds = tabDocuments.filter(t => !t.doc && !unreadablePdfs.has(t.tabId) && !handled.has(t.tabId)).map(t => t.tabId);
       // The panel reads the page out of the viewer's #page=N fragment; it is only known after a page jump, not a scroll.
       const pageHint = typeof extras.pdfPage === "number" ? `The user is viewing page ${extras.pdfPage} of this PDF.\n\n` : "";
-      const context = pageHint + (included.length ? `The text of the user's browser tab${included.length > 1 ? "s" : ""} (id ${included.join(", ")}) is included below; answer from it.\n\n` : "") +
+      // Answer styles (e.g. ADHD-friendly): sent once per chat and again only when they change, for every provider alike.
+      const style = msg.instructions ?? "", priorStyle = sent.get("style") ?? "";
+      const styleNote = style === priorStyle ? "" : style
+        ? `<answer-style>\nFollow these instructions for every answer in this chat until told otherwise:\n${style}\n</answer-style>\n\n`
+        : "The answer-style instructions given earlier in this chat no longer apply; answer normally.\n\n";
+      if (style !== priorStyle) newlySent.push(["style", style]);
+      const context = styleNote + pageHint + (included.length ? `The text of the user's browser tab${included.length > 1 ? "s" : ""} (id ${included.join(", ")}) is included below; answer from it.\n\n` : "") +
         (pageTabIds.length ? `The user attached browser tab ids: ${pageTabIds.join(", ")}. Read them with the get_page_text tool of the aisp_browser MCP server; these ids are tabs in the user's own browser, which no other browser tool can see.\n\n` : "") +
         notes.map(n => n + "\n\n").join("");
       // Large context goes first and the question last, so the provider can cache the prefix.

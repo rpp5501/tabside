@@ -38,7 +38,7 @@ body {
   flex-direction: column;
   background: var(--bg);
   color: var(--fg);
-  font: 13px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+  font: 14px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
   min-width: 280px;
 }
 
@@ -55,17 +55,27 @@ button:disabled { opacity: 0.55; cursor: default; }
 button.primary, #send { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 
+/* One slim row (pills wrap only when the panel is too narrow for them); History / New chat are icon buttons. */
 header {
   display: flex;
-  flex-wrap: wrap;
   gap: 6px;
   align-items: center;
-  justify-content: space-between;
-  padding: 8px;
+  padding: 4px 8px;
   border-bottom: 1px solid var(--border);
 }
-#providers { display: flex; flex-wrap: wrap; gap: 4px; }
-#providers button { display: inline-flex; align-items: center; gap: 6px; }
+#providers { display: flex; flex-wrap: wrap; gap: 2px; flex: 1; min-width: 0; }
+#providers button { display: inline-flex; align-items: center; gap: 5px; flex: none; padding: 2px 9px; min-height: 24px; font-size: 12.5px; border-radius: 999px; border-color: transparent; background: transparent; }
+/* Collapsed: the toggle shows "● Claude · Sonnet ⌄"; expanded it is just a ⌃ before the pills. */
+#controls-toggle { display: inline-flex; align-items: center; gap: 6px; flex: none; min-height: 28px; padding: 2px 8px; border-color: transparent; background: transparent; border-radius: 999px; font-size: 12.5px; }
+#controls-toggle:hover { background: var(--surface); }
+#controls-toggle .chevron { transition: transform .15s; transform: rotate(180deg); }
+body:not(.controls-collapsed) #controls-toggle :is(#controls-dot, #controls-summary) { display: none; }
+body.controls-collapsed #controls-toggle { flex: 1; justify-content: flex-start; min-width: 0; }
+body.controls-collapsed #controls-toggle .chevron { transform: none; }
+body.controls-collapsed #controls-summary { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+body.controls-collapsed :is(#providers, .settings-bar) { display: none !important; }
+.icon-btn { display: inline-flex; align-items: center; justify-content: center; padding: 0; width: 28px; height: 28px; border-color: transparent; background: transparent; }
+.icon-btn:hover:not(:disabled) { background: var(--surface); }
 #providers button[aria-pressed="true"] { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
 .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); border: 1px solid var(--bg); flex: none; }
 .dot.signed_in { background: var(--ok); }
@@ -85,12 +95,18 @@ header {
 .bar.error { background: var(--bad-bg); color: var(--bad); }
 .bar span { overflow-wrap: anywhere; }
 
+/* One row; the labels stay for screen readers (they name the selects) but the selects already show their value. */
+.settings-bar .setting-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.settings-bar .setting-select { border-color: transparent; background: transparent; max-width: 11em; text-overflow: ellipsis; }
+.settings-bar .setting-select:hover { border-color: var(--border); }
 .settings-bar {
   display: flex;
-  flex-wrap: wrap;
-  gap: 6px 10px;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+  gap: 2px;
   align-items: center;
-  padding: 6px 8px;
+  padding: 2px 6px;
   background: var(--surface);
   border-bottom: 1px solid var(--border);
 }
@@ -392,8 +408,10 @@ details.thinking div { white-space: pre-wrap; margin-top: 4px; padding-left: 8px
 .drop-zone-content .drop-icon { stroke: var(--accent); }
 
 #composer { border-top: 1px solid var(--border); padding: 8px; display: flex; flex-direction: column; gap: 6px; }
-#chips, .attachment-chips { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px; }
-#chips:empty, .attachment-chips:empty { display: none; }
+#chips, #styles, .attachment-chips { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px; }
+#chips:empty, #styles:empty, .attachment-chips:empty { display: none; }
+#styles li { display: inline-flex; align-items: center; border: 1px solid var(--accent); color: var(--accent); border-radius: 12px; padding: 0 2px 0 8px; font-size: 12.5px; }
+#styles li button { border: 0; background: none; color: inherit; padding: 0 6px; min-height: 24px; min-width: 24px; }
 #tab-note { margin: 0; font-size: 12px; color: var(--muted); }
 #tab-note:empty { display: none; }
 .msg.notice { color: var(--muted); font-size: 12px; }
@@ -482,8 +500,9 @@ details.thinking div { white-space: pre-wrap; margin-top: 4px; padding-left: 8px
 
 .header-actions {
   display: flex;
-  gap: 4px;
+  gap: 2px;
   align-items: center;
+  flex: none;
 }
 
 #share-screen-btn {
