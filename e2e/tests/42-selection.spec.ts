@@ -1,0 +1,47 @@
+// Text highlighted on the page becomes context for the next question, as in Gemini in Chrome.
+import { test, expect } from "../fixtures";
+
+const select = (page: any, text: string) => page.evaluate((t: string) => {
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+    const i = n.textContent!.indexOf(t);
+    if (i >= 0) { const r = document.createRange(); r.setStart(n, i); r.setEnd(n, i + t.length); getSelection()!.removeAllRanges(); getSelection()!.addRange(r); return true; }
+  }
+  return false;
+}, text);
+
+test("selected text on the current tab shows as a chip, goes with the next question once, and can be dismissed", async ({ ext }) => {
+  const alpha = await ext.openTab("/site/alpha.html");
+  const panel = await ext.openPanel({ over: alpha });
+  await panel.ready();
+  const chip = panel.page.locator("#selection li");
+  expect(await select(alpha, "quick brown fox")).toBe(true);
+  await expect(chip).toContainText("Selected: “quick brown fox”");
+  await panel.askTimed("what animal is this?");
+  const sent = ext.prompts().at(-1)!.blocks.map((b: any) => b.text ?? "").join("\n");
+  expect(sent).toContain('"""\nquick brown fox\n"""');
+  expect(sent).toContain("what animal is this?");
+  await expect(chip).toHaveCount(0); // used once
+  await expect(panel.user.last()).toHaveText(/^what animal is this\?/); // the bubble shows what was typed
+  await panel.askTimed("and now?");
+  expect(ext.prompts().at(-1)!.blocks.map((b: any) => b.text ?? "").join("\n")).not.toContain("quick brown fox");
+
+  expect(await select(alpha, "lazy dog")).toBe(true);
+  await expect(chip).toContainText("lazy dog");
+  await panel.press(chip.getByRole("button", { name: "Don't include the selected text" }));
+  await expect(chip).toHaveCount(0);
+  await panel.askTimed("without it");
+  expect(ext.prompts().at(-1)!.blocks.map((b: any) => b.text ?? "").join("\n")).not.toContain("lazy dog");
+  expect(panel.errors).toEqual([]);
+});
+
+test("a selection on a tab that is not in the chat is ignored", async ({ ext }) => {
+  const alpha = await ext.openTab("/site/alpha.html");
+  const panel = await ext.openPanel({ over: alpha });
+  await panel.ready();
+  await panel.press(panel.chips.first().getByRole("button")); // remove the current tab from the chat
+  await expect(panel.chips).toHaveCount(0);
+  expect(await select(alpha, "quick brown fox")).toBe(true);
+  await panel.page.waitForTimeout(800);
+  await expect(panel.page.locator("#selection li")).toHaveCount(0);
+});

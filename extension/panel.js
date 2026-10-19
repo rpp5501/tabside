@@ -1046,6 +1046,11 @@ function onMessage(m) {
     case "document_ready":
       handleDocumentReady(m);
       break;
+    case "page_selection": // text highlighted on a tab that is in this chat (selection.js)
+      if (!state.chips.has(m.tabId)) break;
+      state.selection = m.text ? { tabId: m.tabId, text: m.text } : null;
+      renderSelection();
+      break;
     case "context_trimmed": {
       const q = (l) => l.map((t) => `"${t}"`).join(", ");
       const parts = [m.cut.length && `Truncated: only part of ${q(m.cut)} fit`, m.omitted.length && `Omitted: ${q(m.omitted)} did not fit`].filter(Boolean);
@@ -1122,6 +1127,7 @@ const MAX_TABS = 10; // Gemini in Chrome references at most 10 tabs per chat
 const TAB_LIMIT_NOTE = `Limit reached: a chat can use at most ${MAX_TABS} tabs. Remove one to add another.`;
 function renderChips() {
   if (state.chips.size < MAX_TABS) $("tab-note").textContent = "";
+  if (state.selection && !state.chips.has(state.selection.tabId)) renderSelection();
   $("chips").replaceChildren(
     ...[...state.chips.values()].map((t) => {
       const x = el("button", "", "×");
@@ -1268,6 +1274,21 @@ function updateSkill() {
     });
   }
   return true;
+}
+
+// ---- selected text: highlighted on a tab in the chat, it goes with the next question, as in Gemini in Chrome ----
+function renderSelection() {
+  const s = state.selection;
+  if (s && !state.chips.has(s.tabId)) state.selection = null; // its tab left the chat
+  $("selection")?.replaceChildren(...(state.selection ? [(() => {
+    const x = el("button", "", "×");
+    x.type = "button";
+    x.setAttribute("aria-label", "Don't include the selected text");
+    x.onclick = () => { state.selection = null; renderSelection(); };
+    const quote = el("span", "", `Selected: “${state.selection.text.replace(/\s+/g, " ")}”`);
+    quote.title = state.selection.text.slice(0, 1000);
+    return el("li", "", quote, x);
+  })()] : []));
 }
 
 // ---- answer styles: built-in skills that stay on for the whole chat, for every provider ----
@@ -1944,6 +1965,13 @@ async function submit() {
   setRunning(true);
 
   const msg = { type: "prompt", text: view?.attachment ? `${text}\n\n(${PDF_VIEW_NOTE})` : text };
+  if (state.selection) { // used once, then cleared
+    const tab = state.chips.get(state.selection.tabId);
+    msg.typed = text; // what goes back into the composer if the prompt cannot be sent
+    msg.text = `The user selected this text on the page ${JSON.stringify(tab?.title ?? "")} (tab ${state.selection.tabId}):\n"""\n${state.selection.text}\n"""\n\n${msg.text}`;
+    state.selection = null;
+    renderSelection();
+  }
   if (view?.page) msg.pdfPage = view.page;
   if (state.chips.size) {
     msg.contextTabIds = [...state.chips.keys()];
@@ -1971,7 +1999,7 @@ function flushQueued() {
 
 function dropQueued() {
   if (!state.queued) return;
-  if (!input.value) { input.value = state.queued.text; autosize(); }
+  if (!input.value) { input.value = state.queued.typed ?? state.queued.text; autosize(); }
   state.queued = null;
   setRunning(false);
 }
