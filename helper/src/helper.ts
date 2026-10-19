@@ -60,9 +60,8 @@ function attachmentBlocks(attachments: unknown, adapter: Adapter): ContentBlock[
       throw new Error("Invalid attachment; provide a name, MIME type and text or base64 data.");
     }
     const bytes = typeof a.text === "string" ? Buffer.byteLength(a.text, "utf8") : Buffer.byteLength(a.data, "base64");
-    // Text is trimmed to the context budget before this; images arrive downscaled; other binary stays at 20 MB.
-    const cap = typeof a.text === "string" ? MAX_ATTACHMENT_BYTES : 20 * 1024 * 1024;
-    if (bytes > cap) throw new Error(`Attachment ${a.name} exceeds ${cap / 1024 / 1024} MB; attach a smaller file.`);
+    // Large uploaded text was already trimmed to the context budget; images arrive downscaled.
+    if (bytes > 20 * 1024 * 1024) throw new Error(`Attachment ${a.name} exceeds 20 MB; attach a smaller file.`);
     if (a.kind === "image") {
       if (!adapter.promptCapabilities.image) throw new Error(`${adapter.provider} does not accept images`);
       return { type: "image", mimeType: a.mimeType, data: a.data };
