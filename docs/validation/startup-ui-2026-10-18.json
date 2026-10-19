@@ -1,0 +1,608 @@
+{
+  "revision": "2be6796 plus pending optimizations",
+  "scope": "Local panel and native bridge with STUB providers, not real vendor latency; Chrome toolbar animation excluded",
+  "contexts": 15,
+  "independentSamplesPerGroup": 3,
+  "measurements": [
+    {
+      "group": "local UI overhead (STUB)/cold-open/openrouter",
+      "name": "page initialization -> usable / sample 1",
+      "value": 866.3,
+      "unit": "ms"
+    },
+    {
+      "group": "local UI overhead (STUB)/warm-reopen-closed-history/openrouter",
+      "name": "page initialization -> usable / sample 1",
+      "value": 293.2,
+      "unit": "ms"
+    },
+    {
+      "group": "local UI overhead (STUB)/cold-switch/claude",
+      "name": "provider click -> usable / sample 1",
+      "value": 367.2,
+      "unit": "ms"
+    },
+    {
+      "group": "local UI overhead (STUB)/warm-return/openrouter",
+      "name": "provider click -> usable / sample 1",
+      "value": 43,
+      "unit": "ms"
+    },
+    {
+      "group": "local UI overhead (STUB)/warm-switch/claude",
+      "name": "provider click -> usable / sample 1",
+      "value": 66.2,
+      "unit": "ms"
+    },
+    {
+      "group": "local UI overhead (STUB)/cold-open/openrouter",
+      "name": "page initialization -> usable / sample 2",
+      "value": 882.1,
+      "unit": "ms"
+    },
+    {
+      "group": "local UI overhead (STUB)/warm-reopen-closed-history/openrouter",
+      "name": "page initialization -> usable / sample 2",
+      "value": 112.8,
+      "unit": "ms"
+    },
+    {
+      "group": "local UI overhead (STUB)/cold-switch/claude",
+      "name": "provider click -> usable / sample 2",
+      "value": 339.9,
+      "unit": "ms"
+    },
+    {
+      "group": "local UI overhead (STUB)/warm-return/openrouter",
+      "name": "provider click -> usable / sample 2",
+      "value": 38.7,
+      "unit": "ms"
+    },
+    {
+      "group": "local UI overhead (STUB)/warm-switch/claude",
+      "name": "provider click -> usable / sample 2",
+      "value": 41.7,
+      "unit": "ms"
+    },
+    {
+      "group": "local UI overhead (STUB)/cold-open/openrouter",
+      "name": "page initialization -> usable / sample 3",
+      "value": 862.3,
+      "unit": "ms"
+    },
+    {
+      "group": "local UI overhead (STUB)/warm-reopen-closed-history/openrouter",
+      "name": "page initialization -> usable / sample 3",
+      "value": 190.7,
+      "unit": "ms"
+    },
+    {
+      "group": "local UI overhead (STUB)/cold-switch/claude",
+      "name": "provider click -> usable / sample 3",
+      "value": 311.5,
+      "unit": "ms"
+    },
+    {
+      "group": "local UI overhead (STUB)/warm-return/openrouter",
+      "name": "provider click -> usable / sample 3",
+      "value": 42.5,
+      "unit": "ms"
+    },
+    {
+      "group": "local UI overhead (STUB)/warm-switch/claude",
+      "name": "provider click -> usable / sample 3",
+      "value": 48.2,
+      "unit": "ms"
+    },
+    {
+      "group": "local UI overhead (STUB)/cold-open/claude",
+      "name": "page initialization -> usable / sample 1",
+      "value": 897.3,
+      "unit": "ms"
+    },
+    {
+      "group": "local UI overhead (STUB)/warm-reopen-closed-history/claude",
+      "name": "page initialization -> usable / sample 1",
+      "value": 135.3,
+      "unit": "ms"
+    },
+    {
+      "group": "local UI overhead (STUB)/cold-switch/codex",
+      "name": "provider click -> usable / sample 1",
+      "value": 312,
+      "unit": "ms"
+    },
+    {
+      "group": "local UI overhead (STUB)/warm-return/claude",
+      "name": "provider click -> usable / sample 1",
+      "value": 66.7,
+      "unit": "ms"
+    },
+    {
+      "group": "local UI overhead (STUB)/warm-switch/codex",
+      "name": "provider click -> usable / sample 1",
+      "value": 48,
+      "unit": "ms"
+    },
+    {
+      "group": "local UI overhead (STUB)/cold-open/claude",
+      "name": "page initialization -> usable / sample 2",
+      "value": 1345.2,
+      "unit": "ms"
+    },
+    {
+      "group": "local UI overhead (STUB)/warm-reopen-closed-history/claude",
+      "name": "page initialization -> usable / sample 2",
+      "value": 332.6,
+      "unit": "ms"
+    },
+    {
+      "group": "local UI overhead (STUB)/cold-switch/codex",
+      "name": "provider click -> usable / sample 2",
+      "value": 404.7,
+      "unit": "ms"
+    },
+    {
+      "group": "local UI overhead (STUB)/warm-return/claude",
+      "name": "provider click -> usable / sample 2",
+      "value": 48.2,
+      "unit": "ms"
+    },
+    {
+      "group": "local UI overhead (STUB)/warm-switch/codex",
+      "name": "provider click -> usable / sample 2",
+      "value": 44.6,
+      "unit": "ms"
+    },
+    {
+      "group": "local UI overhead (STUB)/cold-open/claude",
+      "name": "page initialization -> usable / sample 3",
+      "value": 833.7,
+      "unit": "ms"
+    },
+    {
+      "group": "local UI overhead (STUB)/warm-reopen-closed-history/claude",
+      "name": "page initialization -> usable / sample 3",
+      "value": 178.6,
+      "unit": "ms"
+    },
+    {
+      "group": "local UI overhead (STUB)/cold-switch/codex",
+      "name": "provider click -> usable / sample 3",
+      "value": 316.5,
+      "unit": "ms"
+    },
+    {
+      "group": "local UI overhead (STUB)/warm-return/claude",
+      "name": "provider click -> usable / sample 3",
+      "value": 62.7,
+      "unit": "ms"
+    },
+    {
+      "group": "local UI overhead (STUB)/warm-switch/codex",
+      "name": "provider click -> usable / sample 3",
+      "value": 42.5,
+      "unit": "ms"
+    },
+    {
+      "group": "local UI overhead (STUB)/cold-open/codex",
+      "name": "page initialization -> usable / sample 1",
+      "value": 1009.3,
+      "unit": "ms"
+    },
+    {
+      "group": "local UI overhead (STUB)/warm-reopen-closed-history/codex",
+      "name": "page initialization -> usable / sample 1",
+      "value": 109,
+      "unit": "ms"
+    },
+    {
+      "group": "local UI overhead (STUB)/cold-switch/gemini",
+      "name": "provider click -> usable / sample 1",
+      "value": 339.2,
+      "unit": "ms"
+    },
+    {
+      "group": "local UI overhead (STUB)/warm-return/codex",
+      "name": "provider click -> usable / sample 1",
+      "value": 27.5,
+      "unit": "ms"
+    },
+    {
+      "group": "local UI overhead (STUB)/warm-switch/gemini",
+      "name": "provider click -> usable / sample 1",
+      "value": 38.7,
+      "unit": "ms"
+    },
+    {
+      "group": "local UI overhead (STUB)/cold-open/codex",
+      "name": "page initialization -> usable / sample 2",
+      "value": 779.4,
+      "unit": "ms"
+    },
+    {
+      "group": "local UI overhead (STUB)/warm-reopen-closed-history/codex",
+      "name": "page initialization -> usable / sample 2",
+      "value": 143.3,
+      "unit": "ms"
+    },
+    {
+      "group": "local UI overhead (STUB)/cold-switch/gemini",
+      "name": "provider click -> usable / sample 2",
+      "value": 358.9,
+      "unit": "ms"
+    },
+    {
+      "group": "local UI overhead (STUB)/warm-return/codex",
+      "name": "provider click -> usable / sample 2",
+      "value": 37.2,
+      "unit": "ms"
+    },
+    {
+      "group": "local UI overhead (STUB)/warm-switch/gemini",
+      "name": "provider click -> usable / sample 2",
+      "value": 50.7,
+      "unit": "ms"
+    },
+    {
+      "group": "local UI overhead (STUB)/cold-open/codex",
+      "name": "page initialization -> usable / sample 3",
+      "value": 779.9,
+      "unit": "ms"
+    },
+    {
+      "group": "local UI overhead (STUB)/warm-reopen-closed-history/codex",
+      "name": "page initialization -> usable / sample 3",
+      "value": 89.1,
+      "unit": "ms"
+    },
+    {
+      "group": "local UI overhead (STUB)/cold-switch/gemini",
+      "name": "provider click -> usable / sample 3",
+      "value": 341.6,
+      "unit": "ms"
+    },
+    {
+      "group": "local UI overhead (STUB)/warm-return/codex",
+      "name": "provider click -> usable / sample 3",
+      "value": 33.3,
+      "unit": "ms"
+    },
+    {
+      "group": "local UI overhead (STUB)/warm-switch/gemini",
+      "name": "provider click -> usable / sample 3",
+      "value": 31.5,
+      "unit": "ms"
+    },
+    {
+      "group": "local UI overhead (STUB)/cold-open/gemini",
+      "name": "page initialization -> usable / sample 1",
+      "value": 1458.4,
+      "unit": "ms"
+    },
+    {
+      "group": "local UI overhead (STUB)/warm-reopen-closed-history/gemini",
+      "name": "page initialization -> usable / sample 1",
+      "value": 227,
+      "unit": "ms"
+    },
+    {
+      "group": "local UI overhead (STUB)/cold-switch/nvidia",
+      "name": "provider click -> usable / sample 1",
+      "value": 518.1,
+      "unit": "ms"
+    },
+    {
+      "group": "local UI overhead (STUB)/warm-return/gemini",
+      "name": "provider click -> usable / sample 1",
+      "value": 63,
+      "unit": "ms"
+    },
+    {
+      "group": "local UI overhead (STUB)/warm-switch/nvidia",
+      "name": "provider click -> usable / sample 1",
+      "value": 51.4,
+      "unit": "ms"
+    },
+    {
+      "group": "local UI overhead (STUB)/cold-open/gemini",
+      "name": "page initialization -> usable / sample 2",
+      "value": 1271.9,
+      "unit": "ms"
+    },
+    {
+      "group": "local UI overhead (STUB)/warm-reopen-closed-history/gemini",
+      "name": "page initialization -> usable / sample 2",
+      "value": 742.3,
+      "unit": "ms"
+    },
+    {
+      "group": "local UI overhead (STUB)/cold-switch/nvidia",
+      "name": "provider click -> usable / sample 2",
+      "value": 424.1,
+      "unit": "ms"
+    },
+    {
+      "group": "local UI overhead (STUB)/warm-return/gemini",
+      "name": "provider click -> usable / sample 2",
+      "value": 39.9,
+      "unit": "ms"
+    },
+    {
+      "group": "local UI overhead (STUB)/warm-switch/nvidia",
+      "name": "provider click -> usable / sample 2",
+      "value": 48.1,
+      "unit": "ms"
+    },
+    {
+      "group": "local UI overhead (STUB)/cold-open/gemini",
+      "name": "page initialization -> usable / sample 3",
+      "value": 743.1,
+      "unit": "ms"
+    },
+    {
+      "group": "local UI overhead (STUB)/warm-reopen-closed-history/gemini",
+      "name": "page initialization -> usable / sample 3",
+      "value": 210.7,
+      "unit": "ms"
+    },
+    {
+      "group": "local UI overhead (STUB)/cold-switch/nvidia",
+      "name": "provider click -> usable / sample 3",
+      "value": 475.2,
+      "unit": "ms"
+    },
+    {
+      "group": "local UI overhead (STUB)/warm-return/gemini",
+      "name": "provider click -> usable / sample 3",
+      "value": 129.1,
+      "unit": "ms"
+    },
+    {
+      "group": "local UI overhead (STUB)/warm-switch/nvidia",
+      "name": "provider click -> usable / sample 3",
+      "value": 57.7,
+      "unit": "ms"
+    },
+    {
+      "group": "local UI overhead (STUB)/cold-open/nvidia",
+      "name": "page initialization -> usable / sample 1",
+      "value": 975.9,
+      "unit": "ms"
+    },
+    {
+      "group": "local UI overhead (STUB)/warm-reopen-closed-history/nvidia",
+      "name": "page initialization -> usable / sample 1",
+      "value": 215.6,
+      "unit": "ms"
+    },
+    {
+      "group": "local UI overhead (STUB)/cold-switch/openrouter",
+      "name": "provider click -> usable / sample 1",
+      "value": 495.9,
+      "unit": "ms"
+    },
+    {
+      "group": "local UI overhead (STUB)/warm-return/nvidia",
+      "name": "provider click -> usable / sample 1",
+      "value": 55.5,
+      "unit": "ms"
+    },
+    {
+      "group": "local UI overhead (STUB)/warm-switch/openrouter",
+      "name": "provider click -> usable / sample 1",
+      "value": 38.4,
+      "unit": "ms"
+    },
+    {
+      "group": "local UI overhead (STUB)/cold-open/nvidia",
+      "name": "page initialization -> usable / sample 2",
+      "value": 1026.9,
+      "unit": "ms"
+    },
+    {
+      "group": "local UI overhead (STUB)/warm-reopen-closed-history/nvidia",
+      "name": "page initialization -> usable / sample 2",
+      "value": 303.8,
+      "unit": "ms"
+    },
+    {
+      "group": "local UI overhead (STUB)/cold-switch/openrouter",
+      "name": "provider click -> usable / sample 2",
+      "value": 597.9,
+      "unit": "ms"
+    },
+    {
+      "group": "local UI overhead (STUB)/warm-return/nvidia",
+      "name": "provider click -> usable / sample 2",
+      "value": 44.9,
+      "unit": "ms"
+    },
+    {
+      "group": "local UI overhead (STUB)/warm-switch/openrouter",
+      "name": "provider click -> usable / sample 2",
+      "value": 50.7,
+      "unit": "ms"
+    },
+    {
+      "group": "local UI overhead (STUB)/cold-open/nvidia",
+      "name": "page initialization -> usable / sample 3",
+      "value": 837.9,
+      "unit": "ms"
+    },
+    {
+      "group": "local UI overhead (STUB)/warm-reopen-closed-history/nvidia",
+      "name": "page initialization -> usable / sample 3",
+      "value": 140,
+      "unit": "ms"
+    },
+    {
+      "group": "local UI overhead (STUB)/cold-switch/openrouter",
+      "name": "provider click -> usable / sample 3",
+      "value": 420.7,
+      "unit": "ms"
+    },
+    {
+      "group": "local UI overhead (STUB)/warm-return/nvidia",
+      "name": "provider click -> usable / sample 3",
+      "value": 27.4,
+      "unit": "ms"
+    },
+    {
+      "group": "local UI overhead (STUB)/warm-switch/openrouter",
+      "name": "provider click -> usable / sample 3",
+      "value": 35.9,
+      "unit": "ms"
+    },
+    {
+      "group": "local UI overhead (STUB)/cold-open/openrouter",
+      "name": "page initialization -> usable / median (n=3)",
+      "value": 866.3,
+      "unit": "ms"
+    },
+    {
+      "group": "local UI overhead (STUB)/warm-reopen-closed-history/openrouter",
+      "name": "page initialization -> usable / median (n=3)",
+      "value": 190.7,
+      "unit": "ms"
+    },
+    {
+      "group": "local UI overhead (STUB)/cold-switch/claude",
+      "name": "provider click -> usable / median (n=3)",
+      "value": 339.9,
+      "unit": "ms"
+    },
+    {
+      "group": "local UI overhead (STUB)/warm-return/openrouter",
+      "name": "provider click -> usable / median (n=3)",
+      "value": 42.5,
+      "unit": "ms"
+    },
+    {
+      "group": "local UI overhead (STUB)/warm-switch/claude",
+      "name": "provider click -> usable / median (n=3)",
+      "value": 48.2,
+      "unit": "ms"
+    },
+    {
+      "group": "local UI overhead (STUB)/cold-open/claude",
+      "name": "page initialization -> usable / median (n=3)",
+      "value": 897.3,
+      "unit": "ms"
+    },
+    {
+      "group": "local UI overhead (STUB)/warm-reopen-closed-history/claude",
+      "name": "page initialization -> usable / median (n=3)",
+      "value": 178.6,
+      "unit": "ms"
+    },
+    {
+      "group": "local UI overhead (STUB)/cold-switch/codex",
+      "name": "provider click -> usable / median (n=3)",
+      "value": 316.5,
+      "unit": "ms"
+    },
+    {
+      "group": "local UI overhead (STUB)/warm-return/claude",
+      "name": "provider click -> usable / median (n=3)",
+      "value": 62.7,
+      "unit": "ms"
+    },
+    {
+      "group": "local UI overhead (STUB)/warm-switch/codex",
+      "name": "provider click -> usable / median (n=3)",
+      "value": 44.6,
+      "unit": "ms"
+    },
+    {
+      "group": "local UI overhead (STUB)/cold-open/codex",
+      "name": "page initialization -> usable / median (n=3)",
+      "value": 779.9,
+      "unit": "ms"
+    },
+    {
+      "group": "local UI overhead (STUB)/warm-reopen-closed-history/codex",
+      "name": "page initialization -> usable / median (n=3)",
+      "value": 109,
+      "unit": "ms"
+    },
+    {
+      "group": "local UI overhead (STUB)/cold-switch/gemini",
+      "name": "provider click -> usable / median (n=3)",
+      "value": 341.6,
+      "unit": "ms"
+    },
+    {
+      "group": "local UI overhead (STUB)/warm-return/codex",
+      "name": "provider click -> usable / median (n=3)",
+      "value": 33.3,
+      "unit": "ms"
+    },
+    {
+      "group": "local UI overhead (STUB)/warm-switch/gemini",
+      "name": "provider click -> usable / median (n=3)",
+      "value": 38.7,
+      "unit": "ms"
+    },
+    {
+      "group": "local UI overhead (STUB)/cold-open/gemini",
+      "name": "page initialization -> usable / median (n=3)",
+      "value": 1271.9,
+      "unit": "ms"
+    },
+    {
+      "group": "local UI overhead (STUB)/warm-reopen-closed-history/gemini",
+      "name": "page initialization -> usable / median (n=3)",
+      "value": 227,
+      "unit": "ms"
+    },
+    {
+      "group": "local UI overhead (STUB)/cold-switch/nvidia",
+      "name": "provider click -> usable / median (n=3)",
+      "value": 475.2,
+      "unit": "ms"
+    },
+    {
+      "group": "local UI overhead (STUB)/warm-return/gemini",
+      "name": "provider click -> usable / median (n=3)",
+      "value": 63,
+      "unit": "ms"
+    },
+    {
+      "group": "local UI overhead (STUB)/warm-switch/nvidia",
+      "name": "provider click -> usable / median (n=3)",
+      "value": 51.4,
+      "unit": "ms"
+    },
+    {
+      "group": "local UI overhead (STUB)/cold-open/nvidia",
+      "name": "page initialization -> usable / median (n=3)",
+      "value": 975.9,
+      "unit": "ms"
+    },
+    {
+      "group": "local UI overhead (STUB)/warm-reopen-closed-history/nvidia",
+      "name": "page initialization -> usable / median (n=3)",
+      "value": 215.6,
+      "unit": "ms"
+    },
+    {
+      "group": "local UI overhead (STUB)/cold-switch/openrouter",
+      "name": "provider click -> usable / median (n=3)",
+      "value": 495.9,
+      "unit": "ms"
+    },
+    {
+      "group": "local UI overhead (STUB)/warm-return/nvidia",
+      "name": "provider click -> usable / median (n=3)",
+      "value": 44.9,
+      "unit": "ms"
+    },
+    {
+      "group": "local UI overhead (STUB)/warm-switch/openrouter",
+      "name": "provider click -> usable / median (n=3)",
+      "value": 38.4,
+      "unit": "ms"
+    }
+  ]
+}

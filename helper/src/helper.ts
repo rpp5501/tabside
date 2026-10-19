@@ -627,7 +627,12 @@ export class Helper {
       const chars = (bs: ContentBlock[]) => bs.reduce((n, b) => n + (b.type === "text" ? b.text.length : b.type === "resource" && "text" in b.resource ? b.resource.text.length : 0), 0);
       let remaining = contextBudget(await loadConfig(), session.adapter.provider);
       const pdfBlocks: ContentBlock[] = [], notes: string[] = [], cut: string[] = [], omitted: string[] = [];
+      // A file and multiple tabs can name the same PDF: spend text/image budget once per document.
+      const uniqueDocuments = new Map<string, (typeof documents)[number]>();
       for (const doc of [...documents, ...tabDocuments.flatMap(t => t.doc ? [t.doc] : [])]) {
+        if (!uniqueDocuments.has(doc.metadata.docId)) uniqueDocuments.set(doc.metadata.docId, doc);
+      }
+      for (const doc of uniqueDocuments.values()) {
         const { docId, title } = doc.metadata, key = `doc:${docId}`;
         if (sent.get(key) === docId) notes.push(`The document ${JSON.stringify(title)} (docId=${docId}) was sent earlier in this chat and has not changed.`);
         else {
