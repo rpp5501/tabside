@@ -896,6 +896,43 @@ test("a book bigger than the budget falls back to question-relevant sections plu
   assert.equal(blocks.at(-1).text, "inspect-content: summarize section 2.1");
 });
 
+for (const scanned of [false, true]) test(`the same ${scanned ? "scanned" : "text"} PDF attached as a file and two tabs uses context once`, { timeout: 40_000 }, async t => {
+  const h = await docHarness(t);
+  const { sessionId } = await h.session("claude");
+  const data = Buffer.from(scanned ? await createImageOnlyPdf(1) : await createSamplePdf(true)).toString("base64");
+  h.send({ type: "prompt", sessionId, text: "inspect-content: summarize this document", contextTabIds: [42, 43], attachments: [
+    { kind: "file", name: "book.pdf", mimeType: "application/pdf", data },
+  ] });
+  for (let n = 0; n < 4; n++) {
+    const call = await h.next("tool_call");
+    if (call.tool === "fetch_document") h.send({ type: "tool_result", callId: call.callId, ok: true, result: { title: "book.pdf", data } });
+    else h.send({ type: "tool_result", callId: call.callId, ok: false, error: "This tab is a PDF document." });
+  }
+  const blocks = JSON.parse((await h.next("text_delta")).text);
+  await h.next("turn_done");
+  assert.equal(blocks.filter((b: any) => b.type === "resource").length, 1, "one copy of document text/outline");
+  assert.equal(blocks.filter((b: any) => b.type === "image").length, scanned ? 1 : 0, "one copy of each scanned page");
+});
+
+test("PDF context deduplicates bytes, not filenames, and preserves both sources", { timeout: 40_000 }, async t => {
+  const h = await docHarness(t);
+  const { sessionId } = await h.session("claude");
+  const first = Buffer.from(await createSamplePdf(true)).toString("base64");
+  const secondPdf = await PDFDocument.create();
+  secondPdf.addPage().drawText("Distinct source: amber granite inventory contains 23 items.", { x: 40, y: 500, size: 12 });
+  const second = Buffer.from(await secondPdf.save()).toString("base64");
+  h.send({ type: "prompt", sessionId, text: "inspect-content: compare the sources", attachments:
+    [first, second, first].map(data => ({ kind: "file", name: "book.pdf", mimeType: "application/pdf", data })),
+  });
+  const blocks = JSON.parse((await h.next("text_delta")).text);
+  await h.next("turn_done");
+  const sources = blocks.filter((b: any) => b.type === "resource");
+  assert.equal(sources.length, 2);
+  assert.match(sources[0].resource.text, /Introduction to machine learning/);
+  assert.match(sources[1].resource.text, /amber granite inventory contains 23 items/);
+  assert.notEqual(sources[0].resource.uri, sources[1].resource.uri);
+});
+
 test("a document that fits is sent whole with its outline first, then only noted as unchanged", { timeout: 30_000 }, async t => {
   const h = await docHarness(t);
   const started = await h.session("claude");

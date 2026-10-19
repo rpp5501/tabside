@@ -83,10 +83,11 @@ function pruneChats(chats) {
     chats.length = 200;
   }
   const MAX_BYTES = 8 * 1024 * 1024;
-  let str = JSON.stringify(chats);
-  while (chats.length > 1 && new Blob([str]).size > MAX_BYTES) {
-    chats.pop();
-    str = JSON.stringify(chats);
+  const str = JSON.stringify(chats);
+  let bytes = chats.length > 1 ? new Blob([str]).size : 0;
+  while (chats.length > 1 && bytes > MAX_BYTES) {
+    // JSON array entries are separated by one ASCII comma; keep the brackets.
+    bytes -= new Blob([JSON.stringify(chats.pop())]).size + 1;
   }
   return chats;
 }

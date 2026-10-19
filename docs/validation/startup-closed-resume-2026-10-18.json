@@ -1,0 +1,215 @@
+{
+  "date": "2026-10-19T03:16:15.379Z",
+  "node": "v22.19.0",
+  "runs": 3,
+  "scope": "Real native helper/session startup; one synthetic prompt per provider seeds history; inference excluded from measurements. Cold means a new helper/adapter process, with existing disk caches and login. Browser rendering/extension bridge excluded.",
+  "samples": [
+    {
+      "run": 1,
+      "provider": "claude",
+      "helperHelloMs": 143.2,
+      "providerListMs": 172.2,
+      "adapterReadyMs": 765.2,
+      "coldActivationMs": 2490.4,
+      "openProtocolMs": 2818.5,
+      "sessionAfterAdapterMs": 1725.4,
+      "status": "session_started",
+      "closedSessionResume": [
+        {
+          "ms": 1641.5,
+          "status": "session_started"
+        },
+        {
+          "ms": 1534.2,
+          "status": "session_started"
+        },
+        {
+          "ms": 1664.5,
+          "status": "session_started"
+        }
+      ]
+    },
+    {
+      "run": 1,
+      "provider": "codex",
+      "helperHelloMs": 135.2,
+      "providerListMs": 199.2,
+      "adapterReadyMs": 670.2,
+      "coldActivationMs": 1312.4,
+      "openProtocolMs": 1647.5,
+      "sessionAfterAdapterMs": 642.3,
+      "status": "session_started",
+      "closedSessionResume": [
+        {
+          "ms": 197.2,
+          "status": "session_started"
+        },
+        {
+          "ms": 248.2,
+          "status": "session_started"
+        },
+        {
+          "ms": 227.2,
+          "status": "session_started"
+        }
+      ]
+    },
+    {
+      "run": 1,
+      "provider": "gemini",
+      "helperHelloMs": 155.9,
+      "providerListMs": 180.1,
+      "adapterReadyMs": 3071.2,
+      "coldActivationMs": 6785.3,
+      "openProtocolMs": 7135.7,
+      "sessionAfterAdapterMs": 3714.3,
+      "status": "session_started",
+      "closedSessionResume": [
+        {
+          "ms": 3342.6,
+          "status": "session_started"
+        },
+        {
+          "ms": 3149.8,
+          "status": "session_started"
+        },
+        {
+          "ms": 2948,
+          "status": "session_started"
+        }
+      ]
+    },
+    {
+      "run": 1,
+      "provider": "nvidia",
+      "helperHelloMs": 110.8,
+      "providerListMs": 191,
+      "adapterReadyMs": 479.2,
+      "coldActivationMs": 481.7,
+      "openProtocolMs": 784.1,
+      "sessionAfterAdapterMs": 2.6,
+      "status": "session_started",
+      "closedSessionResume": [
+        {
+          "ms": 7.1,
+          "status": "session_started"
+        },
+        {
+          "ms": 2.3,
+          "status": "session_started"
+        },
+        {
+          "ms": 2.6,
+          "status": "session_started"
+        }
+      ]
+    },
+    {
+      "run": 1,
+      "provider": "openrouter",
+      "helperHelloMs": 132.6,
+      "providerListMs": 186.3,
+      "adapterReadyMs": 511.2,
+      "coldActivationMs": 513.7,
+      "openProtocolMs": 833.1,
+      "sessionAfterAdapterMs": 2.7,
+      "status": "session_started",
+      "closedSessionResume": [
+        {
+          "ms": 11,
+          "status": "session_started"
+        },
+        {
+          "ms": 2.6,
+          "status": "session_started"
+        },
+        {
+          "ms": 3.5,
+          "status": "session_started"
+        }
+      ]
+    }
+  ],
+  "summary": [
+    {
+      "provider": "claude",
+      "attempted": 1,
+      "ready": 1,
+      "statuses": [
+        "session_started"
+      ],
+      "successfulClosedResumeSamples": 3,
+      "medianColdActivationMs": 2490.4,
+      "medianOpenProtocolMs": 2818.5,
+      "medianAdapterReadyMs": 765.2,
+      "medianSessionAfterAdapterMs": 1725.4,
+      "medianLiveSessionReattachMs": null,
+      "medianWarmNewSessionMs": null,
+      "medianClosedSessionResumeMs": 1641.5
+    },
+    {
+      "provider": "codex",
+      "attempted": 1,
+      "ready": 1,
+      "statuses": [
+        "session_started"
+      ],
+      "successfulClosedResumeSamples": 3,
+      "medianColdActivationMs": 1312.4,
+      "medianOpenProtocolMs": 1647.5,
+      "medianAdapterReadyMs": 670.2,
+      "medianSessionAfterAdapterMs": 642.3,
+      "medianLiveSessionReattachMs": null,
+      "medianWarmNewSessionMs": null,
+      "medianClosedSessionResumeMs": 227.2
+    },
+    {
+      "provider": "gemini",
+      "attempted": 1,
+      "ready": 1,
+      "statuses": [
+        "session_started"
+      ],
+      "successfulClosedResumeSamples": 3,
+      "medianColdActivationMs": 6785.3,
+      "medianOpenProtocolMs": 7135.7,
+      "medianAdapterReadyMs": 3071.2,
+      "medianSessionAfterAdapterMs": 3714.3,
+      "medianLiveSessionReattachMs": null,
+      "medianWarmNewSessionMs": null,
+      "medianClosedSessionResumeMs": 3149.8
+    },
+    {
+      "provider": "nvidia",
+      "attempted": 1,
+      "ready": 1,
+      "statuses": [
+        "session_started"
+      ],
+      "successfulClosedResumeSamples": 3,
+      "medianColdActivationMs": 481.7,
+      "medianOpenProtocolMs": 784.1,
+      "medianAdapterReadyMs": 479.2,
+      "medianSessionAfterAdapterMs": 2.6,
+      "medianLiveSessionReattachMs": null,
+      "medianWarmNewSessionMs": null,
+      "medianClosedSessionResumeMs": 2.6
+    },
+    {
+      "provider": "openrouter",
+      "attempted": 1,
+      "ready": 1,
+      "statuses": [
+        "session_started"
+      ],
+      "successfulClosedResumeSamples": 3,
+      "medianColdActivationMs": 513.7,
+      "medianOpenProtocolMs": 833.1,
+      "medianAdapterReadyMs": 511.2,
+      "medianSessionAfterAdapterMs": 2.7,
+      "medianLiveSessionReattachMs": null,
+      "medianWarmNewSessionMs": null,
+      "medianClosedSessionResumeMs": 3.5
+    }
+  ]
+}

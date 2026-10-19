@@ -300,12 +300,13 @@ export async function listTabs(args = {}) {
 
 /**
  * Content script function for get_page_text, run in every frame.
- * Returns { title, url, text } for the whole document: <article>/<main> first, then the rest of the body,
+ * Extracts the whole document: <article>/<main> first, then the rest of the body,
  * including collapsed content (hidden tabs, closed <details>), open shadow roots and same-origin iframes.
  * Block elements become line breaks, table cells are joined with " | ", <pre> keeps its whitespace.
  * A frame whose parent can read it (same origin) returns { skip: true }: the parent already walked it.
+ * Returns only the prefix needed for this page, plus the full length for frame offsets.
  */
-function extractPageTextInContent() {
+function extractPageTextInContent(maxChars) {
   if (window !== top && window.frameElement) return { skip: true };
   if (
     document.contentType === "application/pdf" ||
@@ -352,7 +353,7 @@ function extractPageTextInContent() {
     walk(body, false);
   }
   const text = out.join("").replace(new RegExp(`[ ${BREAK}]*${BREAK}[ ${BREAK}]*`, "g"), "\n").trim();
-  return { title: document.title || "", url: window.location.href || "", text };
+  return { title: document.title || "", url: window.location.href || "", text: text.slice(0, maxChars), totalChars: text.length };
 }
 
 const PAGE_TEXT_CHUNK = 200_000; // per call, keeps one tool result a sane size for the model; the rest pages via offset
@@ -383,7 +384,8 @@ export async function getPageText(args = {}) {
   }
 
   try {
-    const frames = await executeScriptOnTab(tab, extractPageTextInContent, [], { allFrames: true });
+    const requestedOffset = Math.max(0, args?.offset ?? 0);
+    const frames = await executeScriptOnTab(tab, extractPageTextInContent, [requestedOffset + PAGE_TEXT_CHUNK], { allFrames: true });
     const data = frames.find((f) => f.frameId === 0)?.result;
     if (data?.isPdf) {
       throw new Error(
@@ -391,21 +393,30 @@ export async function getPageText(args = {}) {
       );
     }
     // Cross-origin frames (embeds, widgets) were injected separately; append them after the page.
-    const extra = frames
-      .filter((f) => f.frameId !== 0 && f.result?.text)
-      .map((f) => `\n\n[Frame: ${f.result.url}]\n${f.result.text}`);
-    const full = (data?.text || "") + extra.join("");
-    const offset = Math.min(Math.max(0, args?.offset ?? 0), full.length);
-    const text = full.slice(offset, offset + PAGE_TEXT_CHUNK);
+    const parts = [{ text: data?.text || "", totalChars: data?.totalChars || 0 }];
+    for (const frame of frames) {
+      if (frame.frameId === 0 || !frame.result?.totalChars) continue;
+      const header = `\n\n[Frame: ${frame.result.url}]\n`;
+      parts.push({ text: header + frame.result.text, totalChars: header.length + frame.result.totalChars });
+    }
+    const totalChars = parts.reduce((sum, part) => sum + part.totalChars, 0);
+    const offset = Math.min(requestedOffset, totalChars);
+    let text = "", position = 0;
+    // Advance by full lengths, not clipped prefixes, to keep paging across frames exact.
+    for (const part of parts) {
+      if (position >= offset + PAGE_TEXT_CHUNK) break;
+      text += part.text.slice(Math.max(0, offset - position), Math.max(0, offset + PAGE_TEXT_CHUNK - position));
+      position += part.totalChars;
+    }
     const end = offset + text.length;
 
     return {
       title: data?.title || tab.title || "",
       url: data?.url || tab.url || "",
       text,
-      truncated: end < full.length,
-      totalChars: full.length,
-      ...(end < full.length ? { nextOffset: end } : {}),
+      truncated: end < totalChars,
+      totalChars,
+      ...(end < totalChars ? { nextOffset: end } : {}),
     };
   } catch (err) {
     if (err.message.includes("doc_outline")) {
