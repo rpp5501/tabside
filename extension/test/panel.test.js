@@ -7,15 +7,15 @@ import { renderMarkdown, safeUrl, mathReady } from "../markdown.js";
 await mathReady;
 
 const source = (await readFile(new URL("../panel.js", import.meta.url), "utf8")).replace(/^import .*$/m, "");
-async function harness({ saved = {}, get, set } = {}) {
+async function harness({ saved = {}, get, set, render = renderMarkdown, post, query, tabs = [] } = {}) {
   const document = createDocument();
   globalThis.document = document;
   const sent = [], reads = [], writes = [], timers = new Map();
   let timerId = 0;
-  const port = { postMessage: msg => sent.push(msg), onMessage: { addListener() {} }, onDisconnect: { addListener() {} } };
+  const port = { postMessage: msg => { post?.(msg); sent.push(msg); }, onMessage: { addListener() {} }, onDisconnect: { addListener() {} } };
   const chrome = {
     runtime: { connect: () => port },
-    tabs: { query: async () => [] },
+    tabs: { query: async q => { query?.(q); return tabs; } },
     storage: { local: {
       get: async keys => {
         if (keys[0] === "lastProvider") return { lastProvider: saved.lastProvider }; // panel startup; not a settings read
@@ -26,7 +26,7 @@ async function harness({ saved = {}, get, set } = {}) {
     } },
   };
   const api = await vm.runInNewContext(`(async () => { ${source}\nreturn { state, onMessage, appendDelta, renderDirty, turnDone, newChat, openChat, prewarm, flushQueued, handleDocumentReady, saveConfigs, getSavedConfigs, flushConfig: () => configQueue }; })()`, {
-    chrome, document, console, renderMarkdown, safeUrl, mathReady, URLSearchParams, Blob,
+    chrome, document, console, renderMarkdown: render, safeUrl, mathReady, URLSearchParams, Blob,
     addEventListener() {},
     location: { search: "" }, window: { addEventListener() {} },
     setTimeout: (fn, ms) => { timers.set(++timerId, { fn, ms }); return timerId; },
@@ -151,6 +151,84 @@ test("history reopening preserves messages, PDF links and remote session identit
   assert.deepEqual(h.sent.slice(-2).map(m => m.type), ["close_session", "resume_session"]);
   assert.equal(h.sent.at(-1).remoteSessionId, "remote");
   assert.ok(serialize(h.document.getElementById("messages")).includes("file:///C:/paper.pdf#page=2"));
+});
+
+for (const remoteSessionId of ["remote-saved", null]) test(`history starts its ${remoteSessionId ? "resume" : "new"} request before rendering, preserving every message`, async () => {
+  let h;
+  const rendered = [];
+  const render = (text, options) => {
+    const acquisitions = h.sent.filter(m => m.type === "resume_session" || m.type === "new_session");
+    assert.equal(acquisitions.length, 1, "session startup should already be running during transcript rendering");
+    assert.equal(h.state.sessionPending, true);
+    assert.equal(h.state.sessionConfigApplied, false);
+    rendered.push({ text, options });
+    return renderMarkdown(text, options);
+  };
+  h = await harness({ render });
+  h.state.sessionId = "old";
+  h.state.sessionPending = false;
+  h.state.sessionConfigApplied = true;
+  const chat = { id: "saved", provider: "codex", remoteSessionId, docUrl: "file:///C:/paper.pdf", messages: [
+    { role: "user", text: "Explain the full argument — 東京 😀", attachments: [{ kind: "image", name: "diagram.png" }] },
+    { role: "assistant", text: "Read **all** of [p. 2].\n\n```js\nconst evidence = 123;\n```" },
+    { role: "user", text: "Keep the final evidence too." },
+    { role: "assistant", text: "Final evidence: END_OF_HISTORY." },
+  ] };
+  const original = structuredClone(chat);
+  await h.openChat(chat);
+  const acquisition = remoteSessionId
+    ? { type: "resume_session", provider: "codex", remoteSessionId }
+    : { type: "new_session", provider: "codex" };
+  assert.deepEqual(JSON.parse(JSON.stringify(h.sent.slice(-2))), [{ type: "close_session", sessionId: "old" }, acquisition]);
+  assert.deepEqual(structuredClone(rendered), chat.messages.filter(m => m.role === "assistant").map(m => ({ text: m.text, options: { docUrl: chat.docUrl } })));
+  assert.deepEqual(chat, original);
+  const transcript = serialize(h.document.getElementById("messages"));
+  for (const evidence of ["東京 😀", "diagram.png", "file:///C:/paper.pdf#page=2", "const evidence = 123;", "END_OF_HISTORY"])
+    assert.ok(transcript.includes(evidence), `preserve ${evidence}`);
+});
+
+test("an immediately queued history follow-up waits for the saved model and reasoning confirmations", async () => {
+  const h = await harness({ saved: { "config:claude:model": "saved", "config:claude:effort": "low" } });
+  await h.openChat({ id: "saved", provider: "claude", remoteSessionId: "remote", messages: [{ role: "assistant", text: "Earlier evidence" }] });
+  h.state.queued = { type: "prompt", text: "Use the full evidence and my saved settings.", contextTabIds: [123] };
+  h.onMessage({ type: "session_started", provider: "claude", sessionId: "resumed", remoteSessionId: "remote" });
+  h.onMessage(config("resumed")); await h.flushConfig();
+  assert.equal(h.sent.filter(m => m.type === "prompt").length, 0);
+  h.onMessage(config("resumed", "saved", "medium")); await h.flushConfig();
+  assert.equal(h.sent.filter(m => m.type === "prompt").length, 0);
+  h.onMessage(config("resumed", "saved", "low")); await h.flushConfig();
+  const prompts = h.sent.filter(m => m.type === "prompt");
+  assert.equal(prompts.length, 1);
+  assert.deepEqual(JSON.parse(JSON.stringify(prompts[0])), { type: "prompt", sessionId: "resumed", text: "Use the full evidence and my saved settings.", contextTabIds: [123] });
+});
+
+test("history remains fully readable if its startup request encounters a disconnected port", async () => {
+  const h = await harness({ post: msg => { if (msg.type === "resume_session") throw new Error("Attempting to use a disconnected port object"); } });
+  await h.openChat({ id: "saved", provider: "claude", remoteSessionId: "remote", docUrl: "file:///C:/paper.pdf", messages: [
+    { role: "user", text: "Keep my question." },
+    { role: "assistant", text: "Keep all evidence [p. 4]. END_OF_HISTORY" },
+  ] });
+  const transcript = serialize(h.document.getElementById("messages"));
+  for (const evidence of ["Keep my question.", "END_OF_HISTORY", "file:///C:/paper.pdf#page=4"])
+    assert.ok(transcript.includes(evidence));
+  assert.equal(h.state.sessionPending, false);
+  assert.equal(h.state.isReadOnly, true);
+  assert.equal(h.document.getElementById("send").disabled, true);
+  assert.match(h.document.getElementById("banner-text").textContent, /Couldn't reopen/);
+  assert.equal(h.sent.filter(m => m.type === "new_session" || m.type === "prompt").length, 0);
+});
+
+test("history starts its active-tab lookup before acquisition so early follow-ups keep page context", async () => {
+  let queried = false, acquiredWithQuery = false;
+  const h = await harness({
+    tabs: [{ id: 123, title: "Active evidence", url: "https://example.test/evidence" }],
+    query: q => { assert.deepEqual(structuredClone(q), { active: true, lastFocusedWindow: true }); queried = true; },
+    post: msg => { if (msg.type === "resume_session") acquiredWithQuery = queried; },
+  });
+  await h.openChat({ id: "saved", provider: "claude", remoteSessionId: "remote", messages: [{ role: "assistant", text: "Saved evidence" }] });
+  assert.equal(acquiredWithQuery, true, "start the tab lookup before session acquisition");
+  assert.equal(h.state.chips.has(123), true);
+  assert.equal(h.state.autoTabId, 123);
 });
 
 test("queued prompt waits until saved model setting has been applied", async () => {

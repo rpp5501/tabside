@@ -872,6 +872,22 @@ async function openChat(chat) {
   state.perms.clear();
   setRunning(false);
 
+  // Keep active-tab discovery ahead of acquisition, including very fast resumes.
+  queryTabs({ active: true, lastFocusedWindow: true }).then((t) => setAutoTab(t[0]), () => {});
+  // The helper can resume while this window rebuilds the saved transcript.
+  // Rendering is synchronous, so session callbacks still see the complete history.
+  state.sessionPending = true;
+  try {
+    if (chat.remoteSessionId) {
+      send({ type: "resume_session", provider: chat.provider, remoteSessionId: chat.remoteSessionId });
+    } else {
+      send({ type: "new_session", provider: chat.provider });
+    }
+  } catch (error) {
+    // A port can die before onDisconnect runs; keep the saved conversation readable.
+    onMessage({ type: "error", message: error?.message || "Could not reconnect to the helper." });
+  }
+
   // Re-render messages
   messagesEl.replaceChildren();
   for (const msg of chat.messages || []) {
@@ -893,16 +909,6 @@ async function openChat(chat) {
   } else {
     messagesEl.querySelector(".empty")?.remove();
   }
-  updateSendEnabled();
-  // Same as newChat: a resumed chat should still see the tab the user is on.
-  queryTabs({ active: true, lastFocusedWindow: true }).then((t) => setAutoTab(t[0]), () => {});
-
-  if (chat.remoteSessionId) {
-    send({ type: "resume_session", provider: chat.provider, remoteSessionId: chat.remoteSessionId });
-  } else {
-    send({ type: "new_session", provider: chat.provider });
-  }
-  state.sessionPending = true;
   updateSendEnabled();
 }
 

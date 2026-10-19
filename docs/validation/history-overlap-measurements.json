@@ -1,0 +1,55 @@
+{
+  "baseCommit": "7adccb2",
+  "branch": "codex/startup-optimization",
+  "scope": "Saved transcript of 36 messages with 2160 bullet points; real extension and native helper, stub AI; no live inference; three fresh browser contexts per variant.",
+  "samples": [
+    {
+      "sample": 1,
+      "phase": "before",
+      "click -> helper resume request": 575,
+      "click -> transcript rendered": 548,
+      "click -> usable": 621,
+      "transcript rendering overlapped after helper request": 0
+    },
+    {
+      "sample": 2,
+      "phase": "before",
+      "click -> helper resume request": 268,
+      "click -> transcript rendered": 268,
+      "click -> usable": 379,
+      "transcript rendering overlapped after helper request": 0
+    },
+    {
+      "sample": 3,
+      "phase": "before",
+      "click -> helper resume request": 241,
+      "click -> transcript rendered": 241,
+      "click -> usable": 346,
+      "transcript rendering overlapped after helper request": 0
+    },
+    {
+      "sample": 1,
+      "phase": "after",
+      "click -> helper resume request": 7,
+      "click -> transcript rendered": 262,
+      "click -> usable": 297,
+      "transcript rendering overlapped after helper request": 255
+    },
+    {
+      "sample": 2,
+      "phase": "after",
+      "click -> helper resume request": 8,
+      "click -> transcript rendered": 278,
+      "click -> usable": 315,
+      "transcript rendering overlapped after helper request": 270
+    },
+    {
+      "sample": 3,
+      "phase": "after",
+      "click -> helper resume request": 7,
+      "click -> transcript rendered": 293,
+      "click -> usable": 335,
+      "transcript rendering overlapped after helper request": 286
+    }
+  ]
+}
