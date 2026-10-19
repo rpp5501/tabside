@@ -1331,8 +1331,11 @@ function pickMention(tab) {
 
 // ---- attachments ----
 const MAX_ATTACHMENTS = 10;
-const MAX_FILE_SIZE = 20 * 1024 * 1024; // 20 MB, also the limit after images are downscaled
-const MAX_PDF_SIZE = 45 * 1024 * 1024; // the helper converts PDFs; 45 MB stays under Chrome's 64 MiB native-message cap after base64
+const MAX_FILE_SIZE = 100 * 1024 * 1024; // PDFs and text files, as in Gemini in Chrome; big ones go to the helper in pieces
+const MAX_IMAGE_SIZE = 20 * 1024 * 1024; // images, after downscaling
+// Chrome caps one extension -> helper message at 64 MiB: files above this are sent ahead as upload_part pieces of this size
+// (a multiple of 3, so every piece is whole base64).
+const UPLOAD_PART_BYTES = 12 * 1024 * 1024;
 const MAX_IMAGE_INPUT = 100 * 1024 * 1024; // images are shrunk before the 20 MB check; this only bounds decoding
 const MAX_EDGE = 2000;
 const RESHRINK_ABOVE = 1024 * 1024; // images this small and within MAX_EDGE are left untouched
@@ -1479,7 +1482,7 @@ async function addFiles(fileList) {
       return;
     }
     const img = isImage(file);
-    const limit = img ? MAX_IMAGE_INPUT : isPdf(file) ? MAX_PDF_SIZE : MAX_FILE_SIZE;
+    const limit = img ? MAX_IMAGE_INPUT : MAX_FILE_SIZE;
     if (file.size > limit) {
       showError(`"${file.name}" exceeds the ${limit / 1024 / 1024} MB limit (${formatSize(file.size)}).`);
       return;
@@ -1495,7 +1498,7 @@ async function addFiles(fileList) {
       if (!isImage(f)) return f;
       let out = f;
       try { out = await shrinkImage(f); } catch { /* undecodable: send as is if small enough */ }
-      if (out.size > MAX_FILE_SIZE) throw new Error(`"${f.name}" exceeds the 20 MB limit (${formatSize(out.size)}) and could not be shrunk.`);
+      if (out.size > MAX_IMAGE_SIZE) throw new Error(`"${f.name}" exceeds the 20 MB limit (${formatSize(out.size)}) and could not be shrunk.`);
       return out;
     }));
   } catch (e) {
@@ -1581,6 +1584,14 @@ async function processAttachments(items) {
   const result = [];
   for (const item of items) {
     const { file, isImg } = item;
+    if (!isImg && file.size > UPLOAD_PART_BYTES) { // too big for one native message once base64-encoded
+      const uploadId = crypto.randomUUID(), total = Math.ceil(file.size / UPLOAD_PART_BYTES);
+      for (let i = 0; i < total; i++) {
+        send({ type: "upload_part", uploadId, index: i, total, data: await readFileAsBase64(file.slice(i * UPLOAD_PART_BYTES, (i + 1) * UPLOAD_PART_BYTES)) });
+      }
+      result.push({ kind: "file", name: file.name, mimeType: file.type || (isPdf(file) ? "application/pdf" : "text/plain"), uploadId, asText: !isPdf(file) && isTextLike(file) });
+      continue;
+    }
     if (isImg) {
       const data = await readFileAsBase64(file);
       result.push({
@@ -2010,25 +2021,52 @@ function prewarm(minGapMs = 15_000) {
 }
 
 // "Select from screen", as in Gemini in Chrome: drag one or more boxes on the page; each becomes an image attachment.
-// Enter or "Done" finishes, Escape cancels. Uses captureVisibleTab (no screen-share prompt).
-// Pages that refuse scripts (PDF viewer, Web Store) attach the whole view.
+// Before finishing, a box can be moved (drag it), resized (drag a corner) or removed (its ×). Enter or "Done" finishes,
+// Escape cancels. Uses captureVisibleTab (no screen-share prompt). Pages that refuse scripts (PDF viewer, Web Store)
+// attach the whole view. Runs inside the page via executeScript, so it must stay self-contained.
 function pickArea(max) {
   return new Promise((resolve) => {
+    const BLUE = "#1a73e8", MIN = 5;
     const shade = document.createElement("div");
-    shade.style.cssText = "position:fixed;inset:0;z-index:2147483647;cursor:crosshair;background:rgba(0,0,0,.15)";
+    shade.style.cssText = "position:fixed;inset:0;z-index:2147483647;cursor:crosshair;background:rgba(0,0,0,.15);touch-action:none";
     const doneBtn = document.createElement("button");
     doneBtn.textContent = "Done (Enter)";
-    doneBtn.style.cssText = "position:fixed;top:12px;left:50%;transform:translateX(-50%);padding:6px 14px;border:0;border-radius:16px;background:#1a73e8;color:#fff;font:14px system-ui;cursor:pointer";
+    doneBtn.style.cssText = `position:fixed;top:12px;left:50%;transform:translateX(-50%);padding:6px 14px;border:0;border-radius:16px;background:${BLUE};color:#fff;font:14px system-ui;cursor:pointer`;
     doneBtn.onpointerdown = (e) => e.stopPropagation();
     doneBtn.onpointerup = (e) => e.stopPropagation();
     shade.append(doneBtn);
     document.documentElement.append(shade);
-    const rects = [];
-    let box, x0, y0;
+    const boxes = []; // each: { el, n, r: {x, y, w, h} }
+    const place = (b, r) => { b.r = r; Object.assign(b.el.style, { left: `${r.x}px`, top: `${r.y}px`, width: `${r.w}px`, height: `${r.h}px` }); };
+    const renumber = () => boxes.forEach((b, i) => { b.n.textContent = String(i + 1); });
+    const makeBox = (r) => {
+      const el = document.createElement("div");
+      el.style.cssText = `position:fixed;border:2px solid ${BLUE};background:rgba(26,115,232,.15);box-sizing:border-box;cursor:move`;
+      const n = document.createElement("span");
+      n.style.cssText = `position:absolute;top:-1px;left:-1px;min-width:18px;padding:0 4px;background:${BLUE};color:#fff;font:bold 12px/18px system-ui;text-align:center;pointer-events:none`;
+      const del = document.createElement("button");
+      del.textContent = "×";
+      del.setAttribute("aria-label", "Remove this box");
+      del.style.cssText = `position:absolute;top:-11px;right:-11px;width:22px;height:22px;padding:0;border:2px solid #fff;border-radius:50%;background:${BLUE};color:#fff;font:bold 14px/16px system-ui;cursor:pointer`;
+      el.append(n, del);
+      for (const c of ["nw", "ne", "sw", "se"]) {
+        const h = document.createElement("i"); // not a span: the box number is the box's only span
+        h.dataset.corner = c;
+        h.style.cssText = `position:absolute;width:10px;height:10px;background:#fff;border:2px solid ${BLUE};box-sizing:border-box;${c[0] === "n" ? "top" : "bottom"}:-6px;${c[1] === "w" ? "left" : "right"}:-6px;cursor:${c === "nw" || c === "se" ? "nwse" : "nesw"}-resize`;
+        el.append(h);
+      }
+      const b = { el, n };
+      del.onpointerdown = (e) => e.stopPropagation();
+      del.onclick = (e) => { e.stopPropagation(); el.remove(); boxes.splice(boxes.indexOf(b), 1); renumber(); };
+      place(b, r);
+      shade.append(el);
+      return b;
+    };
+    let drag = null; // { mode: "new" | "move" | "resize", b, corner, sx, sy, r0 }
     const finish = (ok) => {
       shade.remove(); removeEventListener("keydown", key, true);
       // Let the overlay leave the page before the screenshot is taken.
-      requestAnimationFrame(() => requestAnimationFrame(() => resolve(ok && rects.length ? { rects, vw: innerWidth } : null)));
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve(ok && boxes.length ? { rects: boxes.map((b) => b.r), vw: innerWidth } : null)));
     };
     const key = (e) => {
       if (e.key !== "Escape" && e.key !== "Enter") return;
@@ -2038,28 +2076,31 @@ function pickArea(max) {
     addEventListener("keydown", key, true);
     doneBtn.onclick = () => finish(true);
     shade.onpointerdown = (e) => {
-      x0 = e.clientX; y0 = e.clientY; shade.setPointerCapture(e.pointerId);
-      box = document.createElement("div");
-      box.style.cssText = "position:fixed;border:2px solid #1a73e8;background:rgba(26,115,232,.15);pointer-events:none;box-sizing:border-box";
-      shade.append(box);
+      const b = boxes.find((x) => x.el.contains(e.target));
+      if (b) drag = { mode: e.target.dataset?.corner ? "resize" : "move", b, corner: e.target.dataset?.corner, sx: e.clientX, sy: e.clientY, r0: { ...b.r } };
+      else if (boxes.length < max) drag = { mode: "new", b: makeBox({ x: e.clientX, y: e.clientY, w: 0, h: 0 }), sx: e.clientX, sy: e.clientY };
+      else return;
+      shade.setPointerCapture(e.pointerId);
     };
     shade.onpointermove = (e) => {
-      if (!box) return;
-      Object.assign(box.style, { left: `${Math.min(x0, e.clientX)}px`, top: `${Math.min(y0, e.clientY)}px`,
-        width: `${Math.abs(e.clientX - x0)}px`, height: `${Math.abs(e.clientY - y0)}px` });
+      if (!drag) return;
+      const { mode, b, corner, sx, sy, r0 } = drag, dx = e.clientX - sx, dy = e.clientY - sy;
+      if (mode === "new") place(b, { x: Math.min(sx, e.clientX), y: Math.min(sy, e.clientY), w: Math.abs(dx), h: Math.abs(dy) });
+      else if (mode === "move") place(b, { ...r0, x: Math.max(0, Math.min(innerWidth - r0.w, r0.x + dx)), y: Math.max(0, Math.min(innerHeight - r0.h, r0.y + dy)) });
+      else {
+        let x1 = r0.x, y1 = r0.y, x2 = r0.x + r0.w, y2 = r0.y + r0.h;
+        if (corner[1] === "w") x1 += dx; else x2 += dx;
+        if (corner[0] === "n") y1 += dy; else y2 += dy;
+        place(b, { x: Math.min(x1, x2), y: Math.min(y1, y2), w: Math.max(MIN, Math.abs(x2 - x1)), h: Math.max(MIN, Math.abs(y2 - y1)) });
+      }
     };
-    shade.onpointerup = (e) => {
-      if (!box) return;
-      const r = { x: Math.min(x0, e.clientX), y: Math.min(y0, e.clientY), w: Math.abs(e.clientX - x0), h: Math.abs(e.clientY - y0) };
-      if (r.w > 4 && r.h > 4) {
-        rects.push(r);
-        const n = document.createElement("span");
-        n.textContent = String(rects.length);
-        n.style.cssText = "position:absolute;top:-1px;left:-1px;min-width:18px;padding:0 4px;background:#1a73e8;color:#fff;font:bold 12px/18px system-ui;text-align:center";
-        box.append(n);
-      } else box.remove();
-      box = undefined;
-      if (rects.length >= max) finish(true);
+    shade.onpointerup = () => {
+      if (!drag) return;
+      const { mode, b } = drag;
+      drag = null;
+      if (mode !== "new") return;
+      if (b.r.w > 4 && b.r.h > 4) { boxes.push(b); renumber(); } else b.el.remove();
+      if (max === 1 && boxes.length === 1) finish(true); // a single free slot: nothing to arrange
     };
   });
 }
