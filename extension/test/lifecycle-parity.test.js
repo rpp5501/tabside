@@ -10,7 +10,7 @@ const source = (await readFile(new URL("../panel.js", import.meta.url), "utf8"))
 const tick = () => new Promise(resolve => setImmediate(resolve));
 
 // Exercise the panel through its port and DOM callbacks, without a browser or private state mutations.
-async function panel() {
+async function panel(extra = {}) {
   const document = createDocument();
   globalThis.document = document;
   const sent = [], callbacks = {}, timers = new Map(), saved = {};
@@ -29,6 +29,7 @@ async function panel() {
     addEventListener() {}, location: { search: "" }, window: { addEventListener() {} },
     setTimeout: (fn, ms) => { timers.set(++timer, { fn, ms }); return timer; },
     clearTimeout: id => timers.delete(id),
+    ...extra,
   });
   const receive = async message => { callbacks.message(message); await tick(); };
   const start = async (sessionId = "active") => {
@@ -107,6 +108,27 @@ test("background disconnection ends a busy permission card and requires reopenin
   await h.submit("keep this until the panel is reopened");
   assert.equal(h.sent.length, sends);
   assert.equal(h.document.getElementById("input").value, "keep this until the panel is reopened");
+});
+
+test("a lost background connection reloads the panel once (keeping the draft), but not in a loop", async () => {
+  const store = new Map(), storage = { getItem: k => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)), removeItem: k => store.delete(k) };
+  let reloads = 0;
+  const extra = { sessionStorage: storage, location: { search: "", reload: () => { reloads++; } }, JSON, Date };
+  const h = await panel(extra);
+  await h.start();
+  h.document.getElementById("input").value = "half-typed question";
+  await h.disconnect();
+  assert.equal(reloads, 1);
+  assert.equal(store.get("draft"), "half-typed question");
+  assert.doesNotThrow(() => h.document.getElementById("input").dispatchEvent?.({ type: "input" })); // no postMessage on the dead port
+  const again = await panel(extra); // the reloaded panel gets its draft back
+  assert.equal(again.document.getElementById("input").value, "half-typed question");
+  await again.start();
+  await again.disconnect(); // second drop within 10 s: still one more reload
+  const third = await panel(extra);
+  await third.disconnect(); // third in a row: stop reloading and say so
+  assert.equal(reloads, 2);
+  assert.match(third.document.getElementById("banner-text").textContent, /Close and reopen/);
 });
 
 test("an old provider's sign-in gate cannot block the provider selected afterward", async () => {
