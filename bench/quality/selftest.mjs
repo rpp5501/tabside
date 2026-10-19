@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { CASES, FIXTURE_FACTS, buildFixtures } from "./cases.mjs";
+import { CASES, FIXTURE_FACTS, TOPICS, buildFixtures } from "./cases.mjs";
 import { scoreAnswer, numbers, numCredit, kappa, bootstrapMean, tiers, lengthControl, normalize, failed } from "./score.mjs";
 
 const dir = mkdtempSync(join(tmpdir(), "bench-selftest-"));
@@ -45,10 +45,11 @@ try {
     }
   }
   const share = (f) => CASES.filter(f).length / CASES.length;
-  check(CASES.length >= 100 && CASES.length <= 125, `case count ${CASES.length}`);
+  check(CASES.length >= 100 && CASES.length <= 200, `case count ${CASES.length}`);
   check(share((c) => c.answerType === "unanswerable") >= 0.18 && share((c) => c.answerType === "unanswerable") <= 0.25, "unanswerable share out of 18–25%");
 
   // ---------- 2. answers recomputed from the pages ----------
+  for (const m of TOPICS) m.verify({ text, tables, check, refHas });
   const sales = tables("sales.html")[0], months = sales[0].slice(1), regions = sales.slice(1).map(([r, ...v]) => [r, v.map(Number)]);
   const regionTotal = regions.map(([r, v]) => [r, v.reduce((a, b) => a + b)]).sort((a, b) => b[1] - a[1])[0];
   const monthTotal = months.map((_, i) => regions.reduce((s, [, v]) => s + v[i], 0));

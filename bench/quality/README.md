@@ -1,6 +1,6 @@
 # Answer quality benchmark
 
-120 cases (`cases.mjs`) on original test pages and PDFs generated in code. Every expected answer is computed from the
+168 cases (`cases.mjs`, plus math, coding, reasoning and study/exam-prep modules in `cases-*.mjs`) on original test pages and PDFs generated in code. Every expected answer is computed from the
 same data the page is built from. Design and sources: [`reports/Browser assistant benchmark design.md`](../../reports/Browser%20assistant%20benchmark%20design.md).
 
 The case mix follows measured browser-assistant usage (Comet study):
@@ -36,6 +36,7 @@ Each case has a `difficulty` (easy/medium/hard), an `answerType` (number, short,
 | File | What it does |
 |---|---|
 | `cases.mjs` | Fixtures and cases |
+| `cases-math.mjs`, `cases-coding.mjs`, `cases-reasoning.mjs`, `cases-study.mjs` | 12 cases each for the main use (math, coding, reasoning, learning and exam prep); `TOPIC-BRIEF.md` says how to add one |
 | `score.mjs` | Automatic scoring, bootstrap, tiers, kappa, length control |
 | `grade.mjs` | Judges and the report |
 | `serve.mjs` | Test pages, Gemini capture page, label page |

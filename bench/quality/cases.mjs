@@ -14,6 +14,11 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { PDFDocument, StandardFonts, rgb } from "pdf-lib";
+import * as math from "./cases-math.mjs";
+import * as coding from "./cases-coding.mjs";
+import * as reasoning from "./cases-reasoning.mjs";
+import * as study from "./cases-study.mjs";
+export const TOPICS = [math, coding, reasoning, study]; // math, coding, reasoning and study/exam-prep cases live in their own modules
 
 const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;");
 const page = (title, body) => `<!doctype html><meta charset="utf-8"><title>${esc(title)}</title><body style="font:16px/1.5 system-ui;max-width:760px;margin:24px auto">${body}</body>`;
@@ -468,6 +473,7 @@ export async function buildFixtures(dir) {
   await wp("manual.pdf", manualPages(), "TR-9 field manual");
   await wp("invoice.pdf", invoicePages, "Invoice INV-2026-0418");
   await wp("memo.pdf", memoPages, "All-hands memo");
+  for (const m of TOPICS) for (const [name, body] of Object.entries(m.PAGES)) w(name, body);
   sizes["hid-iframe.html"] += sizes["frame-shipping.html"]; sizes["hid-xorigin.html"] += sizes["frame-allergens.html"];
   return sizes;
 }
@@ -695,6 +701,7 @@ export const CASES = [
   c("plans-5g", "not-on-page", "easy unanswerable shopping", ["plans.html"], "Which of these plans include 5G?", "The page doesn't say which plans include 5G.", notOn),
   c("trip-wifi", "not-on-page", "easy unanswerable travel", ["train.html"], "Do these trains have Wi-Fi?", "The timetable doesn't mention Wi-Fi.", notOn),
   c("mail-offsite-room", "not-on-page", "medium unanswerable productivity", ["email.html", "calendar.html"], "Which room has been booked for the offsite?", "None yet: Priya asks Sam to book the large meeting room; no booked room is given.", { must: [String.raw`not (yet )?(been )?booked|no(t| room) .*booked|asks? (you|sam) to book|you (need|have) to book|${NOT_ON_PAGE}`] }),
+  ...TOPICS.flatMap((m) => m.CASES),
 ];
 // What was effectively asked (for the judge and for Gemini in Chrome, which has no access to the extension's skills):
 // a "/" prompt skill expands to its prompt; an answer style rides along as instructions.
