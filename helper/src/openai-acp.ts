@@ -2,12 +2,23 @@
 // comparison with the CLI agents. Usage: node openai-acp.js <chat-completions url> <model> <api-key env var>
 // Text only plus images and inlined page/PDF context; no tools (the browser MCP is not offered to it).
 import { randomUUID } from "node:crypto";
+import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { createInterface } from "node:readline";
 
 const [, , url = "", model = "", keyVar = ""] = process.argv;
 type Part = { type: "text"; text: string } | { type: "image_url"; image_url: { url: string } };
 type Message = { role: "user" | "assistant"; content: string | Part[] };
 const sessions = new Map<string, { messages: Message[]; abort?: AbortController }>();
+
+// History is kept on disk so a reopened chat resumes after this process (or the helper) was restarted.
+const historyDir = join(process.env.AISP_NIM_DIR ?? join(process.env.LOCALAPPDATA ?? process.cwd(), "ai-side-panel", "nim-sessions"));
+mkdirSync(historyDir, { recursive: true });
+const historyFile = (id: string) => join(historyDir, `${id.replace(/[^\w-]/g, "")}.json`);
+const save = (id: string) => { try { writeFileSync(historyFile(id), JSON.stringify(sessions.get(id)?.messages ?? [])); } catch { /* best effort */ } };
+for (const name of readdirSync(historyDir)) { // chats not touched in 30 days are gone from the panel's history too
+  try { if (Date.now() - statSync(join(historyDir, name)).mtimeMs > 30 * 86_400_000) rmSync(join(historyDir, name)); } catch { /* in use */ }
+}
 
 const send = (m: unknown) => process.stdout.write(JSON.stringify(m) + "\n");
 const update = (sessionId: string, sessionUpdate: string, text: string) =>
@@ -55,13 +66,23 @@ async function prompt(sessionId: string, blocks: Parameters<typeof parts>[0]): P
   } finally {
     if (answer) session.messages.push({ role: "assistant", content: answer });
     session.abort = undefined;
+    save(sessionId);
   }
 }
 
 async function handle(m: { id?: number | string; method: string; params?: any }): Promise<unknown> {
   switch (m.method) {
-    case "initialize": return { protocolVersion: 1, agentCapabilities: { promptCapabilities: { image: true, audio: false, embeddedContext: true }, sessionCapabilities: { close: {} } }, authMethods: [] };
-    case "session/new": { const sessionId = randomUUID(); sessions.set(sessionId, { messages: [] }); return { sessionId }; }
+    case "initialize": return { protocolVersion: 1, agentCapabilities: { promptCapabilities: { image: true, audio: false, embeddedContext: true }, sessionCapabilities: { close: {}, resume: {} } }, authMethods: [] };
+    case "session/new": { const sessionId = randomUUID(); sessions.set(sessionId, { messages: [] }); save(sessionId); return { sessionId }; }
+    case "session/resume": {
+      const id = String(m.params?.sessionId ?? "");
+      if (!sessions.has(id)) {
+        let messages: Message[] = [];
+        try { messages = JSON.parse(readFileSync(historyFile(id), "utf8")); } catch { /* unknown or pruned: continue without earlier turns */ }
+        sessions.set(id, { messages });
+      }
+      return {};
+    }
     case "session/prompt": return prompt(m.params.sessionId, m.params.prompt ?? []);
     case "session/cancel": sessions.get(m.params?.sessionId)?.abort?.abort(); return undefined;
     case "session/close": sessions.get(m.params?.sessionId)?.abort?.abort(); sessions.delete(m.params?.sessionId); return {};
