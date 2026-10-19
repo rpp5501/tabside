@@ -58,7 +58,8 @@ for (const provider of PROVIDERS) test(`quality: ${provider}`, async ({ ext }) =
       await expect(panel.provider(provider)).toHaveAttribute("aria-pressed", "true");
       for (const p of pages.slice(1)) { // attach the other tabs with @, by title
         const title = await p.title();
-        await panel.input.fill(`@${title}`);
+        await panel.input.fill(`@${title.split(" ")[0]}`); // the @ picker's query ends at a space
+
         const option = panel.page.locator("#mentions li").filter({ hasText: title });
         await expect(option.first()).toBeVisible({ timeout: 10_000 });
         await panel.press(option.first());

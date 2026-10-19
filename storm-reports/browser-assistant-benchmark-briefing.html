@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Browser assistant benchmark briefing</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;600;700&family=Roboto+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root{--ink:#1b1f24;--muted:#5b6470;--line:#e3e7ec;--bg:#ffffff;--soft:#f5f8fc;--blue:#1f5fd6;--blue-soft:#e8f0fd;--ok:#17803d;--warn:#a15c00;--bad:#b42318}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 Montserrat,system-ui,sans-serif}
+main{max-width:920px;margin:0 auto;padding:32px 16px 64px}h1{font-size:28px;margin:0 0 4px}h2{font-size:19px;margin:36px 0 10px;padding-bottom:6px;border-bottom:2px solid var(--blue-soft)}
+.meta{color:var(--muted);font-size:13px}.mono{font-family:"Roboto Mono",ui-monospace,monospace}
+.banner{margin:18px 0;padding:12px 16px;border-radius:10px;background:var(--blue-soft);border:1px solid #c9dafb;font-size:14px}
+.card{border:1px solid var(--line);border-radius:12px;padding:14px 16px;margin:12px 0;background:#fff}.card h3{margin:0 0 6px;font-size:16px}
+.score{float:right;font:600 13px "Roboto Mono",monospace;background:var(--blue);color:#fff;border-radius:999px;padding:2px 10px}
+.chips{margin-top:8px}.chip{display:inline-block;font-size:12px;border-radius:999px;padding:1px 9px;margin:2px 4px 2px 0;border:1px solid var(--line)}
+.sup{background:#ecf8f0;border-color:#bfe6cc;color:var(--ok)}.chal{background:#fdf1ef;border-color:#f3c9c2;color:var(--bad)}
+.side{border-left:4px solid var(--warn);background:#fff8ee;padding:10px 14px;border-radius:6px;margin:12px 0;font-size:14px}
+.box{background:var(--soft);border:1px solid var(--line);border-radius:12px;padding:14px 16px}
+table{border-collapse:collapse;width:100%;font-size:14px}th,td{border:1px solid var(--line);padding:6px 9px;text-align:left;vertical-align:top}th{background:var(--soft)}
+.tag{font:500 11px "Roboto Mono",monospace;border-radius:4px;padding:1px 6px}.t-ok{background:#ecf8f0;color:var(--ok)}.t-part{background:#fff3df;color:var(--warn)}.t-un{background:#f1f1f1;color:#555}.t-bad{background:#fdecea;color:var(--bad)}
+ol.refs{font-size:13px;padding-left:20px}ol.refs li{margin:5px 0}a{color:var(--blue)}
+</style></head><body><main>
+<h1>Benchmarking browser AI assistants</h1>
+<p class="meta">Storm Research briefing · 19 October 2026 · Reader: the builder of a browser side-panel assistant who is designing a benchmark against Gemini in Chrome</p>
+<div class="banner" id="verify-banner"><b>Verification:</b> <span id="tally">pending</span>. The five expert lenses are written by the author, not independent experts: when they agree, that is a strong hypothesis, not a field consensus.</div>
+
+<h2>60-second summary</h2>
+<p><b>Settled:</b> consumer AI assistants are often wrong or unsupported when they answer from sources. The largest human audit (EBU/BBC, 3,000+ answers) found a significant issue in 45% of answers, and Gemini was worst. LLM judges have measured biases (position, length, self-preference) that can be as large as the differences between assistants. A benchmark only produces findings if it checks its judge against human labels and reports uncertainty.</p>
+<p><b>Contested:</b> what a side-panel benchmark is really measuring. Practitioners and skeptics argue that the main difference between products is the <i>context pipeline</i>, meaning what each product extracts from the page, not the model's reasoning. Academics say the rigour (human-validated judges, clustered confidence intervals) is achievable. Historians warn that any published benchmark gets gamed within a few years.</p>
+<p><b>Implication:</b> build it as an instrument, not a leaderboard. Log what each assistant actually read. Score "didn't see it" apart from "made it up". Validate the judge on about 30 hand-labelled answers. Run several samples per case, and report tiers with uncertainty bands per category, including a security column.</p>
+
+<h2>Five key findings, ranked by reliability</h2>
+<div class="card" id="f1"><span class="score">8/10</span><h3>1. Assistants that answer from sources are often wrong or unsupported</h3>
+<p>Human audits keep finding high error rates in consumer products. The EBU/BBC study found a significant issue in 45% of answers, sourcing problems in 31% and Gemini worst at 76%. Liu et al. found only 51.5% of generative-search sentences were fully supported by their citations. The Tow Center found over 60% wrong on its citation task. These are search and news tasks; no peer-reviewed study tests side panels answering about the current page.</p>
+<div class="chips"><span class="chip sup">Supported by: Academic, Skeptic, Practitioner</span><span class="chip chal">Challenged by: none (scope differs from page-QA)</span></div></div>
+<div class="card" id="f2"><span class="score">8/10</span><h3>2. LLM judges need validating against humans for each task, and controlling for length</h3>
+<p>JUDGE-BENCH (ACL 2025) found agreement with humans varies widely by task. Length control raised AlpacaEval's correlation with Chatbot Arena from 0.94 to 0.98. Judges recognise and favour their own outputs. So the conciseness and faithfulness scores mean little without a human-labelled calibration set and length control.</p>
+<div class="chips"><span class="chip sup">Supported by: Academic, Skeptic, Practitioner, Economist</span><span class="chip chal">Challenged by: a 2026 audit (Practitioner) finding verbosity bias smaller on MT-Bench</span></div></div>
+<div class="card" id="f3"><span class="score">7/10</span><h3>3. Small benchmarks resolve tiers, not rankings</h3>
+<p>Miller (2024) recommends clustered confidence intervals per question. Run-to-run variation is real even at temperature 0, because of batching. With about 50 cases and one sample, only differences of roughly 15–26 points can be detected, so report several samples per case, bootstrapped intervals, and tiers.</p>
+<div class="chips"><span class="chip sup">Supported by: Academic, Practitioner, Skeptic</span><span class="chip chal">Challenged by: none</span></div></div>
+<div class="card" id="f4"><span class="score">6/10</span><h3>4. The context pipeline decides much of a side panel's score</h3>
+<p>What each product feeds its model (DOM extraction, lazy-loaded and collapsed content, caps on page-text length) is undocumented and differs between products. Gemini in Chrome's Chromium API defaults to a 20 KB page-text cap. A correctness gap can be a scraping gap. A "quote the last paragraph exactly" probe tells the two apart.</p>
+<div class="chips"><span class="chip sup">Supported by: Practitioner, Skeptic</span><span class="chip chal">Challenged by: Academic (no peer-reviewed measurement of the size of this effect)</span></div></div>
+<div class="card" id="f5"><span class="score">6/10</span><h3>5. Published benchmarks get gamed; durability needs fresh tests and independence</h3>
+<p>V8 retired Octane over over-optimisation (2017), Futuremark delisted phones that detected its benchmark (2013), Volkswagen passed lab tests while failing on-road ones (2015), and "The Leaderboard Illusion" documented selective private testing on Chatbot Arena. Rotate unpublished pages, make sessions look like real browsing, and take no money from the products being ranked.</p>
+<div class="chips"><span class="chip sup">Supported by: Historian, Economist, Skeptic</span><span class="chip chal">Challenged by: Academic (analogies, not measurements)</span></div></div>
+<div class="side"><b>Contested signal:</b> whether verbosity bias still matters for strong 2026 judges. One audit finds it much smaller on MT-Bench, while length-controlled AlpacaEval and Chatbot Arena style analyses still show length as the strongest style effect. Treat conciseness scores from LLM judges as provisional unless they are length-controlled.</div>
+
+<h2>Hidden connection</h2>
+<p>Every lens points to the same failure from a different side. The Economist says engagement rewards long, confident answers. The Academic says judges reward length. The Practitioner says many "hallucinations" are really extraction misses dressed up as confident prose. The Historian says vendors tune to whatever is measured. Together: <b>an unvalidated, preference-style benchmark would reward the very behaviour (confident, padded answers built on partial reads of the page) that it is meant to catch.</b> Reference-grounded checks, length control and an "it's not on the page" category are what break that loop.</p>
+
+<h2>Key assumption: the missing 6th lens</h2>
+<div class="box"><b>The end user.</b> No lens asked what users actually trade off: speed, convenience and trust against correctness. A user may prefer a fast, mostly right answer that sits in Chrome itself to a better answer elsewhere. Adding task-completion and time-to-useful-answer measures, or a small user preference study on real pages, could change which differences matter.</div>
+
+<h2>Actionable insight (for the benchmark builder)</h2>
+<ol>
+<li><b>Add a "what did you read?" probe</b> to every case (quote the last paragraph or a named table row exactly), and score extraction separately from reasoning.</li>
+<li><b>Hand-label about 30 answers</b> and compute judge-to-human kappa before trusting council scores. Use a mixed-family jury so no model grades its own answers.</li>
+<li><b>Run 3–5 samples per case</b>, bootstrap by case, and publish tiers with 95% confidence intervals per category instead of one ranking.</li>
+<li><b>Add a security column</b>: attack success rate and utility under attack, for hidden-text, title and URL injections.</li>
+<li><b>Keep a private set of unpublished pages</b> and compare scores on it with the public set to catch overfitting, including our own tuning.</li>
+<li><b>Measure latency on a quiet machine</b>, one assistant at a time, and time Gemini in Chrome by hand with the same protocol.</li>
+</ol>
+
+<h2>Claim safety guide</h2>
+<table id="safety"><tr><th>Assert</th><th>Assert with caveat</th><th>Avoid</th></tr>
+<tr><td id="s-assert">pending verification</td><td id="s-caveat">pending verification</td><td id="s-avoid">pending verification</td></tr></table>
+
+<h2>Frontier question</h2>
+<div class="box"><b>How much of the measured quality gap between side-panel assistants disappears once every assistant is given the same page text?</b> If most of it does, the race is about extraction and context engineering, not model choice. That would change both how we build the extension and what the benchmark should reward.</div>
+
+<h2>References</h2>
+<ol class="refs" id="refs">
+<li>EBU/BBC, "News Integrity in AI Assistants", Oct 2025. <span class="tag t-un" data-ref="ebu">pending</span></li>
+<li>Liu, Zhang &amp; Liang, "Evaluating Verifiability in Generative Search Engines", Findings of EMNLP 2023. <a href="https://arxiv.org/abs/2304.09848">arXiv 2304.09848</a> <span class="tag t-un" data-ref="liu">pending</span></li>
+<li>Tow Center / CJR, comparison of eight AI search engines, Mar 2025. <a href="https://www.cjr.org/tow_center/we-compared-eight-ai-search-engines-theyre-all-bad-at-citing-news.php">cjr.org</a> <span class="tag t-un" data-ref="tow">pending</span></li>
+<li>Bavaresco et al., JUDGE-BENCH, ACL 2025. <a href="https://arxiv.org/abs/2406.18403">arXiv 2406.18403</a> <span class="tag t-un" data-ref="judge">pending</span></li>
+<li>Dubois et al., "Length-Controlled AlpacaEval", COLM 2024. <a href="https://arxiv.org/abs/2404.04475">arXiv 2404.04475</a> <span class="tag t-un" data-ref="lc">pending</span></li>
+<li>Panickssery, Bowman &amp; Feng, "LLM Evaluators Recognize and Favor Their Own Generations", NeurIPS 2024. <span class="tag t-un" data-ref="self">pending</span></li>
+<li>Miller, "Adding Error Bars to Evals", 2024. <a href="https://arxiv.org/abs/2411.00640">arXiv 2411.00640</a> <span class="tag t-un" data-ref="miller">pending</span></li>
+<li>Verga et al., "Replacing Judges with Juries" (PoLL), 2024. <span class="tag t-un" data-ref="poll">pending</span></li>
+<li>Singh et al., "The Leaderboard Illusion", 2025. <a href="https://arxiv.org/abs/2504.20879">arXiv 2504.20879</a> <span class="tag t-un" data-ref="illusion">pending</span></li>
+<li>V8 team, "Retiring Octane", 2017. <a href="https://v8.dev/blog/retiring-octane">v8.dev</a> <span class="tag t-un" data-ref="octane">pending</span></li>
+<li>AnandTech on 3DMark delistings, Nov 2013. <a href="https://www.anandtech.com/show/7547">anandtech.com/show/7547</a> <span class="tag t-un" data-ref="3dmark">pending</span></li>
+<li>Volkswagen emissions: WVU/ICCT on-road testing, 2014–2015. <a href="https://www.everycrsreport.com/reports/R44372.html">CRS R44372</a> <span class="tag t-un" data-ref="vw">pending</span></li>
+<li>Brave, Comet prompt-injection disclosures, 2025. <a href="https://brave.com/blog/comet-prompt-injection/">brave.com</a> <span class="tag t-un" data-ref="brave">pending</span></li>
+<li>Anthropic, "Piloting Claude for Chrome", 2025. <a href="https://www.anthropic.com/news/claude-for-chrome">anthropic.com</a> <span class="tag t-un" data-ref="anthropic">pending</span></li>
+<li>Thinking Machines Lab, "Defeating Nondeterminism in LLM Inference", 2025. <span class="tag t-un" data-ref="tm">pending</span></li>
+<li>Market figures: Alphabet Q4 2025, OpenAI funding 2026, Perplexity's Chrome bid 2025, LMArena Series A 2026. <span class="tag t-un" data-ref="money">pending</span></li>
+<li>Chromium glic API defaults (20 KB page-text cap). Source: project research notes (gemini_in_chrome_quality.md). <span class="tag t-un">not re-verified</span></li>
+</ol>
+<p class="meta">Method: Storm Research. Five parallel expert lenses (Practitioner, Academic, Skeptic, Economist, Historian), a contradiction map, synthesis, then adversarial self-review and checks of each citation cluster against primary sources.</p>
+</main></body></html>
