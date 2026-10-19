@@ -17,9 +17,17 @@ const HELPER_ENTRY = join(ROOT, "dist/helper/src/index.js");
 /** The 550-page book scripts/bench.mjs generates. */
 export const BENCH_BOOK = join(tmpdir(), "aisp-bench-book.pdf");
 const WINDOWS = process.platform === "win32";
+/** E2E_REAL=1: real AI adapters with the user's logins (quality benchmark only; the normal suite always uses stubs). */
+export const REAL = process.env.E2E_REAL === "1";
 const registryValue = (output: string) => output.match(/\sREG_SZ\s+([^\r\n]+)\r?$/m)?.[1];
 function removeTestDirectory(dir: string) {
   if (dirname(resolve(dir)) !== resolve(tmpdir()) || !basename(dir).startsWith("aisp-e2e-")) throw new Error(`Refusing to remove unexpected test directory: ${dir}`);
+  // Real mode links the user's Gemini adapter and cache in: unlink those first (rmdir without /s removes only the link).
+  for (const d of ["agy-acp", "pyi-cache"]) {
+    const link = join(dir, "localappdata", "ai-side-panel", d);
+    if (existsSync(link)) spawnSync("cmd", ["/c", "rmdir", link], { windowsHide: true });
+    if (existsSync(link)) throw new Error(`Refusing to remove ${dir}: could not unlink ${link}`);
+  }
   rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 }
 export type ProviderId = "claude" | "codex" | "gemini" | "nvidia" | "openrouter";
@@ -315,7 +323,14 @@ async function launch(site: Site, setup: Setup, testInfo: TestInfo): Promise<Ext
   const log = join(dir, "agent.jsonl"), trace = join(dir, "nm-trace.jsonl");
   const stub = join(HERE, "stub-agent.mjs");
   const providers = Object.fromEntries((["claude", "codex", "gemini", "nvidia", "openrouter"] as const).map(p => [p, { command: process.execPath, args: [stub, p, log, setup.flags[p] ?? ""] }]));
-  writeFileSync(join(localAppData, "ai-side-panel/config.json"), JSON.stringify({ idleSeconds: 0, ...setup.config, providers: { ...providers, ...(setup.config.providers as object | undefined) } }));
+  if (REAL) {
+    // Real AIs (the quality benchmark): the real adapters, the user's Gemini adapter and its unpack cache shared by junction.
+    // The user's own config.json is never written; API keys come from the user's registry environment (providers.ts).
+    const realApp = join(process.env.LOCALAPPDATA ?? "", "ai-side-panel");
+    for (const d of ["agy-acp", "pyi-cache"]) if (existsSync(join(realApp, d))) spawnSync("cmd", ["/c", "mklink", "/J", join(localAppData, "ai-side-panel", d), join(realApp, d)], { windowsHide: true });
+    const gemini = join(localAppData, "ai-side-panel", "agy-acp", "agy_acp_server.exe");
+    writeFileSync(join(localAppData, "ai-side-panel/config.json"), JSON.stringify({ idleSeconds: 0, pcAccess: false, ...(existsSync(gemini) ? { geminiAcpPath: gemini } : {}), ...setup.config }));
+  } else writeFileSync(join(localAppData, "ai-side-panel/config.json"), JSON.stringify({ idleSeconds: 0, ...setup.config, providers: { ...providers, ...(setup.config.providers as object | undefined) } }));
 
   const host = join(dir, WINDOWS ? "host.cmd" : "host.sh");
   if (WINDOWS) {
@@ -331,6 +346,9 @@ async function launch(site: Site, setup: Setup, testInfo: TestInfo): Promise<Ext
   // A sanitized environment: nothing from the caller's shell (tokens, API keys) reaches the browser or the helper.
   const env: Record<string, string> = { PATH: process.env.PATH ?? "", HOME: join(dir, "home"), DISPLAY: process.env.DISPLAY ?? "", XAUTHORITY: process.env.XAUTHORITY ?? "", LANG: "C.UTF-8", TMPDIR: dir, XDG_RUNTIME_DIR: dir, TMP: dir, TEMP: dir, LOCALAPPDATA: localAppData };
   if (WINDOWS) Object.assign(env, { SystemRoot: process.env.SystemRoot ?? "C:\\Windows", WINDIR: process.env.WINDIR ?? "C:\\Windows", ComSpec: process.env.ComSpec ?? "C:\\Windows\\System32\\cmd.exe", USERPROFILE: env.HOME, APPDATA: join(dir, "appdata") });
+  // Real AIs sign in with the user's own CLI logins (~/.claude, ~/.codex, ~/.gemini), so their home folders are real.
+  if (REAL) Object.assign(env, { HOME: process.env.USERPROFILE ?? process.env.HOME ?? env.HOME, USERPROFILE: process.env.USERPROFILE ?? env.HOME, APPDATA: process.env.APPDATA ?? join(dir, "appdata"),
+    ...(process.env.HOMEDRIVE ? { HOMEDRIVE: process.env.HOMEDRIVE, HOMEPATH: process.env.HOMEPATH ?? "" } : {}) });
   mkdirSync(env.HOME, { recursive: true });
   const headless = (!WINDOWS && !process.env.DISPLAY) || process.env.E2E_HEADLESS === "1";
   const context = await chromium.launchPersistentContext(profile, {
