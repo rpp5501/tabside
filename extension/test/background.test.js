@@ -23,7 +23,7 @@ function harness({ settings = {}, getSettings } = {}) {
   const chrome = {
     sidePanel: { setPanelBehavior: () => Promise.resolve() },
     storage: { sync: { get: getSettings || (async defaults => ({ ...defaults, ...settings })) }, onChanged },
-    runtime: { id: "test", onInstalled: event(), onConnect, connectNative: () => { const p = port("native"); natives.push(p); return p; } },
+    runtime: { id: "test", onInstalled: event(), onConnect, onMessage: event(), connectNative: () => { const p = port("native"); natives.push(p); return p; } },
     contextMenus: { create() {}, onClicked: event() },
   };
   vm.runInNewContext(source, {

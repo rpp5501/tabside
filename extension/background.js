@@ -179,6 +179,12 @@ function broadcastToPanels(msg) {
   }
 }
 
+// selection.js: text highlighted on a page. Panels keep it only for tabs that are in their chat.
+chrome.runtime.onMessage.addListener((msg, sender) => {
+  if (msg?.type !== "aisp_selection" || !sender.tab?.id || typeof msg.text !== "string") return;
+  broadcastToPanels({ type: "page_selection", tabId: sender.tab.id, text: msg.text.slice(0, 20_000) });
+});
+
 async function sendToHelper(msg, expectedPort, origin = null) {
   const port = expectedPort || ensureNativeConnected();
   if (!port) throw new Error("Helper is not connected");
