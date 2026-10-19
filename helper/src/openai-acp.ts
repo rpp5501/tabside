@@ -1,15 +1,23 @@
-// Minimal ACP agent over stdio for an OpenAI-compatible chat-completions API (e.g. NVIDIA NIM), for side-by-side
-// comparison with the CLI agents. Usage: node openai-acp.js <chat-completions url> <model> <api-key env var>
-// Text only plus images and inlined page/PDF context; no tools (the browser MCP is not offered to it).
+// Minimal ACP agent over stdio for an OpenAI-compatible chat-completions API (NVIDIA NIM, OpenRouter), for side-by-side
+// comparison with the CLI agents. Usage: node openai-acp.js <chat-completions url> <model> <api-key env var> [options]
+// options (comma list): "images" = accepts images; "reasoning" = OpenRouter reasoning on, reasoning_details handed back.
+// Text plus inlined page/PDF context; no tools (the browser MCP is not offered to it).
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 
-const [, , url = "", model = "", keyVar = ""] = process.argv;
+const [, , url = "", model = "", keyVar = "", optionArg = "images"] = process.argv;
+const options = new Set(optionArg.split(","));
+const images = options.has("images"), reasoning = options.has("reasoning");
+const extra = (() => { try { return JSON.parse(process.env.AISP_API_EXTRA || "{}"); } catch { return {}; } })(); // merged into every request body
 type Part = { type: "text"; text: string } | { type: "image_url"; image_url: { url: string } };
-type Message = { role: "user" | "assistant"; content: string | Part[] };
-const sessions = new Map<string, { messages: Message[]; abort?: AbortController }>();
+type Message = { role: "user" | "assistant"; content: string | Part[]; reasoning_details?: unknown[] };
+const sessions = new Map<string, { messages: Message[]; abort?: AbortController; effort?: string }>();
+// The Reasoning dropdown (OpenRouter reasoning.effort); the panel remembers the choice per provider and re-applies it.
+const EFFORTS = ["low", "medium", "high"], DEFAULT_EFFORT = "medium";
+const configOptionsFor = (id: string) => reasoning ? [{ id: "effort", name: "Reasoning", category: "thought_level", type: "select",
+  currentValue: sessions.get(id)?.effort ?? DEFAULT_EFFORT, options: EFFORTS.map(v => ({ value: v, name: v[0].toUpperCase() + v.slice(1) })) }] : [];
 
 // History is kept on disk so a reopened chat resumes after this process (or the helper) was restarted.
 const historyDir = join(process.env.AISP_NIM_DIR ?? join(process.env.LOCALAPPDATA ?? process.cwd(), "ai-side-panel", "nim-sessions"));
@@ -39,11 +47,12 @@ async function prompt(sessionId: string, blocks: Parameters<typeof parts>[0]): P
   session.messages.push({ role: "user", content: parts(blocks) });
   const abort = session.abort = new AbortController();
   let answer = "";
+  const details: unknown[] = [];
   try {
     const response = await fetch(url, {
       method: "POST", signal: abort.signal,
       headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json", Accept: "text/event-stream" },
-      body: JSON.stringify({ model, messages: session.messages, stream: true, max_tokens: 4096, temperature: 0.5, top_p: 1 }),
+      body: JSON.stringify({ model, messages: session.messages, stream: true, max_tokens: 4096, temperature: 0.5, top_p: 1, ...(reasoning ? { reasoning: { enabled: true, effort: session.effort ?? DEFAULT_EFFORT } } : {}), ...extra }),
     });
     if (!response.ok || !response.body) throw new Error(`${model}: HTTP ${response.status} ${(await response.text()).slice(0, 300)}`);
     let buffer = "";
@@ -54,7 +63,9 @@ async function prompt(sessionId: string, blocks: Parameters<typeof parts>[0]): P
         const line = buffer.slice(0, nl).trim(); buffer = buffer.slice(nl + 1);
         if (!line.startsWith("data:") || line === "data: [DONE]") continue;
         const delta = JSON.parse(line.slice(5)).choices?.[0]?.delta ?? {};
-        if (delta.reasoning_content) update(sessionId, "agent_thought_chunk", delta.reasoning_content);
+        const thought = delta.reasoning_content ?? delta.reasoning; // NIM / OpenRouter field names
+        if (thought) update(sessionId, "agent_thought_chunk", thought);
+        if (Array.isArray(delta.reasoning_details)) details.push(...delta.reasoning_details);
         if (delta.content) { answer += delta.content; update(sessionId, "agent_message_chunk", delta.content); }
       }
     }
@@ -64,7 +75,8 @@ async function prompt(sessionId: string, blocks: Parameters<typeof parts>[0]): P
     session.messages.pop(); // keep history consistent for a retry
     throw error;
   } finally {
-    if (answer) session.messages.push({ role: "assistant", content: answer });
+    // reasoning_details go back unmodified so the model continues its reasoning on the next turn.
+    if (answer) session.messages.push({ role: "assistant", content: answer, ...(details.length ? { reasoning_details: details } : {}) });
     session.abort = undefined;
     save(sessionId);
   }
@@ -72,8 +84,15 @@ async function prompt(sessionId: string, blocks: Parameters<typeof parts>[0]): P
 
 async function handle(m: { id?: number | string; method: string; params?: any }): Promise<unknown> {
   switch (m.method) {
-    case "initialize": return { protocolVersion: 1, agentCapabilities: { promptCapabilities: { image: true, audio: false, embeddedContext: true }, sessionCapabilities: { close: {}, resume: {} } }, authMethods: [] };
-    case "session/new": { const sessionId = randomUUID(); sessions.set(sessionId, { messages: [] }); save(sessionId); return { sessionId }; }
+    case "initialize": return { protocolVersion: 1, agentCapabilities: { promptCapabilities: { image: images, audio: false, embeddedContext: true }, sessionCapabilities: { close: {}, resume: {} } }, authMethods: [] };
+    case "session/new": { const sessionId = randomUUID(); sessions.set(sessionId, { messages: [] }); save(sessionId); return { sessionId, configOptions: configOptionsFor(sessionId) }; }
+    case "session/set_config_option": {
+      const session = sessions.get(String(m.params?.sessionId));
+      if (!session) throw new Error("Unknown session");
+      if (m.params?.configId !== "effort" || !EFFORTS.includes(m.params?.value)) throw new Error("Unknown setting or value");
+      session.effort = m.params.value;
+      return { configOptions: configOptionsFor(m.params.sessionId) };
+    }
     case "session/resume": {
       const id = String(m.params?.sessionId ?? "");
       if (!sessions.has(id)) {
@@ -81,7 +100,7 @@ async function handle(m: { id?: number | string; method: string; params?: any })
         try { messages = JSON.parse(readFileSync(historyFile(id), "utf8")); } catch { /* unknown or pruned: continue without earlier turns */ }
         sessions.set(id, { messages });
       }
-      return {};
+      return reasoning ? { configOptions: configOptionsFor(id) } : {};
     }
     case "session/prompt": return prompt(m.params.sessionId, m.params.prompt ?? []);
     case "session/cancel": sessions.get(m.params?.sessionId)?.abort?.abort(); return undefined;

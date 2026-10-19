@@ -22,8 +22,8 @@ function removeTestDirectory(dir: string) {
   if (dirname(resolve(dir)) !== resolve(tmpdir()) || !basename(dir).startsWith("aisp-e2e-")) throw new Error(`Refusing to remove unexpected test directory: ${dir}`);
   rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 }
-export type ProviderId = "claude" | "codex" | "gemini" | "nvidia";
-export const PROVIDER_LABEL: Record<ProviderId, string> = { claude: "Claude", codex: "ChatGPT", gemini: "Gemini", nvidia: "Step 5 (NIM)" };
+export type ProviderId = "claude" | "codex" | "gemini" | "nvidia" | "openrouter";
+export const PROVIDER_LABEL: Record<ProviderId, string> = { claude: "Claude", codex: "ChatGPT", gemini: "Gemini", nvidia: "Step 5 (NIM)", openrouter: "DeepSeek V4.1 Flash" };
 
 export interface Setup {
   /** Stub agent flags per provider, e.g. { gemini: "no-image" } (see stub-agent.mjs). */
@@ -308,7 +308,7 @@ async function launch(site: Site, setup: Setup, testInfo: TestInfo): Promise<Ext
   mkdirSync(join(localAppData, "ai-side-panel"), { recursive: true });
   const log = join(dir, "agent.jsonl"), trace = join(dir, "nm-trace.jsonl");
   const stub = join(HERE, "stub-agent.mjs");
-  const providers = Object.fromEntries((["claude", "codex", "gemini", "nvidia"] as const).map(p => [p, { command: process.execPath, args: [stub, p, log, setup.flags[p] ?? ""] }]));
+  const providers = Object.fromEntries((["claude", "codex", "gemini", "nvidia", "openrouter"] as const).map(p => [p, { command: process.execPath, args: [stub, p, log, setup.flags[p] ?? ""] }]));
   writeFileSync(join(localAppData, "ai-side-panel/config.json"), JSON.stringify({ idleSeconds: 0, ...setup.config, providers: { ...providers, ...(setup.config.providers as object | undefined) } }));
 
   const host = join(dir, WINDOWS ? "host.cmd" : "host.sh");

@@ -61,3 +61,44 @@ test("openai-acp streams answers and thoughts, sends images and history, reports
   // An unknown id (history pruned) still resumes, just without earlier turns, instead of locking the chat.
   assert.deepEqual((await call("session/resume", { sessionId: "gone", cwd: ".", mcpServers: [] })).result, {});
 });
+
+test("openai-acp with OpenRouter reasoning: requests reasoning, streams it as thoughts, hands reasoning_details back; text-only", async t => {
+  const bodies: any[] = [];
+  const server = createServer((req, res) => {
+    let raw = ""; req.on("data", c => (raw += c)); req.on("end", () => {
+      bodies.push(JSON.parse(raw));
+      res.writeHead(200, { "Content-Type": "text/event-stream" });
+      res.write(": OPENROUTER PROCESSING\n\n"); // keep-alive comment lines are skipped
+      for (const delta of [{ reasoning: "count r", reasoning_details: [{ type: "reasoning.text", text: "count r" }] }, { content: "3" }]) res.write(`data: ${JSON.stringify({ choices: [{ delta }] })}\n\n`);
+      res.end("data: [DONE]\n\n");
+    });
+  });
+  await new Promise<void>(r => server.listen(0, "127.0.0.1", r));
+  const dir = mkdtempSync(join(tmpdir(), "or-sessions-"));
+  const agent = spawn(process.execPath, [fileURLToPath(new URL("../src/openai-acp.js", import.meta.url)), `http://127.0.0.1:${(server.address() as { port: number }).port}/v1/chat/completions`, "openrouter/free", "OR_KEY", "reasoning"],
+    { env: { ...process.env, OR_KEY: "k", AISP_NIM_DIR: dir, AISP_API_EXTRA: JSON.stringify({ provider: { only: ["relace"], allow_fallbacks: false } }) } });
+  t.after(() => { agent.kill(); server.close(); rmSync(dir, { recursive: true, force: true, maxRetries: 5 }); });
+  const lines: any[] = [], waiters: (() => void)[] = [];
+  createInterface({ input: agent.stdout! }).on("line", l => { lines.push(JSON.parse(l)); waiters.splice(0).forEach(w => w()); });
+  let id = 0;
+  const call = async (method: string, params: unknown) => {
+    const my = ++id; agent.stdin!.write(JSON.stringify({ jsonrpc: "2.0", id: my, method, params }) + "\n");
+    for (;;) { const r = lines.find(l => l.id === my); if (r) return r; await new Promise<void>(w => waiters.push(w)); }
+  };
+  assert.equal((await call("initialize", { protocolVersion: 1 })).result.agentCapabilities.promptCapabilities.image, false);
+  const { sessionId } = (await call("session/new", { cwd: ".", mcpServers: [] })).result;
+  await call("session/prompt", { sessionId, prompt: [{ type: "text", text: "How many r's in strawberry?" }] });
+  assert.deepEqual(bodies[0].reasoning, { enabled: true, effort: "medium" });
+  assert.deepEqual(bodies[0].provider, { only: ["relace"], allow_fallbacks: false }); // routing pinned, no fallbacks
+  assert.deepEqual(lines.filter(l => l.method === "session/update").map(l => [l.params.update.sessionUpdate, l.params.update.content.text]), [["agent_thought_chunk", "count r"], ["agent_message_chunk", "3"]]);
+  await call("session/prompt", { sessionId, prompt: [{ type: "text", text: "Are you sure?" }] });
+  assert.deepEqual(bodies[1].messages[1], { role: "assistant", content: "3", reasoning_details: [{ type: "reasoning.text", text: "count r" }] });
+  // The Reasoning dial: offered as a select, default medium; a change reaches the next request.
+  assert.equal(bodies[0].reasoning.effort, "medium");
+  const set = await call("session/set_config_option", { sessionId, configId: "effort", value: "high" });
+  assert.deepEqual(set.result.configOptions[0].options.map((o: any) => o.value), ["low", "medium", "high"]);
+  assert.equal(set.result.configOptions[0].currentValue, "high");
+  await call("session/prompt", { sessionId, prompt: [{ type: "text", text: "Think harder" }] });
+  assert.equal(bodies.at(-1).reasoning.effort, "high");
+  assert.match((await call("session/set_config_option", { sessionId, configId: "effort", value: "max" })).error.message, /Unknown setting/);
+});

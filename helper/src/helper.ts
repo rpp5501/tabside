@@ -19,6 +19,7 @@ interface Session {
   busy: boolean;
   cancelled: boolean;
   suspended: boolean;
+  closing?: boolean; // closed by the panel mid-turn: takes no new prompts, but drains its turn before it is removed
   restoring?: Promise<void>;
   titles: Map<string, string>;
   options: ConfigOption[];
@@ -290,7 +291,7 @@ export class Helper {
   private async providers(): Promise<void> { this.send({ type: "providers", providers: await providerStatuses(this.states) }); }
   private session(id: string): Session {
     const session = this.sessions.get(id);
-    if (!session) throw new Error("Session not found or adapter disconnected; start a new session.");
+    if (!session || session.closing) throw new Error("Session not found or adapter disconnected; start a new session.");
     return session;
   }
 
@@ -431,7 +432,7 @@ export class Helper {
     let id: string | undefined;
     let createdCwd: string | undefined;
     try {
-      const existing = [...this.sessions].find(([, session]) => session.adapter.provider === provider && session.remoteId === remoteSessionId);
+      const existing = [...this.sessions].find(([, session]) => !session.closing && session.adapter.provider === provider && session.remoteId === remoteSessionId);
       if (existing) {
         const [sessionId, session] = existing;
         await this.resume(sessionId, session);
@@ -522,9 +523,12 @@ export class Helper {
 
   private async closeSession(id: string): Promise<void> {
     const session = this.sessions.get(id);
-    if (!session) return;
+    if (!session || session.closing) return;
     session.cancelled = true;
-    this.sessions.delete(id);
+    // A running turn keeps the session until the agent answers session/prompt: chunks it already sent arrive first,
+    // and prompt()'s finally then removes the session. Otherwise remove it now.
+    const draining = session.busy && !session.suspended;
+    if (draining) session.closing = true; else this.sessions.delete(id);
     this.cancelPending(id, true);
     // Without this the agent's process for the chat (Claude: a CLI, ~300 MB) lives until the adapter idles out.
     // Cancel a running turn first: a reopened panel resumes this same agent session, and the old answer must not
@@ -533,6 +537,7 @@ export class Helper {
     if (!session.suspended && session.adapter.capabilities.sessionCapabilities?.close != null) {
       await session.adapter.connection.agent.request("session/close", { sessionId: session.remoteId }).catch(() => {});
     }
+    if (draining) return; // prompt() sends turn_done and cleans up
     if (session.busy) this.send({ type: "turn_done", sessionId: id, stopReason: "cancelled" });
     await rm(session.cwd, { recursive: true, force: true }).catch(() => {});
   }
@@ -687,7 +692,10 @@ export class Helper {
     } catch (error) {
       this.send({ type: "error", sessionId: msg.sessionId, message: prompt ? `${session.adapter.provider} prompt failed: ${(error as Error).message}. Start a new session if the adapter disconnected.` : (error as Error).message });
       this.send({ type: "turn_done", sessionId: msg.sessionId, stopReason: "error" });
-    } finally { session.busy = false; session.promptStarted = undefined; this.cancelPending(msg.sessionId); }
+    } finally {
+      session.busy = false; session.promptStarted = undefined; this.cancelPending(msg.sessionId);
+      if (session.closing) { this.sessions.delete(msg.sessionId); await rm(session.cwd, { recursive: true, force: true }).catch(() => {}); }
+    }
   }
 
   private findSession(provider: ProviderId, remoteId: string): [string, Session] | undefined {

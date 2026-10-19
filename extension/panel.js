@@ -9,6 +9,7 @@ const PROVIDERS = [
   { id: "codex", label: "ChatGPT" },
   { id: "gemini", label: "Gemini" },
   { id: "nvidia", label: "Step 5 (NIM)" },
+  { id: "openrouter", label: "DeepSeek V4.1 Flash" },
 ];
 const SIGN_IN_LABEL = { signed_in: "signed in", signed_out: "signed out", unknown: "sign-in unknown" };
 
@@ -696,7 +697,8 @@ function openHistory() {
 
 function closeHistory() {
   const view = $("history-view");
-  if (view) view.hidden = true;
+  if (!view || view.hidden) return; // newChat() calls this too: nothing to close, and focus must not move
+  view.hidden = true;
   const btn = $("history-btn");
   btn.setAttribute("aria-expanded", "false");
   const active = document.activeElement;
