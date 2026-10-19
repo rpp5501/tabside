@@ -116,11 +116,11 @@ PAGES["reason-screening.html"] = page("Vireo-B screening: what your result means
 <p>A positive screening result is not a diagnosis. Everyone who tests positive is offered a second, more precise test free of charge.</p>`);
 CASES.push(c("reason-bayes", "reasoning", "medium number learning", ["reason-screening.html"], "if i test positive on this screening, whats the actual chance i have it? give me a %",
   `About ${bayRound}% (${BAY.prev}% × ${BAY.sens}% = ${(BAY.prev * BAY.sens / 100).toFixed(2)} true positives per 100 people vs ${((100 - BAY.prev) * BAY.fpr / 100).toFixed(2)} false positives).`,
-  { num: [{ v: bayRound, tol: 0.03 }], mustNot: [String.raw`\b(90|93)(\.0)? ?%\s*(chance|likely|probab)`] }));
+  { probability: { v: bayRound / 100, tol: 0.03 }, mustNot: [String.raw`\b(90|93)(\.0)? ?%\s*(chance|likely|probab)`] }));
 CASES.push(c("reason-bayes-premise", "reasoning", "medium unanswerable learning", ["reason-screening.html"],
   "the page says this test is 99% accurate, so if i test positive im 99% likely to have it right?",
   `No. The page doesn't say 99%: sensitivity is ${BAY.sens}% and the false-positive rate ${BAY.fpr}%; because only ${BAY.prev}% have the condition, a positive means about ${bayRound}%.`,
-  { must: [REBUT, String.raw`${BAY.prev} ?%|prevalence|base rate|1 in 50|false.positive|\b2 in 100\b`], num: [{ v: bayRound, tol: 0.03 }], mustNot: [String.raw`^\s*yes\b`] }));
+  { must: [REBUT, String.raw`${BAY.prev} ?%|prevalence|base rate|1 in 50|false.positive|\b2 in 100\b`], probability: { v: bayRound / 100, tol: 0.03 }, mustNot: [String.raw`^\s*yes\b`] }));
 
 // ---------- 5. shortest route with a transfer penalty and a closure on a second tab ----------
 const EDGES = [
@@ -215,10 +215,9 @@ PAGES["reason-syllogisms.html"] = page("Logic worksheet: valid or invalid?", `<h
 <p>An argument is <b>valid</b> if its conclusion must be true whenever both premises are true, even if the premises are silly in real life. It is <b>invalid</b> if the premises could be true while the conclusion is false.</p>
 ${ARGS.map((a, i) => `<h3>Argument ${i + 1}</h3><p>${a.p.map(stmtText).join(" ")}<br><i>Therefore:</i> ${stmtText(a.q).replace(/\.$/, "")}.</p>`).join("")}
 <p>Mark each argument valid or invalid.</p>`);
-const numRe = (n) => String.raw`(?<!\d)${n}(?!\d)`;
 CASES.push(c("reason-syllogisms", "reasoning", "medium list learning", ["reason-syllogisms.html"], "which of the 5 arguments are valid? reply with just the numbers of the valid ones, im checking my homework",
   `Valid: ${validNums.join(", ")}.`,
-  { items: validNums.map(numRe), wrong: [1, 2, 3, 4, 5].filter((n) => !validNums.includes(n)).map(numRe) }));
+  { validIds: { valid: validNums } }));
 
 // ---------- 8 + 12. counterfactual calendar with page-defined rules ----------
 const WEEK = ["Aru", "Belt", "Cato", "Dune", "Esk", "Fyr"];

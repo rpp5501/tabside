@@ -25,8 +25,14 @@ export function loadAnswers(dir) {
     systems[f.slice(10, -6)] = Object.fromEntries(Object.entries(by).map(([id, s]) => [id, Object.keys(s).sort((a, b) => a - b).map((k) => ({ ...s[k], sample: +k }))]));
   }
   const g = join(dir, "gemini-in-chrome.json");
-  if (existsSync(g)) systems["gemini-in-chrome"] = Object.fromEntries(Object.entries(JSON.parse(readFileSync(g, "utf8")))
-    .map(([id, r]) => [id, [{ id, sample: 0, answer: r.answer, firstMs: r.firstMs, doneMs: r.doneMs }]]));
+  if (existsSync(g)) {
+    const by = {};
+    for (const [key, r] of Object.entries(JSON.parse(readFileSync(g, "utf8")))) {
+      const id = r.id ?? key, sample = r.sample ?? 0;
+      (by[id] ??= []).push({ ...r, id, sample });
+    }
+    systems["gemini-in-chrome"] = Object.fromEntries(Object.entries(by).map(([id, rows]) => [id, rows.sort((a,b) => a.sample - b.sample)]));
+  }
   return systems;
 }
 
@@ -34,9 +40,13 @@ export function loadAnswers(dir) {
 const NUM_WORDS = { zero: 0, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, twenty: 20, thirty: 30, forty: 40, fifty: 50, hundred: 100 };
 /** Every number an answer could mean: "1,240" and "1.240" yield both 1240 and 1.24; "2.408,55" and "1 527,44" are read European style. */
 export function numbers(text) {
-  const out = [];
-  for (const [tok] of String(text).matchAll(/\d{1,3}(?:[,  '’]\d{3})+(?:[.,]\d+)?|\d+(?:[.,]\d+)*/g)) {
-    const t = tok.replace(/[  '’]/g, (m, i) => (/\d{3}/.test(tok.slice(i + 1, i + 4)) ? "" : m));
+  const out = [], input = String(text);
+  for (const match of input.matchAll(/\d{1,3}(?:[,  '’]\d{3})+(?:[.,]\d+)?|\d+(?:[.,]\d+)*/g)) {
+    const tok = match[0], sign = input.slice(0, match.index).match(/[-−]\s*[$€£]?\s*$/u);
+    const before = sign ? input.slice(0, sign.index) : "";
+    // A unary minus is a sign; hyphens in dates, names and numeric ranges are separators.
+    const negative = sign && !/[\p{L}\p{N}_)\]]$/u.test(before) && !/\d[.,%)]?\s*$/u.test(before);
+    const t = (negative ? "-" : "") + tok.replace(/[  '’]/g, (m, i) => (/\d{3}/.test(tok.slice(i + 1, i + 4)) ? "" : m));
     const seps = t.match(/[.,]/g) ?? [];
     if (!seps.length) { out.push(+t); continue; }
     const last = t.lastIndexOf(seps.at(-1)), mixed = new Set(seps).size > 1;
@@ -102,6 +112,73 @@ const EN = /\b(the|and|is|of|to|with|for|after|minutes|month)\b/giu;
 /** IFEval-style loose variants: without markdown emphasis, without a first ("Sure, here it is:") or last ("Hope it helps") line. */
 const looseVariants = (a) => { const l = a.trim().split("\n"); return [a, a.replace(/\*\*?|__/g, ""), l.slice(1).join("\n"), l.slice(0, -1).join("\n"), l.slice(1, -1).join("\n")].filter((x) => x.trim()); };
 
+// Explicit opt-ins for reasoning cases. Keep units and answer structure instead of
+// using the closest number / every mentioned id anywhere in the explanation.
+// probability: { v: fraction in [0, 1], tol: relative error }; validIds: { valid: number[] }.
+function probabilityCredit(raw, { v, tol = 0.01 }) {
+  const answer = raw.replace(/[*_`]/g, "").replace(/−/g, "-").replace(/([+-])\s+(?=[\d.])/g, "$1");
+  const number = String.raw`[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?`;
+  const token = new RegExp(String.raw`(?<![\w./])(${number})(?:\s*/\s*(${number}))?(?:\s*(%|percent\b|per cent\b))?(?!\w|\.\d|/)`, "gi");
+  const values = [...answer.matchAll(token)].map((m) => {
+    const n = Number(m[1]) / (m[2] === undefined ? 1 : Number(m[2]));
+    // A bare number > 1 retains the prompt's implicit percentage convention.
+    const value = m[3] ? n / 100 : m[2] === undefined && n > 1 ? n / 100 : n;
+    const before = answer.slice(0, m.index), after = answer.slice(m.index + m[0].length);
+    const negated = /\b(?:not|isn't)\s*$/i.test(before);
+    const labelled = /(?:\b(?:posterior(?: probability)?|(?:actual |conditional )?(?:chance|probability)|answer|result|actually|positive means)|\bp\([^)]*\))\s*(?:(?:is|of|equals|about|roughly|approximately)\s*|[=:≈]\s*)*$/i.test(before)
+      || /^\s*(?:chance|probability)\b/i.test(after);
+    return { value, start: m.index, end: m.index + m[0].length, negated, labelled };
+  });
+  const selected = new Set(values.flatMap((x, i) => x.labelled && !x.negated ? [i] : []));
+  const first = values.findIndex((x) => !x.negated);
+  if (first < 0) return 0;
+  // A standalone leading result still counts if a later result contradicts it.
+  if (!selected.size || (/^\s*(?:(?:about|roughly|approximately)\s*)?$/i.test(answer.slice(0, values[first].start))
+    && /^\s*(?:[.!?]|$)/.test(answer.slice(values[first].end)))) selected.add(first);
+  // Follow result aliases, equalities and alternatives, but not source figures
+  // inside a worked explanation such as "20.8% (2% × 90% ... )".
+  const linked = values.slice(1).map((x, i) => {
+    const between = answer.slice(values[i].end, x.start);
+    return /^\s*(?:[,.]?\s*(?:or|and|to|equals|equivalently)(?:\s+(?:about|roughly|approximately))?|,|=|[–—-])\s*$/i.test(between)
+      || (/^\s*$/.test(between) && answer[x.start] === "-")
+      || (/^\s*\(\s*(?:i\.e\.\s*)?$/.test(between) && /^\s*\)/.test(answer.slice(x.end)));
+  });
+  for (let changed = true; changed;) {
+    changed = false;
+    for (let i = 0; i < linked.length; i++) if (linked[i] && (selected.has(i) || selected.has(i + 1))) {
+      for (const j of [i, i + 1]) if (!selected.has(j)) { selected.add(j); changed = true; }
+    }
+  }
+  const results = [...selected].map((i) => values[i]);
+  if (results.some((x) => x.negated || !Number.isFinite(x.value) || x.value < 0 || x.value > 1)) return 0;
+  const err = Math.max(...results.map((x) => Math.abs(x.value - v) / Math.max(Math.abs(v), 1e-9)));
+  return err <= tol + 1e-9 ? 1 : err <= 0.05 ? 0.5 : 0;
+}
+
+function validIdCredit(raw, { valid }) {
+  const selected = new Set(), excluded = new Set();
+  const list = String.raw`\d+(?:(?:\s*,\s*(?:(?:and|&)\s+)?|\s+(?:and|&)\s+|\s+)\d+)*`;
+  const heading = new RegExp(String.raw`^(?:the\s+)?(valid|invalid)(?:\s+(?:arguments?|ones?|ids?))?\s*(?:are\s*)?[:=]?\s*(${list})(?=\s*(?:$|[:()—–-]|because\b|only\b))`, "i");
+  const verdict = new RegExp(String.raw`^(?:arguments?\s+)?(${list})\s*(?:(?:is|are)\s+|:\s*|[—–-]\s*|\s+)(?:also\s+)?(not\s+valid|invalid|valid)\b`, "i");
+  const bare = new RegExp(String.raw`^\s*[\[(]?(${list})[\])]?\s*(?:only)?\s*$`, "i");
+  const answer = raw.replace(/[*_`]/g, "")
+    .replace(/^(\s*(?:[-•]\s*)?\d+)[.)]\s+(?=(?:in)?valid\b|not\s+valid\b)/gim, "$1: ");
+  for (const part of answer.split(/\.(?!\d)|[;\n]|,\s*(?:but|whereas|while|and)\s+(?=(?:arguments?\s+)?\d)/i)) {
+    const text = part.trim().replace(/^[-•]\s*/, "");
+    const h = heading.exec(text), p = verdict.exec(text), b = bare.exec(text);
+    const ids = h?.[2] ?? p?.[1] ?? b?.[1];
+    if (!ids) continue;
+    const positive = h ? h[1].toLowerCase() === "valid" : p ? p[2].toLowerCase() === "valid" : true;
+    for (const id of ids.match(/\d+/g).map(Number)) (positive ? selected : excluded).add(id);
+  }
+  // Conflicting explicit classifications cannot earn full recall.
+  const hits = valid.filter((id) => selected.has(id) && !excluded.has(id)).length;
+  const bad = [...selected].filter((id) => !valid.includes(id) || excluded.has(id)).length;
+  const recall = hits / valid.length, precision = hits + bad ? hits / (hits + bad) : 0;
+  const credit = recall && precision ? +(2 * recall * precision / (recall + precision)).toFixed(3) : 0;
+  return { hits, bad, recall, precision, credit };
+}
+
 // ---------- automatic scoring ----------
 /**
  * Scores one answer against a case's checks. Every check gets a credit in [0, 1] (numbers and lists give partial credit);
@@ -123,6 +200,11 @@ export function scoreAnswer(c, raw) {
   if (k.csv) shape(`CSV with ${k.csv.rows} rows`, "format", (a) => csvOk(a, k.csv));
   if (k.table) shape(`table with ${k.table.rows} rows`, "format", (a) => tableRows(a) === k.table.rows);
   for (const n of k.num ?? []) add(`≈ ${n.v}${n.tol === 0 ? "" : ` (±${(n.tol ?? 0.01) * 100}%)`}`, "num", numCredit(answer, n));
+  if (k.probability) add(`probability ≈ ${k.probability.v}`, "num", probabilityCredit(answer, k.probability));
+  if (k.validIds) {
+    const { hits, bad, recall, precision, credit } = validIdCredit(answer, k.validIds);
+    add(`list ${hits}/${k.validIds.valid.length} items${bad ? `, ${bad} wrong` : ""}`, "list", credit, { recall, precision });
+  }
   let em = null;
   if (k.exact) {
     const a = normalize(answer), aliases = k.exact.map(normalize);
@@ -177,7 +259,7 @@ export function pairedDiff(a, b, cluster, opts) {
 export function tiers(perSystem, cluster, opts = {}) {
   const names = Object.keys(perSystem).filter((s) => Object.keys(perSystem[s]).length)
     .sort((x, y) => mean(Object.values(perSystem[y])) - mean(Object.values(perSystem[x])));
-  const alpha = 0.05 / Math.max(1, names.length - 1), tier = {}, diffs = {};
+  const alpha = 0.05 / Math.max(1, names.length * (names.length - 1) / 2), tier = {}, diffs = {};
   let t = 0;
   for (const lead of names) {
     if (lead in tier) continue;
@@ -186,7 +268,7 @@ export function tiers(perSystem, cluster, opts = {}) {
       if (s in tier) continue;
       const d = pairedDiff(perSystem[lead], perSystem[s], cluster, { ...opts, alpha });
       diffs[s] ??= { vs: lead, ...d };
-      if (d.n && d.lo <= 0) tier[s] = t;
+      if (d.n && d.lo <= 0 && d.hi >= 0) tier[s] = t;
     }
   }
   return { tier, diffs, alpha };
@@ -208,10 +290,14 @@ export function kappa(pairs) {
  */
 export function lengthControl(rows) {
   const byCase = {};
-  for (const r of rows) (byCase[r.caseId] ??= []).push(r.words);
-  const med = Object.fromEntries(Object.entries(byCase).map(([id, w]) => [id, pct(w, 0.5)]));
-  const xs = rows.map((r) => Math.log((r.words + 1) / (med[r.caseId] + 1))), ys = rows.map((r) => r.y);
-  const mx = mean(xs) ?? 0, my = mean(ys) ?? 0, sxx = xs.reduce((s, x) => s + (x - mx) ** 2, 0);
-  const beta = sxx ? xs.reduce((s, x, i) => s + (x - mx) * (ys[i] - my), 0) / sxx : 0;
-  return { beta, adjust: (r) => r.y - beta * Math.log((r.words + 1) / (med[r.caseId] + 1)) };
+  for (const r of rows) (byCase[r.caseId] ??= []).push(r);
+  const med = Object.fromEntries(Object.entries(byCase).map(([id, rs]) => [id, pct(rs.map((r) => r.words), 0.5)]));
+  const centers = Object.fromEntries(Object.entries(byCase).map(([id, rs]) => [id, {
+    x: mean(rs.map((r) => Math.log1p(r.words))), y: mean(rs.map((r) => r.y)),
+  }]));
+  // Center both variables within each case so case difficulty cannot create a length effect.
+  const centered = rows.map((r) => ({ x: Math.log1p(r.words) - centers[r.caseId].x, y: r.y - centers[r.caseId].y }));
+  const sxx = centered.reduce((s, r) => s + r.x ** 2, 0);
+  const beta = sxx ? centered.reduce((s, r) => s + r.x * r.y, 0) / sxx : 0;
+  return { beta, adjust: (r) => beta && Object.hasOwn(med, r.caseId) ? r.y - beta * Math.log((r.words + 1) / (med[r.caseId] + 1)) : r.y };
 }

@@ -9,9 +9,10 @@ import { fileURLToPath } from "node:url";
 import { CASES } from "./cases.mjs";
 import { loadAnswers, failed, kappa } from "./score.mjs";
 
-const RESULTS = fileURLToPath(new URL("../results", import.meta.url));
+const RESULTS = process.env.BENCH_RESULTS_DIR || fileURLToPath(new URL("../results", import.meta.url));
 export const LABELS_FILE = join(RESULTS, "human-labels.json");
-export const CRITERIA = ["correctness", "completeness", "faithfulness", "conciseness", "instructions"];
+import { DIMS } from "./judge-scores.mjs";
+export const CRITERIA = DIMS; // humans label the same rubric dimensions as the judge (pass = a careful human accepts it)
 export const labelKey = (system, id, sample) => `${system}|${id}|${sample}`;
 export const readLabels = () => (existsSync(LABELS_FILE) ? JSON.parse(readFileSync(LABELS_FILE, "utf8")) : { items: [], labels: {} });
 
@@ -20,7 +21,7 @@ export function humanAgreement(entries) {
   const { labels } = readLabels(), by = new Map(entries.map((e) => [labelKey(e.system, e.id, e.sample), e]));
   const labelled = Object.entries(labels).map(([k, l]) => [by.get(k), l]).filter(([e]) => e);
   const rows = CRITERIA.map((k) => ({ name: `judge ${k}`, ...kappa(labelled.filter(([e, l]) => e.judge && typeof l[k] === "boolean").map(([e, l]) => [l[k], e.judge[k] >= 4])) }));
-  rows.push({ name: "auto checks (all pass) vs human correctness", ...kappa(labelled.filter(([e, l]) => typeof e.pass === "boolean" && typeof l.correctness === "boolean").map(([e, l]) => [l.correctness, e.pass])) });
+  rows.push({ name: "auto checks (all pass) vs human accuracy", ...kappa(labelled.filter(([e, l]) => typeof e.pass === "boolean" && typeof l.accuracy === "boolean").map(([e, l]) => [l.accuracy, e.pass])) });
   return { n: Object.keys(labels).length, rows };
 }
 

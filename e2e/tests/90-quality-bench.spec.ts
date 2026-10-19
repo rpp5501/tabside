@@ -11,18 +11,26 @@ import { CASES } from "../../bench/quality/cases.mjs";
 import { startServer, BASE, RESULTS } from "../../bench/quality/serve.mjs";
 // @ts-ignore
 import { failed } from "../../bench/quality/score.mjs";
+// @ts-ignore
+import { provenance, reusable, validateSelection, orderedTrials } from "../../bench/quality/run-plan.mjs";
 
-const PROVIDERS = (process.env.BENCH_PROVIDERS ?? "claude,codex,gemini,nvidia,openrouter").split(",") as ProviderId[];
+const PROVIDERS = (process.env.BENCH_PROVIDERS ?? "gemini").split(",") as ProviderId[];
 const ONLY = process.env.BENCH_CASES ? new Set(process.env.BENCH_CASES.split(",")) : null;
 const cases = (CASES as any[]).filter((c) => !ONLY || ONLY.has(c.id));
 const RUN = process.env.BENCH_RUN ?? new Date().toISOString().replace(/[:.]/g, "-");
-const SAMPLES = Math.max(1, Number(process.env.BENCH_SAMPLES ?? 1) || 1);
+const SAMPLES = Number(process.env.BENCH_SAMPLES ?? 1);
+const SEED = process.env.BENCH_SEED ?? "quality-v1";
+const HARNESS = process.env.BENCH_HARNESS_TEST === "1";
+if (HARNESS && REAL) throw new Error("BENCH_HARNESS_TEST requires E2E_REAL to be unset: fake answers must never be labelled real");
+const OUTPUT = HARNESS ? join(ROOT,"work/quality-harness") : RESULTS;
+validateSelection(CASES, ONLY ? [...ONLY] : null, SAMPLES, PROVIDERS);
+const PROVENANCE = provenance(ROOT, CASES);
 
-test.skip(!REAL, "quality benchmark: set E2E_REAL=1 to run with the real AIs");
+test.skip(!REAL && !HARNESS, "quality benchmark: set E2E_REAL=1 to run with the real AIs");
 test.use({ setup: { flags: {}, config: { idleSeconds: 0 }, sync: {}, noHost: false, args: [] } });
 
 let server: any;
-test.beforeAll(async () => { server = await startServer(); mkdirSync(RESULTS, { recursive: true }); });
+test.beforeAll(async () => { server = await startServer(); mkdirSync(OUTPUT, { recursive: true }); });
 test.afterAll(async () => { if (server) await new Promise((r) => server.close(r)); });
 
 /**
@@ -64,16 +72,20 @@ async function openCaseTabs(ext: Ext, c: any) {
 
 for (const provider of PROVIDERS) test(`quality: ${provider}`, async ({ ext }) => {
   test.setTimeout(cases.length * SAMPLES * 300_000);
-  const out = join(RESULTS, `extension-${provider}.jsonl`);
+  const out = join(OUTPUT, `${HARNESS ? "harness" : "extension"}-${provider}.jsonl`);
+  // This is the deliberate cross-origin fixture, not an external website.
+  await ext.context.route(/^http:\/\/localhost:8787\//, route => route.continue());
   // Resume: samples already answered (no error, no provider failure such as a usage limit) are skipped; BENCH_REDO=1 asks everything again.
   const good = new Map<string, Set<number>>();
   if (!process.env.BENCH_REDO && existsSync(out)) for (const r of readFileSync(out, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l))) {
-    if (!failed(r)) { if (!good.has(r.id)) good.set(r.id, new Set()); good.get(r.id)!.add(r.sample ?? 0); }
+    if (!failed(r) && reusable(r, PROVENANCE, { reuseLegacy: process.env.BENCH_REUSE_LEGACY === "1" })) { if (!good.has(r.id)) good.set(r.id, new Set()); good.get(r.id)!.add(r.sample ?? 0); }
   }
-  const todo = cases.flatMap((c) => Array.from({ length: SAMPLES }, (_, s) => [c, s] as [any, number]).filter(([, s]) => !good.get(c.id)?.has(s)));
+  const todo = orderedTrials(cases.flatMap((c) => Array.from({ length: SAMPLES }, (_, s) => [c, s] as [any, number]).filter(([, s]) => !good.get(c.id)?.has(s))), SEED) as [any, number][];
   let panel: Panel | undefined;
+  let errors = 0, consecutiveErrors = 0;
   for (const [c, sample] of todo) {
-    const rec: any = { run: RUN, provider, id: c.id, sample, category: c.category, at: new Date().toISOString() };
+    const rec: any = { ...PROVENANCE, run: RUN, seed: SEED, provider, id: c.id, sample, category: c.category, at: new Date().toISOString(),
+      browserVersion: ext.context.browser()?.version() ?? "unknown", capture: "rendered-markdown", route: HARNESS ? "stub-harness-NOT-quality-evidence" : "isolated-extension-browser" };
     try {
       for (const p of ext.context.pages()) if (!p.url().startsWith("chrome-extension://") && p.url() !== "about:blank") await p.close().catch(() => {});
       const pages = await openCaseTabs(ext, c);
@@ -88,6 +100,7 @@ for (const provider of PROVIDERS) test(`quality: ${provider}`, async ({ ext }) =
         await panel.ready(240_000);
       }
       await expect(panel.provider(provider)).toHaveAttribute("aria-pressed", "true");
+      rec.modelOptions = ext.nm("session_config", "out").at(-1)?.msg.options ?? [];
       for (const [i, p] of pages.slice(1).entries()) { // attach the other tabs with @: the query is the URL path (no spaces), the option shows the title
         const title = await p.title();
         await panel.input.fill(`@/f/${c.tabs[i + 1].split("?")[0]}`);
@@ -119,16 +132,23 @@ for (const provider of PROVIDERS) test(`quality: ${provider}`, async ({ ext }) =
         text = await panel.input.inputValue();
       }
       rec.sent = text;
+      const traceStart = Date.now();
       const r = await panel.askTimed(text, 240_000);
       Object.assign(rec, { firstMs: r.first, doneMs: r.done, answer: await answerText(panel) });
+      rec.contextTrimmed = ext.nm("context_trimmed", "out").filter((r) => r.t >= traceStart).map((r) => r.msg);
+      rec.modelOptions = ext.nm("session_config", "out").at(-1)?.msg.options ?? rec.modelOptions;
       const banner = (await panel.banner.isVisible()) ? (await panel.banner.innerText()).trim() : "";
       if (banner) rec.banner = banner;
       if (failed(rec)) rec.error = `provider failure: ${(banner || rec.answer || "empty answer").split("\n")[0].slice(0, 200)}`; // e.g. a usage limit; asked again on the next run
     } catch (e) {
       rec.error = String((e as Error).message).split("\n")[0].slice(0, 300);
-      if (panel) rec.answer = await answerText(panel).catch(() => "");
+      // A failed case must not inherit the last answer or leave an active turn in the next trial.
+      if (panel) { await panel.input.press("Escape").catch(() => {}); await panel.page.close().catch(() => {}); panel = undefined; }
     }
     appendFileSync(out, JSON.stringify(rec) + "\n");
     console.log(`[bench] ${provider} ${c.id}${SAMPLES > 1 ? ` #${sample + 1}` : ""}: ${rec.error ? "ERROR " + rec.error : `${rec.doneMs} ms, ${String(rec.answer).split(/\s+/).filter(Boolean).length} words`}`);
+    if (rec.error) { errors++; consecutiveErrors++; } else consecutiveErrors = 0;
+    if (consecutiveErrors >= 3) { console.error("Stopping after three consecutive failures; remaining trials are pending and can be resumed."); break; }
   }
+  expect(errors, "Benchmark execution errors occurred; saved records retained, quality assertions were not substituted").toBe(0);
 });

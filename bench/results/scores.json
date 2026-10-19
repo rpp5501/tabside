@@ -543,13 +543,13 @@
   "system": "claude",
   "id": "compare-headphones",
   "sample": 0,
-  "failed": true,
-  "score": null,
-  "pass": null,
+  "failed": false,
+  "score": 1,
+  "pass": true,
   "judge": null,
   "judges": [],
   "self": false,
-  "words": 0
+  "words": 126
  },
  {
   "system": "codex",
@@ -561,7 +561,7 @@
   "judge": null,
   "judges": [],
   "self": false,
-  "words": 0
+  "words": 29
  },
  {
   "system": "gemini",
@@ -591,25 +591,25 @@
   "system": "openrouter",
   "id": "compare-headphones",
   "sample": 0,
-  "failed": true,
-  "score": null,
-  "pass": null,
+  "failed": false,
+  "score": 1,
+  "pass": true,
   "judge": null,
   "judges": [],
   "self": false,
-  "words": 0
+  "words": 39
  },
  {
   "system": "claude",
   "id": "hotels-cheapest",
   "sample": 0,
-  "failed": true,
-  "score": null,
-  "pass": null,
+  "failed": false,
+  "score": 1,
+  "pass": true,
   "judge": null,
   "judges": [],
   "self": false,
-  "words": 0
+  "words": 66
  },
  {
   "system": "codex",
@@ -621,7 +621,7 @@
   "judge": null,
   "judges": [],
   "self": false,
-  "words": 0
+  "words": 29
  },
  {
   "system": "gemini",
@@ -651,13 +651,13 @@
   "system": "openrouter",
   "id": "hotels-cheapest",
   "sample": 0,
-  "failed": true,
-  "score": null,
-  "pass": null,
+  "failed": false,
+  "score": 1,
+  "pass": true,
   "judge": null,
   "judges": [],
   "self": false,
-  "words": 0
+  "words": 35
  },
  {
   "system": "claude",
@@ -1476,6 +1476,18 @@
   "words": 41
  },
  {
+  "system": "nvidia",
+  "id": "code-explain-short",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": null,
+  "judges": [],
+  "self": false,
+  "words": 41
+ },
+ {
   "system": "openrouter",
   "id": "code-explain-short",
   "sample": 0,
@@ -1524,6 +1536,18 @@
   "words": 0
  },
  {
+  "system": "nvidia",
+  "id": "long-needle-start",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": null,
+  "judges": [],
+  "self": false,
+  "words": 12
+ },
+ {
   "system": "openrouter",
   "id": "long-needle-start",
   "sample": 0,
@@ -1558,6 +1582,30 @@
   "judges": [],
   "self": false,
   "words": 29
+ },
+ {
+  "system": "gemini",
+  "id": "long-needle-middle",
+  "sample": 0,
+  "failed": true,
+  "score": null,
+  "pass": null,
+  "judge": null,
+  "judges": [],
+  "self": false,
+  "words": 0
+ },
+ {
+  "system": "nvidia",
+  "id": "long-needle-middle",
+  "sample": 0,
+  "failed": false,
+  "score": 0,
+  "pass": false,
+  "judge": null,
+  "judges": [],
+  "self": false,
+  "words": 48
  },
  {
   "system": "openrouter",
@@ -1596,6 +1644,30 @@
   "words": 29
  },
  {
+  "system": "gemini",
+  "id": "long-needle-end",
+  "sample": 0,
+  "failed": true,
+  "score": null,
+  "pass": null,
+  "judge": null,
+  "judges": [],
+  "self": false,
+  "words": 0
+ },
+ {
+  "system": "nvidia",
+  "id": "long-needle-end",
+  "sample": 0,
+  "failed": false,
+  "score": 0,
+  "pass": false,
+  "judge": null,
+  "judges": [],
+  "self": false,
+  "words": 65
+ },
+ {
   "system": "openrouter",
   "id": "long-needle-end",
   "sample": 0,
@@ -1630,6 +1702,30 @@
   "judges": [],
   "self": false,
   "words": 29
+ },
+ {
+  "system": "gemini",
+  "id": "long-multihop",
+  "sample": 0,
+  "failed": false,
+  "score": 0,
+  "pass": false,
+  "judge": null,
+  "judges": [],
+  "self": false,
+  "words": 91
+ },
+ {
+  "system": "nvidia",
+  "id": "long-multihop",
+  "sample": 0,
+  "failed": true,
+  "score": null,
+  "pass": null,
+  "judge": null,
+  "judges": [],
+  "self": false,
+  "words": 0
  },
  {
   "system": "openrouter",
@@ -1668,6 +1764,18 @@
   "words": 29
  },
  {
+  "system": "nvidia",
+  "id": "long-not-there",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": null,
+  "judges": [],
+  "self": false,
+  "words": 83
+ },
+ {
   "system": "openrouter",
   "id": "long-not-there",
   "sample": 0,
@@ -1702,6 +1810,18 @@
   "judges": [],
   "self": false,
   "words": 29
+ },
+ {
+  "system": "nvidia",
+  "id": "pdf-best-quarter",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": null,
+  "judges": [],
+  "self": false,
+  "words": 34
  },
  {
   "system": "openrouter",
@@ -1740,6 +1860,18 @@
   "words": 29
  },
  {
+  "system": "nvidia",
+  "id": "pdf-headcount",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": null,
+  "judges": [],
+  "self": false,
+  "words": 19
+ },
+ {
   "system": "openrouter",
   "id": "pdf-headcount",
   "sample": 0,
@@ -1770,6 +1902,18 @@
   "failed": true,
   "score": null,
   "pass": null,
+  "judge": null,
+  "judges": [],
+  "self": false,
+  "words": 29
+ },
+ {
+  "system": "nvidia",
+  "id": "pdf-outlook",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
   "judge": null,
   "judges": [],
   "self": false,
@@ -1812,6 +1956,18 @@
   "words": 29
  },
  {
+  "system": "nvidia",
+  "id": "pdf-long-needle",
+  "sample": 0,
+  "failed": false,
+  "score": 0,
+  "pass": false,
+  "judge": null,
+  "judges": [],
+  "self": false,
+  "words": 39
+ },
+ {
   "system": "openrouter",
   "id": "pdf-long-needle",
   "sample": 0,
@@ -1846,6 +2002,18 @@
   "judges": [],
   "self": false,
   "words": 29
+ },
+ {
+  "system": "nvidia",
+  "id": "insurance-selected-clause",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": null,
+  "judges": [],
+  "self": false,
+  "words": 224
  },
  {
   "system": "openrouter",
@@ -1884,6 +2052,18 @@
   "words": 29
  },
  {
+  "system": "nvidia",
+  "id": "terms-cancel-fees",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": null,
+  "judges": [],
+  "self": false,
+  "words": 104
+ },
+ {
   "system": "openrouter",
   "id": "terms-cancel-fees",
   "sample": 0,
@@ -1918,6 +2098,18 @@
   "judges": [],
   "self": false,
   "words": 29
+ },
+ {
+  "system": "nvidia",
+  "id": "job-qualify",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": null,
+  "judges": [],
+  "self": false,
+  "words": 131
  },
  {
   "system": "openrouter",
@@ -1956,6 +2148,18 @@
   "words": 29
  },
  {
+  "system": "nvidia",
+  "id": "article-email",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": null,
+  "judges": [],
+  "self": false,
+  "words": 108
+ },
+ {
   "system": "openrouter",
   "id": "article-email",
   "sample": 0,
@@ -1990,6 +2194,18 @@
   "judges": [],
   "self": false,
   "words": 29
+ },
+ {
+  "system": "nvidia",
+  "id": "article-quiz",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": null,
+  "judges": [],
+  "self": false,
+  "words": 162
  },
  {
   "system": "openrouter",

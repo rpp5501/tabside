@@ -1,0 +1,76 @@
+{
+  "suiteHash": "3f3753757ccea1cd536e3116e7b592aa7cdbf48d42814d4a608f28e582b893d9",
+  "coverage": {
+    "claude": {
+      "plannedCases": 168,
+      "answeredCases": 44,
+      "attemptedCases": 44,
+      "completedSamples": 44,
+      "failedSamples": 0,
+      "missingCases": 124,
+      "unversionedSamples": 44
+    },
+    "codex": {
+      "plannedCases": 168,
+      "answeredCases": 0,
+      "attemptedCases": 44,
+      "completedSamples": 0,
+      "failedSamples": 44,
+      "missingCases": 124,
+      "unversionedSamples": 44
+    },
+    "gemini": {
+      "plannedCases": 168,
+      "answeredCases": 24,
+      "attemptedCases": 29,
+      "completedSamples": 24,
+      "failedSamples": 5,
+      "missingCases": 139,
+      "unversionedSamples": 29
+    },
+    "nvidia": {
+      "plannedCases": 168,
+      "answeredCases": 36,
+      "attemptedCases": 39,
+      "completedSamples": 36,
+      "failedSamples": 3,
+      "missingCases": 129,
+      "unversionedSamples": 39
+    },
+    "openrouter": {
+      "plannedCases": 168,
+      "answeredCases": 44,
+      "attemptedCases": 44,
+      "completedSamples": 44,
+      "failedSamples": 0,
+      "missingCases": 124,
+      "unversionedSamples": 44
+    },
+    "gemini-in-chrome": {
+      "plannedCases": 168,
+      "answeredCases": 0,
+      "attemptedCases": 0,
+      "completedSamples": 0,
+      "failedSamples": 0,
+      "missingCases": 168,
+      "unversionedSamples": 0
+    }
+  },
+  "comparison": {
+    "status": "pending_baseline",
+    "matchedCases": 0,
+    "matchedSamples": 0,
+    "difference": {
+      "mean": null,
+      "lo": null,
+      "hi": null
+    },
+    "pairs": [],
+    "limitations": [
+      "Objective checks are incomplete proxies for correctness and answer quality.",
+      "Model labels/modes must be verified manually; common provider does not establish identical models.",
+      "Confidence intervals do not establish equivalence or absence of regressions.",
+      "Manual Chrome timing and automated extension timing use different measurement methods."
+    ]
+  }
+}
