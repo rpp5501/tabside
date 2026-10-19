@@ -697,7 +697,8 @@ function openHistory() {
 
 function closeHistory() {
   const view = $("history-view");
-  if (view) view.hidden = true;
+  if (!view || view.hidden) return; // newChat() calls this too: nothing to close, and focus must not move
+  view.hidden = true;
   const btn = $("history-btn");
   btn.setAttribute("aria-expanded", "false");
   const active = document.activeElement;
