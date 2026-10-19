@@ -10,7 +10,7 @@ test("typing / opens the skills picker, filters, and inserts the prompt (keyboar
   await panel.input.fill("/");
   await expect(list).toBeVisible();
   await expect(list).toHaveAttribute("aria-label", "Skills");
-  await expect(options).toHaveText(["Summarize this page", "Key points", "Explain simply", "Translate to English", "Compare open tabs", "Find dates and deadlines"]);
+  await expect(options).toHaveText(["Summarize this page", "Key points", "Explain simply", "Translate to English", "Compare open tabs", "Find dates and deadlines", "Digest this paper", "Make it sound human", "ADHD-friendly answers — stays on for this chat"]);
 
   // filter; Enter picks and replaces the "/query"
   await panel.input.fill("");
@@ -23,7 +23,7 @@ test("typing / opens the skills picker, filters, and inserts the prompt (keyboar
 
   // arrow keys wrap and move aria-activedescendant; Escape closes without changing the text
   await panel.input.fill("/");
-  await expect(options).toHaveCount(6);
+  await expect(options).toHaveCount(9);
   await panel.input.press("ArrowDown");
   await expect(options.nth(1)).toHaveAttribute("aria-selected", "true");
   await expect(panel.input).toHaveAttribute("aria-activedescendant", "mention-1");
@@ -75,7 +75,7 @@ test("a custom skill added on the Options page appears in the panel; hiding, edi
   await panel.ready();
   await panel.input.fill("/");
   const items = panel.page.locator("#mentions li[role=option]");
-  await expect(items).toHaveCount(6); // 5 built-ins + custom
+  await expect(items).toHaveCount(9); // 8 remaining built-ins + custom
   await expect(items.last()).toHaveText("Haiku <b>it</b>");
   await expect(items.filter({ hasText: "Key points" })).toHaveCount(0);
   await panel.input.fill("cats /haiku");
@@ -94,7 +94,7 @@ test("a custom skill added on the Options page appears in the panel; hiding, edi
 
   await panel.input.fill("");
   await panel.input.fill("/");
-  await expect(items).toHaveCount(6);
+  await expect(items).toHaveCount(9);
   await expect(items.filter({ hasText: "Poem" })).toHaveCount(0);
   await expect(items.filter({ hasText: "Key points" })).toHaveCount(1);
 });

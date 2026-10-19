@@ -348,6 +348,8 @@ async function launch(site: Site, setup: Setup, testInfo: TestInfo): Promise<Ext
   // The worker target can appear before Chrome has exposed extension APIs.
   await expect.poll(() => ext.sw.evaluate(() => Boolean(globalThis.chrome?.runtime?.id && globalThis.chrome?.tabs?.create)).catch(() => false), { timeout: 15_000 }).toBe(true);
   if (!setup.noHost) ext.installHost();
+  // Tests drive the provider pills and setting selects directly: start with the controls expanded (users get them collapsed).
+  await ext.until("expanded controls", () => ext.sw.evaluate(() => chrome.storage.local.set({ controlsCollapsed: false }).then(() => true)).catch(() => false));
   if (Object.keys(setup.sync).length) await ext.until("extension storage", () => ext.sw.evaluate((s) => chrome.storage.sync.set(s).then(() => true), setup.sync).catch(() => false));
   // Fixture-site tabs only: block anything else so a test can never reach the real internet.
   await context.route(/^https?:\/\/(?!127\.0\.0\.1)/, route => route.fulfill({ status: 200, contentType: "text/html", body: "<title>external stub</title>external" }));
