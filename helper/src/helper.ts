@@ -44,6 +44,10 @@ function configOptions(options: SessionConfigOption[] | null | undefined): Confi
   }));
 }
 
+// Large attachments arrive ahead of their prompt in pieces (Chrome caps one extension -> helper message at 64 MiB).
+export const MAX_ATTACHMENT_BYTES = 100 * 1024 * 1024; // PDFs and text files, as in Gemini in Chrome
+const MAX_UPLOAD_PARTS = 16, UPLOAD_TTL_MS = 10 * 60_000;
+
 function attachmentBlocks(attachments: unknown, adapter: Adapter): ContentBlock[] {
   if (attachments === undefined) return [];
   if (!Array.isArray(attachments)) throw new Error("Attachments must be an array.");
@@ -56,7 +60,9 @@ function attachmentBlocks(attachments: unknown, adapter: Adapter): ContentBlock[
       throw new Error("Invalid attachment; provide a name, MIME type and text or base64 data.");
     }
     const bytes = typeof a.text === "string" ? Buffer.byteLength(a.text, "utf8") : Buffer.byteLength(a.data, "base64");
-    if (bytes > 20 * 1024 * 1024) throw new Error(`Attachment ${a.name} exceeds 20 MB; attach a smaller file.`);
+    // Text is trimmed to the context budget before this; images arrive downscaled; other binary stays at 20 MB.
+    const cap = typeof a.text === "string" ? MAX_ATTACHMENT_BYTES : 20 * 1024 * 1024;
+    if (bytes > cap) throw new Error(`Attachment ${a.name} exceeds ${cap / 1024 / 1024} MB; attach a smaller file.`);
     if (a.kind === "image") {
       if (!adapter.promptCapabilities.image) throw new Error(`${adapter.provider} does not accept images`);
       return { type: "image", mimeType: a.mimeType, data: a.data };
@@ -134,6 +140,8 @@ function validateMessage(value: unknown): asserts value is PanelToHelper {
     case "prompt": valid = string("sessionId") && typeof m.text === "string" && (m.contextTabIds === undefined || (Array.isArray(m.contextTabIds) && m.contextTabIds.every(Number.isSafeInteger))) &&
       (m.instructions === undefined || (typeof m.instructions === "string" && m.instructions.length <= 20_000)); break;
     case "set_config": valid = string("sessionId") && string("optionId") && typeof m.value === "string"; break;
+    case "upload_part": valid = string("uploadId") && (m.uploadId as string).length <= 64 && Number.isInteger(m.total) && (m.total as number) >= 1 && (m.total as number) <= MAX_UPLOAD_PARTS &&
+      Number.isInteger(m.index) && (m.index as number) >= 0 && (m.index as number) < (m.total as number) && typeof m.data === "string"; break;
     case "cancel": case "close_session": valid = string("sessionId"); break;
     case "prewarm": valid = (m.provider === undefined || PROVIDER_IDS.includes(m.provider as ProviderId)) &&
       (m.sessionId === undefined || string("sessionId")) && (m.provider !== undefined || m.sessionId !== undefined) &&
@@ -254,6 +262,7 @@ export class Helper {
           await this.providers(); break;
         }
         case "prompt": await this.prompt(value); break;
+        case "upload_part": this.storeUploadPart(value); break;
         case "set_config": await this.setConfig(value); break;
         case "cancel": {
           const session = this.session(value.sessionId);
@@ -542,6 +551,29 @@ export class Helper {
     await rm(session.cwd, { recursive: true, force: true }).catch(() => {});
   }
 
+  private uploads = new Map<string, { parts: (Buffer | undefined)[]; got: number; bytes: number; timer: NodeJS.Timeout }>();
+
+  private storeUploadPart(m: Extract<PanelToHelper, { type: "upload_part" }>): void {
+    let u = this.uploads.get(m.uploadId);
+    if (!u) {
+      const timer = setTimeout(() => this.uploads.delete(m.uploadId), UPLOAD_TTL_MS); // its prompt never came
+      timer.unref();
+      this.uploads.set(m.uploadId, u = { parts: new Array(m.total), got: 0, bytes: 0, timer });
+    }
+    if (u.parts.length !== m.total || u.parts[m.index]) throw new Error("Attachment upload is inconsistent; attach the file again.");
+    const part = Buffer.from(m.data, "base64");
+    if (u.bytes + part.length > MAX_ATTACHMENT_BYTES) { clearTimeout(u.timer); this.uploads.delete(m.uploadId); throw new Error("Attachment exceeds 100 MB; attach a smaller file."); }
+    u.parts[m.index] = part; u.got++; u.bytes += part.length;
+  }
+
+  /** The bytes of a fully received upload, removed from the store. */
+  private takeUpload(id: string, name: string): Buffer {
+    const u = this.uploads.get(id);
+    if (!u || u.got !== u.parts.length) throw new Error(`Attachment ${name} did not arrive completely; attach it again.`);
+    clearTimeout(u.timer); this.uploads.delete(id);
+    return Buffer.concat(u.parts as Buffer[]);
+  }
+
   // Internal pre-conversion hook; the extension can wire attachment receipt here later.
   async preconvertDocument(bytes: Uint8Array, title?: string) {
     return (await this.browserBridge()).getDocEngine().getOrConvert(bytes, title);
@@ -556,7 +588,16 @@ export class Helper {
     let prompt: ContentBlock[] | undefined;
     try {
       (await this.browserBridge()).attachTabs(msg.sessionId, msg.contextTabIds ?? []); // inside try: a failure must not leave the session busy
-      const rawAttachments = msg.attachments;
+      // Uploaded (chunked) attachments become ordinary ones: PDFs keep their bytes, text is trimmed to the context budget.
+      const budget = contextBudget(await loadConfig(), session.adapter.provider);
+      const rawAttachments = Array.isArray(msg.attachments) ? msg.attachments.map((a: any) => {
+        if (!a || typeof a !== "object" || typeof a.uploadId !== "string") return a;
+        const bytes = this.takeUpload(a.uploadId, String(a.name));
+        if (typeof a.mimeType === "string" && a.mimeType.toLowerCase() === "application/pdf") return { kind: "file", name: a.name, mimeType: a.mimeType, bytes };
+        if (!a.asText) return { kind: "file", name: a.name, mimeType: a.mimeType, data: bytes.toString("base64") };
+        const text = bytes.toString("utf8");
+        return { kind: "file", name: a.name, mimeType: a.mimeType, text: text.length > budget ? `${text.slice(0, budget)}\n[Truncated: the first ${budget} of ${text.length} characters of ${a.name}.]` : text };
+      }) : msg.attachments;
       const pdfAttachments: any[] = [];
       const otherAttachments: Attachment[] = [];
 
@@ -575,14 +616,16 @@ export class Helper {
       // Start as soon as attachments arrive, overlapping conversion/cache I/O with session resume.
       const pendingDocuments = pdfAttachments.map(async a => {
         let bytes: Uint8Array;
-        if (typeof a.data === "string") {
+        if (a.bytes instanceof Uint8Array) {
+          bytes = a.bytes;
+        } else if (typeof a.data === "string") {
           bytes = Buffer.from(a.data, "base64");
         } else if (typeof a.text === "string") {
           bytes = Buffer.from(a.text, "utf8");
         } else {
           throw new Error("Invalid attachment; provide a name, MIME type and text or base64 data.");
         }
-        if (bytes.length > 45 * 1024 * 1024) throw new Error(`PDF attachment ${a.name} exceeds the 45 MB limit; attach a smaller file.`);
+        if (bytes.length > MAX_ATTACHMENT_BYTES) throw new Error(`PDF attachment ${a.name} exceeds the 100 MB limit; attach a smaller file.`);
         const doc = await this.preconvertDocument(bytes, a.name);
         const { metadata } = doc;
         this.send({

@@ -31,7 +31,9 @@ export interface PromptCapabilities { image: boolean; audio: boolean; embeddedCo
 export type Attachment =
   | { kind: "image"; name: string; mimeType: string; data: string }
   | { kind: "file"; name: string; mimeType: string; text: string }
-  | { kind: "file"; name: string; mimeType: string; data: string };
+  | { kind: "file"; name: string; mimeType: string; data: string }
+  // A large file sent ahead in upload_part messages (Chrome caps one native message at 64 MiB); asText: decode as UTF-8 text.
+  | { kind: "file"; name: string; mimeType: string; uploadId: string; asText?: boolean };
 
 // ---- panel -> helper ----
 export type PanelToHelper =
@@ -42,6 +44,7 @@ export type PanelToHelper =
   | { type: "resume_session"; provider: ProviderId; remoteSessionId: string; requestId?: string } // reopen a saved chat (ACP session/resume or session/load)
   | { type: "settings"; pcAccess: boolean; autoAllowReadTools: boolean } // from the Options page; sent after hello and on change
   | { type: "prompt"; sessionId: string; text: string; contextTabIds?: number[]; attachments?: Attachment[]; instructions?: string } // instructions: answer styles on for this chat ("" = turned off)
+  | { type: "upload_part"; uploadId: string; index: number; total: number; data: string } // base64 piece of a large attachment, sent before its prompt
   | { type: "set_config"; sessionId: string; optionId: string; value: string } // change model / effort / mode
   | { type: "cancel"; sessionId: string } // Stop button: abort the current turn
   | { type: "close_session"; sessionId: string; requestId?: string } // chat left (new chat / switch / history): free the agent's session

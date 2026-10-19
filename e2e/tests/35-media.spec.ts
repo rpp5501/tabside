@@ -1,5 +1,5 @@
 // Feature 35: media parity with Gemini in Chrome - select-from-screen at zoom / HiDPI, paste, drag and drop, limits, screenshots.
-import { test, expect, ROOT, type Ext, type Panel } from "../fixtures";
+import { test, expect, ROOT, bigFile, type Ext, type Panel } from "../fixtures";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
@@ -227,24 +227,24 @@ test.describe("paste, drop, limits", () => {
     await expect(panel.page.locator("#attachment-chips .att-chip")).toHaveCount(10);
   });
 
-  test("a 20 MiB file is accepted, one byte more is refused with the size in the message", async ({ ext }) => {
+  test("a 100 MiB text file is accepted, one byte more is refused with the size in the message", async ({ ext }) => {
     const panel = await ext.openPanel(); await panel.ready();
     const input = panel.page.locator("#file-input");
-    await input.setInputFiles({ name: "over.txt", mimeType: "text/plain", buffer: Buffer.alloc(20 * 1024 * 1024 + 1, 97) });
-    await expect(panel.banner).toContainText(/exceeds the 20 MB limit \(20(\.0)? ?MB/);
+    await input.setInputFiles(bigFile("over.txt", 100 * 1024 * 1024 + 1, 97));
+    await expect(panel.banner).toContainText(/exceeds the 100 MB limit \(100(\.0)? ?MB/);
     await expect(panel.page.locator("#attachment-chips .att-chip")).toHaveCount(0);
     await panel.page.locator("#banner-close").dispatchEvent("click");
-    await input.setInputFiles({ name: "edge.txt", mimeType: "text/plain", buffer: Buffer.alloc(20 * 1024 * 1024, 97) });
+    await input.setInputFiles(bigFile("edge.txt", 100 * 1024 * 1024, 97));
     await expect(panel.page.locator("#attachment-chips .att-chip")).toHaveCount(1);
   });
 
-  test("PDF limit is 45 MB: 46 MB refused naming the limit, 44 MB accepted", async ({ ext }) => {
+  test("PDF limit is 100 MB: 101 MB refused naming the limit, 99 MB accepted", async ({ ext }) => {
     const panel = await ext.openPanel(); await panel.ready();
     const input = panel.page.locator("#file-input");
-    await input.setInputFiles({ name: "big.pdf", mimeType: "application/pdf", buffer: Buffer.alloc(46 * 1024 * 1024, 32) });
-    await expect(panel.banner).toContainText(/exceeds the 45 MB limit/);
+    await input.setInputFiles(bigFile("big.pdf", 101 * 1024 * 1024, 32));
+    await expect(panel.banner).toContainText(/exceeds the 100 MB limit/);
     await panel.page.locator("#banner-close").dispatchEvent("click");
-    await input.setInputFiles({ name: "ok.pdf", mimeType: "application/pdf", buffer: Buffer.alloc(44 * 1024 * 1024, 32) });
+    await input.setInputFiles(bigFile("ok.pdf", 99 * 1024 * 1024, 32));
     await expect(panel.page.locator("#attachment-chips .att-chip")).toHaveCount(1);
   });
 

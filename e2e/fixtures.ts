@@ -70,6 +70,12 @@ export function rssMb(pid: number): number | undefined {
 
 // ---- local web server for fixture pages and the sample PDF ----
 export const samplePdfBytes: () => Promise<Buffer> = samplePdf;
+/** A file on disk for setInputFiles (Playwright refuses in-memory buffers over 50 MB); the extension sets the MIME type. */
+export function bigFile(name: string, bytes: number, fill: number, prefix = Buffer.alloc(0)): string {
+  const path = join(mkdtempSync(join(tmpdir(), "aisp-big-")), name);
+  writeFileSync(path, Buffer.concat([prefix, Buffer.alloc(bytes - prefix.length, fill)]));
+  return path;
+}
 export interface Site { url: string; hits: string[]; close(): Promise<void> }
 /** Generates the 550-page benchmark book once (scripts/bench.mjs does that first thing), if /tmp does not have it yet. */
 export function ensureBenchBook(): string | undefined {

@@ -1,5 +1,5 @@
 // Feature 8: attachments - text, image, PDF (and the limits).
-import { test, expect, samplePdfBytes, metric } from "../fixtures";
+import { test, expect, samplePdfBytes, metric, bigFile } from "../fixtures";
 import { crc32, deflateSync } from "node:zlib";
 import { randomBytes } from "node:crypto";
 
@@ -99,11 +99,11 @@ test("a 30 MB image is accepted, downscaled to <= 2000 px as JPEG, and sent", as
   expect(answer).toBeTruthy();
 });
 
-test("a 40 MB PDF attachment is accepted and converted; over 45 MB is refused", async ({ ext }) => {
+test("a 90 MB PDF attachment goes to the helper in pieces and is converted; over 100 MB is refused", async ({ ext }) => {
   test.setTimeout(150_000);
   const panel = await ext.openPanel();
   await panel.ready();
-  await panel.page.locator("#file-input").setInputFiles({ name: "big.pdf", mimeType: "application/pdf", buffer: Buffer.concat([await samplePdfBytes(), Buffer.alloc(40 * 1024 * 1024, 32)]) });
+  await panel.page.locator("#file-input").setInputFiles(bigFile("big.pdf", 90 * 1024 * 1024, 32, await samplePdfBytes()));
   await expect(panel.page.locator("#attachment-chips .att-chip")).toHaveCount(1);
   await panel.input.fill("summarize 7.2");
   await panel.arm();
@@ -111,16 +111,17 @@ test("a 40 MB PDF attachment is accepted and converted; over 45 MB is refused", 
   const t0 = Date.now();
   await panel.turnMarks(90_000);
   await expect(panel.page.locator(".doc-ready-chip")).toHaveText(/Converted: .* \(4 pages\)/, { timeout: 60_000 });
-  metric("attachments", "40 MB PDF: send -> converted (incl. test-side NM tap)", Date.now() - t0);
-  await panel.page.locator("#file-input").setInputFiles({ name: "bigger.pdf", mimeType: "application/pdf", buffer: Buffer.alloc(46 * 1024 * 1024, 32) });
-  await expect(panel.banner).toContainText("exceeds the 45 MB limit");
+  metric("attachments", "90 MB PDF: send -> converted (incl. test-side NM tap)", Date.now() - t0);
+  expect(ext.nm("upload_part", "in").length).toBe(8); // ~90 MB in 12 MB pieces, each far below the 64 MiB native-message cap
+  await panel.page.locator("#file-input").setInputFiles(bigFile("bigger.pdf", 101 * 1024 * 1024, 32));
+  await expect(panel.banner).toContainText("exceeds the 100 MB limit");
 });
 
-test("limits: more than 10 files and files over 20 MB are refused with a message", async ({ ext }) => {
+test("limits: more than 10 files and files over 100 MB are refused with a message", async ({ ext }) => {
   const panel = await ext.openPanel();
   await panel.ready();
-  await panel.page.locator("#file-input").setInputFiles({ name: "huge.txt", mimeType: "text/plain", buffer: Buffer.alloc(21 * 1024 * 1024, 97) });
-  await expect(panel.banner).toContainText("exceeds the 20 MB limit");
+  await panel.page.locator("#file-input").setInputFiles(bigFile("huge.txt", 101 * 1024 * 1024, 97));
+  await expect(panel.banner).toContainText("exceeds the 100 MB limit");
   await expect(panel.page.locator("#attachment-chips .att-chip")).toHaveCount(0);
   await panel.page.locator("#banner-close").dispatchEvent("click");
   const eleven = Array.from({ length: 11 }, (_, i) => ({ name: `f${i}.txt`, mimeType: "text/plain", buffer: Buffer.from("x") }));
@@ -139,4 +140,21 @@ test.describe("provider without image input", () => {
     await expect(panel.banner).toContainText("not supported by the current provider");
     await expect(panel.page.locator("#attachment-chips .att-chip")).toHaveCount(0);
   });
+});
+
+test("a 30 MB text file goes to the helper in pieces and reaches the AI trimmed to its context budget, with a note", async ({ ext }) => {
+  test.setTimeout(120_000);
+  const panel = await ext.openPanel();
+  await panel.ready();
+  const text = "LARGE-TEXT-START " + "word ".repeat(6 * 1024 * 1024); // ~30 MB
+  await panel.page.locator("#file-input").setInputFiles({ name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from(text) });
+  await expect(panel.page.locator("#attachment-chips .att-chip")).toHaveCount(1);
+  await panel.input.fill("what does it start with?");
+  await panel.input.press("Enter");
+  await panel.answer(60_000);
+  expect(ext.nm("upload_part", "in")).toHaveLength(3); // 30 MB in 12 MB pieces
+  const res = ext.prompts().at(-1)!.blocks.find((b: any) => b.type === "resource" && b.resource.uri.includes("notes.txt"));
+  expect(res.resource.text.startsWith("LARGE-TEXT-START")).toBe(true);
+  expect(res.resource.text).toMatch(/\[Truncated: the first \d+ of \d+ characters of notes\.txt\.\]$/);
+  expect(panel.errors).toEqual([]);
 });

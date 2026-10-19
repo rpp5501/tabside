@@ -1324,8 +1324,11 @@ function pickMention(tab) {
 
 // ---- attachments ----
 const MAX_ATTACHMENTS = 10;
-const MAX_FILE_SIZE = 20 * 1024 * 1024; // 20 MB, also the limit after images are downscaled
-const MAX_PDF_SIZE = 45 * 1024 * 1024; // the helper converts PDFs; 45 MB stays under Chrome's 64 MiB native-message cap after base64
+const MAX_FILE_SIZE = 100 * 1024 * 1024; // PDFs and text files, as in Gemini in Chrome; big ones go to the helper in pieces
+const MAX_IMAGE_SIZE = 20 * 1024 * 1024; // images, after downscaling
+// Chrome caps one extension -> helper message at 64 MiB: files above this are sent ahead as upload_part pieces of this size
+// (a multiple of 3, so every piece is whole base64).
+const UPLOAD_PART_BYTES = 12 * 1024 * 1024;
 const MAX_IMAGE_INPUT = 100 * 1024 * 1024; // images are shrunk before the 20 MB check; this only bounds decoding
 const MAX_EDGE = 2000;
 const RESHRINK_ABOVE = 1024 * 1024; // images this small and within MAX_EDGE are left untouched
@@ -1472,7 +1475,7 @@ async function addFiles(fileList) {
       return;
     }
     const img = isImage(file);
-    const limit = img ? MAX_IMAGE_INPUT : isPdf(file) ? MAX_PDF_SIZE : MAX_FILE_SIZE;
+    const limit = img ? MAX_IMAGE_INPUT : MAX_FILE_SIZE;
     if (file.size > limit) {
       showError(`"${file.name}" exceeds the ${limit / 1024 / 1024} MB limit (${formatSize(file.size)}).`);
       return;
@@ -1488,7 +1491,7 @@ async function addFiles(fileList) {
       if (!isImage(f)) return f;
       let out = f;
       try { out = await shrinkImage(f); } catch { /* undecodable: send as is if small enough */ }
-      if (out.size > MAX_FILE_SIZE) throw new Error(`"${f.name}" exceeds the 20 MB limit (${formatSize(out.size)}) and could not be shrunk.`);
+      if (out.size > MAX_IMAGE_SIZE) throw new Error(`"${f.name}" exceeds the 20 MB limit (${formatSize(out.size)}) and could not be shrunk.`);
       return out;
     }));
   } catch (e) {
@@ -1574,6 +1577,14 @@ async function processAttachments(items) {
   const result = [];
   for (const item of items) {
     const { file, isImg } = item;
+    if (!isImg && file.size > UPLOAD_PART_BYTES) { // too big for one native message once base64-encoded
+      const uploadId = crypto.randomUUID(), total = Math.ceil(file.size / UPLOAD_PART_BYTES);
+      for (let i = 0; i < total; i++) {
+        send({ type: "upload_part", uploadId, index: i, total, data: await readFileAsBase64(file.slice(i * UPLOAD_PART_BYTES, (i + 1) * UPLOAD_PART_BYTES)) });
+      }
+      result.push({ kind: "file", name: file.name, mimeType: file.type || (isPdf(file) ? "application/pdf" : "text/plain"), uploadId, asText: !isPdf(file) && isTextLike(file) });
+      continue;
+    }
     if (isImg) {
       const data = await readFileAsBase64(file);
       result.push({
