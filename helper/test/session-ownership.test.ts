@@ -33,7 +33,7 @@ async function harness(t: TestContext) {
   t.after(async () => {
     await helper.close();
     if (previous === undefined) delete process.env.LOCALAPPDATA; else process.env.LOCALAPPDATA = previous;
-    await rm(dir, { recursive: true, force: true });
+    await rm(dir, { recursive: true, force: true, maxRetries: 5 }); // Windows: just-written session files can be briefly held (ENOTEMPTY/EBUSY)
   });
   async function requested(count: number) {
     // The path awaits real fs I/O (mkdtemp, config), so yield on a deadline, not a fixed number of ticks.

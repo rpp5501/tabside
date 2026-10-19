@@ -100,7 +100,9 @@ test("sweepStages cleans abandoned staging dirs", async () => {
     await mkdir(join(root, "stage-1-1"));
     await mei(join(root, "stage-1-1"), "_MEI000000040");
     await mkdir(join(root, "k")); // a cache dir is not a staging dir
-    await sweepStages(root, -1); // minAge -1: everything counts as old
+    // minAge -1: everything counts as old. Antivirus can hold just-written files for a moment, which the sweep
+    // rightly treats as "in use"; a later sweep then gets it, as the next helper start would.
+    for (let i = 0; i < 5 && (await readdir(root)).length > 1; i++) { await sweepStages(root, -1); if ((await readdir(root)).length > 1) await new Promise(r => setTimeout(r, 200)); }
     assert.deepEqual((await readdir(root)).sort(), ["k"]);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
