@@ -369,7 +369,8 @@ async function handlePanelMessage(msg, port) {
     if (msg.type === "close_session") forgetSession(msg.sessionId);
     await sendToHelper(msg, undefined, port);
   } catch (err) {
-    postToPanel(port, { type: "error", message: err?.message || String(err) });
+    // With no helper connected, a request's own error ("disconnected during initialization") would replace the install hint.
+    postToPanel(port, { type: "error", message: nativePort ? err?.message || String(err) : getHelperNotInstalledMessage(err?.message || String(err)) });
   }
 }
 
