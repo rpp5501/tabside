@@ -102,14 +102,19 @@ test("the agent reads the right page: get_page_text by tab id and for the active
   const active = await panel.askTimed("read #mcp:get_page_text:{}");
   expect(active.text).toContain("E2E-MARKER-ALPHA"); // the active tab is alpha, the panel itself is not a page
   metric("pages", "question with get_page_text(active tab): ask -> answer", active.done);
-  await beta.bringToFront();
+  await beta.bringToFront(); // another tab: its own new chat (as Gemini in Chrome), with beta as the current tab
+  await panel.ready();
   expect((await panel.askTimed("read again #mcp:get_page_text:{}")).text).toContain("E2E-MARKER-BETA");
+  await panel.input.fill("also @alph"); await panel.press(panel.page.locator("#mentions li").first());
 
   const fixture = await ext.openTab("/fx/article.html");
+  await beta.bringToFront(); await panel.ready(); // back to beta's chat
+  await expect(panel.chips).toHaveText([/Beta Page/, /Alpha Page/]);
   await panel.input.fill("and @arti"); await panel.press(panel.page.locator("#mentions li").first());
   const article = await panel.askTimed(`read #mcp:get_page_text:{"tabId":${await ext.tabId("article.html")}}`);
   expect(article.text).toContain("The library opened on 12 March 1931.");
   await fixture.close();
+  await beta.bringToFront(); await panel.ready();
 
   const tabs = await panel.askTimed("list #mcp:list_tabs:{}");
   expect(tabs.text).toContain("Alpha Page");

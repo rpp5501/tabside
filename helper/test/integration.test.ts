@@ -8,8 +8,9 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { HelperToPanel, PanelToHelper, ProviderId } from "../../shared/protocol.js";
 import { MAX_NATIVE_BYTES, splitMessage } from "../src/nm.js";
+import { ASSISTANT_PROMPT } from "../src/assistant-prompt.js";
 
-async function harness(t: TestContext, mode = "normal", windowsCommand = false, idleSeconds = 0, pcAccess?: boolean) {
+async function harness(t: TestContext, mode = "normal", windowsCommand = false, idleSeconds = 0, pcAccess?: boolean, config: object = {}) {
   const dir = await mkdtemp(join(tmpdir(), "helper-test-"));
   await mkdir(join(dir, "ai-side-panel"));
   const stub = fileURLToPath(new URL("./stub-agent.js", import.meta.url));
@@ -20,7 +21,7 @@ async function harness(t: TestContext, mode = "normal", windowsCommand = false, 
     await writeFile(launcher, `@echo off\r\n"${process.execPath}" "${stub}" %*\r\n`);
     command.command = launcher; command.args = [mode, log];
   }
-  await writeFile(join(dir, "ai-side-panel/config.json"), JSON.stringify({ idleSeconds, ...(pcAccess !== undefined ? { pcAccess } : {}), providers: { claude: command, codex: command, gemini: command } }));
+  await writeFile(join(dir, "ai-side-panel/config.json"), JSON.stringify({ idleSeconds, ...(pcAccess !== undefined ? { pcAccess } : {}), ...config, providers: { claude: command, codex: command, gemini: command } }));
   const p = spawn(process.execPath, [fileURLToPath(new URL("../src/index.js", import.meta.url))], { env: { ...process.env, LOCALAPPDATA: dir, TEMP: dir, TMP: dir, OPENAI_API_KEY: "must-not-reach-adapter" } });
   const messages: HelperToPanel[] = [];
   const received: HelperToPanel["type"][] = [];
@@ -389,15 +390,34 @@ for (const text of ["wait", "permission"]) test(`idle timer protects active turn
   await until(async () => !alive(original));
 });
 
-test("failed resume tells the panel to start a new chat", { timeout: 20_000 }, async t => {
+test("a chat with no finished turn whose resume fails restarts as a new agent session with its settings", { timeout: 20_000 }, async t => {
+  const h = await harness(t, "resume-fail", false, 0.15); // like Codex: "no rollout found" for a chat never sent
+  const sessionId = await h.session(); await h.next("session_config");
+  h.send({ type: "set_config", sessionId, optionId: "model", value: "large" }); await h.next("session_config");
+  const original = (await h.records()).find(r => r.method === "launch").pid;
+  await until(async () => !alive(original));
+  h.send({ type: "prompt", sessionId, text: "after idle" });
+  const restarted = await h.next("session_started");
+  assert.equal(restarted.sessionId, sessionId);
+  assert.equal((await h.next("text_delta")).text, "echo:after idle"); await h.next("turn_done");
+  assert.equal(h.messages.some(m => m.type === "error"), false);
+  const records = await h.records(), fresh = records.filter(r => r.method === "session/new").at(-1);
+  assert.equal(records.filter(r => r.method === "session/new").length, 2);
+  assert.equal(restarted.remoteSessionId, records.find(r => r.method === "session/prompt").params.sessionId);
+  assert.equal(fresh.params.cwd, records.find(r => r.method === "session/new").params.cwd);
+  assert.deepEqual(records.filter(r => r.method === "session/set_config_option").at(-1).params, { sessionId: restarted.remoteSessionId, configId: "model", value: "large" });
+});
+
+test("failed resume of a stored chat tells the panel to start a new chat", { timeout: 20_000 }, async t => {
   const h = await harness(t, "resume-fail", false, 0.15);
   const sessionId = await h.session();
+  h.send({ type: "prompt", sessionId, text: "first" }); await h.next("turn_done"); // stored by the agent
   const original = (await h.records()).find(r => r.method === "launch").pid;
   await until(async () => !alive(original));
   h.send({ type: "prompt", sessionId, text: "after idle" });
   assert.match((await h.next("error")).message, /start a new (chat|session)/i);
   assert.equal((await h.next("turn_done")).stopReason, "error");
-  assert.equal((await h.records()).some(r => r.method === "session/prompt"), false);
+  assert.equal((await h.records()).filter(r => r.method === "session/prompt").length, 1);
   h.send({ type: "prompt", sessionId, text: "retry" });
   assert.match((await h.next("error")).message, /start a new (chat|session)/i);
   await h.next("turn_done");
@@ -668,3 +688,38 @@ test("process-tree cleanup kills adapter child and descendants on helper exit", 
   await until(async () => pids.every(pid => !alive(pid)));
 });
 
+
+test("the browser-assistant prompt goes to each provider at system level, again unchanged on resume; \"off\" sends none", { timeout: 30_000 }, async t => {
+  const h = await harness(t, "normal", false, 0.15);
+  const claude = await h.session("claude"), gemini = await h.session("gemini");
+  await h.session("codex");
+  let records = await h.records();
+  const [claudeNew, geminiNew] = records.filter(r => r.method === "session/new").map(r => r.params._meta);
+  assert.deepEqual(claudeNew.claudeCode.options.systemPrompt, { type: "preset", preset: "claude_code", append: ASSISTANT_PROMPT });
+  assert.deepEqual(claudeNew.claudeCode.options.settingSources, []); // the lean setup without PC access stays
+  assert.deepEqual(geminiNew, { antigravity: { systemPrompt: { append: ASSISTANT_PROMPT } } });
+  const codex = JSON.parse(records.find(r => r.method === "launch" && r.codexConfig).codexConfig);
+  assert.equal(codex.developer_instructions, ASSISTANT_PROMPT);
+  // Idle adapters exit; the next prompt resumes each chat with the same _meta (Claude fingerprints its system prompt).
+  for (const r of records.filter(r => r.method === "launch")) await until(async () => !alive(r.pid));
+  for (const sessionId of [claude, gemini]) { h.send({ type: "prompt", sessionId, text: "again" }); await h.next("turn_done"); }
+  records = await h.records();
+  assert.deepEqual(records.filter(r => r.method === "session/resume").map(r => r.params._meta), [claudeNew, geminiNew]);
+
+  const off = await harness(t, "normal", false, 0, undefined, { assistantPrompt: "off" });
+  await off.session("claude"); await off.session("gemini"); await off.session("codex");
+  const offRecords = await off.records(), [claudeOff, geminiOff] = offRecords.filter(r => r.method === "session/new").map(r => r.params._meta);
+  assert.equal(claudeOff.claudeCode.options.systemPrompt, undefined);
+  assert.equal(geminiOff, undefined);
+  assert.equal(JSON.parse(offRecords.find(r => r.method === "launch" && r.codexConfig).codexConfig).developer_instructions, undefined);
+});
+
+test("replace swaps Claude's coding prompt for the browser-assistant prompt only without PC access", { timeout: 20_000 }, async t => {
+  for (const pcAccess of [false, true]) {
+    const h = await harness(t, "normal", false, 0, pcAccess, { assistantPrompt: "replace" });
+    await h.session("claude");
+    const options = (await h.records()).find(r => r.method === "session/new").params._meta.claudeCode.options;
+    assert.deepEqual(options.systemPrompt, pcAccess ? { type: "preset", preset: "claude_code", append: ASSISTANT_PROMPT } : ASSISTANT_PROMPT);
+    assert.equal("settingSources" in options, !pcAccess);
+  }
+});

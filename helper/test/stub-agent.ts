@@ -13,7 +13,7 @@ import type { McpServer, SessionConfigOption } from "@agentclientprotocol/sdk";
 
 const mode = process.argv[2];
 const log = process.argv[3];
-if (log) appendFileSync(log, JSON.stringify({ method: "launch", pid: process.pid }) + "\n");
+if (log) appendFileSync(log, JSON.stringify({ method: "launch", pid: process.pid, codexConfig: process.env.CODEX_CONFIG }) + "\n");
 if (mode === "process-tree") {
   const descendant = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore", windowsHide: true });
   if (log) appendFileSync(log, JSON.stringify({ method: "descendant", pid: descendant.pid }) + "\n");
@@ -82,7 +82,7 @@ async function handle(m: any): Promise<void> {
       assert.ok(sessions.delete(m.params.sessionId)); cancelled.get(m.params.sessionId)?.(); break;
     case "session/resume": case "session/load": {
       assert.equal(m.method, mode === "load" ? "session/load" : "session/resume");
-      assert.deepEqual(Object.keys(m.params).sort(), ["cwd", "mcpServers", "sessionId"]);
+      assert.deepEqual(Object.keys(m.params).filter(k => k !== "_meta").sort(), ["cwd", "mcpServers", "sessionId"]); // _meta: the system prompt, resent on resume
       if (mode === "resume-fail") {
         send({ jsonrpc: "2.0", id: m.id, error: { code: -32603, message: "Session unavailable" } }); return;
       }

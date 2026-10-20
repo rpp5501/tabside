@@ -321,6 +321,45 @@ function extractPageTextInContent(maxChars) {
   const BREAK = "\u0001"; // structural line break, merged with surrounding spaces at the end; real newlines in <pre> stay
   const out = [];
   let lead = null; // walked first, then skipped in the body pass
+  // Math comes once: as the page's TeX where it keeps it, else as linear MathML. The rendered glyph copies are skipped,
+  // since they read "x2" for x² and "f(x+h)−f(x)h" for a fraction. MathJax 2 keeps TeX in <script type="math/tex">,
+  // KaTeX and Wikipedia in an annotation, MathJax 4 in data-latex; MathJax 3 has only its assistive MathML.
+  const RENDERED = /(^|\s)(MathJax(_\w+)?|MJX(c|_)[\w-]*)(\s|$)/; // MathJax 2 frames and previews; 3+ uses <mjx-container>
+  const tex = (t, block) => block ? `${BREAK}$$${t.trim()}$$${BREAK}` : `$${t.trim().replace(/\s+/g, " ")}$`;
+  const linear = n => {
+    const k = [...n.children].map(linear), wrap = s => s.length > 1 ? `(${s})` : s;
+    switch (n.localName) {
+      case "mfrac": return `${wrap(k[0])}/${wrap(k[1])}`;
+      case "msup": case "mover": return /^[′″‴']+$/.test(k[1]) ? k[0] + k[1] : `${k[0]}^${wrap(k[1])}`;
+      case "msub": case "munder": return `${k[0]}_${wrap(k[1])}`;
+      case "msubsup": case "munderover": return `${k[0]}_${wrap(k[1])}^${wrap(k[2])}`;
+      case "msqrt": return `sqrt(${k.join("")})`;
+      case "mroot": return `root(${k[1]})(${k[0]})`;
+      case "mtr": case "mlabeledtr": return k.join(" ");
+      case "mtable": return k.join("; ");
+      case "semantics": return k[0] ?? "";
+      case "annotation": case "annotation-xml": case "mphantom": return "";
+      case "mtext": case "ms": case "mspace": return ` ${n.textContent.trim()} `;
+      default: return n.children.length ? k.join("") : n.textContent.replace(/[\u2061-\u2064\s]+/g, ""); // invisible times etc.
+    }
+  };
+  const linearMath = (m, block) => { const t = linear(m).replace(/\s+/g, " ").trim(); return block ? `${BREAK}${t}${BREAK}` : t; };
+  const mathText = (node, tag) => { // null: not math, walk it as usual
+    if (tag === "SCRIPT") return /^math\/tex/i.test(node.type) ? tex(node.textContent, /mode=display/i.test(node.type)) : null;
+    if (tag === "MJX-CONTAINER") {
+      const m = node.querySelector("mjx-assistive-mml math"), block = node.getAttribute("display") === "true";
+      const source = node.querySelector("mjx-math")?.getAttribute("data-latex") || m?.getAttribute("data-latex");
+      return source ? tex(source, block) : m ? linearMath(m, block) : null;
+    }
+    if (tag === "MATH") {
+      const block = node.getAttribute("display") === "block";
+      const source = (node.querySelector('annotation[encoding="application/x-tex"]')?.textContent || node.getAttribute("data-latex") || "")
+        .trim().replace(/^\{\\displaystyle\s*([\s\S]*)\}$/, "$1"); // Wikipedia's wrapper
+      return source ? tex(source, block) : linearMath(node, block);
+    }
+    const cls = node.getAttribute?.("class") ?? "";
+    return RENDERED.test(cls) || (/(^|\s)katex-html(\s|$)/.test(cls) && node.getAttribute("aria-hidden") === "true") ? "" : null;
+  };
   const walk = (node, pre) => {
     if (node.nodeType === Node.TEXT_NODE) {
       out.push(pre ? node.data : node.data.replace(/\s+/g, " "));
@@ -328,6 +367,8 @@ function extractPageTextInContent(maxChars) {
     }
     if (node.nodeType !== Node.ELEMENT_NODE && node.nodeType !== Node.DOCUMENT_FRAGMENT_NODE) return;
     const tag = node.nodeName.toUpperCase();
+    const math = node.nodeType === Node.ELEMENT_NODE ? mathText(node, tag) : null;
+    if (math !== null) { out.push(math); return; }
     if (SKIP.has(tag) || (node === lead && out.length)) return;
     const block = BLOCK.test(tag);
     if (block) out.push(BREAK);

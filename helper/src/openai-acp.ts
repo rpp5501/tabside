@@ -13,9 +13,13 @@ const images = options.has("images"), reasoning = options.has("reasoning");
 const extra = (() => { try { return JSON.parse(process.env.AISP_API_EXTRA || "{}"); } catch { return {}; } })(); // merged into every request body
 type Part = { type: "text"; text: string } | { type: "image_url"; image_url: { url: string } };
 type Message = { role: "user" | "assistant"; content: string | Part[]; reasoning_details?: unknown[] };
-const sessions = new Map<string, { messages: Message[]; abort?: AbortController; effort?: string }>();
+const sessions = new Map<string, { messages: Message[]; abort?: AbortController; effort?: string; system?: string }>();
+// The browser-assistant prompt arrives in _meta on every new/resume; it is sent ahead of the history, never stored in it.
+const systemOf = (params: any) => typeof params?._meta?.aisp?.systemPrompt === "string" ? params._meta.aisp.systemPrompt as string : undefined;
 // The Reasoning dropdown (OpenRouter reasoning.effort); the panel remembers the choice per provider and re-applies it.
 const EFFORTS = ["low", "medium", "high"], DEFAULT_EFFORT = "medium";
+// Reasoning tokens count toward max_tokens: 4096 ran out mid-thought on multi-step math, leaving no answer.
+const MAX_TOKENS = 32768;
 const configOptionsFor = (id: string) => reasoning ? [{ id: "effort", name: "Reasoning", category: "thought_level", type: "select",
   currentValue: sessions.get(id)?.effort ?? DEFAULT_EFFORT, options: EFFORTS.map(v => ({ value: v, name: v[0].toUpperCase() + v.slice(1) })) }] : [];
 
@@ -46,13 +50,13 @@ async function prompt(sessionId: string, blocks: Parameters<typeof parts>[0]): P
   if (!key) throw new Error(`${keyVar} is not set`);
   session.messages.push({ role: "user", content: parts(blocks) });
   const abort = session.abort = new AbortController();
-  let answer = "";
+  let answer = "", finish = "";
   const details: unknown[] = [];
   try {
     const response = await fetch(url, {
       method: "POST", signal: abort.signal,
       headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json", Accept: "text/event-stream" },
-      body: JSON.stringify({ model, messages: session.messages, stream: true, max_tokens: 4096, temperature: 0.5, top_p: 1, ...(reasoning ? { reasoning: { enabled: true, effort: session.effort ?? DEFAULT_EFFORT } } : {}), ...extra }),
+      body: JSON.stringify({ model, messages: session.system ? [{ role: "system", content: session.system }, ...session.messages] : session.messages, stream: true, max_tokens: MAX_TOKENS, temperature: 0.5, top_p: 1, ...(reasoning ? { reasoning: { enabled: true, effort: session.effort ?? DEFAULT_EFFORT } } : {}), ...extra }),
     });
     if (!response.ok || !response.body) throw new Error(`${model}: HTTP ${response.status} ${(await response.text()).slice(0, 300)}`);
     let buffer = "";
@@ -62,14 +66,20 @@ async function prompt(sessionId: string, blocks: Parameters<typeof parts>[0]): P
       while ((nl = buffer.indexOf("\n")) >= 0) {
         const line = buffer.slice(0, nl).trim(); buffer = buffer.slice(nl + 1);
         if (!line.startsWith("data:") || line === "data: [DONE]") continue;
-        const delta = JSON.parse(line.slice(5)).choices?.[0]?.delta ?? {};
+        const choice = JSON.parse(line.slice(5)).choices?.[0] ?? {}, delta = choice.delta ?? {};
+        finish = choice.finish_reason ?? finish;
         const thought = delta.reasoning_content ?? delta.reasoning; // NIM / OpenRouter field names
         if (thought) update(sessionId, "agent_thought_chunk", thought);
         if (Array.isArray(delta.reasoning_details)) details.push(...delta.reasoning_details);
         if (delta.content) { answer += delta.content; update(sessionId, "agent_message_chunk", delta.content); }
       }
     }
-    return { stopReason: "end_turn" };
+    if (finish !== "length") return { stopReason: "end_turn" };
+    // The note is not saved to history: it only tells the user why the reply stopped. A turn with no answer is dropped from history.
+    update(sessionId, "agent_message_chunk", answer ? "\n\n*(Cut off: the reply reached the output limit.)*"
+      : "*The model spent its whole output budget reasoning and didn't answer. Try again, or pick a lower Reasoning level.*");
+    if (!answer) session.messages.pop();
+    return { stopReason: "max_tokens" };
   } catch (error) {
     if (abort.signal.aborted) return { stopReason: "cancelled" };
     session.messages.pop(); // keep history consistent for a retry
@@ -85,7 +95,7 @@ async function prompt(sessionId: string, blocks: Parameters<typeof parts>[0]): P
 async function handle(m: { id?: number | string; method: string; params?: any }): Promise<unknown> {
   switch (m.method) {
     case "initialize": return { protocolVersion: 1, agentCapabilities: { promptCapabilities: { image: images, audio: false, embeddedContext: true }, sessionCapabilities: { close: {}, resume: {} } }, authMethods: [] };
-    case "session/new": { const sessionId = randomUUID(); sessions.set(sessionId, { messages: [] }); save(sessionId); return { sessionId, configOptions: configOptionsFor(sessionId) }; }
+    case "session/new": { const sessionId = randomUUID(); sessions.set(sessionId, { messages: [], system: systemOf(m.params) }); save(sessionId); return { sessionId, configOptions: configOptionsFor(sessionId) }; }
     case "session/set_config_option": {
       const session = sessions.get(String(m.params?.sessionId));
       if (!session) throw new Error("Unknown session");
@@ -100,6 +110,7 @@ async function handle(m: { id?: number | string; method: string; params?: any })
         try { messages = JSON.parse(readFileSync(historyFile(id), "utf8")); } catch { /* unknown or pruned: continue without earlier turns */ }
         sessions.set(id, { messages });
       }
+      sessions.get(id)!.system = systemOf(m.params);
       return reasoning ? { configOptions: configOptionsFor(id) } : {};
     }
     case "session/prompt": return prompt(m.params.sessionId, m.params.prompt ?? []);

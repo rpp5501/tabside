@@ -7,7 +7,8 @@ import type { ContentBlock, McpServer, NewSessionRequest, RequestPermissionReque
 import { PROTOCOL_VERSION, type ConfigOption, type PanelToHelper, type HelperToPanel, type ProviderId, type SignInState, type Attachment } from "../../shared/protocol.js";
 import type { Adapter } from "./acp.js";
 import type { BrowserBridge } from "./browser-mcp.js";
-import { contextBudget, loadConfig, PROVIDER_IDS, providerStatuses } from "./providers.js";
+import { contextBudget, loadConfig, PROVIDER_IDS, providerStatuses, type Config } from "./providers.js";
+import { assistantPrompt } from "./assistant-prompt.js";
 import { buildDocumentContext, buildScannedPageBlocks, buildWholeDocument } from "./docs/context.js";
 import { since, timing } from "./timing.js";
 import { GeminiPreparation } from "./prepare-gemini.js";
@@ -26,7 +27,9 @@ interface Session {
   documentCitationSent?: boolean;
   sentContext?: Map<string, string>; // source key -> content hash already sent in this chat
   pcAccess: boolean;
+  meta: { _meta?: Record<string, unknown> }; // sent unchanged on every new/resume/load: Claude fingerprints its system prompt
   promptStarted?: number; // set until the first reply text, for the timing log
+  saved?: boolean; // a turn finished, so the agent has stored the chat (Codex keeps nothing before that)
 }
 
 const LEAN_DISALLOWED_TOOLS = [
@@ -36,6 +39,23 @@ const LEAN_DISALLOWED_TOOLS = [
   "WebFetch", "Computer", "Task", "Agent", "RunAgent",
   "Glob", "Grep", "EnterWorktree", "ExitWorktree",
 ];
+
+/** Per-session agent options: Claude's lean setup without PC access, and the browser-assistant prompt at system level (Codex gets it in CODEX_CONFIG). */
+function sessionMeta(provider: ProviderId, pcAccess: boolean, config: Config): { _meta?: Record<string, unknown> } {
+  const prompt = assistantPrompt(config);
+  if (provider === "claude") {
+    const options = {
+      ...(!pcAccess ? { settingSources: [], strictMcpConfig: true, skills: [], plugins: [], disallowedTools: LEAN_DISALLOWED_TOOLS } : {}),
+      // Replacing drops Claude Code's coding prompt, so only without PC access, where its tool guidance has no tools to guide.
+      ...(prompt ? { systemPrompt: config.assistantPrompt === "replace" && !pcAccess ? prompt : { type: "preset", preset: "claude_code", append: prompt } } : {}),
+    };
+    return Object.keys(options).length ? { _meta: { claudeCode: { options } } } : {};
+  }
+  if (!prompt) return {};
+  if (provider === "gemini") return { _meta: { antigravity: { systemPrompt: { append: prompt } } } };
+  if (provider === "nvidia" || provider === "openrouter") return { _meta: { aisp: { systemPrompt: prompt } } };
+  return {};
+}
 
 function configOptions(options: SessionConfigOption[] | null | undefined): ConfigOption[] {
   return (options ?? []).filter(o => o.type === "select").map(o => ({
@@ -171,6 +191,9 @@ export class Helper {
   private autoAllowReadTools = true;
   private removals = new Set<Promise<unknown>>();
   private resumingRemotes = new Set<string>();
+  // What a closed chat had already sent, by provider:remoteId: reopening it (switching back to its tab) resumes an agent
+  // session that still has those pages, so they go as one-line notes instead of again in full.
+  private sentByRemote = new Map<string, Map<string, string>>();
   private signIns = new Map<ProviderId, { requestId?: string }>();
 
   constructor(private write: (msg: HelperToPanel) => void) {}
@@ -368,21 +391,15 @@ export class Helper {
       try {
         if (session.adapter.connection.signal.aborted) await session.adapter.stopped;
         const adapter = await this.adapter(session.adapter.provider);
-        const request = {
-          sessionId: session.remoteId, cwd: session.cwd, mcpServers: this.mcpServers(id, adapter),
-          ...(!session.pcAccess && session.adapter.provider === "claude" ? {
-            _meta: { claudeCode: { options: {
-              settingSources: [], strictMcpConfig: true,
-              skills: [], plugins: [],
-              disallowedTools: LEAN_DISALLOWED_TOOLS,
-            } } },
-          } : {}),
-        };
+        const request = { sessionId: session.remoteId, cwd: session.cwd, mcpServers: this.mcpServers(id, adapter), ...session.meta };
         session.adapter = adapter;
         const started = performance.now();
-        const reply = adapter.capabilities.sessionCapabilities?.resume != null ?
-          await adapter.connection.agent.request<ResumeSessionResponse>("session/resume", request) :
-          await adapter.connection.agent.request<LoadSessionResponse>("session/load", request);
+        const reply = await (adapter.capabilities.sessionCapabilities?.resume != null ?
+          adapter.connection.agent.request<ResumeSessionResponse>("session/resume", request) :
+          adapter.connection.agent.request<LoadSessionResponse>("session/load", request)).catch(error => {
+          if (session.saved) throw error;
+          return this.restart(id, session, request, previous); // nothing stored yet ("no rollout found"), so nothing to lose
+        });
         if (this.closing || adapter.connection.signal.aborted) throw new Error("Adapter disconnected");
         timing(`${adapter.provider} wake suspended session ${since(started)}`);
         session.suspended = false;
@@ -398,6 +415,26 @@ export class Helper {
     await session.restoring;
   }
 
+  /** A fresh agent session in place of one that was never stored: same chat, directory and settings. */
+  private async restart(id: string, session: Session, request: { sessionId: string; cwd: string; mcpServers: McpServer[] }, previous: ConfigOption[]): Promise<{ configOptions?: SessionConfigOption[] | null }> {
+    const { sessionId: _, ...fresh } = request;
+    const agent = session.adapter.connection.agent;
+    const reply = await agent.request<{ sessionId: string; configOptions?: SessionConfigOption[] | null }>("session/new", fresh);
+    session.remoteId = reply.sessionId;
+    session.sentContext = undefined; // the new agent session has seen none of the pages
+    let raw = reply.configOptions;
+    for (const old of previous) {
+      const now = configOptions(raw).find(o => o.id === old.id);
+      if (now && now.currentValue !== old.currentValue && now.options.some(o => o.value === old.currentValue)) {
+        raw = (await agent.request<{ configOptions?: SessionConfigOption[] | null }>("session/set_config_option", { sessionId: session.remoteId, configId: old.id, value: old.currentValue })).configOptions ?? raw;
+      }
+    }
+    timing(`${session.adapter.provider} unsaved chat restarted as a new session`);
+    // The panel saves the new remote id for chat history.
+    this.send({ type: "session_started", sessionId: id, provider: session.adapter.provider, promptCapabilities: session.adapter.promptCapabilities, remoteSessionId: session.remoteId });
+    return { configOptions: raw };
+  }
+
   private async newSession(provider: ProviderId, correlation: { requestId?: string }): Promise<void> {
     const requested = performance.now();
     const [adapter] = await Promise.all([this.adapter(provider), this.browserBridge()]);
@@ -405,17 +442,10 @@ export class Helper {
     const cwd = await mkdtemp(join(tmpdir(), "ai-side-panel-"));
     const config = await loadConfig();
     const pcAccess = this.runtimePcAccess !== undefined ? this.runtimePcAccess : (config.pcAccess ?? false);
-    const session: Session = { adapter, remoteId: "", cwd, busy: false, cancelled: false, suspended: false, titles: new Map(), options: [], pcAccess };
+    const session: Session = { adapter, remoteId: "", cwd, busy: false, cancelled: false, suspended: false, titles: new Map(), options: [], pcAccess, meta: sessionMeta(provider, pcAccess, config) };
     this.sessions.set(id, session);
     try {
-      const request: NewSessionRequest = { cwd, mcpServers: this.mcpServers(id, adapter) };
-      if (!pcAccess && provider === "claude") {
-        (request as NewSessionRequest & { _meta?: unknown })._meta = { claudeCode: { options: {
-          settingSources: [], strictMcpConfig: true,
-          skills: [], plugins: [],
-          disallowedTools: LEAN_DISALLOWED_TOOLS,
-        } } };
-      }
+      const request: NewSessionRequest = { cwd, mcpServers: this.mcpServers(id, adapter), ...session.meta };
       const started = performance.now();
       const reply = await adapter.connection.agent.request("session/new", request);
       if (this.closing || adapter.connection.signal.aborted) throw new Error("Adapter disconnected; start a new session.");
@@ -465,18 +495,12 @@ export class Helper {
         titles: new Map(),
         options: [],
         pcAccess,
+        meta: sessionMeta(provider, pcAccess, config),
+        saved: true,
+        sentContext: this.sentByRemote.get(key),
       };
       this.sessions.set(id, session);
-      const request = {
-        sessionId: remoteSessionId, cwd, mcpServers: this.mcpServers(id, adapter),
-        ...(!session.pcAccess && session.adapter.provider === "claude" ? {
-          _meta: { claudeCode: { options: {
-            settingSources: [], strictMcpConfig: true,
-            skills: [], plugins: [],
-            disallowedTools: LEAN_DISALLOWED_TOOLS,
-          } } },
-        } : {}),
-      };
+      const request = { sessionId: remoteSessionId, cwd, mcpServers: this.mcpServers(id, adapter), ...session.meta };
       const reply = adapter.capabilities.sessionCapabilities?.resume != null
         ? await adapter.connection.agent.request<ResumeSessionResponse>("session/resume", request)
         : await adapter.connection.agent.request<LoadSessionResponse>("session/load", request);
@@ -537,6 +561,11 @@ export class Helper {
     // and prompt()'s finally then removes the session. Otherwise remove it now.
     const draining = session.busy && !session.suspended;
     if (draining) session.closing = true; else this.sessions.delete(id);
+    if (session.saved && !session.busy && session.sentContext?.size) { // a cancelled turn may not be in the agent's history
+      const key = `${session.adapter.provider}:${session.remoteId}`;
+      this.sentByRemote.delete(key); this.sentByRemote.set(key, session.sentContext);
+      if (this.sentByRemote.size > 50) this.sentByRemote.delete(this.sentByRemote.keys().next().value!);
+    }
     this.cancelPending(id, true);
     // Without this the agent's process for the chat (Claude: a CLI, ~300 MB) lives until the adapter idles out.
     // Cancel a running turn first: a reopened panel resumes this same agent session, and the old answer must not
@@ -730,6 +759,7 @@ export class Helper {
       if (session.cancelled) { this.send({ type: "turn_done", sessionId: msg.sessionId, stopReason: "cancelled" }); return; }
       timing(`${session.adapter.provider} prompt prepared ${since(started)}`);
       const result = await session.adapter.connection.agent.request("session/prompt", { sessionId: session.remoteId, prompt });
+      if (result.stopReason !== "cancelled") session.saved = true;
       for (const [key, value] of newlySent) sent.set(key, value);
       timing(`${session.adapter.provider} turn done ${since(started)}`);
       if ((result as { _meta?: unknown })._meta) {
