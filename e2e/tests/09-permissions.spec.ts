@@ -69,7 +69,7 @@ test.describe("PC access on", () => {
     await expect(panel.page.locator(".perm strong")).toHaveText("Run bash command");
     await panel.press(panel.page.locator(".perm button", { hasText: "Allow" }));
     expect(await outcome(await panel.answer())).toBe("allow");
-    expect(ext.agent("session/new")[0].params._meta).toBeUndefined(); // full Claude toolset
+    expect(Object.keys(ext.agent("session/new")[0].params._meta.claudeCode.options)).toEqual(["systemPrompt"]); // full Claude toolset: only the browser-assistant prompt is added
   });
 });
 
