@@ -222,3 +222,9 @@ For an isolated browser harness smoke test, unset `E2E_REAL`, set `BENCH_HARNESS
 ## Scoring limits
 
 Automatic checks are useful diagnostics, not complete semantic graders. In particular, most numeric checks still look for an expected number anywhere in the answer; keyword abstention and injection checks can misread negations or quotations. The sign-loss bug is fixed, and Bayes/valid-argument cases have explicit parsers, but broader meaning still needs blind human review. Eleven free-form references describe expected qualities rather than executable answers and are excluded from reference self-checking. Fixed synthetic fixtures do not establish quality on every website, scanned PDF, or real private document. Long-context token counts are rough character-based estimates.
+
+### Outside judges (another model in its own app)
+
+1. `node bench/quality/grade.mjs --export-prompts C:/Users/you/Downloads/judge-prompts.md`, optionally with `GRADE_CASES=math-,code-`. This writes one blind prompt per answer: the rubric, the page text, the reference and the answer, but no system names. A `.jsonl` copy goes next to it.
+2. Send each prompt to the judge. Save every reply as one line of `bench/results/external-<judge>.jsonl`: `{"key": "<key from the prompt>", "reply": "<the JSON it answered>"}`.
+3. `node bench/quality/grade.mjs` counts it as one more juror, named after the file. A reply that isn't valid JSON is skipped, not scored.

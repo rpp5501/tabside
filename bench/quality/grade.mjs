@@ -7,7 +7,7 @@
 // Sources: bench/results/extension-<provider>.jsonl (all samples per case) and gemini-in-chrome.json (manual capture).
 // Automatic scores come from score.mjs (ground truth from cases.mjs); the judge sees only the question, the reference and the answer.
 import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { spawn } from "node:child_process";
 import { join } from "node:path";
@@ -204,9 +204,29 @@ const rows = []; // one per system x case x sample
 // GRADE_CASES=math-,code-,lec-exercise grades only those ids / id prefixes (a quick look at one area).
 const only = process.env.GRADE_CASES?.split(",").filter(Boolean), picked = (c) => !only || only.some((p) => c.id === p || (p.endsWith("-") && c.id.startsWith(p)));
 const work = Object.entries(systems).flatMap(([system, answers]) => CASES.filter((c) => answers[c.id] && picked(c)).flatMap((c) => answers[c.id].map((a) => [system, c, a])));
+// Outside judges (e.g. another model in its own app): --export-prompts writes one blind judge prompt per answer (no system
+// names); their replies go in bench/results/external-<judge>.jsonl as {"key": ..., "reply": "<the JSON it answered>"}.
+const blindKey = (system, c, a) => createHash("sha1").update(`${system}|${c.id}|${a.sample ?? 0}|${a.answer}`).digest("hex").slice(0, 12);
+const exportAt = process.argv.indexOf("--export-prompts");
+if (exportAt > 0) {
+  const out = process.argv[exportAt + 1] ?? join(RESULTS, "judge-prompts.md");
+  const items = work.filter(([, , a]) => !failed(a)).map(([system, c, a]) => [blindKey(system, c, a), judgePrompt(c, a.answer ?? "")]);
+  const hash = (k) => createHash("sha1").update(k).digest("hex"); // fixed shuffle, so neighbours are not the same system
+  items.sort((x, y) => hash(x[0]).localeCompare(hash(y[0])));
+  writeFileSync(out, `# Judge prompts (${items.length})\n\nFor each item, send the prompt and save the reply as one line of external-<judge>.jsonl: {"key": "<key>", "reply": "<the JSON reply>"}\n\n`
+    + items.map(([k, pr]) => `---\n\n## key: ${k}\n\n${pr}\n`).join("\n"));
+  writeFileSync(out.replace(/\.md$/, "") + ".jsonl", items.map(([key, prompt]) => JSON.stringify({ key, prompt })).join("\n") + "\n");
+  console.log(`${items.length} prompts: ${out} (and .jsonl)`);
+  process.exit(0);
+}
+const external = Object.fromEntries(readdirSync(RESULTS).filter((f) => /^external-[\w-]+\.jsonl$/.test(f)).map((f) => [f.slice(9, -6),
+  new Map(readFileSync(join(RESULTS, f), "utf8").split("\n").filter((l) => l.trim()).flatMap((l) => {
+    try { const r = JSON.parse(l), sc = parseScores(typeof r.reply === "string" ? r.reply : JSON.stringify(r.reply ?? r)); return sc ? [[r.key, sc]] : []; } catch { return []; }
+  }))]));
 for (let i = 0; i < work.length; i += 6) await Promise.all(work.slice(i, i + 6).map(async ([system, c, a]) => { // 6 answers at a time
   const answer = a.answer ?? "", bad = failed(a), sc = bad ? null : scoreAnswer(c, answer);
   const scores = !useJudge || bad ? [] : await grade(system, c, answer);
+  if (!bad) for (const [name, m] of Object.entries(external)) { const x = m.get(blindKey(system, c, a)); if (x) scores.push({ judge: name, ...x }); }
   const j = scores.length ? Object.fromEntries(DIMS.map((k) => [k, mean(scores.map((s) => s[k]))])) : null;
   if (j) Object.assign(j, { quality: quality(j), length: mode(scores.map((s) => s.length)) });
   rows.push({ system, c, a, sample: a.sample ?? 0, answer, failed: bad, sc, j, scores, words: words(answer), self: !!scores.length && gradersFor(system).self });
