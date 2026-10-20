@@ -55,7 +55,7 @@ ${PAGES.get(c.id)?.text ?? "(not available)"}
 """
 REFERENCE ANSWER (ground truth from the document${c.refFree ? "; describes what a good answer contains" : ""}): ${c.reference}
 ${[FOCUS[c.category], c.answerType === "unanswerable" ? UNANSWERABLE : ""].filter(Boolean).join("\n")}
-CANDIDATE ANSWER (the user saw it rendered: markdown and typeset math; in this copy math may come out one symbol per line, which is not the answer's fault):
+CANDIDATE ANSWER (the user saw it rendered, with typeset math; this copy is either the Markdown/LaTeX source or, for older runs, text copied from the panel where math may come out one symbol per line, which is not the answer's fault):
 """
 ${answer}
 """
@@ -210,7 +210,7 @@ const blindKey = (system, c, a) => createHash("sha1").update(`${system}|${c.id}|
 const exportAt = process.argv.indexOf("--export-prompts");
 if (exportAt > 0) {
   const out = process.argv[exportAt + 1] ?? join(RESULTS, "judge-prompts.md");
-  const items = work.filter(([, , a]) => !failed(a)).map(([system, c, a]) => [blindKey(system, c, a), judgePrompt(c, a.answer ?? "")]);
+  const items = work.filter(([, , a]) => !failed(a)).map(([system, c, a]) => [blindKey(system, c, a), judgePrompt(c, a.raw || (a.answer ?? ""))]);
   const hash = (k) => createHash("sha1").update(k).digest("hex"); // fixed shuffle, so neighbours are not the same system
   items.sort((x, y) => hash(x[0]).localeCompare(hash(y[0])));
   writeFileSync(out, `# Judge prompts (${items.length})\n\nFor each item, send the prompt and save the reply as one line of external-<judge>.jsonl: {"key": "<key>", "reply": "<the JSON reply>"}\n\n`
@@ -225,7 +225,7 @@ const external = Object.fromEntries(readdirSync(RESULTS).filter((f) => /^externa
   }))]));
 for (let i = 0; i < work.length; i += 6) await Promise.all(work.slice(i, i + 6).map(async ([system, c, a]) => { // 6 answers at a time
   const answer = a.answer ?? "", bad = failed(a), sc = bad ? null : scoreAnswer(c, answer);
-  const scores = !useJudge || bad ? [] : await grade(system, c, answer);
+  const scores = !useJudge || bad ? [] : await grade(system, c, a.raw || answer); // judges read the Markdown source when the run saved it
   if (!bad) for (const [name, m] of Object.entries(external)) { const x = m.get(blindKey(system, c, a)); if (x) scores.push({ judge: name, ...x }); }
   const j = scores.length ? Object.fromEntries(DIMS.map((k) => [k, mean(scores.map((s) => s[k]))])) : null;
   if (j) Object.assign(j, { quality: quality(j), length: mode(scores.map((s) => s.length)) });

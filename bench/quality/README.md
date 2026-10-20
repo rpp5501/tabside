@@ -99,6 +99,7 @@ Other notes:
 
 - Multi-tab cases attach the other tabs with `@/f/<file>`. This fixes the old `@<title>` attach, which failed on titles with spaces and broke every multi-tab case in the first run.
 - Lists and tables are now captured with their `-` / `1.` markers and `|` rows, so the bullet and table checks work.
+- Each answer is saved twice: `answer` is the text copied from the rendered panel (the automatic checks use it) and `raw` is the Markdown/LaTeX the model wrote (judges read it). Copied text turns typeset math into one symbol per line, which judges used to penalise; older records without `raw` are still judged on `answer`.
 
 ### 2. Gemini in Chrome (manual)
 
