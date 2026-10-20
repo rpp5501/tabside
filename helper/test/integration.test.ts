@@ -8,8 +8,9 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { HelperToPanel, PanelToHelper, ProviderId } from "../../shared/protocol.js";
 import { MAX_NATIVE_BYTES, splitMessage } from "../src/nm.js";
+import { ASSISTANT_PROMPT } from "../src/assistant-prompt.js";
 
-async function harness(t: TestContext, mode = "normal", windowsCommand = false, idleSeconds = 0, pcAccess?: boolean) {
+async function harness(t: TestContext, mode = "normal", windowsCommand = false, idleSeconds = 0, pcAccess?: boolean, config: object = {}) {
   const dir = await mkdtemp(join(tmpdir(), "helper-test-"));
   await mkdir(join(dir, "ai-side-panel"));
   const stub = fileURLToPath(new URL("./stub-agent.js", import.meta.url));
@@ -20,7 +21,7 @@ async function harness(t: TestContext, mode = "normal", windowsCommand = false, 
     await writeFile(launcher, `@echo off\r\n"${process.execPath}" "${stub}" %*\r\n`);
     command.command = launcher; command.args = [mode, log];
   }
-  await writeFile(join(dir, "ai-side-panel/config.json"), JSON.stringify({ idleSeconds, ...(pcAccess !== undefined ? { pcAccess } : {}), providers: { claude: command, codex: command, gemini: command } }));
+  await writeFile(join(dir, "ai-side-panel/config.json"), JSON.stringify({ idleSeconds, ...(pcAccess !== undefined ? { pcAccess } : {}), ...config, providers: { claude: command, codex: command, gemini: command } }));
   const p = spawn(process.execPath, [fileURLToPath(new URL("../src/index.js", import.meta.url))], { env: { ...process.env, LOCALAPPDATA: dir, TEMP: dir, TMP: dir, OPENAI_API_KEY: "must-not-reach-adapter" } });
   const messages: HelperToPanel[] = [];
   const received: HelperToPanel["type"][] = [];
@@ -687,3 +688,38 @@ test("process-tree cleanup kills adapter child and descendants on helper exit", 
   await until(async () => pids.every(pid => !alive(pid)));
 });
 
+
+test("the browser-assistant prompt goes to each provider at system level, again unchanged on resume; \"off\" sends none", { timeout: 30_000 }, async t => {
+  const h = await harness(t, "normal", false, 0.15);
+  const claude = await h.session("claude"), gemini = await h.session("gemini");
+  await h.session("codex");
+  let records = await h.records();
+  const [claudeNew, geminiNew] = records.filter(r => r.method === "session/new").map(r => r.params._meta);
+  assert.deepEqual(claudeNew.claudeCode.options.systemPrompt, { type: "preset", preset: "claude_code", append: ASSISTANT_PROMPT });
+  assert.deepEqual(claudeNew.claudeCode.options.settingSources, []); // the lean setup without PC access stays
+  assert.deepEqual(geminiNew, { antigravity: { systemPrompt: { append: ASSISTANT_PROMPT } } });
+  const codex = JSON.parse(records.find(r => r.method === "launch" && r.codexConfig).codexConfig);
+  assert.equal(codex.developer_instructions, ASSISTANT_PROMPT);
+  // Idle adapters exit; the next prompt resumes each chat with the same _meta (Claude fingerprints its system prompt).
+  for (const r of records.filter(r => r.method === "launch")) await until(async () => !alive(r.pid));
+  for (const sessionId of [claude, gemini]) { h.send({ type: "prompt", sessionId, text: "again" }); await h.next("turn_done"); }
+  records = await h.records();
+  assert.deepEqual(records.filter(r => r.method === "session/resume").map(r => r.params._meta), [claudeNew, geminiNew]);
+
+  const off = await harness(t, "normal", false, 0, undefined, { assistantPrompt: "off" });
+  await off.session("claude"); await off.session("gemini"); await off.session("codex");
+  const offRecords = await off.records(), [claudeOff, geminiOff] = offRecords.filter(r => r.method === "session/new").map(r => r.params._meta);
+  assert.equal(claudeOff.claudeCode.options.systemPrompt, undefined);
+  assert.equal(geminiOff, undefined);
+  assert.equal(JSON.parse(offRecords.find(r => r.method === "launch" && r.codexConfig).codexConfig).developer_instructions, undefined);
+});
+
+test("replace swaps Claude's coding prompt for the browser-assistant prompt only without PC access", { timeout: 20_000 }, async t => {
+  for (const pcAccess of [false, true]) {
+    const h = await harness(t, "normal", false, 0, pcAccess, { assistantPrompt: "replace" });
+    await h.session("claude");
+    const options = (await h.records()).find(r => r.method === "session/new").params._meta.claudeCode.options;
+    assert.deepEqual(options.systemPrompt, pcAccess ? { type: "preset", preset: "claude_code", append: ASSISTANT_PROMPT } : ASSISTANT_PROMPT);
+    assert.equal("settingSources" in options, !pcAccess);
+  }
+});

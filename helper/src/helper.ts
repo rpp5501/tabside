@@ -7,7 +7,8 @@ import type { ContentBlock, McpServer, NewSessionRequest, RequestPermissionReque
 import { PROTOCOL_VERSION, type ConfigOption, type PanelToHelper, type HelperToPanel, type ProviderId, type SignInState, type Attachment } from "../../shared/protocol.js";
 import type { Adapter } from "./acp.js";
 import type { BrowserBridge } from "./browser-mcp.js";
-import { contextBudget, loadConfig, PROVIDER_IDS, providerStatuses } from "./providers.js";
+import { contextBudget, loadConfig, PROVIDER_IDS, providerStatuses, type Config } from "./providers.js";
+import { assistantPrompt } from "./assistant-prompt.js";
 import { buildDocumentContext, buildScannedPageBlocks, buildWholeDocument } from "./docs/context.js";
 import { since, timing } from "./timing.js";
 import { GeminiPreparation } from "./prepare-gemini.js";
@@ -26,6 +27,7 @@ interface Session {
   documentCitationSent?: boolean;
   sentContext?: Map<string, string>; // source key -> content hash already sent in this chat
   pcAccess: boolean;
+  meta: { _meta?: Record<string, unknown> }; // sent unchanged on every new/resume/load: Claude fingerprints its system prompt
   promptStarted?: number; // set until the first reply text, for the timing log
   saved?: boolean; // a turn finished, so the agent has stored the chat (Codex keeps nothing before that)
 }
@@ -37,6 +39,23 @@ const LEAN_DISALLOWED_TOOLS = [
   "WebFetch", "Computer", "Task", "Agent", "RunAgent",
   "Glob", "Grep", "EnterWorktree", "ExitWorktree",
 ];
+
+/** Per-session agent options: Claude's lean setup without PC access, and the browser-assistant prompt at system level (Codex gets it in CODEX_CONFIG). */
+function sessionMeta(provider: ProviderId, pcAccess: boolean, config: Config): { _meta?: Record<string, unknown> } {
+  const prompt = assistantPrompt(config);
+  if (provider === "claude") {
+    const options = {
+      ...(!pcAccess ? { settingSources: [], strictMcpConfig: true, skills: [], plugins: [], disallowedTools: LEAN_DISALLOWED_TOOLS } : {}),
+      // Replacing drops Claude Code's coding prompt, so only without PC access, where its tool guidance has no tools to guide.
+      ...(prompt ? { systemPrompt: config.assistantPrompt === "replace" && !pcAccess ? prompt : { type: "preset", preset: "claude_code", append: prompt } } : {}),
+    };
+    return Object.keys(options).length ? { _meta: { claudeCode: { options } } } : {};
+  }
+  if (!prompt) return {};
+  if (provider === "gemini") return { _meta: { antigravity: { systemPrompt: { append: prompt } } } };
+  if (provider === "nvidia" || provider === "openrouter") return { _meta: { aisp: { systemPrompt: prompt } } };
+  return {};
+}
 
 function configOptions(options: SessionConfigOption[] | null | undefined): ConfigOption[] {
   return (options ?? []).filter(o => o.type === "select").map(o => ({
@@ -372,16 +391,7 @@ export class Helper {
       try {
         if (session.adapter.connection.signal.aborted) await session.adapter.stopped;
         const adapter = await this.adapter(session.adapter.provider);
-        const request = {
-          sessionId: session.remoteId, cwd: session.cwd, mcpServers: this.mcpServers(id, adapter),
-          ...(!session.pcAccess && session.adapter.provider === "claude" ? {
-            _meta: { claudeCode: { options: {
-              settingSources: [], strictMcpConfig: true,
-              skills: [], plugins: [],
-              disallowedTools: LEAN_DISALLOWED_TOOLS,
-            } } },
-          } : {}),
-        };
+        const request = { sessionId: session.remoteId, cwd: session.cwd, mcpServers: this.mcpServers(id, adapter), ...session.meta };
         session.adapter = adapter;
         const started = performance.now();
         const reply = await (adapter.capabilities.sessionCapabilities?.resume != null ?
@@ -432,17 +442,10 @@ export class Helper {
     const cwd = await mkdtemp(join(tmpdir(), "ai-side-panel-"));
     const config = await loadConfig();
     const pcAccess = this.runtimePcAccess !== undefined ? this.runtimePcAccess : (config.pcAccess ?? false);
-    const session: Session = { adapter, remoteId: "", cwd, busy: false, cancelled: false, suspended: false, titles: new Map(), options: [], pcAccess };
+    const session: Session = { adapter, remoteId: "", cwd, busy: false, cancelled: false, suspended: false, titles: new Map(), options: [], pcAccess, meta: sessionMeta(provider, pcAccess, config) };
     this.sessions.set(id, session);
     try {
-      const request: NewSessionRequest = { cwd, mcpServers: this.mcpServers(id, adapter) };
-      if (!pcAccess && provider === "claude") {
-        (request as NewSessionRequest & { _meta?: unknown })._meta = { claudeCode: { options: {
-          settingSources: [], strictMcpConfig: true,
-          skills: [], plugins: [],
-          disallowedTools: LEAN_DISALLOWED_TOOLS,
-        } } };
-      }
+      const request: NewSessionRequest = { cwd, mcpServers: this.mcpServers(id, adapter), ...session.meta };
       const started = performance.now();
       const reply = await adapter.connection.agent.request("session/new", request);
       if (this.closing || adapter.connection.signal.aborted) throw new Error("Adapter disconnected; start a new session.");
@@ -492,20 +495,12 @@ export class Helper {
         titles: new Map(),
         options: [],
         pcAccess,
+        meta: sessionMeta(provider, pcAccess, config),
         saved: true,
         sentContext: this.sentByRemote.get(key),
       };
       this.sessions.set(id, session);
-      const request = {
-        sessionId: remoteSessionId, cwd, mcpServers: this.mcpServers(id, adapter),
-        ...(!session.pcAccess && session.adapter.provider === "claude" ? {
-          _meta: { claudeCode: { options: {
-            settingSources: [], strictMcpConfig: true,
-            skills: [], plugins: [],
-            disallowedTools: LEAN_DISALLOWED_TOOLS,
-          } } },
-        } : {}),
-      };
+      const request = { sessionId: remoteSessionId, cwd, mcpServers: this.mcpServers(id, adapter), ...session.meta };
       const reply = adapter.capabilities.sessionCapabilities?.resume != null
         ? await adapter.connection.agent.request<ResumeSessionResponse>("session/resume", request)
         : await adapter.connection.agent.request<LoadSessionResponse>("session/load", request);

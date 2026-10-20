@@ -13,7 +13,9 @@ const images = options.has("images"), reasoning = options.has("reasoning");
 const extra = (() => { try { return JSON.parse(process.env.AISP_API_EXTRA || "{}"); } catch { return {}; } })(); // merged into every request body
 type Part = { type: "text"; text: string } | { type: "image_url"; image_url: { url: string } };
 type Message = { role: "user" | "assistant"; content: string | Part[]; reasoning_details?: unknown[] };
-const sessions = new Map<string, { messages: Message[]; abort?: AbortController; effort?: string }>();
+const sessions = new Map<string, { messages: Message[]; abort?: AbortController; effort?: string; system?: string }>();
+// The browser-assistant prompt arrives in _meta on every new/resume; it is sent ahead of the history, never stored in it.
+const systemOf = (params: any) => typeof params?._meta?.aisp?.systemPrompt === "string" ? params._meta.aisp.systemPrompt as string : undefined;
 // The Reasoning dropdown (OpenRouter reasoning.effort); the panel remembers the choice per provider and re-applies it.
 const EFFORTS = ["low", "medium", "high"], DEFAULT_EFFORT = "medium";
 // Reasoning tokens count toward max_tokens: 4096 ran out mid-thought on multi-step math, leaving no answer.
@@ -54,7 +56,7 @@ async function prompt(sessionId: string, blocks: Parameters<typeof parts>[0]): P
     const response = await fetch(url, {
       method: "POST", signal: abort.signal,
       headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json", Accept: "text/event-stream" },
-      body: JSON.stringify({ model, messages: session.messages, stream: true, max_tokens: MAX_TOKENS, temperature: 0.5, top_p: 1, ...(reasoning ? { reasoning: { enabled: true, effort: session.effort ?? DEFAULT_EFFORT } } : {}), ...extra }),
+      body: JSON.stringify({ model, messages: session.system ? [{ role: "system", content: session.system }, ...session.messages] : session.messages, stream: true, max_tokens: MAX_TOKENS, temperature: 0.5, top_p: 1, ...(reasoning ? { reasoning: { enabled: true, effort: session.effort ?? DEFAULT_EFFORT } } : {}), ...extra }),
     });
     if (!response.ok || !response.body) throw new Error(`${model}: HTTP ${response.status} ${(await response.text()).slice(0, 300)}`);
     let buffer = "";
@@ -93,7 +95,7 @@ async function prompt(sessionId: string, blocks: Parameters<typeof parts>[0]): P
 async function handle(m: { id?: number | string; method: string; params?: any }): Promise<unknown> {
   switch (m.method) {
     case "initialize": return { protocolVersion: 1, agentCapabilities: { promptCapabilities: { image: images, audio: false, embeddedContext: true }, sessionCapabilities: { close: {}, resume: {} } }, authMethods: [] };
-    case "session/new": { const sessionId = randomUUID(); sessions.set(sessionId, { messages: [] }); save(sessionId); return { sessionId, configOptions: configOptionsFor(sessionId) }; }
+    case "session/new": { const sessionId = randomUUID(); sessions.set(sessionId, { messages: [], system: systemOf(m.params) }); save(sessionId); return { sessionId, configOptions: configOptionsFor(sessionId) }; }
     case "session/set_config_option": {
       const session = sessions.get(String(m.params?.sessionId));
       if (!session) throw new Error("Unknown session");
@@ -108,6 +110,7 @@ async function handle(m: { id?: number | string; method: string; params?: any })
         try { messages = JSON.parse(readFileSync(historyFile(id), "utf8")); } catch { /* unknown or pruned: continue without earlier turns */ }
         sessions.set(id, { messages });
       }
+      sessions.get(id)!.system = systemOf(m.params);
       return reasoning ? { configOptions: configOptionsFor(id) } : {};
     }
     case "session/prompt": return prompt(m.params.sessionId, m.params.prompt ?? []);

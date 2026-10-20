@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -70,6 +70,16 @@ test("openai-acp streams answers and thoughts, sends images and history, reports
   assert.deepEqual(bodies.at(-1).body.messages.map((m: any) => m.role), ["user", "assistant", "user", "assistant", "user"]);
   // An unknown id (history pruned) still resumes, just without earlier turns, instead of locking the chat.
   assert.deepEqual((await call("session/resume", { sessionId: "gone", cwd: ".", mcpServers: [] })).result, {});
+
+  // The browser-assistant prompt from _meta goes first as a system message, is never saved, and follows each resume's _meta.
+  const prompted = { cwd: ".", mcpServers: [], _meta: { aisp: { systemPrompt: "SYS" } } };
+  const withPrompt = (await call("session/new", prompted)).result.sessionId;
+  await call("session/prompt", { sessionId: withPrompt, prompt: [{ type: "text", text: "hi" }] });
+  assert.deepEqual(bodies.at(-1).body.messages.map((m: any) => [m.role, typeof m.content === "string" ? m.content : "parts"]), [["system", "SYS"], ["user", "parts"]]);
+  assert.doesNotMatch(readFileSync(join(dir, `${withPrompt}.json`), "utf8"), /SYS/);
+  await call("session/resume", { sessionId: withPrompt, cwd: ".", mcpServers: [] }); // "off"
+  await call("session/prompt", { sessionId: withPrompt, prompt: [{ type: "text", text: "plain" }] });
+  assert.deepEqual(bodies.at(-1).body.messages.map((m: any) => m.role), ["user", "assistant", "user"]);
 });
 
 test("openai-acp with OpenRouter reasoning: requests reasoning, streams it as thoughts, hands reasoning_details back; text-only", async t => {
