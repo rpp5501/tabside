@@ -465,3 +465,19 @@ test("zoom: trackpad pinch (ctrl + wheel) and Ctrl +/-/0 scale the panel, and th
   expect(await zoom()).toBeCloseTo(0.91, 2);
   expect(panel.errors).toEqual([]);
 });
+
+test("save chat as .md: the whole conversation downloads as Markdown, named after the chat", async ({ ext }) => {
+  const panel = await ext.openPanel();
+  await panel.ready();
+  const save = panel.page.locator("#save-chat");
+  await expect(save).toBeDisabled(); // nothing to save yet
+  await panel.askTimed("x #md");
+  await expect(save).toBeEnabled();
+  const [download] = await Promise.all([panel.page.waitForEvent("download"), panel.press(save)]);
+  expect(download.suggestedFilename()).toMatch(/^x #md\.md$/);
+  const md = (await (await import("node:fs/promises")).readFile(await download.path())).toString();
+  expect(md).toMatch(/^# x #md\n/);
+  expect(md).toContain("## You\n\nx #md");
+  expect(md).toContain("# Heading One"); // the answer's own Markdown, as written
+  expect(panel.errors).toEqual([]);
+});

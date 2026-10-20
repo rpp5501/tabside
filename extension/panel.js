@@ -128,6 +128,7 @@ async function saveAllChats(chats) {
 
 async function saveCurrentChat() {
   if (!state.currentChat?.id || !state.currentChat.messages?.length) return; // empty chats stay out of History
+  updateSendEnabled(); // Save as .md becomes available
   const chats = await loadAllChats();
   const idx = chats.findIndex((c) => c.id === state.currentChat.id);
   if (idx >= 0) {
@@ -605,6 +606,8 @@ function setRunning(r) {
 }
 
 function updateSendEnabled() {
+  const save = document.getElementById("save-chat");
+  if (save) save.disabled = !state.currentChat?.messages?.length;
   if (state.isReadOnly || state.disconnected) {
     $("send").disabled = true;
     return;
@@ -1006,6 +1009,25 @@ function newChat() {
   updateSendEnabled();
 }
 $("new-chat").onclick = newChat;
+
+/** The chat as Markdown: answers are already Markdown, so they go in as written. */
+function chatMarkdown(chat) {
+  const who = PROVIDERS.find((p) => p.id === chat.provider)?.label ?? chat.provider;
+  const when = new Date(chat.createdAt || Date.now()).toLocaleString();
+  return [`# ${chat.title || "Chat"}`, `*${who} · ${when}*`, ...(chat.messages || []).map((m) => {
+    const files = m.attachments?.length ? `\n\n*Attached: ${m.attachments.map((a) => a.name).join(", ")}*` : "";
+    return m.role === "user" ? `## You\n\n${m.text}${files}` : `## ${who}\n\n${m.text}`;
+  })].join("\n\n") + "\n";
+}
+$("save-chat").onclick = () => {
+  const chat = state.currentChat;
+  if (!chat?.messages?.length) return;
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([chatMarkdown(chat)], { type: "text/markdown" }));
+  a.download = `${(chat.title || "chat").replace(/[\\/:*?"<>|\n]+/g, " ").trim().slice(0, 80) || "chat"}.md`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
+};
 
 // ---- incoming messages ----
 let configQueue = Promise.resolve();
