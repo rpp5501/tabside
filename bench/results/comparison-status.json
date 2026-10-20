@@ -3,47 +3,47 @@
   "coverage": {
     "claude": {
       "plannedCases": 168,
-      "answeredCases": 44,
-      "attemptedCases": 44,
-      "completedSamples": 44,
+      "answeredCases": 92,
+      "attemptedCases": 92,
+      "completedSamples": 92,
       "failedSamples": 0,
-      "missingCases": 124,
+      "missingCases": 76,
       "unversionedSamples": 44
     },
     "codex": {
       "plannedCases": 168,
-      "answeredCases": 0,
-      "attemptedCases": 44,
-      "completedSamples": 0,
+      "answeredCases": 48,
+      "attemptedCases": 92,
+      "completedSamples": 48,
       "failedSamples": 44,
-      "missingCases": 124,
+      "missingCases": 76,
       "unversionedSamples": 44
     },
     "gemini": {
       "plannedCases": 168,
-      "answeredCases": 24,
-      "attemptedCases": 29,
-      "completedSamples": 24,
+      "answeredCases": 72,
+      "attemptedCases": 77,
+      "completedSamples": 72,
       "failedSamples": 5,
-      "missingCases": 139,
+      "missingCases": 91,
       "unversionedSamples": 29
     },
     "nvidia": {
       "plannedCases": 168,
-      "answeredCases": 36,
-      "attemptedCases": 39,
-      "completedSamples": 36,
+      "answeredCases": 84,
+      "attemptedCases": 87,
+      "completedSamples": 84,
       "failedSamples": 3,
-      "missingCases": 129,
+      "missingCases": 81,
       "unversionedSamples": 39
     },
     "openrouter": {
       "plannedCases": 168,
-      "answeredCases": 44,
-      "attemptedCases": 44,
-      "completedSamples": 44,
+      "answeredCases": 92,
+      "attemptedCases": 92,
+      "completedSamples": 92,
       "failedSamples": 0,
-      "missingCases": 124,
+      "missingCases": 76,
       "unversionedSamples": 44
     },
     "gemini-in-chrome": {

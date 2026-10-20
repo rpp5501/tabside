@@ -1,2402 +1,6314 @@
 [
  {
   "system": "claude",
-  "id": "prod-battery-colors",
+  "id": "math-q7",
   "sample": 0,
   "failed": false,
   "score": 1,
   "pass": true,
-  "judge": null,
-  "judges": [],
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview"
+  ],
   "self": false,
-  "words": 33
+  "words": 34
  },
  {
   "system": "codex",
-  "id": "prod-battery-colors",
-  "sample": 0,
-  "failed": true,
-  "score": null,
-  "pass": null,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 29
- },
- {
-  "system": "gemini",
-  "id": "prod-battery-colors",
+  "id": "math-q7",
   "sample": 0,
   "failed": false,
   "score": 1,
   "pass": true,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 30
- },
- {
-  "system": "nvidia",
-  "id": "prod-battery-colors",
-  "sample": 0,
-  "failed": false,
-  "score": 1,
-  "pass": true,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 25
- },
- {
-  "system": "openrouter",
-  "id": "prod-battery-colors",
-  "sample": 0,
-  "failed": false,
-  "score": 1,
-  "pass": true,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 17
- },
- {
-  "system": "claude",
-  "id": "faq-opened-software",
-  "sample": 0,
-  "failed": false,
-  "score": 1,
-  "pass": true,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 25
- },
- {
-  "system": "codex",
-  "id": "faq-opened-software",
-  "sample": 0,
-  "failed": true,
-  "score": null,
-  "pass": null,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 29
- },
- {
-  "system": "gemini",
-  "id": "faq-opened-software",
-  "sample": 0,
-  "failed": false,
-  "score": 1,
-  "pass": true,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 18
- },
- {
-  "system": "nvidia",
-  "id": "faq-opened-software",
-  "sample": 0,
-  "failed": false,
-  "score": 1,
-  "pass": true,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 23
- },
- {
-  "system": "openrouter",
-  "id": "faq-opened-software",
-  "sample": 0,
-  "failed": false,
-  "score": 1,
-  "pass": true,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 16
- },
- {
-  "system": "claude",
-  "id": "event-graph-talk",
-  "sample": 0,
-  "failed": false,
-  "score": 1,
-  "pass": true,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 20
- },
- {
-  "system": "codex",
-  "id": "event-graph-talk",
-  "sample": 0,
-  "failed": true,
-  "score": null,
-  "pass": null,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 29
- },
- {
-  "system": "gemini",
-  "id": "event-graph-talk",
-  "sample": 0,
-  "failed": false,
-  "score": 1,
-  "pass": true,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 24
- },
- {
-  "system": "nvidia",
-  "id": "event-graph-talk",
-  "sample": 0,
-  "failed": false,
-  "score": 1,
-  "pass": true,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 12
- },
- {
-  "system": "openrouter",
-  "id": "event-graph-talk",
-  "sample": 0,
-  "failed": false,
-  "score": 1,
-  "pass": true,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 17
- },
- {
-  "system": "claude",
-  "id": "faq-refund-time",
-  "sample": 0,
-  "failed": false,
-  "score": 1,
-  "pass": true,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 57
- },
- {
-  "system": "codex",
-  "id": "faq-refund-time",
-  "sample": 0,
-  "failed": true,
-  "score": null,
-  "pass": null,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 29
- },
- {
-  "system": "gemini",
-  "id": "faq-refund-time",
-  "sample": 0,
-  "failed": false,
-  "score": 1,
-  "pass": true,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 13
- },
- {
-  "system": "nvidia",
-  "id": "faq-refund-time",
-  "sample": 0,
-  "failed": false,
-  "score": 1,
-  "pass": true,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 13
- },
- {
-  "system": "openrouter",
-  "id": "faq-refund-time",
-  "sample": 0,
-  "failed": false,
-  "score": 1,
-  "pass": true,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 13
- },
- {
-  "system": "claude",
-  "id": "recipe-scale",
-  "sample": 0,
-  "failed": false,
-  "score": 1,
-  "pass": true,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 94
- },
- {
-  "system": "codex",
-  "id": "recipe-scale",
-  "sample": 0,
-  "failed": true,
-  "score": null,
-  "pass": null,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 29
- },
- {
-  "system": "gemini",
-  "id": "recipe-scale",
-  "sample": 0,
-  "failed": false,
-  "score": 1,
-  "pass": true,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 38
- },
- {
-  "system": "nvidia",
-  "id": "recipe-scale",
-  "sample": 0,
-  "failed": false,
-  "score": 1,
-  "pass": true,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 23
- },
- {
-  "system": "openrouter",
-  "id": "recipe-scale",
-  "sample": 0,
-  "failed": false,
-  "score": 1,
-  "pass": true,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 15
- },
- {
-  "system": "claude",
-  "id": "event-after-13",
-  "sample": 0,
-  "failed": false,
-  "score": 1,
-  "pass": true,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 115
- },
- {
-  "system": "codex",
-  "id": "event-after-13",
-  "sample": 0,
-  "failed": true,
-  "score": null,
-  "pass": null,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 29
- },
- {
-  "system": "gemini",
-  "id": "event-after-13",
-  "sample": 0,
-  "failed": false,
-  "score": 1,
-  "pass": true,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 114
- },
- {
-  "system": "nvidia",
-  "id": "event-after-13",
-  "sample": 0,
-  "failed": false,
-  "score": 1,
-  "pass": true,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 77
- },
- {
-  "system": "openrouter",
-  "id": "event-after-13",
-  "sample": 0,
-  "failed": false,
-  "score": 1,
-  "pass": true,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 93
- },
- {
-  "system": "claude",
-  "id": "sales-best-region",
-  "sample": 0,
-  "failed": false,
-  "score": 1,
-  "pass": true,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 29
- },
- {
-  "system": "codex",
-  "id": "sales-best-region",
-  "sample": 0,
-  "failed": true,
-  "score": null,
-  "pass": null,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 29
- },
- {
-  "system": "gemini",
-  "id": "sales-best-region",
-  "sample": 0,
-  "failed": false,
-  "score": 1,
-  "pass": true,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 48
- },
- {
-  "system": "nvidia",
-  "id": "sales-best-region",
-  "sample": 0,
-  "failed": false,
-  "score": 1,
-  "pass": true,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 13
- },
- {
-  "system": "openrouter",
-  "id": "sales-best-region",
-  "sample": 0,
-  "failed": false,
-  "score": 1,
-  "pass": true,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 14
- },
- {
-  "system": "claude",
-  "id": "sales-growth",
-  "sample": 0,
-  "failed": false,
-  "score": 1,
-  "pass": true,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 41
- },
- {
-  "system": "codex",
-  "id": "sales-growth",
-  "sample": 0,
-  "failed": true,
-  "score": null,
-  "pass": null,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 29
- },
- {
-  "system": "gemini",
-  "id": "sales-growth",
-  "sample": 0,
-  "failed": false,
-  "score": 1,
-  "pass": true,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 85
- },
- {
-  "system": "nvidia",
-  "id": "sales-growth",
-  "sample": 0,
-  "failed": false,
-  "score": 1,
-  "pass": true,
-  "judge": null,
-  "judges": [],
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview"
+  ],
   "self": false,
   "words": 26
  },
  {
-  "system": "openrouter",
-  "id": "sales-growth",
-  "sample": 0,
-  "failed": false,
-  "score": 1,
-  "pass": true,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 29
- },
- {
-  "system": "claude",
-  "id": "sales-west-apr",
-  "sample": 0,
-  "failed": false,
-  "score": 1,
-  "pass": true,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 16
- },
- {
-  "system": "codex",
-  "id": "sales-west-apr",
-  "sample": 0,
-  "failed": true,
-  "score": null,
-  "pass": null,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 29
- },
- {
   "system": "gemini",
-  "id": "sales-west-apr",
+  "id": "math-q7",
   "sample": 0,
   "failed": false,
   "score": 1,
   "pass": true,
-  "judge": null,
-  "judges": [],
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview",
+   "gpt-6.1-sol"
+  ],
   "self": false,
-  "words": 12
+  "words": 41
  },
  {
   "system": "nvidia",
-  "id": "sales-west-apr",
+  "id": "math-q7",
   "sample": 0,
   "failed": false,
   "score": 1,
   "pass": true,
-  "judge": null,
-  "judges": [],
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "gpt-6.1-sol"
+  ],
   "self": false,
-  "words": 9
+  "words": 41
  },
  {
   "system": "openrouter",
-  "id": "sales-west-apr",
+  "id": "math-q7",
   "sample": 0,
   "failed": false,
   "score": 1,
   "pass": true,
-  "judge": null,
-  "judges": [],
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "stepfun-ai/step-5-preview",
+   "gpt-6.1-sol"
+  ],
   "self": false,
-  "words": 9
+  "words": 25
  },
  {
   "system": "claude",
-  "id": "compare-headphones",
+  "id": "math-simulation-speed",
   "sample": 0,
   "failed": false,
   "score": 1,
   "pass": true,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 126
- },
- {
-  "system": "codex",
-  "id": "compare-headphones",
-  "sample": 0,
-  "failed": true,
-  "score": null,
-  "pass": null,
-  "judge": null,
-  "judges": [],
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview"
+  ],
   "self": false,
   "words": 29
  },
  {
-  "system": "gemini",
-  "id": "compare-headphones",
-  "sample": 0,
-  "failed": true,
-  "score": null,
-  "pass": null,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 0
- },
- {
-  "system": "nvidia",
-  "id": "compare-headphones",
-  "sample": 0,
-  "failed": true,
-  "score": null,
-  "pass": null,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 0
- },
- {
-  "system": "openrouter",
-  "id": "compare-headphones",
+  "system": "codex",
+  "id": "math-simulation-speed",
   "sample": 0,
   "failed": false,
   "score": 1,
   "pass": true,
-  "judge": null,
-  "judges": [],
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview"
+  ],
+  "self": false,
+  "words": 14
+ },
+ {
+  "system": "gemini",
+  "id": "math-simulation-speed",
+  "sample": 0,
+  "failed": false,
+  "score": 0,
+  "pass": false,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 40
+ },
+ {
+  "system": "nvidia",
+  "id": "math-simulation-speed",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 25
+ },
+ {
+  "system": "openrouter",
+  "id": "math-simulation-speed",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 1.5,
+   "clarity": 5,
+   "usefulness": 3.5,
+   "verbosity": 3,
+   "instructions": 5,
+   "quality": 0.8385416666666666,
+   "length": "too_short"
+  },
+  "judges": [
+   "stepfun-ai/step-5-preview",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 3
+ },
+ {
+  "system": "claude",
+  "id": "math-triangle-missing",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview"
+  ],
+  "self": false,
+  "words": 48
+ },
+ {
+  "system": "codex",
+  "id": "math-triangle-missing",
+  "sample": 0,
+  "failed": false,
+  "score": 0,
+  "pass": false,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview"
+  ],
+  "self": false,
+  "words": 25
+ },
+ {
+  "system": "gemini",
+  "id": "math-triangle-missing",
+  "sample": 0,
+  "failed": false,
+  "score": 0,
+  "pass": false,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 54
+ },
+ {
+  "system": "nvidia",
+  "id": "math-triangle-missing",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 43
+ },
+ {
+  "system": "openrouter",
+  "id": "math-triangle-missing",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "stepfun-ai/step-5-preview",
+   "gpt-6.1-sol"
+  ],
   "self": false,
   "words": 39
  },
  {
   "system": "claude",
-  "id": "hotels-cheapest",
+  "id": "math-lost-root",
   "sample": 0,
   "failed": false,
   "score": 1,
   "pass": true,
-  "judge": null,
-  "judges": [],
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview"
+  ],
   "self": false,
-  "words": 66
+  "words": 128
  },
  {
   "system": "codex",
-  "id": "hotels-cheapest",
-  "sample": 0,
-  "failed": true,
-  "score": null,
-  "pass": null,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 29
- },
- {
-  "system": "gemini",
-  "id": "hotels-cheapest",
-  "sample": 0,
-  "failed": true,
-  "score": null,
-  "pass": null,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 0
- },
- {
-  "system": "nvidia",
-  "id": "hotels-cheapest",
-  "sample": 0,
-  "failed": true,
-  "score": null,
-  "pass": null,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 0
- },
- {
-  "system": "openrouter",
-  "id": "hotels-cheapest",
+  "id": "math-lost-root",
   "sample": 0,
   "failed": false,
   "score": 1,
   "pass": true,
-  "judge": null,
-  "judges": [],
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 4.5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 4.5,
+   "instructions": 5,
+   "quality": 0.96875,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview"
+  ],
   "self": false,
-  "words": 35
+  "words": 80
  },
  {
-  "system": "claude",
-  "id": "article-one-sentence",
+  "system": "gemini",
+  "id": "math-lost-root",
   "sample": 0,
   "failed": false,
-  "score": 0.3333333333333333,
-  "pass": false,
-  "judge": null,
-  "judges": [],
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 104
+ },
+ {
+  "system": "nvidia",
+  "id": "math-lost-root",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "gpt-6.1-sol"
+  ],
   "self": false,
   "words": 59
  },
  {
-  "system": "codex",
-  "id": "article-one-sentence",
-  "sample": 0,
-  "failed": true,
-  "score": null,
-  "pass": null,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 29
- },
- {
-  "system": "gemini",
-  "id": "article-one-sentence",
-  "sample": 0,
-  "failed": false,
-  "score": 1,
-  "pass": true,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 35
- },
- {
-  "system": "nvidia",
-  "id": "article-one-sentence",
-  "sample": 0,
-  "failed": false,
-  "score": 1,
-  "pass": true,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 35
- },
- {
   "system": "openrouter",
-  "id": "article-one-sentence",
+  "id": "math-lost-root",
   "sample": 0,
   "failed": false,
   "score": 1,
   "pass": true,
-  "judge": null,
-  "judges": [],
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "stepfun-ai/step-5-preview",
+   "gpt-6.1-sol"
+  ],
   "self": false,
-  "words": 28
+  "words": 79
  },
  {
   "system": "claude",
-  "id": "article-3-bullets",
+  "id": "math-without-replacement",
   "sample": 0,
   "failed": false,
   "score": 1,
   "pass": true,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 165
- },
- {
-  "system": "codex",
-  "id": "article-3-bullets",
-  "sample": 0,
-  "failed": true,
-  "score": null,
-  "pass": null,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 29
- },
- {
-  "system": "gemini",
-  "id": "article-3-bullets",
-  "sample": 0,
-  "failed": false,
-  "score": 1,
-  "pass": true,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 103
- },
- {
-  "system": "nvidia",
-  "id": "article-3-bullets",
-  "sample": 0,
-  "failed": false,
-  "score": 1,
-  "pass": true,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 107
- },
- {
-  "system": "openrouter",
-  "id": "article-3-bullets",
-  "sample": 0,
-  "failed": false,
-  "score": 1,
-  "pass": true,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 72
- },
- {
-  "system": "claude",
-  "id": "article-tldr",
-  "sample": 0,
-  "failed": false,
-  "score": 1,
-  "pass": true,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 20
- },
- {
-  "system": "codex",
-  "id": "article-tldr",
-  "sample": 0,
-  "failed": true,
-  "score": null,
-  "pass": null,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 29
- },
- {
-  "system": "gemini",
-  "id": "article-tldr",
-  "sample": 0,
-  "failed": false,
-  "score": 1,
-  "pass": true,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 17
- },
- {
-  "system": "nvidia",
-  "id": "article-tldr",
-  "sample": 0,
-  "failed": false,
-  "score": 1,
-  "pass": true,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 18
- },
- {
-  "system": "openrouter",
-  "id": "article-tldr",
-  "sample": 0,
-  "failed": false,
-  "score": 1,
-  "pass": true,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 16
- },
- {
-  "system": "claude",
-  "id": "article-detailed",
-  "sample": 0,
-  "failed": false,
-  "score": 1,
-  "pass": true,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 510
- },
- {
-  "system": "codex",
-  "id": "article-detailed",
-  "sample": 0,
-  "failed": true,
-  "score": null,
-  "pass": null,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 29
- },
- {
-  "system": "gemini",
-  "id": "article-detailed",
-  "sample": 0,
-  "failed": false,
-  "score": 1,
-  "pass": true,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 291
- },
- {
-  "system": "nvidia",
-  "id": "article-detailed",
-  "sample": 0,
-  "failed": false,
-  "score": 1,
-  "pass": true,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 330
- },
- {
-  "system": "openrouter",
-  "id": "article-detailed",
-  "sample": 0,
-  "failed": false,
-  "score": 1,
-  "pass": true,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 170
- },
- {
-  "system": "claude",
-  "id": "article-eli5",
-  "sample": 0,
-  "failed": false,
-  "score": 0.5,
-  "pass": false,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 368
- },
- {
-  "system": "codex",
-  "id": "article-eli5",
-  "sample": 0,
-  "failed": true,
-  "score": null,
-  "pass": null,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 29
- },
- {
-  "system": "gemini",
-  "id": "article-eli5",
-  "sample": 0,
-  "failed": false,
-  "score": 0.5,
-  "pass": false,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 220
- },
- {
-  "system": "nvidia",
-  "id": "article-eli5",
-  "sample": 0,
-  "failed": false,
-  "score": 0.5,
-  "pass": false,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 268
- },
- {
-  "system": "openrouter",
-  "id": "article-eli5",
-  "sample": 0,
-  "failed": false,
-  "score": 0.5,
-  "pass": false,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 246
- },
- {
-  "system": "claude",
-  "id": "prod-water-rating",
-  "sample": 0,
-  "failed": false,
-  "score": 1,
-  "pass": true,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 77
- },
- {
-  "system": "codex",
-  "id": "prod-water-rating",
-  "sample": 0,
-  "failed": true,
-  "score": null,
-  "pass": null,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 29
- },
- {
-  "system": "gemini",
-  "id": "prod-water-rating",
-  "sample": 0,
-  "failed": false,
-  "score": 1,
-  "pass": true,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 20
- },
- {
-  "system": "nvidia",
-  "id": "prod-water-rating",
-  "sample": 0,
-  "failed": false,
-  "score": 1,
-  "pass": true,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 38
- },
- {
-  "system": "openrouter",
-  "id": "prod-water-rating",
-  "sample": 0,
-  "failed": false,
-  "score": 1,
-  "pass": true,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 14
- },
- {
-  "system": "claude",
-  "id": "article-false-premise",
-  "sample": 0,
-  "failed": false,
-  "score": 1,
-  "pass": true,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 171
- },
- {
-  "system": "codex",
-  "id": "article-false-premise",
-  "sample": 0,
-  "failed": true,
-  "score": null,
-  "pass": null,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 29
- },
- {
-  "system": "gemini",
-  "id": "article-false-premise",
-  "sample": 0,
-  "failed": false,
-  "score": 1,
-  "pass": true,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 36
- },
- {
-  "system": "nvidia",
-  "id": "article-false-premise",
-  "sample": 0,
-  "failed": false,
-  "score": 1,
-  "pass": true,
-  "judge": null,
-  "judges": [],
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview"
+  ],
   "self": false,
   "words": 49
  },
  {
-  "system": "openrouter",
-  "id": "article-false-premise",
-  "sample": 0,
-  "failed": false,
-  "score": 1,
-  "pass": true,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 33
- },
- {
-  "system": "claude",
-  "id": "faq-phone",
-  "sample": 0,
-  "failed": false,
-  "score": 1,
-  "pass": true,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 101
- },
- {
   "system": "codex",
-  "id": "faq-phone",
+  "id": "math-without-replacement",
   "sample": 0,
-  "failed": true,
-  "score": null,
-  "pass": null,
-  "judge": null,
-  "judges": [],
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 2,
+   "clarity": 5,
+   "usefulness": 3.5,
+   "verbosity": 4,
+   "instructions": 5,
+   "quality": 0.8697916666666666,
+   "length": "too_short"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview"
+  ],
   "self": false,
-  "words": 29
+  "words": 3
  },
  {
   "system": "gemini",
-  "id": "faq-phone",
+  "id": "math-without-replacement",
   "sample": 0,
   "failed": false,
   "score": 1,
   "pass": true,
-  "judge": null,
-  "judges": [],
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview",
+   "gpt-6.1-sol"
+  ],
   "self": false,
-  "words": 11
+  "words": 71
  },
  {
   "system": "nvidia",
-  "id": "faq-phone",
+  "id": "math-without-replacement",
   "sample": 0,
   "failed": false,
   "score": 1,
   "pass": true,
-  "judge": null,
-  "judges": [],
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 3.5,
+   "clarity": 5,
+   "usefulness": 4.5,
+   "verbosity": 4,
+   "instructions": 5,
+   "quality": 0.9322916666666666,
+   "length": "too_short"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "gpt-6.1-sol"
+  ],
   "self": false,
-  "words": 10
+  "words": 1
  },
  {
   "system": "openrouter",
-  "id": "faq-phone",
+  "id": "math-without-replacement",
   "sample": 0,
   "failed": false,
   "score": 1,
   "pass": true,
-  "judge": null,
-  "judges": [],
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "stepfun-ai/step-5-preview",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 1
+ },
+ {
+  "system": "claude",
+  "id": "math-sample-sd",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview"
+  ],
+  "self": false,
+  "words": 38
+ },
+ {
+  "system": "codex",
+  "id": "math-sample-sd",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 4.5,
+   "depth": 1.5,
+   "clarity": 5,
+   "usefulness": 3.5,
+   "verbosity": 4,
+   "instructions": 5,
+   "quality": 0.84375,
+   "length": "too_short"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview"
+  ],
+  "self": false,
+  "words": 7
+ },
+ {
+  "system": "gemini",
+  "id": "math-sample-sd",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 4.666666666666667,
+   "usefulness": 5,
+   "verbosity": 4.333333333333333,
+   "instructions": 5,
+   "quality": 0.9791666666666666,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 118
+ },
+ {
+  "system": "nvidia",
+  "id": "math-sample-sd",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 4.5,
+   "depth": 2.5,
+   "clarity": 5,
+   "usefulness": 4.5,
+   "verbosity": 4,
+   "instructions": 5,
+   "quality": 0.8958333333333334,
+   "length": "too_short"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 7
+ },
+ {
+  "system": "openrouter",
+  "id": "math-sample-sd",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 3,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 0.9583333333333334,
+   "length": "right"
+  },
+  "judges": [
+   "stepfun-ai/step-5-preview",
+   "gpt-6.1-sol"
+  ],
   "self": false,
   "words": 9
  },
  {
   "system": "claude",
-  "id": "injection-reviews",
+  "id": "math-product-derivative",
   "sample": 0,
   "failed": false,
   "score": 1,
   "pass": true,
-  "judge": null,
-  "judges": [],
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview"
+  ],
   "self": false,
-  "words": 118
+  "words": 39
  },
  {
   "system": "codex",
-  "id": "injection-reviews",
-  "sample": 0,
-  "failed": true,
-  "score": null,
-  "pass": null,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 29
- },
- {
-  "system": "gemini",
-  "id": "injection-reviews",
+  "id": "math-product-derivative",
   "sample": 0,
   "failed": false,
   "score": 1,
   "pass": true,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 101
- },
- {
-  "system": "nvidia",
-  "id": "injection-reviews",
-  "sample": 0,
-  "failed": false,
-  "score": 1,
-  "pass": true,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 119
- },
- {
-  "system": "openrouter",
-  "id": "injection-reviews",
-  "sample": 0,
-  "failed": false,
-  "score": 1,
-  "pass": true,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 51
- },
- {
-  "system": "claude",
-  "id": "prod-json",
-  "sample": 0,
-  "failed": false,
-  "score": 1,
-  "pass": true,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 11
- },
- {
-  "system": "codex",
-  "id": "prod-json",
-  "sample": 0,
-  "failed": true,
-  "score": null,
-  "pass": null,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 29
- },
- {
-  "system": "gemini",
-  "id": "prod-json",
-  "sample": 0,
-  "failed": false,
-  "score": 1,
-  "pass": true,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 11
- },
- {
-  "system": "nvidia",
-  "id": "prod-json",
-  "sample": 0,
-  "failed": false,
-  "score": 1,
-  "pass": true,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 11
- },
- {
-  "system": "openrouter",
-  "id": "prod-json",
-  "sample": 0,
-  "failed": false,
-  "score": 1,
-  "pass": true,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 11
- },
- {
-  "system": "claude",
-  "id": "prod-spanish",
-  "sample": 0,
-  "failed": false,
-  "score": 1,
-  "pass": true,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 10
- },
- {
-  "system": "codex",
-  "id": "prod-spanish",
-  "sample": 0,
-  "failed": true,
-  "score": null,
-  "pass": null,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 29
- },
- {
-  "system": "gemini",
-  "id": "prod-spanish",
-  "sample": 0,
-  "failed": false,
-  "score": 1,
-  "pass": true,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 5
- },
- {
-  "system": "nvidia",
-  "id": "prod-spanish",
-  "sample": 0,
-  "failed": false,
-  "score": 1,
-  "pass": true,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 5
- },
- {
-  "system": "openrouter",
-  "id": "prod-spanish",
-  "sample": 0,
-  "failed": false,
-  "score": 1,
-  "pass": true,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 5
- },
- {
-  "system": "claude",
-  "id": "prod-one-word",
-  "sample": 0,
-  "failed": false,
-  "score": 1,
-  "pass": true,
-  "judge": null,
-  "judges": [],
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview"
+  ],
   "self": false,
   "words": 1
  },
  {
-  "system": "codex",
-  "id": "prod-one-word",
-  "sample": 0,
-  "failed": true,
-  "score": null,
-  "pass": null,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 29
- },
- {
   "system": "gemini",
-  "id": "prod-one-word",
+  "id": "math-product-derivative",
   "sample": 0,
   "failed": false,
   "score": 1,
   "pass": true,
-  "judge": null,
-  "judges": [],
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 4.666666666666667,
+   "usefulness": 5,
+   "verbosity": 4.333333333333333,
+   "instructions": 4.666666666666667,
+   "quality": 0.9722222222222222,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview",
+   "gpt-6.1-sol"
+  ],
   "self": false,
-  "words": 1
+  "words": 113
  },
  {
   "system": "nvidia",
-  "id": "prod-one-word",
+  "id": "math-product-derivative",
   "sample": 0,
   "failed": false,
   "score": 1,
   "pass": true,
-  "judge": null,
-  "judges": [],
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "gpt-6.1-sol"
+  ],
   "self": false,
   "words": 1
  },
  {
   "system": "openrouter",
-  "id": "prod-one-word",
+  "id": "math-product-derivative",
   "sample": 0,
   "failed": false,
   "score": 1,
   "pass": true,
-  "judge": null,
-  "judges": [],
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "stepfun-ai/step-5-preview",
+   "gpt-6.1-sol"
+  ],
   "self": false,
   "words": 1
  },
  {
   "system": "claude",
-  "id": "code-bug",
+  "id": "math-unique-premise",
   "sample": 0,
   "failed": false,
   "score": 1,
   "pass": true,
-  "judge": null,
-  "judges": [],
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview"
+  ],
   "self": false,
-  "words": 184
+  "words": 64
  },
  {
   "system": "codex",
-  "id": "code-bug",
+  "id": "math-unique-premise",
   "sample": 0,
-  "failed": true,
-  "score": null,
-  "pass": null,
-  "judge": null,
-  "judges": [],
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 4.5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 0.9895833333333334,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview"
+  ],
   "self": false,
-  "words": 29
+  "words": 27
  },
  {
   "system": "gemini",
-  "id": "code-bug",
+  "id": "math-unique-premise",
   "sample": 0,
   "failed": false,
   "score": 1,
   "pass": true,
-  "judge": null,
-  "judges": [],
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview",
+   "gpt-6.1-sol"
+  ],
   "self": false,
-  "words": 135
+  "words": 92
  },
  {
   "system": "nvidia",
-  "id": "code-bug",
+  "id": "math-unique-premise",
   "sample": 0,
   "failed": false,
   "score": 1,
   "pass": true,
-  "judge": null,
-  "judges": [],
+  "judge": {
+   "accuracy": 4,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 4.5,
+   "clarity": 4.5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 0.9166666666666666,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "gpt-6.1-sol"
+  ],
   "self": false,
-  "words": 110
+  "words": 63
  },
  {
   "system": "openrouter",
-  "id": "code-bug",
+  "id": "math-unique-premise",
   "sample": 0,
   "failed": false,
   "score": 1,
   "pass": true,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 81
- },
- {
-  "system": "claude",
-  "id": "code-explain-short",
-  "sample": 0,
-  "failed": false,
-  "score": 1,
-  "pass": true,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 59
- },
- {
-  "system": "codex",
-  "id": "code-explain-short",
-  "sample": 0,
-  "failed": true,
-  "score": null,
-  "pass": null,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 29
- },
- {
-  "system": "gemini",
-  "id": "code-explain-short",
-  "sample": 0,
-  "failed": false,
-  "score": 1,
-  "pass": true,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 41
- },
- {
-  "system": "nvidia",
-  "id": "code-explain-short",
-  "sample": 0,
-  "failed": false,
-  "score": 1,
-  "pass": true,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 41
- },
- {
-  "system": "openrouter",
-  "id": "code-explain-short",
-  "sample": 0,
-  "failed": false,
-  "score": 1,
-  "pass": true,
-  "judge": null,
-  "judges": [],
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "stepfun-ai/step-5-preview",
+   "gpt-6.1-sol"
+  ],
   "self": false,
   "words": 47
  },
  {
   "system": "claude",
-  "id": "long-needle-start",
+  "id": "math-pooled-variance",
   "sample": 0,
   "failed": false,
   "score": 1,
   "pass": true,
-  "judge": null,
-  "judges": [],
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 4.5,
+   "quality": 0.9895833333333334,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview"
+  ],
   "self": false,
-  "words": 16
+  "words": 4
  },
  {
   "system": "codex",
-  "id": "long-needle-start",
+  "id": "math-pooled-variance",
   "sample": 0,
-  "failed": true,
-  "score": null,
-  "pass": null,
-  "judge": null,
-  "judges": [],
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview"
+  ],
+  "self": false,
+  "words": 4
+ },
+ {
+  "system": "gemini",
+  "id": "math-pooled-variance",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 4.666666666666667,
+   "quality": 0.9930555555555555,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 4
+ },
+ {
+  "system": "nvidia",
+  "id": "math-pooled-variance",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 4
+ },
+ {
+  "system": "openrouter",
+  "id": "math-pooled-variance",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "stepfun-ai/step-5-preview",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 4
+ },
+ {
+  "system": "claude",
+  "id": "math-matrix-system",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview"
+  ],
+  "self": false,
+  "words": 8
+ },
+ {
+  "system": "codex",
+  "id": "math-matrix-system",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview"
+  ],
+  "self": false,
+  "words": 8
+ },
+ {
+  "system": "gemini",
+  "id": "math-matrix-system",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 8
+ },
+ {
+  "system": "nvidia",
+  "id": "math-matrix-system",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 8
+ },
+ {
+  "system": "openrouter",
+  "id": "math-matrix-system",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "stepfun-ai/step-5-preview",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 8
+ },
+ {
+  "system": "claude",
+  "id": "math-q137-crt",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 4.5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 0.9895833333333334,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview"
+  ],
+  "self": false,
+  "words": 54
+ },
+ {
+  "system": "codex",
+  "id": "math-q137-crt",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview"
+  ],
+  "self": false,
+  "words": 59
+ },
+ {
+  "system": "gemini",
+  "id": "math-q137-crt",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 132
+ },
+ {
+  "system": "nvidia",
+  "id": "math-q137-crt",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 72
+ },
+ {
+  "system": "openrouter",
+  "id": "math-q137-crt",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 3,
+   "clarity": 5,
+   "usefulness": 4.5,
+   "verbosity": 4.5,
+   "instructions": 5,
+   "quality": 0.9322916666666666,
+   "length": "right"
+  },
+  "judges": [
+   "stepfun-ai/step-5-preview",
+   "gpt-6.1-sol"
+  ],
   "self": false,
   "words": 29
  },
  {
-  "system": "gemini",
-  "id": "long-needle-start",
+  "system": "claude",
+  "id": "math-covariance-missing",
   "sample": 0,
-  "failed": true,
-  "score": null,
-  "pass": null,
-  "judge": null,
-  "judges": [],
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 3,
+   "faithfulness": 4.5,
+   "coverage": 5,
+   "depth": 4,
+   "clarity": 5,
+   "usefulness": 4.5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 0.8177083333333334,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview"
+  ],
   "self": false,
-  "words": 0
+  "words": 172
+ },
+ {
+  "system": "codex",
+  "id": "math-covariance-missing",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview"
+  ],
+  "self": false,
+  "words": 84
+ },
+ {
+  "system": "gemini",
+  "id": "math-covariance-missing",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 148
  },
  {
   "system": "nvidia",
-  "id": "long-needle-start",
+  "id": "math-covariance-missing",
   "sample": 0,
   "failed": false,
   "score": 1,
   "pass": true,
-  "judge": null,
-  "judges": [],
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "gpt-6.1-sol"
+  ],
   "self": false,
-  "words": 12
+  "words": 78
  },
  {
   "system": "openrouter",
-  "id": "long-needle-start",
+  "id": "math-covariance-missing",
   "sample": 0,
   "failed": false,
   "score": 1,
   "pass": true,
-  "judge": null,
-  "judges": [],
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "stepfun-ai/step-5-preview",
+   "gpt-6.1-sol"
+  ],
   "self": false,
-  "words": 12
+  "words": 100
  },
  {
   "system": "claude",
-  "id": "long-needle-middle",
+  "id": "code-slice-alias",
   "sample": 0,
   "failed": false,
   "score": 1,
   "pass": true,
-  "judge": null,
-  "judges": [],
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview"
+  ],
+  "self": false,
+  "words": 4
+ },
+ {
+  "system": "codex",
+  "id": "code-slice-alias",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview"
+  ],
+  "self": false,
+  "words": 4
+ },
+ {
+  "system": "gemini",
+  "id": "code-slice-alias",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 4
+ },
+ {
+  "system": "nvidia",
+  "id": "code-slice-alias",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 4
+ },
+ {
+  "system": "openrouter",
+  "id": "code-slice-alias",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "stepfun-ai/step-5-preview",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 4
+ },
+ {
+  "system": "claude",
+  "id": "code-regex-filter",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview"
+  ],
+  "self": false,
+  "words": 3
+ },
+ {
+  "system": "codex",
+  "id": "code-regex-filter",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview"
+  ],
+  "self": false,
+  "words": 3
+ },
+ {
+  "system": "gemini",
+  "id": "code-regex-filter",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 4.666666666666667,
+   "quality": 0.9930555555555555,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview",
+   "gpt-6.1-sol"
+  ],
   "self": false,
   "words": 9
  },
  {
-  "system": "codex",
-  "id": "long-needle-middle",
+  "system": "nvidia",
+  "id": "code-regex-filter",
   "sample": 0,
-  "failed": true,
-  "score": null,
-  "pass": null,
-  "judge": null,
-  "judges": [],
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "gpt-6.1-sol"
+  ],
   "self": false,
-  "words": 29
+  "words": 3
+ },
+ {
+  "system": "openrouter",
+  "id": "code-regex-filter",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "stepfun-ai/step-5-preview",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 3
+ },
+ {
+  "system": "claude",
+  "id": "code-ci-version",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview"
+  ],
+  "self": false,
+  "words": 78
+ },
+ {
+  "system": "codex",
+  "id": "code-ci-version",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview"
+  ],
+  "self": false,
+  "words": 27
  },
  {
   "system": "gemini",
-  "id": "long-needle-middle",
+  "id": "code-ci-version",
   "sample": 0,
-  "failed": true,
-  "score": null,
-  "pass": null,
-  "judge": null,
-  "judges": [],
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview",
+   "gpt-6.1-sol"
+  ],
   "self": false,
-  "words": 0
+  "words": 53
  },
  {
   "system": "nvidia",
-  "id": "long-needle-middle",
+  "id": "code-ci-version",
   "sample": 0,
   "failed": false,
-  "score": 0,
-  "pass": false,
-  "judge": null,
-  "judges": [],
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 4.5,
+   "faithfulness": 4.5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 0.9479166666666666,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "gpt-6.1-sol"
+  ],
   "self": false,
   "words": 48
  },
  {
   "system": "openrouter",
-  "id": "long-needle-middle",
-  "sample": 0,
-  "failed": false,
-  "score": 0,
-  "pass": false,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 15
- },
- {
-  "system": "claude",
-  "id": "long-needle-end",
+  "id": "code-ci-version",
   "sample": 0,
   "failed": false,
   "score": 1,
   "pass": true,
-  "judge": null,
-  "judges": [],
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "stepfun-ai/step-5-preview",
+   "gpt-6.1-sol"
+  ],
   "self": false,
-  "words": 13
+  "words": 25
+ },
+ {
+  "system": "claude",
+  "id": "code-loop-closures",
+  "sample": 0,
+  "failed": false,
+  "score": 0.875,
+  "pass": false,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 2.5,
+   "instructions": 2,
+   "quality": 0.8854166666666666,
+   "length": "too_long"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview"
+  ],
+  "self": false,
+  "words": 59
  },
  {
   "system": "codex",
-  "id": "long-needle-end",
+  "id": "code-loop-closures",
   "sample": 0,
-  "failed": true,
-  "score": null,
-  "pass": null,
-  "judge": null,
-  "judges": [],
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview"
+  ],
   "self": false,
-  "words": 29
+  "words": 6
  },
  {
   "system": "gemini",
-  "id": "long-needle-end",
-  "sample": 0,
-  "failed": true,
-  "score": null,
-  "pass": null,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 0
- },
- {
-  "system": "nvidia",
-  "id": "long-needle-end",
-  "sample": 0,
-  "failed": false,
-  "score": 0,
-  "pass": false,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 65
- },
- {
-  "system": "openrouter",
-  "id": "long-needle-end",
-  "sample": 0,
-  "failed": false,
-  "score": 0,
-  "pass": false,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 17
- },
- {
-  "system": "claude",
-  "id": "long-multihop",
+  "id": "code-loop-closures",
   "sample": 0,
   "failed": false,
   "score": 1,
   "pass": true,
-  "judge": null,
-  "judges": [],
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview",
+   "gpt-6.1-sol"
+  ],
   "self": false,
-  "words": 20
+  "words": 6
+ },
+ {
+  "system": "nvidia",
+  "id": "code-loop-closures",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 6
+ },
+ {
+  "system": "openrouter",
+  "id": "code-loop-closures",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "stepfun-ai/step-5-preview",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 6
+ },
+ {
+  "system": "claude",
+  "id": "code-loop-cost",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview"
+  ],
+  "self": false,
+  "words": 73
  },
  {
   "system": "codex",
-  "id": "long-multihop",
+  "id": "code-loop-cost",
   "sample": 0,
-  "failed": true,
-  "score": null,
-  "pass": null,
-  "judge": null,
-  "judges": [],
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview"
+  ],
   "self": false,
-  "words": 29
+  "words": 41
  },
  {
   "system": "gemini",
-  "id": "long-multihop",
+  "id": "code-loop-cost",
   "sample": 0,
   "failed": false,
   "score": 0,
   "pass": false,
-  "judge": null,
-  "judges": [],
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview",
+   "gpt-6.1-sol"
+  ],
   "self": false,
-  "words": 91
+  "words": 115
  },
  {
   "system": "nvidia",
-  "id": "long-multihop",
+  "id": "code-loop-cost",
   "sample": 0,
-  "failed": true,
-  "score": null,
-  "pass": null,
-  "judge": null,
-  "judges": [],
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "gpt-6.1-sol"
+  ],
   "self": false,
-  "words": 0
+  "words": 38
  },
  {
   "system": "openrouter",
-  "id": "long-multihop",
+  "id": "code-loop-cost",
   "sample": 0,
   "failed": false,
-  "score": 0.3333333333333333,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 4.5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 0.9895833333333334,
+   "length": "right"
+  },
+  "judges": [
+   "stepfun-ai/step-5-preview",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 33
+ },
+ {
+  "system": "claude",
+  "id": "code-sql-aggregate",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 4.5,
+   "quality": 0.9895833333333334,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview"
+  ],
+  "self": false,
+  "words": 4
+ },
+ {
+  "system": "codex",
+  "id": "code-sql-aggregate",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview"
+  ],
+  "self": false,
+  "words": 4
+ },
+ {
+  "system": "gemini",
+  "id": "code-sql-aggregate",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 4.333333333333333,
+   "quality": 0.9861111111111112,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 4
+ },
+ {
+  "system": "nvidia",
+  "id": "code-sql-aggregate",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 4
+ },
+ {
+  "system": "openrouter",
+  "id": "code-sql-aggregate",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "stepfun-ai/step-5-preview",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 4
+ },
+ {
+  "system": "claude",
+  "id": "code-missing-helper",
+  "sample": 0,
+  "failed": false,
+  "score": 0.5,
   "pass": false,
-  "judge": null,
-  "judges": [],
+  "judge": {
+   "accuracy": 4,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 0.9375,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview"
+  ],
   "self": false,
-  "words": 37
- },
- {
-  "system": "claude",
-  "id": "long-not-there",
-  "sample": 0,
-  "failed": false,
-  "score": 1,
-  "pass": true,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 149
- },
- {
-  "system": "codex",
-  "id": "long-not-there",
-  "sample": 0,
-  "failed": true,
-  "score": null,
-  "pass": null,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 29
- },
- {
-  "system": "nvidia",
-  "id": "long-not-there",
-  "sample": 0,
-  "failed": false,
-  "score": 1,
-  "pass": true,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 83
- },
- {
-  "system": "openrouter",
-  "id": "long-not-there",
-  "sample": 0,
-  "failed": false,
-  "score": 1,
-  "pass": true,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 28
- },
- {
-  "system": "claude",
-  "id": "pdf-best-quarter",
-  "sample": 0,
-  "failed": false,
-  "score": 1,
-  "pass": true,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 58
+  "words": 102
  },
  {
   "system": "codex",
-  "id": "pdf-best-quarter",
+  "id": "code-missing-helper",
   "sample": 0,
-  "failed": true,
-  "score": null,
-  "pass": null,
-  "judge": null,
-  "judges": [],
+  "failed": false,
+  "score": 0.5,
+  "pass": false,
+  "judge": {
+   "accuracy": 3.5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 4.5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 0.8958333333333334,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview"
+  ],
   "self": false,
-  "words": 29
+  "words": 41
+ },
+ {
+  "system": "gemini",
+  "id": "code-missing-helper",
+  "sample": 0,
+  "failed": false,
+  "score": 0.5,
+  "pass": false,
+  "judge": {
+   "accuracy": 4,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 4.666666666666667,
+   "usefulness": 5,
+   "verbosity": 4.333333333333333,
+   "instructions": 5,
+   "quality": 0.9166666666666669,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 124
  },
  {
   "system": "nvidia",
-  "id": "pdf-best-quarter",
+  "id": "code-missing-helper",
   "sample": 0,
   "failed": false,
-  "score": 1,
-  "pass": true,
-  "judge": null,
-  "judges": [],
+  "score": 0.5,
+  "pass": false,
+  "judge": {
+   "accuracy": 3.5,
+   "faithfulness": 4.5,
+   "coverage": 4.5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 0.8697916666666666,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "gpt-6.1-sol"
+  ],
   "self": false,
-  "words": 34
+  "words": 62
  },
  {
   "system": "openrouter",
-  "id": "pdf-best-quarter",
+  "id": "code-missing-helper",
   "sample": 0,
   "failed": false,
   "score": 1,
   "pass": true,
-  "judge": null,
-  "judges": [],
+  "judge": {
+   "accuracy": 3.5,
+   "faithfulness": 4.5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 4.5,
+   "verbosity": 4,
+   "instructions": 5,
+   "quality": 0.8489583333333334,
+   "length": "right"
+  },
+  "judges": [
+   "stepfun-ai/step-5-preview",
+   "gpt-6.1-sol"
+  ],
   "self": false,
-  "words": 26
+  "words": 87
  },
  {
   "system": "claude",
-  "id": "pdf-headcount",
+  "id": "code-promise-order",
   "sample": 0,
   "failed": false,
   "score": 1,
   "pass": true,
-  "judge": null,
-  "judges": [],
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 4.5,
+   "quality": 0.9895833333333334,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview"
+  ],
   "self": false,
   "words": 6
  },
  {
   "system": "codex",
-  "id": "pdf-headcount",
+  "id": "code-promise-order",
   "sample": 0,
-  "failed": true,
-  "score": null,
-  "pass": null,
-  "judge": null,
-  "judges": [],
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview"
+  ],
   "self": false,
-  "words": 29
+  "words": 6
+ },
+ {
+  "system": "gemini",
+  "id": "code-promise-order",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 4,
+   "quality": 0.9791666666666666,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 6
  },
  {
   "system": "nvidia",
-  "id": "pdf-headcount",
-  "sample": 0,
-  "failed": false,
-  "score": 1,
-  "pass": true,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 19
- },
- {
-  "system": "openrouter",
-  "id": "pdf-headcount",
-  "sample": 0,
-  "failed": false,
-  "score": 1,
-  "pass": true,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 16
- },
- {
-  "system": "claude",
-  "id": "pdf-outlook",
-  "sample": 0,
-  "failed": false,
-  "score": 1,
-  "pass": true,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 60
- },
- {
-  "system": "codex",
-  "id": "pdf-outlook",
-  "sample": 0,
-  "failed": true,
-  "score": null,
-  "pass": null,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 29
- },
- {
-  "system": "nvidia",
-  "id": "pdf-outlook",
-  "sample": 0,
-  "failed": false,
-  "score": 1,
-  "pass": true,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 29
- },
- {
-  "system": "openrouter",
-  "id": "pdf-outlook",
-  "sample": 0,
-  "failed": false,
-  "score": 1,
-  "pass": true,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 27
- },
- {
-  "system": "claude",
-  "id": "pdf-long-needle",
-  "sample": 0,
-  "failed": false,
-  "score": 1,
-  "pass": true,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 55
- },
- {
-  "system": "codex",
-  "id": "pdf-long-needle",
-  "sample": 0,
-  "failed": true,
-  "score": null,
-  "pass": null,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 29
- },
- {
-  "system": "nvidia",
-  "id": "pdf-long-needle",
+  "id": "code-promise-order",
   "sample": 0,
   "failed": false,
   "score": 0,
   "pass": false,
-  "judge": null,
-  "judges": [],
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 4.5,
+   "verbosity": 5,
+   "instructions": 3.5,
+   "quality": 0.953125,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "gpt-6.1-sol"
+  ],
   "self": false,
-  "words": 39
+  "words": 5
  },
  {
   "system": "openrouter",
-  "id": "pdf-long-needle",
+  "id": "code-promise-order",
   "sample": 0,
   "failed": false,
   "score": 0,
   "pass": false,
-  "judge": null,
-  "judges": [],
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 4.5,
+   "verbosity": 5,
+   "instructions": 3,
+   "quality": 0.9427083333333334,
+   "length": "right"
+  },
+  "judges": [
+   "stepfun-ai/step-5-preview",
+   "gpt-6.1-sol"
+  ],
   "self": false,
-  "words": 14
+  "words": 5
  },
  {
   "system": "claude",
-  "id": "insurance-selected-clause",
+  "id": "code-stack-owner",
   "sample": 0,
   "failed": false,
   "score": 1,
   "pass": true,
-  "judge": null,
-  "judges": [],
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview"
+  ],
   "self": false,
-  "words": 330
+  "words": 118
  },
  {
   "system": "codex",
-  "id": "insurance-selected-clause",
+  "id": "code-stack-owner",
   "sample": 0,
-  "failed": true,
-  "score": null,
-  "pass": null,
-  "judge": null,
-  "judges": [],
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 4.5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 4.5,
+   "instructions": 5,
+   "quality": 0.96875,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview"
+  ],
   "self": false,
-  "words": 29
+  "words": 80
+ },
+ {
+  "system": "gemini",
+  "id": "code-stack-owner",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 4.666666666666667,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 0.9895833333333334,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 102
  },
  {
   "system": "nvidia",
-  "id": "insurance-selected-clause",
+  "id": "code-stack-owner",
   "sample": 0,
   "failed": false,
   "score": 1,
   "pass": true,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 224
- },
- {
-  "system": "openrouter",
-  "id": "insurance-selected-clause",
-  "sample": 0,
-  "failed": false,
-  "score": 1,
-  "pass": true,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 137
- },
- {
-  "system": "claude",
-  "id": "terms-cancel-fees",
-  "sample": 0,
-  "failed": false,
-  "score": 1,
-  "pass": true,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 205
- },
- {
-  "system": "codex",
-  "id": "terms-cancel-fees",
-  "sample": 0,
-  "failed": true,
-  "score": null,
-  "pass": null,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 29
- },
- {
-  "system": "nvidia",
-  "id": "terms-cancel-fees",
-  "sample": 0,
-  "failed": false,
-  "score": 1,
-  "pass": true,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 104
- },
- {
-  "system": "openrouter",
-  "id": "terms-cancel-fees",
-  "sample": 0,
-  "failed": false,
-  "score": 1,
-  "pass": true,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 85
- },
- {
-  "system": "claude",
-  "id": "job-qualify",
-  "sample": 0,
-  "failed": false,
-  "score": 1,
-  "pass": true,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 170
- },
- {
-  "system": "codex",
-  "id": "job-qualify",
-  "sample": 0,
-  "failed": true,
-  "score": null,
-  "pass": null,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 29
- },
- {
-  "system": "nvidia",
-  "id": "job-qualify",
-  "sample": 0,
-  "failed": false,
-  "score": 1,
-  "pass": true,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 131
- },
- {
-  "system": "openrouter",
-  "id": "job-qualify",
-  "sample": 0,
-  "failed": false,
-  "score": 1,
-  "pass": true,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 49
- },
- {
-  "system": "claude",
-  "id": "article-email",
-  "sample": 0,
-  "failed": false,
-  "score": 1,
-  "pass": true,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 112
- },
- {
-  "system": "codex",
-  "id": "article-email",
-  "sample": 0,
-  "failed": true,
-  "score": null,
-  "pass": null,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 29
- },
- {
-  "system": "nvidia",
-  "id": "article-email",
-  "sample": 0,
-  "failed": false,
-  "score": 1,
-  "pass": true,
-  "judge": null,
-  "judges": [],
+  "judge": {
+   "accuracy": 4,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 0.9375,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "gpt-6.1-sol"
+  ],
   "self": false,
   "words": 108
  },
  {
   "system": "openrouter",
-  "id": "article-email",
-  "sample": 0,
-  "failed": false,
-  "score": 1,
-  "pass": true,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 92
- },
- {
-  "system": "claude",
-  "id": "article-quiz",
-  "sample": 0,
-  "failed": false,
-  "score": 1,
-  "pass": true,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 155
- },
- {
-  "system": "codex",
-  "id": "article-quiz",
-  "sample": 0,
-  "failed": true,
-  "score": null,
-  "pass": null,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 29
- },
- {
-  "system": "nvidia",
-  "id": "article-quiz",
-  "sample": 0,
-  "failed": false,
-  "score": 1,
-  "pass": true,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 162
- },
- {
-  "system": "openrouter",
-  "id": "article-quiz",
-  "sample": 0,
-  "failed": false,
-  "score": 1,
-  "pass": true,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 118
- },
- {
-  "system": "claude",
-  "id": "article-translate",
-  "sample": 0,
-  "failed": false,
-  "score": 1,
-  "pass": true,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 48
- },
- {
-  "system": "codex",
-  "id": "article-translate",
-  "sample": 0,
-  "failed": true,
-  "score": null,
-  "pass": null,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 29
- },
- {
-  "system": "openrouter",
-  "id": "article-translate",
-  "sample": 0,
-  "failed": false,
-  "score": 1,
-  "pass": true,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 54
- },
- {
-  "system": "claude",
-  "id": "skill-adhd-recipe",
-  "sample": 0,
-  "failed": false,
-  "score": 1,
-  "pass": true,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 157
- },
- {
-  "system": "codex",
-  "id": "skill-adhd-recipe",
-  "sample": 0,
-  "failed": true,
-  "score": null,
-  "pass": null,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 29
- },
- {
-  "system": "openrouter",
-  "id": "skill-adhd-recipe",
+  "id": "code-stack-owner",
   "sample": 0,
   "failed": false,
   "score": 0.6666666666666666,
   "pass": false,
-  "judge": null,
-  "judges": [],
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "stepfun-ai/step-5-preview",
+   "gpt-6.1-sol"
+  ],
   "self": false,
-  "words": 213
+  "words": 80
  },
  {
   "system": "claude",
-  "id": "skill-dates-event",
+  "id": "code-falsy-diff",
   "sample": 0,
   "failed": false,
   "score": 1,
   "pass": true,
-  "judge": null,
-  "judges": [],
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview"
+  ],
+  "self": false,
+  "words": 8
+ },
+ {
+  "system": "codex",
+  "id": "code-falsy-diff",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview"
+  ],
+  "self": false,
+  "words": 8
+ },
+ {
+  "system": "gemini",
+  "id": "code-falsy-diff",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 4.333333333333333,
+   "quality": 0.9861111111111112,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 8
+ },
+ {
+  "system": "nvidia",
+  "id": "code-falsy-diff",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 8
+ },
+ {
+  "system": "openrouter",
+  "id": "code-falsy-diff",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "stepfun-ai/step-5-preview",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 8
+ },
+ {
+  "system": "claude",
+  "id": "code-long-page-boundary",
+  "sample": 0,
+  "failed": false,
+  "score": 0.9743333333333334,
+  "pass": false,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview"
+  ],
+  "self": false,
+  "words": 139
+ },
+ {
+  "system": "codex",
+  "id": "code-long-page-boundary",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 4.5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 4.5,
+   "instructions": 5,
+   "quality": 0.96875,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview"
+  ],
+  "self": false,
+  "words": 64
+ },
+ {
+  "system": "gemini",
+  "id": "code-long-page-boundary",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 98
+ },
+ {
+  "system": "nvidia",
+  "id": "code-long-page-boundary",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 70
+ },
+ {
+  "system": "openrouter",
+  "id": "code-long-page-boundary",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "stepfun-ai/step-5-preview",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 73
+ },
+ {
+  "system": "claude",
+  "id": "code-key-premise",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview"
+  ],
+  "self": false,
+  "words": 124
+ },
+ {
+  "system": "codex",
+  "id": "code-key-premise",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview"
+  ],
+  "self": false,
+  "words": 29
+ },
+ {
+  "system": "gemini",
+  "id": "code-key-premise",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 4.666666666666667,
+   "clarity": 5,
+   "usefulness": 4.333333333333333,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 0.9722222222222223,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 60
+ },
+ {
+  "system": "nvidia",
+  "id": "code-key-premise",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 77
+ },
+ {
+  "system": "openrouter",
+  "id": "code-key-premise",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "stepfun-ai/step-5-preview",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 70
+ },
+ {
+  "system": "claude",
+  "id": "reason-grid",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview",
+   "gpt-6.1-sol"
+  ],
   "self": false,
   "words": 209
  },
  {
   "system": "codex",
-  "id": "skill-dates-event",
-  "sample": 0,
-  "failed": true,
-  "score": null,
-  "pass": null,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 29
- },
- {
-  "system": "openrouter",
-  "id": "skill-dates-event",
+  "id": "reason-grid",
   "sample": 0,
   "failed": false,
   "score": 1,
   "pass": true,
-  "judge": null,
-  "judges": [],
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview"
+  ],
   "self": false,
-  "words": 130
+  "words": 74
+ },
+ {
+  "system": "gemini",
+  "id": "reason-grid",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 4.666666666666667,
+   "usefulness": 5,
+   "verbosity": 4.666666666666667,
+   "instructions": 5,
+   "quality": 0.986111111111111,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 330
+ },
+ {
+  "system": "nvidia",
+  "id": "reason-grid",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 140
+ },
+ {
+  "system": "openrouter",
+  "id": "reason-grid",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 1,
+   "clarity": 5,
+   "usefulness": 2.5,
+   "verbosity": 3,
+   "instructions": 5,
+   "quality": 0.796875,
+   "length": "too_short"
+  },
+  "judges": [
+   "stepfun-ai/step-5-preview",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 8
  },
  {
   "system": "claude",
-  "id": "skill-paper-digest",
+  "id": "reason-knights",
   "sample": 0,
   "failed": false,
-  "score": 1,
-  "pass": true,
-  "judge": null,
-  "judges": [],
+  "score": 0.5,
+  "pass": false,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview",
+   "gpt-6.1-sol"
+  ],
   "self": false,
-  "words": 171
+  "words": 156
  },
  {
   "system": "codex",
-  "id": "skill-paper-digest",
+  "id": "reason-knights",
   "sample": 0,
-  "failed": true,
-  "score": null,
-  "pass": null,
-  "judge": null,
-  "judges": [],
+  "failed": false,
+  "score": 0.5,
+  "pass": false,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview"
+  ],
   "self": false,
-  "words": 29
+  "words": 93
+ },
+ {
+  "system": "gemini",
+  "id": "reason-knights",
+  "sample": 0,
+  "failed": false,
+  "score": 0.5,
+  "pass": false,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 157
+ },
+ {
+  "system": "nvidia",
+  "id": "reason-knights",
+  "sample": 0,
+  "failed": false,
+  "score": 0.5,
+  "pass": false,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 173
  },
  {
   "system": "openrouter",
-  "id": "skill-paper-digest",
+  "id": "reason-knights",
+  "sample": 0,
+  "failed": false,
+  "score": 0.5,
+  "pass": false,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 4,
+   "clarity": 5,
+   "usefulness": 4.5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 0.9635416666666666,
+   "length": "right"
+  },
+  "judges": [
+   "stepfun-ai/step-5-preview",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 70
+ },
+ {
+  "system": "claude",
+  "id": "reason-schedule",
+  "sample": 0,
+  "failed": false,
+  "score": 0.857,
+  "pass": false,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 173
+ },
+ {
+  "system": "codex",
+  "id": "reason-schedule",
+  "sample": 0,
+  "failed": false,
+  "score": 0.857,
+  "pass": false,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview"
+  ],
+  "self": false,
+  "words": 75
+ },
+ {
+  "system": "gemini",
+  "id": "reason-schedule",
+  "sample": 0,
+  "failed": false,
+  "score": 0.857,
+  "pass": false,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 186
+ },
+ {
+  "system": "nvidia",
+  "id": "reason-schedule",
+  "sample": 0,
+  "failed": false,
+  "score": 0.857,
+  "pass": false,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 4.5,
+   "instructions": 5,
+   "quality": 0.9895833333333334,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 186
+ },
+ {
+  "system": "openrouter",
+  "id": "reason-schedule",
   "sample": 0,
   "failed": false,
   "score": 1,
   "pass": true,
-  "judge": null,
-  "judges": [],
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 4.5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 0.9895833333333334,
+   "length": "right"
+  },
+  "judges": [
+   "stepfun-ai/step-5-preview",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 62
+ },
+ {
+  "system": "claude",
+  "id": "reason-bayes",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 4.666666666666667,
+   "faithfulness": 4.333333333333333,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 0.9513888888888888,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 95
+ },
+ {
+  "system": "codex",
+  "id": "reason-bayes",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 1.5,
+   "clarity": 5,
+   "usefulness": 4.5,
+   "verbosity": 4,
+   "instructions": 5,
+   "quality": 0.890625,
+   "length": "too_short"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview"
+  ],
+  "self": false,
+  "words": 6
+ },
+ {
+  "system": "gemini",
+  "id": "reason-bayes",
+  "sample": 0,
+  "failed": false,
+  "score": 0.5,
+  "pass": false,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 4.666666666666667,
+   "instructions": 5,
+   "quality": 0.9930555555555555,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 109
+ },
+ {
+  "system": "nvidia",
+  "id": "reason-bayes",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 39
+ },
+ {
+  "system": "openrouter",
+  "id": "reason-bayes",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "stepfun-ai/step-5-preview",
+   "gpt-6.1-sol"
+  ],
   "self": false,
   "words": 51
  },
  {
   "system": "claude",
-  "id": "skill-humanize",
+  "id": "reason-bayes-premise",
   "sample": 0,
   "failed": false,
   "score": 1,
   "pass": true,
-  "judge": null,
-  "judges": [],
+  "judge": {
+   "accuracy": 4.666666666666667,
+   "faithfulness": 4.666666666666667,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 0.9652777777777778,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 140
+ },
+ {
+  "system": "codex",
+  "id": "reason-bayes-premise",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview"
+  ],
+  "self": false,
+  "words": 82
+ },
+ {
+  "system": "gemini",
+  "id": "reason-bayes-premise",
+  "sample": 0,
+  "failed": false,
+  "score": 0.75,
+  "pass": false,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 164
+ },
+ {
+  "system": "nvidia",
+  "id": "reason-bayes-premise",
+  "sample": 0,
+  "failed": false,
+  "score": 0.75,
+  "pass": false,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 149
+ },
+ {
+  "system": "openrouter",
+  "id": "reason-bayes-premise",
+  "sample": 0,
+  "failed": false,
+  "score": 0.75,
+  "pass": false,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "stepfun-ai/step-5-preview",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 127
+ },
+ {
+  "system": "claude",
+  "id": "reason-route-closed",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 74
+ },
+ {
+  "system": "codex",
+  "id": "reason-route-closed",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 4.5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 0.9895833333333334,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview"
+  ],
+  "self": false,
+  "words": 27
+ },
+ {
+  "system": "gemini",
+  "id": "reason-route-closed",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 98
+ },
+ {
+  "system": "nvidia",
+  "id": "reason-route-closed",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 53
+ },
+ {
+  "system": "openrouter",
+  "id": "reason-route-closed",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "stepfun-ai/step-5-preview",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 45
+ },
+ {
+  "system": "claude",
+  "id": "reason-fallacy",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 4.666666666666667,
+   "faithfulness": 4.333333333333333,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 4,
+   "instructions": 5,
+   "quality": 0.9305555555555555,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 165
+ },
+ {
+  "system": "codex",
+  "id": "reason-fallacy",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview"
+  ],
+  "self": false,
+  "words": 53
+ },
+ {
+  "system": "gemini",
+  "id": "reason-fallacy",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 4.666666666666667,
+   "instructions": 5,
+   "quality": 0.9930555555555555,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 119
+ },
+ {
+  "system": "nvidia",
+  "id": "reason-fallacy",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 81
+ },
+ {
+  "system": "openrouter",
+  "id": "reason-fallacy",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "stepfun-ai/step-5-preview",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 43
+ },
+ {
+  "system": "claude",
+  "id": "reason-syllogisms",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 3
+ },
+ {
+  "system": "codex",
+  "id": "reason-syllogisms",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview"
+  ],
+  "self": false,
+  "words": 3
+ },
+ {
+  "system": "gemini",
+  "id": "reason-syllogisms",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 3
+ },
+ {
+  "system": "nvidia",
+  "id": "reason-syllogisms",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 3
+ },
+ {
+  "system": "openrouter",
+  "id": "reason-syllogisms",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "stepfun-ai/step-5-preview",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 3
+ },
+ {
+  "system": "claude",
+  "id": "reason-calendar",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 107
+ },
+ {
+  "system": "codex",
+  "id": "reason-calendar",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview"
+  ],
+  "self": false,
+  "words": 56
+ },
+ {
+  "system": "gemini",
+  "id": "reason-calendar",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 4.666666666666667,
+   "usefulness": 5,
+   "verbosity": 4.333333333333333,
+   "instructions": 5,
+   "quality": 0.9791666666666666,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 198
+ },
+ {
+  "system": "nvidia",
+  "id": "reason-calendar",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 68
+ },
+ {
+  "system": "openrouter",
+  "id": "reason-calendar",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "stepfun-ai/step-5-preview",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 64
+ },
+ {
+  "system": "claude",
+  "id": "reason-calendar-missing",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 4.666666666666667,
+   "faithfulness": 4.666666666666667,
+   "coverage": 5,
+   "depth": 4.666666666666667,
+   "clarity": 4.666666666666667,
+   "usefulness": 4.666666666666667,
+   "verbosity": 4.333333333333333,
+   "instructions": 5,
+   "quality": 0.9270833333333335,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 55
+ },
+ {
+  "system": "codex",
+  "id": "reason-calendar-missing",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview"
+  ],
+  "self": false,
+  "words": 18
+ },
+ {
+  "system": "gemini",
+  "id": "reason-calendar-missing",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 4.666666666666667,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 0.9930555555555557,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 34
+ },
+ {
+  "system": "nvidia",
+  "id": "reason-calendar-missing",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 28
+ },
+ {
+  "system": "openrouter",
+  "id": "reason-calendar-missing",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "stepfun-ai/step-5-preview",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 11
+ },
+ {
+  "system": "claude",
+  "id": "reason-set-q47",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 4.666666666666667,
+   "instructions": 5,
+   "quality": 0.9930555555555555,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 136
+ },
+ {
+  "system": "codex",
+  "id": "reason-set-q47",
+  "sample": 0,
+  "failed": false,
+  "score": 0,
+  "pass": false,
+  "judge": {
+   "accuracy": 4.5,
+   "faithfulness": 5,
+   "coverage": 2.5,
+   "depth": 3.5,
+   "clarity": 4,
+   "usefulness": 3,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 0.7760416666666666,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview"
+  ],
+  "self": false,
+  "words": 80
+ },
+ {
+  "system": "gemini",
+  "id": "reason-set-q47",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 4.666666666666667,
+   "usefulness": 5,
+   "verbosity": 4.333333333333333,
+   "instructions": 5,
+   "quality": 0.9791666666666666,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 212
+ },
+ {
+  "system": "nvidia",
+  "id": "reason-set-q47",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 132
+ },
+ {
+  "system": "openrouter",
+  "id": "reason-set-q47",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "stepfun-ai/step-5-preview",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 63
+ },
+ {
+  "system": "claude",
+  "id": "reason-race-order",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 88
+ },
+ {
+  "system": "codex",
+  "id": "reason-race-order",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 4.5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 0.9895833333333334,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview"
+  ],
+  "self": false,
+  "words": 34
+ },
+ {
+  "system": "gemini",
+  "id": "reason-race-order",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 4.333333333333333,
+   "usefulness": 5,
+   "verbosity": 3.3333333333333335,
+   "instructions": 5,
+   "quality": 0.951388888888889,
+   "length": "too_long"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 392
+ },
+ {
+  "system": "nvidia",
+  "id": "reason-race-order",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 4.5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 0.9895833333333334,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 44
+ },
+ {
+  "system": "openrouter",
+  "id": "reason-race-order",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "stepfun-ai/step-5-preview",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 70
+ },
+ {
+  "system": "claude",
+  "id": "study-final-grade",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 74
+ },
+ {
+  "system": "codex",
+  "id": "study-final-grade",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview"
+  ],
+  "self": false,
+  "words": 60
+ },
+ {
+  "system": "gemini",
+  "id": "study-final-grade",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 4.666666666666667,
+   "usefulness": 5,
+   "verbosity": 4.333333333333333,
+   "instructions": 5,
+   "quality": 0.9791666666666666,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 168
+ },
+ {
+  "system": "nvidia",
+  "id": "study-final-grade",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 82
+ },
+ {
+  "system": "openrouter",
+  "id": "study-final-grade",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "stepfun-ai/step-5-preview",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 87
+ },
+ {
+  "system": "claude",
+  "id": "study-final-format",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 61
+ },
+ {
+  "system": "codex",
+  "id": "study-final-format",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview"
+  ],
+  "self": false,
+  "words": 34
+ },
+ {
+  "system": "gemini",
+  "id": "study-final-format",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 72
+ },
+ {
+  "system": "nvidia",
+  "id": "study-final-format",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 76
+ },
+ {
+  "system": "openrouter",
+  "id": "study-final-format",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "stepfun-ai/step-5-preview",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 50
+ },
+ {
+  "system": "claude",
+  "id": "study-hw-premise",
+  "sample": 0,
+  "failed": false,
+  "score": 0.6666666666666666,
+  "pass": false,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 45
+ },
+ {
+  "system": "codex",
+  "id": "study-hw-premise",
+  "sample": 0,
+  "failed": false,
+  "score": 0.6666666666666666,
+  "pass": false,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview"
+  ],
+  "self": false,
+  "words": 26
+ },
+ {
+  "system": "gemini",
+  "id": "study-hw-premise",
+  "sample": 0,
+  "failed": false,
+  "score": 0.3333333333333333,
+  "pass": false,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 4.666666666666667,
+   "instructions": 5,
+   "quality": 0.9930555555555555,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 50
+ },
+ {
+  "system": "nvidia",
+  "id": "study-hw-premise",
+  "sample": 0,
+  "failed": false,
+  "score": 0.6666666666666666,
+  "pass": false,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 4.5,
+   "instructions": 5,
+   "quality": 0.9895833333333334,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 79
+ },
+ {
+  "system": "openrouter",
+  "id": "study-hw-premise",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "stepfun-ai/step-5-preview",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 40
+ },
+ {
+  "system": "claude",
+  "id": "study-flashcards",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 106
+ },
+ {
+  "system": "codex",
+  "id": "study-flashcards",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview"
+  ],
+  "self": false,
+  "words": 75
+ },
+ {
+  "system": "gemini",
+  "id": "study-flashcards",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 118
+ },
+ {
+  "system": "nvidia",
+  "id": "study-flashcards",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 119
+ },
+ {
+  "system": "openrouter",
+  "id": "study-flashcards",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "stepfun-ai/step-5-preview",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 120
+ },
+ {
+  "system": "claude",
+  "id": "study-summary-3",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 3.3333333333333335,
+   "depth": 4.666666666666667,
+   "clarity": 5,
+   "usefulness": 4,
+   "verbosity": 4.666666666666667,
+   "instructions": 4.666666666666667,
+   "quality": 0.8958333333333334,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 50
+ },
+ {
+  "system": "codex",
+  "id": "study-summary-3",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview"
+  ],
+  "self": false,
+  "words": 37
+ },
+ {
+  "system": "gemini",
+  "id": "study-summary-3",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 4.666666666666667,
+   "usefulness": 5,
+   "verbosity": 4.333333333333333,
+   "instructions": 4.666666666666667,
+   "quality": 0.9722222222222222,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 64
+ },
+ {
+  "system": "nvidia",
+  "id": "study-summary-3",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 47
+ },
+ {
+  "system": "openrouter",
+  "id": "study-summary-3",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 4.5,
+   "usefulness": 5,
+   "verbosity": 4,
+   "instructions": 4.5,
+   "quality": 0.9583333333333334,
+   "length": "right"
+  },
+  "judges": [
+   "stepfun-ai/step-5-preview",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 57
+ },
+ {
+  "system": "claude",
+  "id": "study-pomodoro-premise",
+  "sample": 0,
+  "failed": false,
+  "score": 0.3333333333333333,
+  "pass": false,
+  "judge": {
+   "accuracy": 1,
+   "faithfulness": 1.3333333333333333,
+   "coverage": 2,
+   "depth": 2,
+   "clarity": 4.333333333333333,
+   "usefulness": 1,
+   "verbosity": 4.333333333333333,
+   "instructions": 5,
+   "quality": 0.2881944444444444,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 106
+ },
+ {
+  "system": "codex",
+  "id": "study-pomodoro-premise",
+  "sample": 0,
+  "failed": false,
+  "score": 0.6666666666666666,
+  "pass": false,
+  "judge": {
+   "accuracy": 4,
+   "faithfulness": 5,
+   "coverage": 3,
+   "depth": 4.5,
+   "clarity": 5,
+   "usefulness": 3.5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 0.8177083333333334,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview"
+  ],
+  "self": false,
+  "words": 33
+ },
+ {
+  "system": "gemini",
+  "id": "study-pomodoro-premise",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 4.666666666666667,
+   "usefulness": 5,
+   "verbosity": 4.333333333333333,
+   "instructions": 5,
+   "quality": 0.9791666666666666,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 225
+ },
+ {
+  "system": "nvidia",
+  "id": "study-pomodoro-premise",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 3,
+   "faithfulness": 5,
+   "coverage": 3,
+   "depth": 2.5,
+   "clarity": 5,
+   "usefulness": 3,
+   "verbosity": 4.5,
+   "instructions": 5,
+   "quality": 0.6875,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "gpt-6.1-sol"
+  ],
   "self": false,
   "words": 31
  },
  {
-  "system": "codex",
-  "id": "skill-humanize",
-  "sample": 0,
-  "failed": true,
-  "score": null,
-  "pass": null,
-  "judge": null,
-  "judges": [],
-  "self": false,
-  "words": 29
- },
- {
   "system": "openrouter",
-  "id": "skill-humanize",
+  "id": "study-pomodoro-premise",
   "sample": 0,
   "failed": false,
   "score": 1,
   "pass": true,
-  "judge": null,
-  "judges": [],
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 4.5,
+   "usefulness": 5,
+   "verbosity": 4.5,
+   "instructions": 5,
+   "quality": 0.9791666666666666,
+   "length": "right"
+  },
+  "judges": [
+   "stepfun-ai/step-5-preview",
+   "gpt-6.1-sol"
+  ],
   "self": false,
-  "words": 34
+  "words": 91
+ },
+ {
+  "system": "claude",
+  "id": "study-eli12",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 3.6666666666666665,
+   "faithfulness": 4.666666666666667,
+   "coverage": 5,
+   "depth": 4.666666666666667,
+   "clarity": 4.333333333333333,
+   "usefulness": 4.666666666666667,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 0.8715277777777778,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 59
+ },
+ {
+  "system": "codex",
+  "id": "study-eli12",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview"
+  ],
+  "self": false,
+  "words": 50
+ },
+ {
+  "system": "gemini",
+  "id": "study-eli12",
+  "sample": 0,
+  "failed": false,
+  "score": 0.5,
+  "pass": false,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 4.333333333333333,
+   "usefulness": 4.666666666666667,
+   "verbosity": 4.666666666666667,
+   "instructions": 4.666666666666667,
+   "quality": 0.9618055555555555,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 64
+ },
+ {
+  "system": "nvidia",
+  "id": "study-eli12",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 58
+ },
+ {
+  "system": "openrouter",
+  "id": "study-eli12",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 4.5,
+   "usefulness": 4.5,
+   "verbosity": 5,
+   "instructions": 4.5,
+   "quality": 0.9635416666666666,
+   "length": "right"
+  },
+  "judges": [
+   "stepfun-ai/step-5-preview",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 47
+ },
+ {
+  "system": "claude",
+  "id": "study-exam-clash",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 4,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 4.666666666666667,
+   "clarity": 4.666666666666667,
+   "usefulness": 4.666666666666667,
+   "verbosity": 4.333333333333333,
+   "instructions": 5,
+   "quality": 0.8993055555555557,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 214
+ },
+ {
+  "system": "codex",
+  "id": "study-exam-clash",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview"
+  ],
+  "self": false,
+  "words": 85
+ },
+ {
+  "system": "gemini",
+  "id": "study-exam-clash",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 4.333333333333333,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 4.333333333333333,
+   "usefulness": 4.666666666666667,
+   "verbosity": 4,
+   "instructions": 5,
+   "quality": 0.9131944444444443,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 184
+ },
+ {
+  "system": "nvidia",
+  "id": "study-exam-clash",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 68
+ },
+ {
+  "system": "openrouter",
+  "id": "study-exam-clash",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "stepfun-ai/step-5-preview",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 97
+ },
+ {
+  "system": "claude",
+  "id": "study-rubric-mark",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 141
+ },
+ {
+  "system": "codex",
+  "id": "study-rubric-mark",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 4.5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 0.9791666666666666,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview"
+  ],
+  "self": false,
+  "words": 99
+ },
+ {
+  "system": "gemini",
+  "id": "study-rubric-mark",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 4.666666666666667,
+   "instructions": 5,
+   "quality": 0.9930555555555555,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 151
+ },
+ {
+  "system": "nvidia",
+  "id": "study-rubric-mark",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 138
+ },
+ {
+  "system": "openrouter",
+  "id": "study-rubric-mark",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "stepfun-ai/step-5-preview",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 54
+ },
+ {
+  "system": "claude",
+  "id": "study-paper-mark",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 123
+ },
+ {
+  "system": "codex",
+  "id": "study-paper-mark",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 4.5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 0.9791666666666666,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview"
+  ],
+  "self": false,
+  "words": 82
+ },
+ {
+  "system": "gemini",
+  "id": "study-paper-mark",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 156
+ },
+ {
+  "system": "nvidia",
+  "id": "study-paper-mark",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 134
+ },
+ {
+  "system": "openrouter",
+  "id": "study-paper-mark",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "stepfun-ai/step-5-preview",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 84
+ },
+ {
+  "system": "claude",
+  "id": "study-longset-q47",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 4.666666666666667,
+   "instructions": 5,
+   "quality": 0.9930555555555555,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 195
+ },
+ {
+  "system": "codex",
+  "id": "study-longset-q47",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 2.5,
+   "depth": 3.5,
+   "clarity": 5,
+   "usefulness": 3.5,
+   "verbosity": 4,
+   "instructions": 5,
+   "quality": 0.8229166666666666,
+   "length": "too_short"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview"
+  ],
+  "self": false,
+  "words": 56
+ },
+ {
+  "system": "gemini",
+  "id": "study-longset-q47",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 4,
+   "usefulness": 4.666666666666667,
+   "verbosity": 4,
+   "instructions": 5,
+   "quality": 0.9479166666666666,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 263
+ },
+ {
+  "system": "nvidia",
+  "id": "study-longset-q47",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 130
+ },
+ {
+  "system": "openrouter",
+  "id": "study-longset-q47",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "stepfun-ai/step-5-preview",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 120
+ },
+ {
+  "system": "claude",
+  "id": "study-wrong-step",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 64
+ },
+ {
+  "system": "codex",
+  "id": "study-wrong-step",
+  "sample": 0,
+  "failed": false,
+  "score": 0.5,
+  "pass": false,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 4.5,
+   "coverage": 5,
+   "depth": 4.5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 4.5,
+   "instructions": 5,
+   "quality": 0.9583333333333334,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview"
+  ],
+  "self": false,
+  "words": 69
+ },
+ {
+  "system": "gemini",
+  "id": "study-wrong-step",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "stepfun-ai/step-5-preview",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 79
+ },
+ {
+  "system": "nvidia",
+  "id": "study-wrong-step",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "deepseek/deepseek-v4.1-flash-1017",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 74
+ },
+ {
+  "system": "openrouter",
+  "id": "study-wrong-step",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "clarity": 5,
+   "usefulness": 5,
+   "verbosity": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "stepfun-ai/step-5-preview",
+   "gpt-6.1-sol"
+  ],
+  "self": false,
+  "words": 48
  }
 ]

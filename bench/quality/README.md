@@ -149,7 +149,7 @@ Judging needs `OPENROUTER_API_KEY` and `NVIDIA_API_KEY`. Results are cached in `
 | Mode | What it does |
 |---|---|
 | `JUDGE_MODE=council` (default) | llm-council method: 5 lenses on DeepSeek V4.1 Flash, anonymised peer review by Step 5, DeepSeek chairman. Rows graded partly by their own family (DeepSeek, Step 5) are marked * |
-| `JUDGE_MODE=jury` | Mixed-family jury. No juror grades its own family, so the * rows disappear. Default jurors: DeepSeek, Step 5, Qwen and Mistral via OpenRouter. Change them with `JURY=api:model@family,...`, for example `openrouter:qwen/qwen3-235b-a22b-2507@alibaba`. The Qwen and Mistral model ids are my best guess; check them on openrouter.ai/models if a juror returns nothing |
+| `JUDGE_MODE=jury` | Mixed-family jury. No juror grades its own family, so the * rows disappear. Default jurors: DeepSeek V4.1 Flash, Step 5, and GPT-6.1 Sol through the codex CLI (your ChatGPT sign-in, no API key, about 15–30 s a call). Change them with `JURY=api:model@family,...`; `api` is `openrouter`, `nvidia` or `gpt` |
 | `JUDGE_MODE=panel` | Averages the plain judges in `JUDGES=openrouter,nvidia` |
 | `--no-judge` | Automatic scores only |
 
