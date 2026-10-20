@@ -13,6 +13,11 @@ if (-not $env:PLAYWRIGHT_BROWSERS_PATH) {
     if (Test-Path -LiteralPath $bundledBrowsers) { $env:PLAYWRIGHT_BROWSERS_PATH = (Resolve-Path -LiteralPath $bundledBrowsers).Path }
 }
 New-Item -ItemType Directory -Force -Path work | Out-Null
-node e2e/run.mjs e2e/tests/90-quality-bench.spec.ts --output "work/out-bench-$Provider" *> "work/bench-$Provider.log"
-if ($LASTEXITCODE -ne 0) { throw "$Provider benchmark failed ($LASTEXITCODE); see work/bench-$Provider.log" }
-Write-Host "$Provider complete; records saved. Inspect error records before interpreting quality."
+$tag = if ($env:BENCH_VARIANT) { "$Provider@$env:BENCH_VARIANT" } else { $Provider } # A/B arms (ab.ps1) keep their own logs
+# ab.ps1 refuses to grade while this lock names a live process: the GPT juror shares codex's ChatGPT quota.
+$codexLock = Join-Path ([IO.Path]::GetTempPath()) "ai-side-panel-codex-arm.lock"
+if ($Provider -eq "codex") { Set-Content -LiteralPath $codexLock -Value $PID }
+try { node e2e/run.mjs e2e/tests/90-quality-bench.spec.ts --output "work/out-bench-$tag" *> "work/bench-$tag.log" }
+finally { if ($Provider -eq "codex") { Remove-Item -LiteralPath $codexLock -ErrorAction SilentlyContinue } }
+if ($LASTEXITCODE -ne 0) { throw "$tag benchmark failed ($LASTEXITCODE); see work/bench-$tag.log" }
+Write-Host "$tag complete; records saved. Inspect error records before interpreting quality."

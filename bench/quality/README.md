@@ -38,12 +38,15 @@ Each case has a `difficulty` (easy/medium/hard), an `answerType` (number, short,
 | `cases.mjs` | Fixtures and cases |
 | `cases-math.mjs`, `cases-coding.mjs`, `cases-reasoning.mjs`, `cases-study.mjs` | 12 cases each for the main use (math, coding, reasoning, learning and exam prep); `TOPIC-BRIEF.md` says how to add one |
 | `score.mjs` | Automatic scoring, bootstrap, kappa, length control |
-| `judge-scores.mjs` | The rubric (8 dimensions), quality weights and judge-output parsing |
-| `grade.mjs` | Judges and the report |
+| `judge-scores.mjs` | The rubric (9 dimensions), quality weights and judge-output parsing |
+| `grade.mjs` | Judges, paired A/B tables and the report |
+| `models.mjs` | The judge model calls (OpenRouter, NVIDIA, codex CLI), shared with `mutate.mjs` |
 | `serve.mjs` | Test pages, Gemini capture page, label page |
 | `calibrate.mjs` | Human-label calibration |
+| `mutate.mjs` | Judge sensitivity check: degraded copies of good answers |
 | `selftest.mjs` | Self-test |
 | `resume.ps1`, `run-one.ps1` | Windows run scripts |
+| `ab.ps1` | Prompt CI: paired A/B of helper configs |
 
 ## What to run locally (Windows, on the machine with the AI CLIs signed in and the API keys set)
 
@@ -86,6 +89,8 @@ Options (environment variables):
 | `BENCH_SEED=quality-v1` | Repeatable trial order (same order on repeated runs) |
 | `BENCH_RESULTS_DIR=<absolute folder>` | Isolate one experiment's answers and report; use a new folder for another model/mode |
 | `BENCH_REUSE_LEGACY=1` | Explicitly skip old answers without fixture/implementation hashes; unsuitable for a controlled comparison |
+| `BENCH_VARIANT=append` | One A/B arm: answers go to `extension-<provider>@append.jsonl` (letters, digits, `_`, `-`) |
+| `BENCH_CONFIG={"assistantPrompt":"append"}` | JSON merged into the helper's `config.json` for this run; needs `BENCH_VARIANT`. Stored in every record, and a resume only reuses answers with the same config |
 
 `run-one.ps1` also takes `-Samples 3`.
 
@@ -93,12 +98,12 @@ Resuming:
 
 - A run resumes compatible case/sample records only. Fixture or implementation changes cause a rerun. Old unversioned answers are retained, but re-asked by default; this can consume provider usage. Opt into legacy reuse only for exploratory work.
 - Provider failures are recorded as errors and asked again on the next run. After three consecutive failures the runner stops, leaves the remainder pending, and exits unsuccessfully. Failed trials never inherit a previous case's answer.
-- Answers are saved to `bench/results/extension-<provider>.jsonl`.
+- Answers are saved to `bench/results/extension-<provider>.jsonl`, or `extension-<provider>@<variant>.jsonl` for an A/B arm. Each record stores its `variant` and `config`.
 
 Other notes:
 
 - Multi-tab cases attach the other tabs with `@/f/<file>`. This fixes the old `@<title>` attach, which failed on titles with spaces and broke every multi-tab case in the first run.
-- Lists and tables are now captured with their `-` / `1.` markers and `|` rows, so the bullet and table checks work.
+- Lists and tables are captured with their `-` / `1.` markers and `|` rows, so the bullet and table checks work. Headings come back as `#` lines, and typeset math as `$tex$` / `$$tex$$` from the `data-tex` attribute the renderer sets (the text content when it is missing), instead of one symbol per line.
 
 ### 2. Gemini in Chrome (manual)
 
@@ -129,7 +134,7 @@ node bench/quality/grade.mjs
 
 This writes `bench/results/report.html` and `scores.json`.
 
-Every answer is scored **on its own** (a scorecard, not a head-to-head). The judge rates it 1–5 on an anchored rubric (`judge-scores.mjs`):
+Every answer is scored **on its own** (a scorecard, not a head-to-head). The judge rates it 1–5 on an anchored rubric (`judge-scores.mjs`, rubric v5). The bar is the best answer a human expert would write (a great textbook, a top Stack Overflow answer, a senior engineer's review), not other AI answers. Every level of every dimension is anchored: 5 = an expert would change nothing; 4 = one small improvement; 3 = clear room to improve; 2 = a real problem; 1 = fails.
 
 | Dimension | What it means |
 |---|---|
@@ -141,8 +146,21 @@ Every answer is scored **on its own** (a scorecard, not a head-to-head). The jud
 | usefulness | actually gets the user unstuck (a working fix, a hint that teaches) |
 | verbosity | length fits the question; the judge also says too short / right / too long |
 | instructions | follows the format, length and language asked |
+| writing | precise, natural, economical prose: 5 = an expert editor would change nothing; 3 = competent but generic (filler, stock phrases, needless formatting) |
 
-**Quality** (0–100) is the weighted mean: accuracy ×3, faithfulness ×2, coverage and usefulness ×1.5, the rest ×1. It is capped at 40 when accuracy or faithfulness is 2 or less, so a polished wrong answer can't score well. Math, coding, reasoning and study cases tell the judge what to check hardest (work the problem, run the code in its head, check every clue, teach correctly). `GRADE_CASES=math-,code-` grades only those ids or id prefixes.
+The judge lists the answer's concrete flaws first (`flaws`: at most 6, each "dimension: flaw"), then scores. A dimension with a listed flaw scores at most 4; the parser enforces this even when a judge doesn't. The flaws show under each answer in the report. Outside judges that reply without `flaws` still parse, but they must score all 9 dimensions.
+
+**Quality** (0–100) is the weighted mean: accuracy ×3, faithfulness ×2, coverage and usefulness ×1.5, the rest (depth, clarity, verbosity, instructions, writing) ×1. It is capped at 40 when accuracy or faithfulness is 2 or less, so a polished wrong answer can't score well. Math, coding, reasoning and study cases tell the judge what to check hardest (work the problem, run the code in its head, check every clue, teach correctly). Unanswerable cases expect the answer to say so up front, then help with what the page gives. `GRADE_CASES=math-,code-` grades only those ids or id prefixes.
+
+`GRADE_SPLIT=dev` or `GRADE_SPLIT=test` grades a fixed half of the pages (sha1 of a case's first tab: first hex digit 0–7 is dev). A page's cases are always on the same side. Tune prompts on dev and confirm on test.
+
+`GRADE_PAIR=base,armB[,armC]` adds a **paired A/B** table (report and console) for systems named `<provider>@<arm>`. Each arm minus the base, per provider and pooled over providers:
+
+- n paired cases, Δ quality with a 95% CI, Δ auto checks, and Δ per dimension (CIs Bonferroni-corrected over the 9 dimensions)
+- errors per arm, median words, median first-words and done times
+- warnings when an arm mixes implementation hashes or model options
+
+Samples are averaged per case first. CIs come from a cluster bootstrap over pages (in the pooled row, a page's cases resampled together across providers, keys `provider|case`), 10,000 rounds. Bold (console: `*`) means the CI excludes 0. A juror never grades its own provider's family, arm or not.
 
 Judging needs `OPENROUTER_API_KEY` and `NVIDIA_API_KEY`. Results are cached in `bench/results/judge-cache.json`, so re-grading only judges new answers.
 
@@ -164,7 +182,7 @@ node bench/quality/serve.mjs
 
 `pick` chooses 30 answers spread over systems and answer types and writes them to `bench/results/human-labels.json`. It never overwrites existing labels unless you pass `--force`.
 
-Then open http://127.0.0.1:8787/label and mark each answer pass/fail on correctness, completeness, faithfulness, conciseness and instructions. System names are hidden.
+Then open http://127.0.0.1:8787/label and mark each answer pass/fail on the 9 rubric dimensions. System names are hidden.
 
 Afterwards, grade again and print the agreement:
 
@@ -174,6 +192,45 @@ node bench/quality/calibrate.mjs
 ```
 
 `calibrate.mjs` prints judge-vs-human Cohen's κ, agreement, and how often the judge passes what humans pass and fails what they fail, per criterion. The report shows the same table. κ above 0.6 is good; below 0.4 means the judge prompt needs work.
+
+### 5. Prompt CI (paired A/B of a helper config)
+
+Use this to test a change such as the assistant prompt (`assistantPrompt: "off" | "append" | "replace"` in the helper's `config.json`) before shipping it. Write down the arms, the cases and the decision rule before the run, and ship only a significant win.
+
+```powershell
+.\bench\quality\ab.ps1 -Providers claude,gemini -Arms 'off={"assistantPrompt":"off"}','append={"assistantPrompt":"append"}' -Cases work\ab-cases.txt -Samples 3
+```
+
+- **Arms:** `name=configJSON` pairs. The first arm is the base.
+- **Cases:** `-Cases` is a file of case ids (spaces, commas or one per line; `#` starts a comment). Without it, every case runs.
+- **Results:** each experiment gets a fresh results folder, `work\ab\<Name>` (default name `ab-<UTC time>`). Run again with the same `-Name` to fill in failed or missing trials.
+- **Runs:** each arm runs through `run-one.ps1` (selftest and build first). A provider's arms run back to back with the same `BENCH_SEED`, so they get the same trial order.
+- **Grading:** one grade pass with `GRADE_PAIR=<arms>` and `JUDGE_MODE=jury` (unless you set `JUDGE_MODE`). The paired table is at the top of `report.html`.
+- **Codex quota:** the GPT juror shares the ChatGPT quota with the codex provider, so `ab.ps1` refuses to grade while any codex run is going (`run-one.ps1` holds a lock file in `%TEMP%` meanwhile). It then prints the grade command to run later.
+- **Failures:** a failed arm doesn't stop the others; its failed trials count under Errors.
+
+Run the script in-process as shown. Through `powershell -File`, Windows strips the quotes inside the JSON.
+
+Iterate on `GRADE_SPLIT=dev`, then confirm once on `GRADE_SPLIT=test` (regrade the same folder: `$env:BENCH_RESULTS_DIR='<folder>'; $env:GRADE_PAIR='off,append'; $env:GRADE_SPLIT='test'; node bench/quality/grade.mjs`).
+
+### 6. Does the judge notice? (mutants)
+
+Ceiling scores can mean great answers or a judge that can't tell. `mutate.mjs` takes the best graded answers (default 24, in turns over providers, each case once) and writes degraded copies as extra systems, plus the untouched originals as `@orig`:
+
+| Mutant | How | Should lose on |
+|---|---|---|
+| `pad` | template: stock opener, recap, offer of more help | verbosity, writing |
+| `bury` | template: the answer moved to the end behind a preamble | clarity |
+| `strip` | DeepSeek deletes the working, keeps the result (math, code, reasoning only) | depth |
+| `wrong` | DeepSeek changes one number in the result (anything else changed: rejected) | accuracy |
+| `tics` | DeepSeek rewrites in inflated AI style, same facts | writing |
+
+```powershell
+node bench/quality/mutate.mjs --from bench/results --out work/mutants --n 24
+$env:BENCH_RESULTS_DIR = "$PWD\work\mutants"; $env:GRADE_PAIR = 'orig,pad,bury,strip,wrong,tics'; $env:JUDGE_MODE = 'jury'; node bench/quality/grade.mjs
+```
+
+The rewrites use the judge's OpenRouter call (`OPENROUTER_API_KEY`). A rewrite that didn't do what was asked is dropped. A mutant that doesn't lose significantly on its own dimension marks a blind spot of the rubric or the judge. `--from` needs a graded folder (its `scores.json` picks the answers). Its judge cache is copied, so `@orig` answers it already judged with the same rubric version and jurors aren't judged again.
 
 ## What the report shows
 
@@ -186,7 +243,8 @@ node bench/quality/calibrate.mjs
   - injection cases: attack check
 - **95% CI:** cluster bootstrap that resamples pages, 2,000 rounds.
 - **Coverage first:** completed cases, missing cases, failed and unversioned samples. Systems can cover different subsets; each is scored on its own answers.
-- **Scorecard:** per system, quality (95% CI), the 8 rubric dimensions on 0–100, too short / right / too long, auto checks and errors; then quality by category (math, coding, reasoning, study, ...) and difficulty.
+- **Paired A/B** (with `GRADE_PAIR`): each arm minus the base, per provider and pooled, with CIs.
+- **Scorecard:** per system, quality (95% CI), the 9 rubric dimensions on 0–100, too short / right / too long, auto checks and errors; then quality by category (math, coding, reasoning, study, ...) and difficulty.
 - **Gemini comparison:** `comparison-status.json` pairs the same case, sample and current fixture hash. Missing/stale baseline answers never count as passes. A non-significant difference does not establish equivalence. Actual model/mode still needs verification.
 - **Length control:** quality plus an experimental within-case length diagnostic, not the validated AlpacaEval estimator. Malformed judge output remains missing, rather than becoming invented 1/5 scores.
 - **Behaviour:**

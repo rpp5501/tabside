@@ -37,7 +37,9 @@ export function validateSelection(cases, ids, samples, providers) {
 }
 export function reusable(record, current, { reuseLegacy = false } = {}) {
   if (!record.suiteHash || !record.implementationHash) return reuseLegacy;
-  return record.suiteHash === current.suiteHash && record.implementationHash === current.implementationHash;
+  // An A/B arm's extra helper config must match too (records from before configs ran with none).
+  return record.suiteHash === current.suiteHash && record.implementationHash === current.implementationHash
+    && JSON.stringify(record.config ?? {}) === JSON.stringify(current.config ?? {});
 }
 export function orderedTrials(trials, seed) {
   return [...trials].sort(([a, sa], [b, sb]) => hash(`${seed}|${a.id}|${sa}`).localeCompare(hash(`${seed}|${b.id}|${sb}`)));
