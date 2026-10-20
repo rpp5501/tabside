@@ -221,6 +221,31 @@ function renderSummary() {
   $("controls-dot").className = `dot ${state.status[state.provider]?.signIn ?? "unknown"}`;
 }
 $("controls-toggle")?.addEventListener("click", () => setCollapsed(!document.body.classList.contains("controls-collapsed")));
+
+// ---- zoom: trackpad pinch (Chrome sends it as wheel + ctrlKey), Ctrl +/-/0; the side panel has no browser zoom of its own ----
+const ZOOM_KEY = "panelZoom", ZOOM_MIN = 0.7, ZOOM_MAX = 2;
+let zoom = 1, zoomSave = 0;
+function setZoom(z, save = true) {
+  zoom = Math.round(Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, z)) * 100) / 100;
+  document.documentElement.style.zoom = zoom === 1 ? "" : String(zoom);
+  if (!save) return;
+  clearTimeout(zoomSave); // a pinch is dozens of events: store once it settles
+  zoomSave = setTimeout(() => Promise.resolve(isMock ? localStorage.setItem(ZOOM_KEY, String(zoom)) : chrome.storage?.local?.set({ [ZOOM_KEY]: zoom })).catch(() => {}), 300);
+}
+addEventListener("wheel", (e) => {
+  if (!e.ctrlKey) return;
+  e.preventDefault();
+  setZoom(zoom * Math.exp(-e.deltaY / 100));
+}, { passive: false });
+addEventListener("keydown", (e) => {
+  if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+  const step = { "=": 1.1, "+": 1.1, "-": 1 / 1.1, "0": 0 }[e.key];
+  if (step === undefined) return;
+  e.preventDefault();
+  setZoom(step ? zoom * step : 1);
+});
+Promise.resolve(isMock ? Number(localStorage.getItem(ZOOM_KEY)) : chrome.storage?.local?.get(ZOOM_KEY).then((r) => r?.[ZOOM_KEY]))
+  .then((z) => { if (z > 0) setZoom(z, false); }, () => {});
 (async () => {
   let saved;
   try { saved = isMock ? localStorage.getItem(COLLAPSE_KEY) : (await chrome.storage?.local?.get([COLLAPSE_KEY]))?.[COLLAPSE_KEY]; } catch {}
