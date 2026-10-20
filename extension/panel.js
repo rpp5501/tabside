@@ -245,7 +245,7 @@ addEventListener("keydown", (e) => {
   e.preventDefault();
   setZoom(step ? zoom * step : 1);
 });
-Promise.resolve(isMock ? Number(localStorage.getItem(ZOOM_KEY)) : chrome.storage?.local?.get(ZOOM_KEY).then((r) => r?.[ZOOM_KEY]))
+Promise.resolve(isMock ? Number(localStorage.getItem(ZOOM_KEY)) : chrome.storage?.local?.get([ZOOM_KEY]).then((r) => r?.[ZOOM_KEY]))
   .then((z) => { if (z > 0) setZoom(z, false); }, () => {});
 (async () => {
   let saved;

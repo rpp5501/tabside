@@ -20,6 +20,7 @@ async function harness({ saved = {}, get, set, render = renderMarkdown, post, qu
       get: async keys => {
         if (keys[0] === "lastProvider") return { lastProvider: saved.lastProvider }; // panel startup; not a settings read
         if (keys[0] === "controlsCollapsed") return {}; // panel startup (collapsed header); not a settings read
+        if (keys[0] === "panelZoom") return {}; // panel startup (saved zoom); not a settings read
         reads.push(keys); return get ? get(keys) : saved;
       },
       set: async values => { writes.push(values); if (set) await set(values); Object.assign(saved, values); },
