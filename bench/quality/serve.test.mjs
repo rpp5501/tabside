@@ -20,7 +20,7 @@ test("worksheet preserves repeats/metadata, marks blocked trials and rejects bad
     const html = await request(base + "/capture").then(r => r.text());
     for (const [, script] of html.matchAll(/<script>([\s\S]*?)<\/script>/g)) assert.doesNotThrow(() => new Script(script));
     const embedded = JSON.parse(html.match(/const CASES = (.*);/)[1]);
-    assert.equal(embedded.length, 168);
+    assert.equal(embedded.length, CASES.length);
     assert.ok(embedded.every(c => !("reference" in c) && !("checks" in c)));
     const id = CASES[0].id;
     for (const sample of [0, 1, 2]) {
@@ -37,7 +37,7 @@ test("worksheet preserves repeats/metadata, marks blocked trials and rejects bad
     assert.equal(stored[1].suiteHash.length,64);
     assert.ok(failed(stored[3]));
     assert.equal(JSON.parse(readFileSync(join(resultsDir,"gemini-in-chrome.json"),"utf8"))[id].answer,"synthetic answer 0");
-    assert.equal((await request(base + "/api/benchmark").then(r=>r.json())).cases,168);
+    assert.equal((await request(base + "/api/benchmark").then(r=>r.json())).cases,CASES.length);
     assert.equal((await request(base + "/f/cases.mjs")).status,404);
   } finally {
     if (server) { server.closeAllConnections(); await new Promise(resolve=>server.close(resolve)); }
