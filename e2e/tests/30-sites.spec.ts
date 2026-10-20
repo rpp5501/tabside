@@ -136,6 +136,19 @@ test("code blocks: line breaks and indentation", async ({ ext, s }) => {
   expect.soft(t.all.includes("def secret_fn():\n    if ready:\n        return 4217"), `code: newlines/indentation preserved (got ${JSON.stringify((t.pages[0] ?? "").slice(-160))})`).toBe(true);
 });
 
+test("math markup: each formula once, as the page's TeX or linear MathML, not flattened glyphs", async ({ ext, s }) => {
+  const { panel, tabId } = await setup(ext, `${s.a}/math.html`);
+  const t = await ask(ext, panel, "math", "What is the derivative on this page?");
+  await facts(ext, panel, "math", t, ["MATH-INTRO-FACT",
+    "$10^{-k}$", "$$0.999999999\\ldots=1$$", // MathJax 2: <script type="math/tex">
+    "$\\frac{dy}{dx}$", "$y'''$", // MathJax 4: data-latex
+    "(dy)/(dx)", // MathJax 3: assistive MathML only
+    "$\\frac{a}{b}$", "$\\sqrt{x}$", // KaTeX annotation
+    "$$x={\\frac {-b\\pm {\\sqrt {b^{2}-4ac}}}{2a}},$$", "$a$"], // Wikipedia annotation, {\displaystyle ...} removed
+  ["10−k", "𝑑", "\\displaystyle"], tabId); // rendered glyph copies
+  expect.soft((t.pages[0] ?? "").split("\\frac{a}{b}").length - 1, "math: the KaTeX formula comes once").toBe(1);
+});
+
 test("non-UTF8 (windows-1252, Shift_JIS), RTL, CJK, emoji", async ({ ext, s }) => {
   const { page, panel, tabId } = await setup(ext, `${s.a}/intl.html`);
   const t = await ask(ext, panel, "intl-utf8", "Translate this page.");
