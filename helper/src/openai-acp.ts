@@ -13,7 +13,14 @@ const images = options.has("images"), reasoning = options.has("reasoning");
 const extra = (() => { try { return JSON.parse(process.env.AISP_API_EXTRA || "{}"); } catch { return {}; } })(); // merged into every request body
 type Part = { type: "text"; text: string } | { type: "image_url"; image_url: { url: string } };
 type Message = { role: "user" | "assistant"; content: string | Part[]; reasoning_details?: unknown[] };
-const sessions = new Map<string, { messages: Message[]; abort?: AbortController; effort?: string }>();
+const sessions = new Map<string, { messages: Message[]; abort?: AbortController; effort?: string; system?: string }>();
+// ACP systemPrompt (append mode only): the system message of every request; the client sends it again on resume, so it is not saved.
+function systemText(params: { systemPrompt?: { mode?: string; content?: { type?: string; text?: string }[] } | null } | undefined): string | undefined {
+  const p = params?.systemPrompt;
+  if (!p) return undefined;
+  if (p.mode !== "append" || !Array.isArray(p.content) || p.content.some(b => b?.type !== "text")) throw Object.assign(new Error("Unsupported systemPrompt: append mode with text only"), { code: -32602 });
+  return p.content.map(b => b.text).join("\n\n");
+}
 // The Reasoning dropdown (OpenRouter reasoning.effort); the panel remembers the choice per provider and re-applies it.
 const EFFORTS = ["low", "medium", "high"], DEFAULT_EFFORT = "medium";
 // Reasoning tokens count toward max_tokens: 4096 ran out mid-thought on multi-step math, leaving no answer.
@@ -54,7 +61,7 @@ async function prompt(sessionId: string, blocks: Parameters<typeof parts>[0]): P
     const response = await fetch(url, {
       method: "POST", signal: abort.signal,
       headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json", Accept: "text/event-stream" },
-      body: JSON.stringify({ model, messages: session.messages, stream: true, max_tokens: MAX_TOKENS, temperature: 0.5, top_p: 1, ...(reasoning ? { reasoning: { enabled: true, effort: session.effort ?? DEFAULT_EFFORT } } : {}), ...extra }),
+      body: JSON.stringify({ model, messages: session.system ? [{ role: "system", content: session.system }, ...session.messages] : session.messages, stream: true, max_tokens: MAX_TOKENS, temperature: 0.5, top_p: 1, ...(reasoning ? { reasoning: { enabled: true, effort: session.effort ?? DEFAULT_EFFORT } } : {}), ...extra }),
     });
     if (!response.ok || !response.body) throw new Error(`${model}: HTTP ${response.status} ${(await response.text()).slice(0, 300)}`);
     let buffer = "";
@@ -92,8 +99,8 @@ async function prompt(sessionId: string, blocks: Parameters<typeof parts>[0]): P
 
 async function handle(m: { id?: number | string; method: string; params?: any }): Promise<unknown> {
   switch (m.method) {
-    case "initialize": return { protocolVersion: 1, agentCapabilities: { promptCapabilities: { image: images, audio: false, embeddedContext: true }, sessionCapabilities: { close: {}, resume: {} } }, authMethods: [] };
-    case "session/new": { const sessionId = randomUUID(); sessions.set(sessionId, { messages: [] }); save(sessionId); return { sessionId, configOptions: configOptionsFor(sessionId) }; }
+    case "initialize": return { protocolVersion: 1, agentCapabilities: { promptCapabilities: { image: images, audio: false, embeddedContext: true }, sessionCapabilities: { close: {}, resume: {}, systemPrompt: {} } }, authMethods: [] };
+    case "session/new": { const system = systemText(m.params), sessionId = randomUUID(); sessions.set(sessionId, { messages: [], system }); save(sessionId); return { sessionId, configOptions: configOptionsFor(sessionId) }; }
     case "session/set_config_option": {
       const session = sessions.get(String(m.params?.sessionId));
       if (!session) throw new Error("Unknown session");
@@ -102,12 +109,13 @@ async function handle(m: { id?: number | string; method: string; params?: any })
       return { configOptions: configOptionsFor(m.params.sessionId) };
     }
     case "session/resume": {
-      const id = String(m.params?.sessionId ?? "");
+      const id = String(m.params?.sessionId ?? ""), system = systemText(m.params);
       if (!sessions.has(id)) {
         let messages: Message[] = [];
         try { messages = JSON.parse(readFileSync(historyFile(id), "utf8")); } catch { /* unknown or pruned: continue without earlier turns */ }
         sessions.set(id, { messages });
       }
+      sessions.get(id)!.system = system;
       return reasoning ? { configOptions: configOptionsFor(id) } : {};
     }
     case "session/prompt": return prompt(m.params.sessionId, m.params.prompt ?? []);

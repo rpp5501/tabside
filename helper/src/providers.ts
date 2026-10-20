@@ -5,6 +5,7 @@ import { delimiter, dirname, isAbsolute, join, resolve } from "node:path";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import type { ProviderId, ProviderStatus, SignInState } from "../../shared/protocol.js";
+import { GUIDE } from "./guide.js";
 
 export const PROVIDER_IDS: ProviderId[] = ["claude", "codex", "gemini", "nvidia", "openrouter"];
 export interface Command { command: string; args: string[] }
@@ -101,14 +102,18 @@ export function adapterEnvironment(pcAccess = true, provider?: ProviderId): Node
   const api = provider && API_PROVIDERS[provider];
   if (api) env[api.key] = apiKey(api.key); // only that provider's own key
   if (api?.extra) env.AISP_API_EXTRA = JSON.stringify(api.extra); // extra request fields (e.g. OpenRouter provider routing)
-  if (!pcAccess && provider === "codex") {
-    env.INITIAL_AGENT_MODE = "read-only";
-    env.CODEX_CONFIG = JSON.stringify({
+  if (provider === "codex") {
+    // Codex has no ACP systemPrompt; developer instructions are its equivalent channel.
+    env.CODEX_CONFIG = JSON.stringify(pcAccess ? { developer_instructions: GUIDE } : {
+      developer_instructions: GUIDE,
       approval_policy: "never",
       sandbox_mode: "read-only",
       mcp_servers: {},
       features: { plugins: false, shell_tool: false, unified_exec: false },
+      // Without this every panel chat lists the user's coding skills (~30k characters), and Codex announces using them.
+      skills: { include_instructions: false, bundled: { enabled: false } },
     });
+    if (!pcAccess) env.INITIAL_AGENT_MODE = "read-only";
   }
   return env;
 }

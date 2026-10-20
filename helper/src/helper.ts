@@ -11,6 +11,13 @@ import { contextBudget, loadConfig, PROVIDER_IDS, providerStatuses } from "./pro
 import { buildDocumentContext, buildScannedPageBlocks, buildWholeDocument } from "./docs/context.js";
 import { since, timing } from "./timing.js";
 import { GeminiPreparation } from "./prepare-gemini.js";
+import { GUIDE } from "./guide.js";
+
+// The panel guide rides on session/new, resume and load where the adapter takes a system prompt; Codex reads it from
+// its config (providers.ts); any other adapter gets it once in the chat's first turn.
+const systemPrompt = (adapter: Adapter) => adapter.capabilities.sessionCapabilities?.systemPrompt
+  ? { systemPrompt: { mode: "append", content: [{ type: "text" as const, text: GUIDE }] } } : {};
+const guided = (adapter: Adapter) => adapter.provider === "codex" || !!adapter.capabilities.sessionCapabilities?.systemPrompt;
 
 interface Session {
   adapter: Adapter;
@@ -28,6 +35,7 @@ interface Session {
   pcAccess: boolean;
   promptStarted?: number; // set until the first reply text, for the timing log
   saved?: boolean; // a turn finished, so the agent has stored the chat (Codex keeps nothing before that)
+  messageId?: string; // of the last reply text in this turn
 }
 
 const LEAN_DISALLOWED_TOOLS = [
@@ -373,7 +381,7 @@ export class Helper {
         if (session.adapter.connection.signal.aborted) await session.adapter.stopped;
         const adapter = await this.adapter(session.adapter.provider);
         const request = {
-          sessionId: session.remoteId, cwd: session.cwd, mcpServers: this.mcpServers(id, adapter),
+          sessionId: session.remoteId, cwd: session.cwd, mcpServers: this.mcpServers(id, adapter), ...systemPrompt(adapter),
           ...(!session.pcAccess && session.adapter.provider === "claude" ? {
             _meta: { claudeCode: { options: {
               settingSources: [], strictMcpConfig: true,
@@ -435,7 +443,7 @@ export class Helper {
     const session: Session = { adapter, remoteId: "", cwd, busy: false, cancelled: false, suspended: false, titles: new Map(), options: [], pcAccess };
     this.sessions.set(id, session);
     try {
-      const request: NewSessionRequest = { cwd, mcpServers: this.mcpServers(id, adapter) };
+      const request: NewSessionRequest = { cwd, mcpServers: this.mcpServers(id, adapter), ...systemPrompt(adapter) };
       if (!pcAccess && provider === "claude") {
         (request as NewSessionRequest & { _meta?: unknown })._meta = { claudeCode: { options: {
           settingSources: [], strictMcpConfig: true,
@@ -497,7 +505,7 @@ export class Helper {
       };
       this.sessions.set(id, session);
       const request = {
-        sessionId: remoteSessionId, cwd, mcpServers: this.mcpServers(id, adapter),
+        sessionId: remoteSessionId, cwd, mcpServers: this.mcpServers(id, adapter), ...systemPrompt(adapter),
         ...(!session.pcAccess && session.adapter.provider === "claude" ? {
           _meta: { claudeCode: { options: {
             settingSources: [], strictMcpConfig: true,
@@ -616,7 +624,7 @@ export class Helper {
     const session = this.session(msg.sessionId);
     if (session.busy) throw new Error("A turn is already running; wait or press Stop.");
     const started = performance.now();
-    session.busy = true; session.cancelled = false; session.promptStarted = started;
+    session.busy = true; session.cancelled = false; session.promptStarted = started; session.messageId = undefined;
 
     let prompt: ContentBlock[] | undefined;
     try {
@@ -753,13 +761,15 @@ export class Helper {
         ? `<answer-style>\nFollow these instructions for every answer in this chat until told otherwise:\n${style}\n</answer-style>\n\n`
         : "The answer-style instructions given earlier in this chat no longer apply; answer normally.\n\n";
       if (style !== priorStyle) newlySent.push(["style", style]);
+      const guide: ContentBlock[] = guided(session.adapter) || sent.has("guide") ? [] : [{ type: "text", text: `<panel-guide>\n${GUIDE}\n</panel-guide>` }];
+      if (guide.length) newlySent.push(["guide", "sent"]);
       const context = styleNote + pageHint + (included.length ? `The text of the user's browser tab${included.length > 1 ? "s" : ""} (id ${included.join(", ")}) is included below; answer from it.\n\n` : "") +
         (pageTabIds.length ? `The user attached browser tab ids: ${pageTabIds.join(", ")}. Read them with the get_page_text tool of the aisp_browser MCP server; these ids are tabs in the user's own browser, which no other browser tool can see.\n\n` : "") +
         notes.map(n => n + "\n\n").join("");
       // Large context goes first and the question last, so the provider can cache the prefix.
       const large = pageBlocks.length > 0 || pdfBlocks.length > 0;
-      prompt = large ? [{ type: "text", text: citationInstruction + context }, ...pageBlocks, ...pdfBlocks, ...otherBlocks, { type: "text", text: msg.text }]
-        : [{ type: "text", text: citationInstruction + context + msg.text }, ...otherBlocks];
+      prompt = large ? [...guide, { type: "text", text: citationInstruction + context }, ...pageBlocks, ...pdfBlocks, ...otherBlocks, { type: "text", text: msg.text }]
+        : [...guide, { type: "text", text: citationInstruction + context + msg.text }, ...otherBlocks];
       // A Stop during the awaits above reached the agent before this prompt existed, so the agent would ignore it.
       if (session.cancelled) { this.send({ type: "turn_done", sessionId: msg.sessionId, stopReason: "cancelled" }); return; }
       timing(`${session.adapter.provider} prompt prepared ${since(started)}`);
@@ -798,7 +808,13 @@ export class Helper {
       if (session.promptStarted !== undefined && u.sessionUpdate === "agent_message_chunk") {
         timing(`${provider} first words ${since(session.promptStarted)}`); session.promptStarted = undefined;
       }
-      this.send({ type: u.sessionUpdate === "agent_message_chunk" ? "text_delta" : "thought_delta", sessionId, text: u.content.text });
+      let text = u.content.text;
+      if (u.sessionUpdate === "agent_message_chunk" && u.messageId) {
+        // A second message in one turn (Codex sends a progress note, then the answer) starts a new paragraph instead of running on.
+        if (session.messageId && session.messageId !== u.messageId) text = "\n\n" + text;
+        session.messageId = u.messageId;
+      }
+      this.send({ type: u.sessionUpdate === "agent_message_chunk" ? "text_delta" : "thought_delta", sessionId, text });
     } else if (u.sessionUpdate === "usage_update") {
       process.stderr.write(`[usage_update] ${JSON.stringify(u)}\n`);
     } else if (u.sessionUpdate === "config_option_update") {

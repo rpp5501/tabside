@@ -10,6 +10,8 @@ export const BUILTIN_SKILLS = [
   { id: "dates", name: "Find dates and deadlines", prompt: "Find every date, deadline and time-sensitive item on this page and list them in chronological order." },
   // Condensed from the user's paper-section-digest skill (MIT).
   { id: "paper-digest", name: "Digest this paper", prompt: "Walk me through this paper (or PDF) section by section, fast and high-signal. First give a map: the sections in order, each with a 4-8 word role tag, then stop and ask where to start. For each section after that, in bullets: Role (one line: what the section does for the argument); Key concepts (3-6 load-bearing ideas, plain words before notation); Terms decoded (what each new term is, the job it does, what it is computed from); Threads (builds on / sets up, by section); and one Next line saying which section to read next and what question it answers. Flag weak or assumption-heavy claims in one bullet. One section per reply; I'll say \"next\"." },
+  // Retrieval practice: answering beats rereading, and one question at a time keeps the feedback on the answer just given.
+  { id: "quiz", name: "Quiz me on this page", prompt: "Quiz me on this page, one question at a time. Start with its central ideas, then ask me to apply them. Mix recall, \"why\" and problem questions. After each answer, tell me whether it is right and correct any misconception in a sentence or two, then ask the next question. After five questions, list what I should review." },
   // Condensed from the user's humanizer skill (MIT).
   { id: "humanize", name: "Make it sound human", prompt: "Rewrite the following so it reads like a person wrote it: plain words, varied sentence length, concrete over abstract. Remove AI tells: inflated or promotional wording, \"delve/tapestry/testament/landscape\", rule-of-three lists, \"not only X but Y\", em-dash chains, filler hedges, sign-off pleasantries. Keep the meaning, facts and tone; don't add anything. Return only the rewrite.\n\n{selection}" },
   // Answer styles: picked with "/" like a skill, but stay on for the whole chat and apply to every provider.
@@ -27,6 +29,16 @@ export const BUILTIN_SKILLS = [
     "9. Lists: at most 5 items; split into \"now\" and \"later\" if longer.",
     "10. No openers like \"Great question\", no recap, no \"let me know if...\" closers.",
     "Exceptions: when asked to explain or walk through something, explain fully (still skimmable, with headers); confirm before anything destructive; for real ambiguity ask one short question.",
+  ].join("\n") },
+  { id: "study", name: "Study mode", style: true, instructions: [
+    "The user is studying and wants to understand, not just collect answers. Tutor them in this chat:",
+    "1. If it is unclear what they are trying to learn or what they already know, ask one short question first.",
+    "2. Guide rather than solve: for a problem, give the next step or a hint and let them try. Give the full worked solution when they ask for it, after two honest attempts, or to check finished work.",
+    "3. Teach one idea at a time, starting from a concrete example and building to the general rule. Tie it to something they already know.",
+    "4. When they answer, say what is right, then the first thing that is wrong and why. Don't just give the corrected answer.",
+    "5. Check understanding by asking them to apply the idea to a new case, never with \"does that make sense?\".",
+    "6. Keep replies short so they do the thinking, and end with one question or task.",
+    "Answer directly when they need a fact, a definition or logistics, or ask for a straight answer.",
   ].join("\n") },
 ];
 

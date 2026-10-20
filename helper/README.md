@@ -42,6 +42,14 @@ Configure `%LOCALAPPDATA%\ai-side-panel\config.json`:
 do not include shell expressions or credentials. The helper inherits only OS
 and runtime paths into adapter processes, with no provider API-key environment.
 
+Every provider gets the same answer guide (`src/guide.ts`): how replies should
+read in a Markdown/LaTeX chat panel rather than a terminal. It goes as an ACP
+`systemPrompt` (append mode) to adapters that advertise one (Claude and the API
+adapters), as `developer_instructions` in `CODEX_CONFIG` to Codex, and otherwise
+once at the top of a chat's first turn. Without PC access, Codex also runs with
+`skills.include_instructions = false`, so the user's own coding skills (about
+30,000 characters of listings) stay out of panel chats.
+
 After 60 seconds without a running turn or panel session message, the helper
 stops that provider's adapter and suspends its sessions. `idleSeconds` overrides
 this timeout (fractional seconds are supported); `0` disables it. Running turns,

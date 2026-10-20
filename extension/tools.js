@@ -321,6 +321,32 @@ function extractPageTextInContent(maxChars) {
   const BREAK = "\u0001"; // structural line break, merged with surrounding spaces at the end; real newlines in <pre> stay
   const out = [];
   let lead = null; // walked first, then skipped in the body pass
+  // Math reads as TeX. Rendered glyphs flatten x² to "x2", and KaTeX, MathJax and Wikipedia repeat each formula in a
+  // hidden MathML or TeX copy, so the plain walk gave garbled duplicates.
+  const math = (tex, display) => out.push(display ? `${BREAK}$$${tex}$$${BREAK}` : `$${tex}$`);
+  const mathml = (n) => { // MathML without a TeX annotation (MathJax 3 assistive MathML, native MathML)
+    const k = [...n.children].map(mathml);
+    switch (n.localName) {
+      case "mi": case "mn": case "mo": case "ms": return n.textContent.trim();
+      case "mtext": return `\\text{${n.textContent}}`;
+      case "mfrac": return `\\frac{${k[0]}}{${k[1]}}`;
+      case "msqrt": return `\\sqrt{${k.join(" ")}}`;
+      case "mroot": return `\\sqrt[${k[1]}]{${k[0]}}`;
+      case "msup": return `{${k[0]}}^{${k[1]}}`;
+      case "msub": return `{${k[0]}}_{${k[1]}}`;
+      case "msubsup": case "munderover": return `{${k[0]}}_{${k[1]}}^{${k[2]}}`;
+      case "munder": return `\\underset{${k[1]}}{${k[0]}}`;
+      case "mover": return `\\overset{${k[1]}}{${k[0]}}`;
+      case "mtable": return `\\begin{matrix} ${k.join(" \\\\ ")} \\end{matrix}`;
+      case "mtr": case "mlabeledtr": return k.join(" & ");
+      case "annotation": case "annotation-xml": case "mphantom": return "";
+      default: return k.filter(Boolean).join(" ");
+    }
+  };
+  const texOf = (m) => (m.querySelector('annotation[encoding*="tex" i]')?.textContent || m.getAttribute("alttext") || mathml(m))
+    .trim().replace(/^\{\\(?:display|text)style\s*([\s\S]*)\}$/, "$1").trim(); // Wikipedia wraps its TeX in {\displaystyle ...}
+  const renderedCopy = (n) => n.nodeType === Node.ELEMENT_NODE && (/^MathJax-Element-\d+-Frame$/.test(n.id) || n.classList?.contains("MathJax_Preview") ||
+    (n.classList?.contains("katex-html") && n.getAttribute("aria-hidden") === "true")); // MathJax 2 output (its TeX is in a script) and KaTeX glyphs
   const walk = (node, pre) => {
     if (node.nodeType === Node.TEXT_NODE) {
       out.push(pre ? node.data : node.data.replace(/\s+/g, " "));
@@ -328,7 +354,10 @@ function extractPageTextInContent(maxChars) {
     }
     if (node.nodeType !== Node.ELEMENT_NODE && node.nodeType !== Node.DOCUMENT_FRAGMENT_NODE) return;
     const tag = node.nodeName.toUpperCase();
-    if (SKIP.has(tag) || (node === lead && out.length)) return;
+    if (tag === "SCRIPT" && /^math\/tex/i.test(node.type)) { math(node.textContent.trim(), /mode\s*=\s*display/i.test(node.type)); return; }
+    if (SKIP.has(tag) || (node === lead && out.length) || renderedCopy(node)) return;
+    const formula = tag === "MATH" ? node : tag === "MJX-CONTAINER" ? node.querySelector("math") : null;
+    if (formula) { math(texOf(formula), formula.getAttribute("display") === "block"); return; }
     const block = BLOCK.test(tag);
     if (block) out.push(BREAK);
     if ((tag === "TD" || tag === "TH") && node.cellIndex > 0) out.push(" | ");

@@ -36,6 +36,13 @@ const pending = new Map<number, (result: any) => void>();
 const cancelled = new Map<string, () => void>();
 const clients = new Set<Client>();
 function send(message: unknown): void { process.stdout.write(JSON.stringify(message) + "\n"); }
+// The ACP rule: a client sends systemPrompt only to an agent that advertises it, and then on new, resume and load alike.
+function assertSystemPrompt(params: any): void {
+  if (mode === "load" || mode === "no-resume") { assert.equal(params.systemPrompt, undefined); return; }
+  assert.equal(params.systemPrompt?.mode, "append");
+  assert.equal(params.systemPrompt.content.length, 1);
+  assert.match(params.systemPrompt.content[0].text, /^You are the assistant in a browser side panel\./);
+}
 function update(sessionId: string, update: unknown): void { send({ jsonrpc: "2.0", method: "session/update", params: { sessionId, update } }); }
 function call(method: string, params: unknown): Promise<any> {
   const id = sequence++;
@@ -54,7 +61,7 @@ async function handle(m: any): Promise<void> {
       assert.equal(process.env.OPENAI_API_KEY, undefined);
       result = { protocolVersion: 1, agentCapabilities: {
         mcpCapabilities: mode === "stdio" || mode === "no-capabilities" ? undefined : { http: true, sse: false },
-        loadSession: mode !== "no-resume", sessionCapabilities: mode === "load" || mode === "no-resume" ? {} : { resume: {}, close: {} },
+        loadSession: mode !== "no-resume", sessionCapabilities: mode === "load" || mode === "no-resume" ? {} : { resume: {}, close: {}, systemPrompt: {} },
         promptCapabilities: mode === "no-capabilities" ? undefined : {
         image: mode !== "no-image", audio: mode === "audio" ? true : undefined, embeddedContext: mode !== "no-context",
       } }, authMethods: [{ id: "chat-gpt", name: "ChatGPT" }, { id: "oauth-personal", name: "Google" }] }; break;
@@ -69,6 +76,7 @@ async function handle(m: any): Promise<void> {
       assert.ok(isAbsolute(m.params.cwd));
       assert.equal(m.params.mcpServers.length, 1);
       assert.equal(m.params.mcpServers[0].name, "aisp_browser");
+      assertSystemPrompt(m.params);
       const sessionId = randomUUID(); sessions.set(sessionId, m.params.mcpServers[0]);
       configs.set(sessionId, configOptions());
       directories.set(sessionId, m.params.cwd);
@@ -82,7 +90,8 @@ async function handle(m: any): Promise<void> {
       assert.ok(sessions.delete(m.params.sessionId)); cancelled.get(m.params.sessionId)?.(); break;
     case "session/resume": case "session/load": {
       assert.equal(m.method, mode === "load" ? "session/load" : "session/resume");
-      assert.deepEqual(Object.keys(m.params).sort(), ["cwd", "mcpServers", "sessionId"]);
+      assert.deepEqual(Object.keys(m.params).filter(k => k !== "systemPrompt").sort(), ["cwd", "mcpServers", "sessionId"]);
+      assertSystemPrompt(m.params);
       if (mode === "resume-fail") {
         send({ jsonrpc: "2.0", id: m.id, error: { code: -32603, message: "Session unavailable" } }); return;
       }
@@ -142,6 +151,12 @@ async function handle(m: any): Promise<void> {
         const options = configs.get(sessionId)!;
         options.find(o => o.id === "effort")!.currentValue = "high";
         update(sessionId, { sessionUpdate: "config_option_update", configOptions: options });
+        result = { stopReason: "end_turn" }; break;
+      }
+      if (text === "two-messages") { // a progress note, then the answer, as Codex sends them
+        for (const [messageId, value] of [["m1", "Checking the page."], ["m1", " Done."], ["m2", "The answer is 4."]]) {
+          update(sessionId, { sessionUpdate: "agent_message_chunk", messageId, content: { type: "text", text: value } });
+        }
         result = { stopReason: "end_turn" }; break;
       }
       if (text === "die") process.exit(3);

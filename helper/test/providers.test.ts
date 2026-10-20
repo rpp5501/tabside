@@ -6,6 +6,7 @@ import { dirname, resolve } from "node:path";
 import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { adapterEnvironment, loadConfig, providerCommand } from "../src/providers.js";
+import { GUIDE } from "../src/guide.js";
 import { adapterInitTimeout } from "../src/acp.js";
 import { isAispBrowserToolCall, isReadOnlyAispBrowserToolCall, READ_ONLY_AISP_TOOLS } from "../src/helper.js";
 
@@ -56,10 +57,12 @@ test("adapterEnvironment disables codex shell tools when pcAccess is false", () 
   assert.equal(config.features?.shell_tool, false);
   assert.equal(config.features?.unified_exec, false);
   assert.equal(config.features?.plugins, false);
+  assert.deepEqual(config.skills, { include_instructions: false, bundled: { enabled: false } });
+  assert.equal(config.developer_instructions, GUIDE);
 
   const envWithAccess = adapterEnvironment(true, "codex");
   assert.equal(envWithAccess.INITIAL_AGENT_MODE, undefined);
-  assert.equal(envWithAccess.CODEX_CONFIG, undefined);
+  assert.deepEqual(JSON.parse(envWithAccess.CODEX_CONFIG!), { developer_instructions: GUIDE }, "PC access keeps the user's own Codex config apart from the panel guide");
 });
 
 test("Claude loads MCP tools directly without ToolSearch in either access mode", () => {

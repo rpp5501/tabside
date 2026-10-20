@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { HelperToPanel, PanelToHelper, ProviderId } from "../../shared/protocol.js";
 import { MAX_NATIVE_BYTES, splitMessage } from "../src/nm.js";
+import { GUIDE } from "../src/guide.js";
 
 async function harness(t: TestContext, mode = "normal", windowsCommand = false, idleSeconds = 0, pcAccess?: boolean) {
   const dir = await mkdtemp(join(tmpdir(), "helper-test-"));
@@ -687,3 +688,31 @@ test("process-tree cleanup kills adapter child and descendants on helper exit", 
   await until(async () => pids.every(pid => !alive(pid)));
 });
 
+
+test("the panel guide goes to an adapter that takes a system prompt on session/new, never into the turn", { timeout: 20_000 }, async t => {
+  const h = await harness(t); const sessionId = await h.session("claude"); await h.next("session_config");
+  h.send({ type: "prompt", sessionId, text: "inspect-content" });
+  assert.deepEqual(JSON.parse((await h.next("text_delta")).text), [{ type: "text", text: "inspect-content" }]); await h.next("turn_done");
+  const created = (await h.records()).find(r => r.method === "session/new");
+  assert.deepEqual(created.params.systemPrompt, { mode: "append", content: [{ type: "text", text: GUIDE }] });
+});
+
+test("without a system prompt the guide leads the first turn only; Codex has it in its config instead", { timeout: 20_000 }, async t => {
+  const h = await harness(t, "no-resume");
+  for (const provider of ["gemini", "codex"] as const) {
+    const sessionId = await h.session(provider); await h.next("session_config");
+    for (const turn of [1, 2]) {
+      h.send({ type: "prompt", sessionId, text: "inspect-content" });
+      const blocks = JSON.parse((await h.next("text_delta")).text); await h.next("turn_done");
+      const expected = provider === "gemini" && turn === 1 ? [{ type: "text", text: `<panel-guide>\n${GUIDE}\n</panel-guide>` }] : [];
+      assert.deepEqual(blocks, [...expected, { type: "text", text: "inspect-content" }], `${provider} turn ${turn}`);
+    }
+  }
+});
+
+test("a second reply message in one turn starts a new paragraph instead of running on", { timeout: 20_000 }, async t => {
+  const h = await harness(t); const sessionId = await h.session();
+  h.send({ type: "prompt", sessionId, text: "two-messages" });
+  await h.next("turn_done");
+  assert.equal(h.messages.filter(m => m.type === "text_delta").map(m => (m as { text: string }).text).join(""), "Checking the page. Done.\n\nThe answer is 4.");
+});

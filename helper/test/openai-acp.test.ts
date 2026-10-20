@@ -42,18 +42,23 @@ test("openai-acp streams answers and thoughts, sends images and history, reports
     };
   };
   start();
-  assert.equal((await call("initialize", { protocolVersion: 1 })).result.agentCapabilities.promptCapabilities.image, true);
-  const { sessionId } = (await call("session/new", { cwd: ".", mcpServers: [] })).result;
+  const init = (await call("initialize", { protocolVersion: 1 })).result.agentCapabilities;
+  assert.equal(init.promptCapabilities.image, true);
+  assert.ok(init.sessionCapabilities.systemPrompt);
+  const system = { mode: "append", content: [{ type: "text", text: "Be brief." }] };
+  assert.equal((await call("session/new", { cwd: ".", mcpServers: [], systemPrompt: { ...system, mode: "override" } })).error.code, -32602); // append only
+  const { sessionId } = (await call("session/new", { cwd: ".", mcpServers: [], systemPrompt: system })).result;
   const first = await call("session/prompt", { sessionId, prompt: [{ type: "text", text: "hi" }, { type: "image", mimeType: "image/png", data: "AAA" }] });
   assert.equal(first.result.stopReason, "end_turn");
   const updates = lines.filter(l => l.method === "session/update").map(l => [l.params.update.sessionUpdate, l.params.update.content.text]);
   assert.deepEqual(updates, [["agent_thought_chunk", "hmm"], ["agent_message_chunk", "Hel"], ["agent_message_chunk", "lo"]]);
   assert.equal(bodies[0].auth, "Bearer k123");
   assert.equal(bodies[0].body.max_tokens, 32768); // room for reasoning before the answer
-  assert.deepEqual(bodies[0].body.messages[0].content[1], { type: "image_url", image_url: { url: "data:image/png;base64,AAA" } });
+  assert.deepEqual(bodies[0].body.messages[0], { role: "system", content: "Be brief." });
+  assert.deepEqual(bodies[0].body.messages[1].content[1], { type: "image_url", image_url: { url: "data:image/png;base64,AAA" } });
   await call("session/prompt", { sessionId, prompt: [{ type: "text", text: "again" }] });
-  assert.deepEqual(bodies[1].body.messages.map((m: any) => m.role), ["user", "assistant", "user"]); // history carried
-  assert.equal(bodies[1].body.messages[1].content, "Hello");
+  assert.deepEqual(bodies[1].body.messages.map((m: any) => m.role), ["system", "user", "assistant", "user"]); // history carried
+  assert.equal(bodies[1].body.messages[2].content, "Hello");
   // Out of output tokens while reasoning: the user is told why there is no answer, and history skips the empty turn.
   const cut = lines.length, hard = await call("session/prompt", { sessionId, prompt: [{ type: "text", text: "hard sum" }] });
   assert.equal(hard.result.stopReason, "max_tokens");
@@ -65,9 +70,9 @@ test("openai-acp streams answers and thoughts, sends images and history, reports
   // A reopened chat in a fresh adapter process (panel reopened, helper restarted) resumes with its earlier turns.
   start();
   assert.ok((await call("initialize", { protocolVersion: 1 })).result.agentCapabilities.sessionCapabilities.resume);
-  assert.deepEqual((await call("session/resume", { sessionId, cwd: ".", mcpServers: [] })).result, {});
+  assert.deepEqual((await call("session/resume", { sessionId, cwd: ".", mcpServers: [], systemPrompt: system })).result, {});
   await call("session/prompt", { sessionId, prompt: [{ type: "text", text: "after reopen" }] });
-  assert.deepEqual(bodies.at(-1).body.messages.map((m: any) => m.role), ["user", "assistant", "user", "assistant", "user"]);
+  assert.deepEqual(bodies.at(-1).body.messages.map((m: any) => m.role), ["system", "user", "assistant", "user", "assistant", "user"]); // re-sent on resume, not saved
   // An unknown id (history pruned) still resumes, just without earlier turns, instead of locking the chat.
   assert.deepEqual((await call("session/resume", { sessionId: "gone", cwd: ".", mcpServers: [] })).result, {});
 });
