@@ -18,7 +18,8 @@ import * as math from "./cases-math.mjs";
 import * as coding from "./cases-coding.mjs";
 import * as reasoning from "./cases-reasoning.mjs";
 import * as study from "./cases-study.mjs";
-export const TOPICS = [math, coding, reasoning, study]; // math, coding, reasoning and study/exam-prep cases live in their own modules
+import * as depth from "./cases-depth.mjs";
+export const TOPICS = [math, coding, reasoning, study, depth]; // math, coding, reasoning, study/exam-prep and answer-depth cases live in their own modules
 
 const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;");
 const page = (title, body) => `<!doctype html><meta charset="utf-8"><title>${esc(title)}</title><body style="font:16px/1.5 system-ui;max-width:760px;margin:24px auto">${body}</body>`;

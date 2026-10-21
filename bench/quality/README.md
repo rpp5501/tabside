@@ -1,15 +1,15 @@
 # Answer quality benchmark
 
-168 cases (`cases.mjs`, plus math, coding, reasoning and study/exam-prep modules in `cases-*.mjs`) on original test pages and PDFs generated in code. Every expected answer is computed from the
+180 cases (`cases.mjs`, plus math, coding, reasoning, study/exam-prep and answer-depth modules in `cases-*.mjs`) on original test pages and PDFs generated in code. Every expected answer is computed from the
 same data the page is built from. Design and sources: [`reports/Browser assistant benchmark design.md`](../../reports/Browser%20assistant%20benchmark%20design.md).
 
 The original case mix was informed by browser-assistant usage (Comet study); the added cases emphasize math, coding and studying. Current totals:
 
 | Domain | Cases |
 |---|---|
-| Productivity | 46 |
-| Learning | 62 |
-| Shopping | 21 |
+| Productivity | 49 |
+| Learning | 70 |
+| Shopping | 22 |
 | Other | 16 |
 | Media | 8 |
 | Jobs | 7 |
@@ -37,8 +37,9 @@ Each case has a `difficulty` (easy/medium/hard), an `answerType` (number, short,
 |---|---|
 | `cases.mjs` | Fixtures and cases |
 | `cases-math.mjs`, `cases-coding.mjs`, `cases-reasoning.mjs`, `cases-study.mjs` | 12 cases each for the main use (math, coding, reasoning, learning and exam prep); `TOPIC-BRIEF.md` says how to add one |
+| `cases-depth.mjs` | 12 cases where answers differ in quality, not only correctness: explain a mechanism, hint-only requests, pages with mixed evidence, multi-step proofs (`GRADE_CASES=deep-`) |
 | `score.mjs` | Automatic scoring, bootstrap, kappa, length control |
-| `judge-scores.mjs` | The rubric (9 dimensions), quality weights and judge-output parsing |
+| `judge-scores.mjs` | The rubric (9 dimensions), quality weights, judge-output parsing and the page text judges read |
 | `grade.mjs` | Judges, paired A/B tables and the report |
 | `models.mjs` | The judge model calls (OpenRouter, NVIDIA, codex CLI), shared with `mutate.mjs` |
 | `serve.mjs` | Test pages, Gemini capture page, label page |
@@ -104,6 +105,7 @@ Other notes:
 
 - Multi-tab cases attach the other tabs with `@/f/<file>`. This fixes the old `@<title>` attach, which failed on titles with spaces and broke every multi-tab case in the first run.
 - Lists and tables are captured with their `-` / `1.` markers and `|` rows, so the bullet and table checks work. Headings come back as `#` lines, and typeset math as `$tex$` / `$$tex$$` from the `data-tex` attribute the renderer sets (the text content when it is missing), instead of one symbol per line.
+- Each answer is saved twice: `answer` is the text copied from the rendered panel (the automatic checks use it) and `raw` is the Markdown/LaTeX the model wrote (judges read it). Older records without `raw` are judged on `answer`.
 
 ### 2. Gemini in Chrome (manual)
 
@@ -134,23 +136,27 @@ node bench/quality/grade.mjs
 
 This writes `bench/results/report.html` and `scores.json`.
 
-Every answer is scored **on its own** (a scorecard, not a head-to-head). The judge rates it 1–5 on an anchored rubric (`judge-scores.mjs`, rubric v5). The bar is the best answer a human expert would write (a great textbook, a top Stack Overflow answer, a senior engineer's review), not other AI answers. Every level of every dimension is anchored: 5 = an expert would change nothing; 4 = one small improvement; 3 = clear room to improve; 2 = a real problem; 1 = fails.
+Every answer is scored **on its own** (a scorecard, not a head-to-head). The judge rates it 1–5 on an anchored rubric (`judge-scores.mjs`, rubric v6). The bar is the best answer a human expert would write (a great textbook, a top Stack Overflow answer, a senior engineer's review), not other AI answers. Every level of every dimension is anchored: 5 = an expert would change nothing; 4 = one small improvement; 3 = clear room to improve; 2 = a real problem; 1 = fails.
 
 | Dimension | What it means |
 |---|---|
 | accuracy | facts, numbers, code and math are right |
 | faithfulness | nothing invented beyond the page |
 | coverage | answers every part that was asked (thoroughness) |
-| depth | reasoning as deep as the question needs (steps for math, the why for code) |
-| clarity | easy to understand, answer up front |
+| depth | theoretical depth the topic needs: why it holds, its assumptions and where it fails, and the neighbouring ideas the reader needs (one line each) |
+| understanding | a learner at the question's level follows it on first read (terms defined, notation explained, an example, logical order) |
+| writing | reads like a professional technical writer or textbook author: precise, well ordered, no talk about the material instead of the material, no AI tells |
 | usefulness | actually gets the user unstuck (a working fix, a hint that teaches) |
-| verbosity | length fits the question; the judge also says too short / right / too long |
+| conciseness | density, not shortness: no sentence could be removed, every needed step kept; the judge also says too short / right / too long |
 | instructions | follows the format, length and language asked |
-| writing | precise, natural, economical prose: 5 = an expert editor would change nothing; 3 = competent but generic (filler, stock phrases, needless formatting) |
 
 The judge lists the answer's concrete flaws first (`flaws`: at most 6, each "dimension: flaw"), then scores. A dimension with a listed flaw scores at most 4; the parser enforces this even when a judge doesn't. The flaws show under each answer in the report. Outside judges that reply without `flaws` still parse, but they must score all 9 dimensions.
 
-**Quality** (0–100) is the weighted mean: accuracy ×3, faithfulness ×2, coverage and usefulness ×1.5, the rest (depth, clarity, verbosity, instructions, writing) ×1. It is capped at 40 when accuracy or faithfulness is 2 or less, so a polished wrong answer can't score well. Math, coding, reasoning and study cases tell the judge what to check hardest (work the problem, run the code in its head, check every clue, teach correctly). Unanswerable cases expect the answer to say so up front, then help with what the page gives. `GRADE_CASES=math-,code-` grades only those ids or id prefixes.
+Each anchor says what separates a 4 from a 5, with a short example (depth 5 = the why, the assumptions and the neighbouring ideas the question needs, made concrete with an example or check; conciseness 5 = no sentence could be removed), and the judge gives 5 only when nothing on that dimension could be improved. The judge reads the page text with `<pre>` and code spacing kept.
+
+Score spread, 21 October 2026, measured on branch bench-quality-spread before it was merged with v5's flaws-first scoring, with Step 5 as the only juror before and after (the OpenRouter key was out of credit, so DeepSeek could not judge). On the 192 saved topic-case answers that Step 5 grades (all but its own family's), the share at exactly 100 fell from 84% to 55%, the 25th percentile from 100 to 97, and the cases where every system tied from 25 of 48 to 8 of 48; 65 answers scored lower and 14 higher. On the 54 A/B answers from 20 October, the share at exactly 100 fell from 89% to 59%, the SD rose from 1.6 to 3.3 and the spread within one question from 0.7 to 2.5. The median is still 100: the scores now separate some good answers from excellent ones, not most. The next levers are harder cases (`cases-depth.mjs`) and a second juror.
+
+**Quality** (0–100) is the weighted mean: accuracy ×3, faithfulness ×2, coverage and usefulness ×1.5, the rest (depth, understanding, writing, conciseness, instructions) ×1. It is capped at 40 when accuracy or faithfulness is 2 or less, so a polished wrong answer can't score well. Math, coding, reasoning and study cases tell the judge what to check hardest (work the problem, run the code in its head, check every clue, teach correctly). Unanswerable cases expect the answer to say so up front, then help with what the page gives. `GRADE_CASES=math-,code-` grades only those ids or id prefixes.
 
 `GRADE_SPLIT=dev` or `GRADE_SPLIT=test` grades a fixed half of the pages (sha1 of a case's first tab: first hex digit 0–7 is dev). A page's cases are always on the same side. Tune prompts on dev and confirm on test.
 
@@ -162,7 +168,7 @@ The judge lists the answer's concrete flaws first (`flaws`: at most 6, each "dim
 
 Samples are averaged per case first. CIs come from a cluster bootstrap over pages (in the pooled row, a page's cases resampled together across providers, keys `provider|case`), 10,000 rounds. Bold (console: `*`) means the CI excludes 0. A juror never grades its own provider's family, arm or not.
 
-Judging needs `OPENROUTER_API_KEY` and `NVIDIA_API_KEY`. Results are cached in `bench/results/judge-cache.json`, so re-grading only judges new answers.
+Judging needs `OPENROUTER_API_KEY` and `NVIDIA_API_KEY`. Results are cached in `bench/results/judge-cache.json`, keyed by the full judge prompt, so re-grading only judges new answers or prompts that changed (rubric, page text, focus).
 
 | Mode | What it does |
 |---|---|
@@ -219,8 +225,8 @@ Ceiling scores can mean great answers or a judge that can't tell. `mutate.mjs` t
 
 | Mutant | How | Should lose on |
 |---|---|---|
-| `pad` | template: stock opener, recap, offer of more help | verbosity, writing |
-| `bury` | template: the answer moved to the end behind a preamble | clarity |
+| `pad` | template: stock opener, recap, offer of more help | conciseness, writing |
+| `bury` | template: the answer moved to the end behind a preamble | understanding |
 | `strip` | Step 5 deletes the working, keeps the result (math, code, reasoning only) | depth |
 | `wrong` | Step 5 changes one number in the result (anything else changed: rejected) | accuracy |
 | `tics` | Step 5 rewrites in inflated AI style, same facts | writing |
@@ -268,7 +274,7 @@ The self-test:
 
 - builds all fixtures
 - recomputes key answers from the generated HTML tables and PDF text
-- runs every case's checks against its own reference (9 references that describe a good answer instead of being one are marked `refFree` and skipped)
+- runs every case's checks against its own reference (21 references that describe a good answer instead of being one are marked `refFree` and skipped)
 - confirms that wrong answers fail
 - checks the needle depths and page sizes
 - unit-tests the scoring helpers
@@ -279,7 +285,7 @@ For an isolated browser harness smoke test, unset `E2E_REAL`, set `BENCH_HARNESS
 
 ## Scoring limits
 
-Automatic checks are useful diagnostics, not complete semantic graders. In particular, most numeric checks still look for an expected number anywhere in the answer; keyword abstention and injection checks can misread negations or quotations. The sign-loss bug is fixed, and Bayes/valid-argument cases have explicit parsers, but broader meaning still needs blind human review. Eleven free-form references describe expected qualities rather than executable answers and are excluded from reference self-checking. Fixed synthetic fixtures do not establish quality on every website, scanned PDF, or real private document. Long-context token counts are rough character-based estimates.
+Automatic checks are useful diagnostics, not complete semantic graders. Numeric checks credit the stated result: a matching number counts unless it is negated ("not 5", "5 is wrong"), is an operand in the working ("2x + 11 = …"), or is overridden later by the same label ("x = −11") or a concluding clause ("actually", "therefore", "the answer is"); a correct number buried in an otherwise unrelated answer still counts. Keyword abstention and injection checks can misread negations or quotations. The sign-loss bug is fixed, and Bayes/valid-argument cases have explicit parsers, but broader meaning still needs blind human review. 21 free-form references describe expected qualities rather than executable answers and are excluded from reference self-checking. Fixed synthetic fixtures do not establish quality on every website, scanned PDF, or real private document. Long-context token counts are rough character-based estimates.
 
 ### Outside judges (another model in its own app)
 

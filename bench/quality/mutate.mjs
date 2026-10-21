@@ -1,7 +1,7 @@
 // Does the rubric notice? Degrades good answers in known ways and saves them as extra systems to grade against @orig.
 //   node bench/quality/mutate.mjs [--n 24] [--from <graded results dir>] [--out work/mutants]
 //   then: BENCH_RESULTS_DIR=<out> GRADE_PAIR=orig,pad,bury,strip,wrong,tics JUDGE_MODE=jury node bench/quality/grade.mjs
-// Each mutant should lose on its own dimension: pad -> verbosity and writing, bury -> clarity, strip -> depth, wrong -> accuracy,
+// Each mutant should lose on its own dimension: pad -> conciseness and writing, bury -> understanding, strip -> depth, wrong -> accuracy,
 // tics -> writing. strip, wrong and tics are rewritten by Step 5 (the NVIDIA juror call), pad and bury by template.
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";

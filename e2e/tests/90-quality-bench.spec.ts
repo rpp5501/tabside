@@ -78,6 +78,21 @@ const answerText = (panel: Panel) => panel.page.evaluate(() => {
   return [...last.querySelectorAll(".md")].map(text).filter(Boolean).join("\n\n");
 });
 
+/**
+ * The answer as the model wrote it (Markdown and LaTeX), from the chat the panel saves at the end of the turn. Judges read
+ * this: the rendered text above turns typeset math into one symbol per line.
+ */
+const rawAnswer = (panel: Panel) => panel.page.evaluate(async () => {
+  for (let i = 0; i < 20; i++) { // the panel saves the chat just after the turn ends
+    const { chats = [] } = await chrome.storage.local.get("chats");
+    const chat = chats.reduce((a: any, c: any) => ((c.updatedAt ?? 0) > (a?.updatedAt ?? 0) ? c : a), null);
+    const lastMessage = chat?.messages?.at(-1);
+    if (lastMessage?.role === "assistant") return String(lastMessage.text ?? "");
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  return "";
+});
+
 async function openCaseTabs(ext: Ext, c: any) {
   const pages = [];
   for (const t of c.tabs) pages.push(t.endsWith(".pdf") ? await ext.openPdf(`${BASE}/f/${t}`) : await ext.openTab(`${BASE}/f/${t}`));
@@ -101,7 +116,7 @@ for (const provider of PROVIDERS) test(`quality: ${provider}`, async ({ ext }) =
   let errors = 0, consecutiveErrors = 0;
   for (const [c, sample] of todo) {
     const rec: any = { ...PROVENANCE, run: RUN, seed: SEED, provider, id: c.id, sample, category: c.category, at: new Date().toISOString(),
-      browserVersion: ext.context.browser()?.version() ?? "unknown", capture: "rendered-markdown", route: HARNESS ? "stub-harness-NOT-quality-evidence" : "isolated-extension-browser" };
+      browserVersion: ext.context.browser()?.version() ?? "unknown", capture: "rendered-markdown+raw", route: HARNESS ? "stub-harness-NOT-quality-evidence" : "isolated-extension-browser" };
     try {
       for (const p of ext.context.pages()) if (!p.url().startsWith("chrome-extension://") && p.url() !== "about:blank") await p.close().catch(() => {});
       const pages = await openCaseTabs(ext, c);
@@ -150,7 +165,7 @@ for (const provider of PROVIDERS) test(`quality: ${provider}`, async ({ ext }) =
       rec.sent = text;
       const traceStart = Date.now();
       const r = await panel.askTimed(text, 240_000);
-      Object.assign(rec, { firstMs: r.first, doneMs: r.done, answer: await answerText(panel) });
+      Object.assign(rec, { firstMs: r.first, doneMs: r.done, answer: await answerText(panel), raw: await rawAnswer(panel) });
       rec.contextTrimmed = ext.nm("context_trimmed", "out").filter((r) => r.t >= traceStart).map((r) => r.msg);
       rec.modelOptions = ext.nm("session_config", "out").at(-1)?.msg.options ?? rec.modelOptions;
       const banner = (await panel.banner.isVisible()) ? (await panel.banner.innerText()).trim() : "";

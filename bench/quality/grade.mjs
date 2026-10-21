@@ -16,7 +16,7 @@ import { RESULTS, FIXTURES } from "./serve.mjs";
 import { loadAnswers, failed, scoreAnswer, words, bootstrapMean, pairedDiff, kappa, lengthControl } from "./score.mjs";
 import { humanAgreement } from "./calibrate.mjs";
 import { JUDGES, judgeReady, callModel } from "./models.mjs";
-import { parseScores, DIMS, RUBRIC, LENGTHS, GATE, MAX_FLAWS, quality } from "./judge-scores.mjs";
+import { parseScores, DIMS, RUBRIC, LENGTHS, GATE, MAX_FLAWS, quality, pageText } from "./judge-scores.mjs";
 import { provenance } from "./run-plan.mjs";
 import { coverage, geminiComparison } from "./comparison.mjs";
 import { fileURLToPath } from "node:url";
@@ -28,7 +28,7 @@ const label = (s) => { const [p, arm] = s.split("@"); return (LABEL[p] ?? p) + (
 // Mixed-family jury (PoLL, Verga et al. 2024). Families outside the systems under test grade everyone; DeepSeek and Step 5 grade the others.
 const JURY = (process.env.JURY ?? "openrouter:deepseek/deepseek-v4.1-flash-1017@deepseek,nvidia:stepfun-ai/step-5-preview@stepfun,gpt:gpt-6.1-sol@openai")
   .split(",").map((s) => { const api = s.slice(0, s.indexOf(":")), model = s.slice(s.indexOf(":") + 1, s.lastIndexOf("@")), family = s.slice(s.lastIndexOf("@") + 1); return { api, model, family }; });
-const RUBRIC_VERSION = 5; // 4: the judge sees the page text; 5: expert bar, every level anchored, flaws first, writing
+const RUBRIC_VERSION = 6; // 4: the judge sees the page text; 5: expert bar, every level anchored, flaws first, writing; 6: anchors separate 4 from 5, theoretical depth, understanding, conciseness
 
 // ---------- judge ----------
 const cacheFile = join(RESULTS, "judge-cache.json");
@@ -55,7 +55,7 @@ ${PAGES.get(c.id)?.text ?? "(not available)"}
 """
 REFERENCE ANSWER (ground truth from the document${c.refFree ? "; describes what a good answer contains" : ""}): ${c.reference}
 ${[FOCUS[c.category], c.answerType === "unanswerable" ? UNANSWERABLE : ""].filter(Boolean).join("\n")}
-CANDIDATE ANSWER (the user saw it rendered: markdown and typeset math; math is copied as $TeX$, though older copies may show it one symbol per line, which is not the answer's fault):
+CANDIDATE ANSWER (the user saw it rendered: markdown and typeset math; this copy is the Markdown/LaTeX source or, for older runs, text copied from the panel, where math is $TeX$ or may come out one symbol per line, which is not the answer's fault):
 """
 ${answer}
 """
@@ -69,11 +69,12 @@ const cached = async (parts, fn) => {
   if (v) { cache[key] = v; writeFileSync(cacheFile, JSON.stringify(cache)); }
   return v;
 };
-/** name: a JUDGES key (panel; cache key unchanged from v1) or a jury model id. */
+/** name: a JUDGES key (panel) or a jury model id. The key hashes the whole prompt, so any change to it (rubric, page text, focus) re-judges. */
 async function judge(name, spec, c, answer) {
-  return cached([name, c.id, c.fullPrompt, c.reference, answer], async () => {
+  const prompt = judgePrompt(c, answer);
+  return cached([name, prompt], async () => {
     // Reasoning jurors (Step 5) spend output tokens thinking before the JSON: 3000 left 1 in 12 v5 replies unparsed, 16000 none.
-    for (let i = 0; i < 2; i++) { const s = parseScores(await callModel(spec, judgePrompt(c, answer), 16000)); if (s) return s; }
+    for (let i = 0; i < 2; i++) { const s = parseScores(await callModel(spec, prompt, 16000)); if (s) return s; }
     return null;
   });
 }
@@ -88,7 +89,7 @@ const LENSES = [
 ];
 const COUNCIL = { lens: JUDGES.openrouter, reviewer: JUDGES.nvidia, chair: JUDGES.openrouter };
 async function council(c, answer) {
-  return cached(["council", c.id, c.fullPrompt, c.reference, answer], async () => {
+  return cached(["council", LENSES, judgePrompt(c, answer)], async () => { // the review and chair templates are not hashed: bump RUBRIC_VERSION
     const lensOut = await Promise.all(LENSES.map(async ([name, role]) => {
       for (let i = 0; i < 2; i++) { const s = parseScores(await callModel(COUNCIL.lens, `${role}\n\n${judgePrompt(c, answer)}`)); if (s) return { name, ...s }; }
       return null;
@@ -155,10 +156,8 @@ async function readFixture(name) {
     for (let i = 1; i <= doc.numPages; i++) t += (await (await doc.getPage(i)).getTextContent()).items.map((x) => x.str).join(" ") + "\n";
   } else {
     const html = readFileSync(path, "utf8"), frames = [...html.matchAll(/<iframe[^>]*src="(?:[^"]*\/f\/)?([\w.-]+)"/g)].map((m) => m[1]);
-    // MathJax-style <script type="math/tex"> is page text; its "<" is escaped so the tag stripper below can't eat it.
-    t = html.replace(/<script\b[^>]*\btype=["']math\/tex([^"']*)["'][^>]*>([\s\S]*?)<\/script>/gi, (_, mode, tex) => (/display/.test(mode) ? `$$${tex}$$` : `$${tex}$`).replace(/</g, "&lt;"))
-      .replace(/<(script|style)[\s\S]*?<\/\1>/g, "").replace(/<(br|p|li|tr|h\d|div|pre)\b[^>]*>/g, "\n").replace(/<[^>]+>/g, " ")
-      .replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/[ \t]+/g, " ").replace(/\n\s*/g, "\n");
+    // MathJax-style <script type="math/tex"> is page text; its "<" is escaped so the tag stripper in pageText can't eat it.
+    t = pageText(html.replace(/<script\b[^>]*\btype=["']math\/tex([^"']*)["'][^>]*>([\s\S]*?)<\/script>/gi, (_, mode, tex) => (/display/.test(mode) ? `$$${tex}$$` : `$${tex}$`).replace(/</g, "&lt;")));
     for (const f of frames) if (existsSync(join(FIXTURES, f))) t += `\n[frame ${f}]\n` + await readFixture(f);
   }
   fileText.set(name, t.trim());
@@ -188,7 +187,7 @@ const blindKey = (system, c, a) => createHash("sha1").update(`${system}|${c.id}|
 const exportAt = process.argv.indexOf("--export-prompts");
 if (exportAt > 0) {
   const out = process.argv[exportAt + 1] ?? join(RESULTS, "judge-prompts.md");
-  const items = work.filter(([, , a]) => !failed(a)).map(([system, c, a]) => [blindKey(system, c, a), judgePrompt(c, a.answer ?? "")]);
+  const items = work.filter(([, , a]) => !failed(a)).map(([system, c, a]) => [blindKey(system, c, a), judgePrompt(c, a.raw || (a.answer ?? ""))]);
   const hash = (k) => createHash("sha1").update(k).digest("hex"); // fixed shuffle, so neighbours are not the same system
   items.sort((x, y) => hash(x[0]).localeCompare(hash(y[0])));
   writeFileSync(out, `# Judge prompts (${items.length})\n\nFor each item, send the prompt and save the reply as one line of external-<judge>.jsonl: {"key": "<key>", "reply": "<the JSON reply>"}\n\n`
@@ -203,7 +202,7 @@ const external = Object.fromEntries(readdirSync(RESULTS).filter((f) => /^externa
   }))]));
 for (let i = 0; i < work.length; i += 6) await Promise.all(work.slice(i, i + 6).map(async ([system, c, a]) => { // 6 answers at a time
   const answer = a.answer ?? "", bad = failed(a), sc = bad ? null : scoreAnswer(c, answer);
-  const scores = !useJudge || bad ? [] : await grade(system, c, answer);
+  const scores = !useJudge || bad ? [] : await grade(system, c, a.raw || answer); // judges read the Markdown source when the run saved it
   if (!bad) for (const [name, m] of Object.entries(external)) { const x = m.get(blindKey(system, c, a)); if (x) scores.push({ judge: name, ...x }); }
   const j = scores.length ? Object.fromEntries(DIMS.map((k) => [k, mean(scores.map((s) => s[k]))])) : null;
   if (j) Object.assign(j, { quality: quality(j), length: mode(scores.map((s) => s.length)) });
@@ -311,7 +310,7 @@ th{background:#f4f4f6}td.n{text-align:right;font-variant-numeric:tabular-nums}.o
 <p class="t">${CASES.length} cases (${CASES.filter((c) => c.answerType === "unanswerable").length} unanswerable, ${CASES.filter((c) => c.answerType === "injection").length} injection), up to ${nSamples} sample(s) per case; ${new Date().toISOString().slice(0, 16).replace("T", " ")} UTC.
 <b>Auto score</b>: mean credit of the ground-truth checks (numbers within tolerance, partial credit at 5%; list F1; normalised short answers; format, length and language checks), with 95% cluster-bootstrap CIs (cases on the same page resampled together, 2,000 rounds).
 <b>Quality</b>: the judge scores every answer 1–5 on ${DIMS.join(", ")} (anchored rubric, on its own merits); quality is their weighted mean on 0–100 (accuracy ×3, faithfulness ×2, coverage and usefulness ×1.5, the rest ×1), capped at ${Math.round(GATE * 100)} when accuracy or faithfulness is 2 or less. Failed runs (provider errors, usage limits) are excluded from answer-quality scores and counted under Errors.
-Judging: ${!useJudge ? "off (--no-judge)" : MODE === "council" ? "council after the llm-council method (5 lenses on DeepSeek V4.1 Flash, anonymised peer review by Step 5, DeepSeek chairman)" : MODE === "jury" ? `mixed-family jury (${JURY.map((j) => `${j.model} [${j.family}]`).join(", ")}); no juror grades its own family` : judgeNames.map((n) => JUDGES[n].body.model).join(" + ")} (blind, scores 1–5, shown as 0–100%).
+Judging: ${!useJudge ? "off (--no-judge)" : MODE === "council" ? "council after the llm-council method (5 lenses on DeepSeek V4.1 Flash, anonymised peer review by Step 5, DeepSeek chairman)" : MODE === "jury" ? `mixed-family jury (${JURY.map((j) => `${j.model} [${j.family}]`).join(", ")}); no juror grades its own family unless no other juror is available (rows marked *)` : judgeNames.map((n) => JUDGES[n].body.model).join(" + ")} (blind, scores 1–5, shown as 0–100%).
 ${summary.some((x) => x.self) ? "Rows marked * are graded partly by a judge from their own model family (self-preference bias possible)." : ""} Timings: extension = send → first words / answer done; Gemini in Chrome = hand-timed.${SPLIT ? ` <b>Only the ${SPLIT} split</b> of the pages is graded (GRADE_SPLIT).` : ""}</p>
 ${pairHtml}
 <h2>Scorecard</h2><table><tr><th>System</th><th>Cases</th><th>Quality (95% CI)</th>${DIMS.map((k) => `<th>${k[0].toUpperCase() + k.slice(1)}</th>`).join("")}<th>Too short / right / too long</th><th>Auto checks (95% CI)</th><th>All checks pass</th><th>Quality, length-controlled</th><th>Errors</th></tr>

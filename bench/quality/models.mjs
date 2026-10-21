@@ -18,7 +18,7 @@ export async function callModel(spec, content, maxTokens = 3000) {
   if (!token) throw new Error(`${spec.key} is not set`);
   for (let attempt = 0; attempt < 3; attempt++) {
     const res = await fetch(spec.url, { method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ ...spec.body, temperature: 0, max_tokens: maxTokens, messages: [{ role: "user", content }] }) }).catch(() => null);
+      body: JSON.stringify({ ...spec.body, temperature: 0, max_tokens: maxTokens, messages: [{ role: "user", content }] }), signal: AbortSignal.timeout(600_000) }).catch(() => null); // a hung call would stall its whole batch; Step 5 can take 4+ minutes
     if (res?.ok) { const text = (await res.json()).choices?.[0]?.message?.content ?? ""; if (text.trim()) return text; }
     await new Promise((r) => setTimeout(r, 2000 * (attempt + 1)));
   }
