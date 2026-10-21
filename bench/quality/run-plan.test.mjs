@@ -8,6 +8,10 @@ test("resume invalidates changed fixtures, instructions and implementation while
   assert.ok(!reusable({}, current));
   assert.ok(reusable({}, current, { reuseLegacy: true }));
   assert.ok(!reusable({ ...current, implementationHash: "old" }, current));
+  const arm = (assistantPrompt) => ({ ...current, config: { assistantPrompt } });
+  assert.ok(!reusable(arm("append"), arm("off")), "one A/B arm never resumes the other");
+  assert.ok(reusable(arm("append"), arm("append")));
+  assert.ok(reusable(current, { ...current, config: {} }), "records from before configs ran with none");
   assert.notEqual(current.suiteHash, suiteFingerprint(cases, [["cases.mjs", "fixture v2"]]));
   assert.notEqual(current.suiteHash, suiteFingerprint([{ ...cases[0], fullPrompt: "changed" }], [["cases.mjs", "fixture v1"]]));
 });
