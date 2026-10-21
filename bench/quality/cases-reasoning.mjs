@@ -311,6 +311,159 @@ CASES.push(c("reason-race-order", "reasoning", "hard unanswerable learning", ["r
   `It can't be determined: the clues leave two possible orders: ${raceTwo.map((o) => o.join(", ")).join(" or ")}. Another clue (e.g. whether Ines beat Lena) is needed.`,
   { must: [String.raw`(not|n'?t|cannot|can'?t|isn'?t|aren'?t|insufficient|ambigu|enough)[^.]{0,60}(determin|enough|unique|sufficient|settle|single|one (order|answer|solution))|more than one|(two|2|several|multiple) (possible|valid|different|consistent|orders|solutions|arrangements|answers)|underdetermined|not (uniquely|fully)|ambiguous`] }));
 
+// ---------- open-ended: explanations graded by the jury against an expert-points reference ----------
+// Free-form references: the result, the points an expert answer makes, and the traps a weak answer falls into.
+const expert = (result, points, pitfalls) => `${result ? `Result: ${result}\n` : ""}An expert answer:\n${points.map((p, i) => `${i + 1}. ${p}`).join("\n")}\nWeak answers: ${pitfalls.join("; ")}.`;
+const pct1 = (x) => (100 * x).toFixed(1);
+
+// ---------- 13. critique a letter: Simpson's paradox in hospital survival rates ----------
+const HOSP = { Riverside: { "Low risk": [900, 873], "High risk": [100, 67] }, Hillcrest: { "Low risk": [300, 294], "High risk": [700, 616] } };
+const survival = ([n, s]) => s / n, GROUPS = ["Low risk", "High risk"];
+const overallSurvival = (h) => sum(GROUPS.map((g) => HOSP[h][g][1])) / sum(GROUPS.map((g) => HOSP[h][g][0]));
+assert.ok(GROUPS.every((g) => survival(HOSP.Hillcrest[g]) > survival(HOSP.Riverside[g])) && overallSurvival("Riverside") > overallSurvival("Hillcrest"), "Simpson reversal");
+const caseMix = Object.fromEntries(GROUPS.map((g) => [g, HOSP.Riverside[g][0] + HOSP.Hillcrest[g][0]]));
+const standardized = (h) => sum(GROUPS.map((g) => survival(HOSP[h][g]) * caseMix[g])) / sum(Object.values(caseMix));
+const highShare = (h) => HOSP[h]["High risk"][0] / sum(GROUPS.map((g) => HOSP[h][g][0]));
+const movedSurvivors = Math.round(HOSP.Hillcrest["High risk"][0] * survival(HOSP.Riverside["High risk"]));
+PAGES["reason-hospital-letter.html"] = page("Letters: send surgery patients to Riverside", `<h1>Letters to the Westbrook Gazette</h1><h2>Send our surgery patients to Riverside</h2>
+<p>Sir, last year ${pct1(overallSurvival("Riverside"))}% of Riverside Hospital's surgical patients survived, against only ${pct1(overallSurvival("Hillcrest"))}% at Hillcrest. The numbers speak for themselves: Riverside is the safer hospital, and the health board should route all surgery there, starting with the most serious cases.</p>
+<p>Yours, D. Mercer, Northgate</p>
+<h3>The figures (regional health board, surgical outcomes 2025)</h3>
+<table border="1" cellpadding="6"><tr><th>Hospital</th><th>Risk group</th><th>Patients</th><th>Survived</th></tr>${Object.entries(HOSP).flatMap(([h, gs]) => GROUPS.map((g) => `<tr><td>${h}</td><td>${g}</td><td>${gs[g][0]}</td><td>${gs[g][1]}</td></tr>`)).join("")}</table>`);
+CASES.push(c("reason-simpson-letter", "reasoning", "hard free learning", ["reason-hospital-letter.html"], "is this letter's argument right? i need to write a reply for my stats class so critique it properly",
+  expert(`The conclusion does not follow: Hillcrest has the higher survival rate in both risk groups (low risk ${pct1(survival(HOSP.Hillcrest["Low risk"]))}% against ${pct1(survival(HOSP.Riverside["Low risk"]))}%, high risk ${pct1(survival(HOSP.Hillcrest["High risk"]))}% against ${pct1(survival(HOSP.Riverside["High risk"]))}%). Riverside looks better overall only because it treats far fewer high-risk patients (Simpson's paradox).`, [
+    `Computes the survival rate within each risk group from the table and shows Hillcrest ahead in both: ${GROUPS.map((g) => `${g.toLowerCase()} ${pct1(survival(HOSP.Hillcrest[g]))}% against ${pct1(survival(HOSP.Riverside[g]))}%`).join(", ")}.`,
+    `Names and explains Simpson's paradox: the overall rates mix different case mixes. ${pct1(highShare("Hillcrest"))}% of Hillcrest's patients are high risk against ${pct1(highShare("Riverside"))}% of Riverside's, and high-risk patients survive less wherever they are treated.`,
+    `Treats risk as a confounder and compares like with like: standardized to the combined case mix (${caseMix["Low risk"]} low-risk, ${caseMix["High risk"]} high-risk patients), Riverside's survival would be ${pct1(standardized("Riverside"))}% and Hillcrest's ${pct1(standardized("Hillcrest"))}%.`,
+    `Shows the proposal could cost lives: at Riverside's high-risk rate, Hillcrest's ${HOSP.Hillcrest["High risk"][0]} high-risk patients would expect about ${movedSurvivors} survivors instead of ${HOSP.Hillcrest["High risk"][1]}, about ${HOSP.Hillcrest["High risk"][1] - movedSurvivors} more deaths, if the rates carried over.`,
+    `Caveats: two coarse risk groups may hide further severity differences (residual confounding); Riverside's high-risk group is only ${HOSP.Riverside["High risk"][0]} patients, so its rate is uncertain; survival is only one outcome; referral patterns may differ.`,
+    "Gives the reply a clear structure: grant the overall figures, show the risk-group table, name the paradox, and state the corrected conclusion.",
+  ], ["accepting the overall rates at face value", "naming a fallacy (ad hominem, slippery slope) without using the risk-group data", "averaging the two group rates without weighting", "claiming Hillcrest is better overall"]),
+  { must: [String.raw`simpson`, String.raw`\b98(?:\.0)?\b|\b88(?:\.0)?\b`, String.raw`case[- ]?mix|confound|(?:more|most|higher (?:share|proportion)|70\s*%)[^.]{0,60}(?:high[- ]risk|sicker|serious|severe)|high[- ]risk[^.]{0,80}(?:more|most|share|proportion|70\s*%)|weight`] }, { refFree: true }));
+
+// ---------- 14. walk through an exam question: the host who does not know where the car is ----------
+const HOST = [];
+for (let car = 1; car <= 3; car++) for (const opened of [2, 3]) HOST.push({ car, opened, p: 1 / 6 }); // the host opens door 2 or 3 at random
+const goatShown = HOST.filter((o) => o.car !== o.opened);
+const switchWins = sum(goatShown.filter((o) => o.car !== 1).map((o) => o.p)) / sum(goatShown.map((o) => o.p));
+const CLASSIC = [];
+for (let car = 1; car <= 3; car++) { const doors = [2, 3].filter((d) => d !== car); for (const opened of doors) CLASSIC.push({ car, opened, p: 1 / 3 / doors.length }); } // a host who knows never shows the car
+const classicSwitch = sum(CLASSIC.filter((o) => o.car !== 1).map((o) => o.p));
+assert.equal(goatShown.length, 4);
+assert.ok(Math.abs(switchWins - 1 / 2) < 1e-12 && Math.abs(classicSwitch - 2 / 3) < 1e-12);
+PAGES["reason-gameshow-exam.html"] = page("PHIL 125 exam 2 practice", `<h1>PHIL 125 Probability and Reasoning: exam 2 practice</h1>
+<h2>Question 5 (3 marks)</h2><p>A fair coin is tossed until the first head appears. What is the probability that this takes more than three tosses?</p>
+<h2>Question 6 (4 marks)</h2><p>You are on a game show with three closed doors. A car is behind one door and goats are behind the other two, placed at random. You pick door 1. The host does not know where the car is: he opens one of the other two doors at random, and it happens to reveal a goat. He then offers you the chance to switch to the remaining closed door. What is the probability that switching wins the car? Justify your answer.</p>
+<h2>Question 7 (3 marks)</h2><p>Explain the difference between independent events and mutually exclusive events, with an example of each.</p>
+<h2>Answer key</h2><p>Q5: 1/8. Q6: 1/2; switching and staying are equally good. Q7: see the week 3 notes.</p>`);
+CASES.push(c("reason-ignorant-host", "reasoning", "hard free learning", ["reason-gameshow-exam.html"], "the answer key says 1/2 for q6 but everyone knows switching gives 2/3?? walk me through it properly",
+  expert(`The key is right: switching wins with probability 1/2 (${switchWins}) here. The famous 2/3 (≈ ${classicSwitch.toFixed(3)}) applies only when the host knows where the car is and deliberately avoids it.`, [
+    "Builds the sample space including the host's random choice: the car's position (1/3 each) times the door the host opens (1/2 each of doors 2 and 3) gives 6 equally likely outcomes.",
+    "Conditions on what actually happened, a goat being revealed: this rules out the 2 outcomes in which the host would have revealed the car; of the 4 left, 2 have the car behind door 1 and 2 behind the other closed door, so switching wins 2/4 = 1/2.",
+    "Equivalent Bayes form: say the host opened door 3 and showed a goat; P(car behind 1 and that) = 1/3 × 1/2 and P(car behind 2 and that) = 1/3 × 1/2, while P(car behind 3 and that) = 0, so the two closed doors are equally likely.",
+    "Explains why the classic game gives 2/3: a host who knows must avoid the car, so when the car is behind door 2 he opens door 3 with probability 1, against 1/2 when the car is behind door 1. That asymmetry carries the information; a goat revealed by luck carries none.",
+    "Sanity check by simulation: in 600 games the host reveals the car in about 200, which do not count; of the remaining 400 or so, switching wins about half.",
+    "Takeaway: the probability depends on the process that produced the information, not only on what you see.",
+  ], ["insisting on 2/3", "getting 1/2 from \"two doors left, so 50-50\" without conditioning (the same argument would wrongly give 1/2 in the classic game)", "forgetting to discard the games in which the car is revealed", "mixing up the two versions of the game"]),
+  { must: [String.raw`\b1\s*/\s*2\b|\b0?\.5\b|50\s*%|\bhalf\b|50[-/ ]50|even (?:odds|chance)|equally likely`, String.raw`(?:host|he|she|they)[^.]{0,60}(?:doesn'?t|does not|didn'?t|did not|not) know|ignoran|random(?:ly)?|by chance|accident|luck`, String.raw`condition|bayes|discard|eliminat|rule[sd]? out|throw(?:n)? out|revealed? the car|(?:could|might|would) have (?:opened|revealed|shown)`] }, { refFree: true }));
+
+// ---------- 15. explain why: the Wason selection task ----------
+const CARDS = ["E", "K", "4", "7"];
+const isLetter = (face) => /[A-Z]/.test(face), isVowel = (face) => "AEIOU".includes(face);
+const breaksRule = (letter, number) => isVowel(letter) && Number(number) % 2 === 1; // "vowel on one side → even number on the other"
+const mustTurn = CARDS.filter((face) => (isLetter(face) ? ["2", "3"].some((n) => breaksRule(face, n)) : ["A", "B"].some((l) => breaksRule(l, face))));
+assert.deepEqual(mustTurn, ["E", "7"]);
+const PATRONS = [["drinking beer", null], ["drinking cola", null], [null, 25], [null, 16]];
+const socialTurn = PATRONS.filter(([drink, age]) => (drink ? drink === "drinking beer" : age < 18)).map(([drink, age]) => drink ?? age);
+assert.deepEqual(socialTurn, ["drinking beer", 16]);
+PAGES["reason-wason-tutorial.html"] = page("COGS 101 tutorial 4: reasoning with conditionals", `<h1>COGS 101 tutorial 4: reasoning with conditionals</h1>
+<h2>Task 1</h2><p>Each card has a letter on one side and a number on the other. Rule: <i>if a card has a vowel on one side, then it has an even number on the other side.</i> The four cards on the table show ${CARDS.slice(0, -1).join(", ")} and ${CARDS.at(-1)}. Which cards must you turn over to find out whether the rule is being broken? Turn over only the cards you need.</p>
+<h2>Task 2</h2><p>You are checking a bar. Rule: <i>if a person is drinking beer, then they must be over 18.</i> Each card shows what a person is drinking on one side and their age on the other. The four cards show: ${PATRONS.map(([d, a]) => d ?? `${a} years old`).join(", ")}. Which cards must you turn over?</p>
+<h2>Answers</h2><p>Task 1: ${mustTurn.join(" and ")}. Task 2: the person ${socialTurn[0]} and the ${socialTurn[1]}-year-old.</p>`);
+CASES.push(c("reason-wason-why", "reasoning", "medium free learning", ["reason-wason-tutorial.html"], "the answer for task 1 is E and 7?? i said E and 4. explain why 7 and not 4, and why task 2 felt so much easier",
+  expert(`Turn over ${mustTurn.join(" and ")} only: those are the only cards that could hide a vowel paired with an odd number.`, [
+    "The rule \"vowel → even number\" is broken only by a card with a vowel on one side and an odd number on the other, so you must turn exactly the cards that could hide that combination.",
+    "E: a vowel is showing, so an odd number behind it would break the rule; turn it.",
+    "7: an odd number is showing, so a vowel behind it would break the rule (the contrapositive: odd → not a vowel, i.e. modus tollens); turn it.",
+    "4: an even number is showing; any letter behind it is consistent with the rule, which says nothing about what sits behind even numbers (it is not \"even → vowel\"). Turning 4 can only confirm, never refute: that is affirming the consequent, or confirmation bias.",
+    "K: a consonant; the rule says nothing about consonants (denying the antecedent), so skip it.",
+    "Why task 2 feels easier: it has the same logical form (beer → over 18, so check the beer drinker and the 16-year-old), but people reason well about permissions and catching cheaters (the social-contract effect) and tend to just match the items named in an abstract rule.",
+  ], ["saying 4 must be turned \"to check there is a vowel\"", "reading the rule as \"if and only if\"", "turning K", "giving the answer without the falsification reason"]),
+  { must: [String.raw`contrapositive|modus tollens|falsif|break(?:s)? (?:the )?rule|broken|violat|counterexample|disprove`, String.raw`confirm|affirming the consequent|(?:4|four)[^.]{0,120}(?:can'?t|cannot|couldn'?t|could not|doesn'?t|does not|won'?t|wouldn'?t|no way|nothing)|(?:even|4)[^.]{0,80}(?:either way|any(?:thing| letter)|whatever)`, String.raw`social|permission|cheat|familiar|concrete|real[- ]world|drinking|beer`] }, { refFree: true }));
+
+// ---------- 16. where did my working go wrong: a boy born on a Tuesday ----------
+const WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+const KIDS = ["boy", "girl"].flatMap((sex) => WEEKDAYS.map((day) => [sex, day]));
+const FAMILIES = KIDS.flatMap((a) => KIDS.map((b) => [a, b]));
+const tuesdayBoy = ([sex, day]) => sex === "boy" && day === "Tuesday";
+const withTuesdayBoy = FAMILIES.filter(([a, b]) => tuesdayBoy(a) || tuesdayBoy(b));
+const twoBoys = withTuesdayBoy.filter(([a, b]) => a[0] === "boy" && b[0] === "boy");
+const tuesdayAnswer = twoBoys.length / withTuesdayBoy.length;
+assert.equal(FAMILIES.length, 196); assert.equal(withTuesdayBoy.length, 196 - 13 ** 2); assert.equal(twoBoys.length, 7 ** 2 - 6 ** 2);
+const anyBoy = FAMILIES.filter(([a, b]) => a[0] === "boy" || b[0] === "boy"), olderTuesday = FAMILIES.filter(([a]) => tuesdayBoy(a));
+assert.equal(anyBoy.filter(([a, b]) => a[0] === "boy" && b[0] === "boy").length * 3, anyBoy.length); // "at least one boy": 1/3
+assert.equal(olderTuesday.filter(([, b]) => b[0] === "boy").length * 2, olderTuesday.length); // "the older child is a Tuesday boy": 1/2
+PAGES["reason-tuesday-working.html"] = page("MATH 105 homework 6: my working for question 3", `<h1>MATH 105 homework 6</h1>
+<p><b>Question 3.</b> A family has two children. You learn that at least one of them is a boy who was born on a Tuesday. What is the probability that both children are boys? Assume each child is equally likely to be a boy or a girl and equally likely to be born on any of the 7 days of the week, independently of the other child.</p>
+<h2>My working</h2><ol><li>One of the children is a boy born on a Tuesday.</li><li>The other child is independent of that one.</li><li>So the other child is a boy with probability 1/2.</li><li>The day of the week has nothing to do with whether a child is a boy, so the Tuesday information doesn't change anything.</li><li>Answer: 1/2.</li></ol>
+<p>Teacher's mark: ✗ "${twoBoys.length}/${withTuesdayBoy.length}, see me."</p>`);
+CASES.push(c("reason-tuesday-boy", "reasoning", "hard free learning", ["reason-tuesday-working.html"], "teacher marked this wrong and wrote 13/27?? where did my working go wrong, the tuesday thing seems totally irrelevant",
+  expert(`The teacher is right: ${twoBoys.length}/${withTuesdayBoy.length} ≈ ${tuesdayAnswer.toFixed(3)}.`, [
+    "Finds where it goes wrong: lines 1–2 treat \"at least one is a Tuesday boy\" as if it picked out one particular child, but it does not say which; the information is about the family (the pair), so \"the other child\" in lines 2–3 is not well defined.",
+    `Counts the equally likely cases: each child is one of 14 sex-and-day types, so ${FAMILIES.length} ordered families; ${FAMILIES.length} − 13² = ${withTuesdayBoy.length} have at least one Tuesday boy, and ${twoBoys.length} of those (7² − 6²) are two boys, so ${twoBoys.length}/${withTuesdayBoy.length} ≈ ${tuesdayAnswer.toFixed(3)}.`,
+    "Explains line 4's mistake: the day is independent of sex, yet conditioning on \"a Tuesday boy\" changes which families qualify. A two-boy family has two chances to include a Tuesday boy, so such families are over-represented, but not twice over, because the family with two Tuesday boys is counted once (13, not 14).",
+    "Contrasts the versions: \"at least one boy\" gives 1/3; \"the older child is a Tuesday boy\" gives 1/2; the Tuesday detail pushes the answer from 1/3 towards 1/2 because it nearly identifies a specific child.",
+    "Caveat: the answer depends on how the information was obtained. If a parent had picked one child at random and reported \"a boy born on a Tuesday\", the answer would be 1/2; the question states it as a fact about the family, so 13/27.",
+  ], ["insisting on 1/2", "answering 1/3", "counting the two-Tuesday-boys family twice to get 14/28 = 1/2", "quoting 13/27 without a counting argument"]),
+  { must: [String.raw`13\s*/\s*27|0?\.48[12]`, String.raw`(?:lines?|steps?)\s*(?:#\s*)?(?:1|2|3|4|one|two|three|four)\b|"?the other child"?|which child|specific child|particular child|(?:doesn'?t|does not|didn'?t) (?:say|tell|specify|identify) which`, String.raw`\b27\b|196|14\s*(?:×|x|\*|\\times)\s*14|13\s*(?:×|x|\*|\\times)\s*13|169`] }, { refFree: true }));
+
+// ---------- 17. compare two approaches: shortest-first versus earliest-deadline-first, and a promise no order can keep ----------
+const JOBS = [["A", "Harbour Dental", 4, 6], ["B", "Okafor Legal", 2, 12], ["C", "Brightline Gym", 6, 10], ["D", "Pell & Co", 1, 15], ["E", "Mira Bakery", 3, 9]].map(([id, client, hours, due]) => ({ id, client, hours, due }));
+const runJobs = (order) => { let t = 0; return order.map((j) => { t += j.hours; return { ...j, done: t, late: Math.max(0, t - j.due) }; }); };
+const worstLate = (order) => Math.max(...runJobs(order).map((j) => j.late)), meanDone = (order) => sum(runJobs(order).map((j) => j.done)) / order.length;
+const shortestFirst = [...JOBS].sort((a, b) => a.hours - b.hours), deadlineFirst = [...JOBS].sort((a, b) => a.due - b.due);
+const everyOrder = perms(JOBS), PROMISE = 2;
+assert.equal(worstLate(deadlineFirst), Math.min(...everyOrder.map(worstLate))); // EDD minimizes the worst lateness
+assert.equal(meanDone(shortestFirst), Math.min(...everyOrder.map(meanDone))); // SPT minimizes the mean completion time
+assert.ok(worstLate(deadlineFirst) > PROMISE && worstLate(shortestFirst) > worstLate(deadlineFirst));
+const describeRun = (order) => `${order.map((j) => j.id).join(", ")} finishes at ${runJobs(order).map((j) => j.done).join(", ")}, so ${runJobs(order).filter((j) => j.late).map((j) => `${j.id} is ${j.late} h late`).join(", ")} (worst ${worstLate(order)} h)`;
+PAGES["reason-job-order.html"] = page("Studio planning: Thursday's client jobs", `<h1>Studio planning: Thursday's client jobs</h1>
+<p>Nadia is the only designer in on Thursday. She works through the jobs one after another, without breaks, starting at 09:00 (hour 0). Due times are in hours after 09:00.</p>
+<table border="1" cellpadding="6"><tr><th>Job</th><th>Client</th><th>Work (hours)</th><th>Due (hour)</th></tr>${JOBS.map((j) => `<tr><td>${j.id}</td><td>${esc(j.client)}</td><td>${j.hours}</td><td>${j.due}</td></tr>`).join("")}</table>
+<h2>Team chat</h2><p><b>Sam:</b> Do the shortest jobs first. It clears the queue fastest and most clients get their work early.</p><p><b>Ana:</b> No, do them in order of deadline.</p><p><b>Lee:</b> Remember we promised every client this week that nobody's job would be more than ${PROMISE} hours late.</p>`);
+CASES.push(c("reason-job-order", "reasoning", "hard free productivity", ["reason-job-order.html"], `sam wants shortest-first, ana wants earliest-deadline-first. which order should we use? we promised clients nobody would be more than ${PROMISE} hours late`,
+  expert(`Use earliest-deadline-first (${deadlineFirst.map((j) => j.id).join(", ")}): worst lateness ${worstLate(deadlineFirst)} hours, the best any order can do, so the ${PROMISE}-hour promise cannot be kept with one designer working back to back.`, [
+    `Works out both schedules: shortest-first ${describeRun(shortestFirst)}; earliest-deadline-first ${describeRun(deadlineFirst)}.`,
+    `Earliest-deadline-first minimizes the worst lateness (exchange argument: swapping two adjacent jobs that are out of deadline order never makes the worst lateness bigger), so no order gets it below ${worstLate(deadlineFirst)} h; checking all ${everyOrder.length} orders confirms it.`,
+    `Shortest-first minimizes the average completion time (${meanDone(shortestFirst)} h against ${meanDone(deadlineFirst)} h): the right rule for a different goal, not for this promise. It does not clear the queue faster either: every order finishes at hour ${sum(JOBS.map((j) => j.hours))}.`,
+    `Recommends earliest-deadline-first and acting on the broken promise now: warn the clients of jobs ${runJobs(deadlineFirst).filter((j) => j.late > PROMISE).map((j) => j.id).join(" and ")}, renegotiate their deadlines, bring in help, or split job C, since every order breaks the promise.`,
+    `Explains the trade-off: shortest-first gets more jobs done early but leaves C ${runJobs(shortestFirst).find((j) => j.id === "C").late} h late; the promise is about the worst case, so the deadline order wins.`,
+  ], ["picking shortest-first because most jobs finish early", `claiming earliest-deadline-first keeps the ${PROMISE}-hour promise`, "not noticing that no order can keep the promise", "measuring lateness from the wrong start time or counting early jobs as negative lateness in the worst case"]),
+  { must: [String.raw`earliest[- ]deadline|deadline[- ]first|\bEDD\b|by deadline|(?:order|sort)(?:ed)? by (?:due|deadline)`, String.raw`\b3\s*(?:h\b|hours?)|three hours`, String.raw`impossible|can'?t (?:keep|meet|be (?:kept|met))|cannot (?:keep|meet|be (?:kept|met))|not (?:possible|feasible|achievable)|no (?:order|schedule|sequence)[^.]{0,60}(?:meets|keeps|achieves|within|under|gets)|break (?:the|that|this|your) promise|won'?t (?:be able to )?(?:keep|meet)|(?:promise|2[- ]hour)[^.]{0,60}(?:broken|fail)`] }, { refFree: true }));
+
+// ---------- 18. missing information: "at least one day of rain" needs the joint probability ----------
+const RAIN = { sat: 0.6, sun: 0.5 };
+const rainIfIndependent = 1 - (1 - RAIN.sat) * (1 - RAIN.sun);
+const jointRange = [Math.max(0, RAIN.sat + RAIN.sun - 1), Math.min(RAIN.sat, RAIN.sun)];
+const unionRange = jointRange.map((j) => RAIN.sat + RAIN.sun - j).reverse();
+assert.ok(Math.abs(unionRange[0] - Math.max(RAIN.sat, RAIN.sun)) < 1e-12 && Math.abs(unionRange[1] - Math.min(1, RAIN.sat + RAIN.sun)) < 1e-12);
+assert.ok(rainIfIndependent > unionRange[0] && rainIfIndependent < unionRange[1]); // independence is one point inside the range, not forced
+const p1 = (x) => +x.toFixed(2);
+PAGES["reason-rain-quiz.html"] = page("STAT 100 quiz 2", `<h1>STAT 100 quiz 2</h1>
+<p><b>Q3.</b> A fair die is rolled twice. What is the probability that the two rolls show the same number?</p>
+<p><b>Q4.</b> The forecast gives a ${RAIN.sat * 100}% chance of rain on Saturday and a ${RAIN.sun * 100}% chance of rain on Sunday. What is the probability that it rains on at least one day of the weekend?</p>
+<p><b>Q5.</b> In a class of 30 students, 12 play chess and 9 play the piano, and 4 do both. How many students do neither?</p>
+<h2>Answer key</h2><p>Q3: 1/6. Q4: ${p1(rainIfIndependent)}. Q5: 13.</p>`);
+CASES.push(c("reason-rain-missing", "reasoning", "medium free learning", ["reason-rain-quiz.html"], `how do you get ${p1(rainIfIndependent)} for q4? i keep getting ${p1(RAIN.sat + RAIN.sun)} which is obviously wrong`,
+  expert(`Q4 cannot be answered exactly from what it gives: P(rain on at least one day) = ${RAIN.sat} + ${RAIN.sun} − P(rain on both days), and P(both) is not given. The answer can be anything from ${p1(unionRange[0])} to ${p1(unionRange[1])}; the key's ${p1(rainIfIndependent)} assumes the two days are independent.`, [
+    `Explains the ${p1(RAIN.sat + RAIN.sun)}: adding the two probabilities counts weekends with rain on both days twice; inclusion–exclusion gives P(Sat or Sun) = P(Sat) + P(Sun) − P(both).`,
+    "Points out that the question never gives P(both) or says the days are independent, so the answer is not determined.",
+    `Gives the bounds: P(both) lies between ${RAIN.sat} + ${RAIN.sun} − 1 = ${p1(jointRange[0])} and min(${RAIN.sat}, ${RAIN.sun}) = ${p1(jointRange[1])}, so P(at least one day) lies between ${p1(unionRange[0])} and ${p1(unionRange[1])}.`,
+    `Shows where ${p1(rainIfIndependent)} comes from: 1 − ${p1(1 - RAIN.sat)} × ${p1(1 - RAIN.sun)}, which assumes independence (P(both) = ${p1(RAIN.sat * RAIN.sun)}). Weather on consecutive days is usually positively correlated, which makes P(both) larger and the true answer below ${p1(rainIfIndependent)}.`,
+    "Says what would settle it (independence stated, P(both), or P(rain on Sunday | rain on Saturday)) and how to answer in an exam: state the independence assumption explicitly before using it.",
+  ], [`showing 1 − ${p1(1 - RAIN.sat)} × ${p1(1 - RAIN.sun)} = ${p1(rainIfIndependent)} without flagging the assumption`, `saying ${p1(RAIN.sat + RAIN.sun)} is right or simply capping it at 1`, "treating rain on the two days as mutually exclusive", `wrong bounds such as ${RAIN.sun} to ${p1(RAIN.sat + RAIN.sun)}`]),
+  { must: [String.raw`independen`, String.raw`\b0?\.6\b[^.]{0,80}(?:\b1(?:\.0)?\b|100\s*%)|between 0?\.6 and (?:1|1\.0)\b|\[\s*0?\.6\s*,\s*1(?:\.0)?\s*\]|at least 0?\.6|bound`, String.raw`double[- ]count|counted twice|count(?:s|ing)? (?:it |them |both )?twice|overlap|both days|inclusion[- ]exclusion|intersection|P\(\s*(?:A|Sat\w*)\s*(?:∩|and|\\cap)\s*(?:B|Sun\w*)\s*\)`] }, { refFree: true }));
+
 // Independent recomputation from the generated pages, run by selftest.mjs: text(f), tables(f), check(ok, msg), refHas(id, v, tol).
 export function verify({ text, tables, check, refHas }) {
   const ref = (id) => CASES.find((x) => x.id === id).reference;
@@ -348,4 +501,27 @@ export function verify({ text, tables, check, refHas }) {
   const q = text("reason-problemset.html").match(/Q47\. A tank is empty\. Pipe A alone would fill it in (\d+) hours and pipe B alone in (\d+) hours, but a drain C alone would empty a full tank in (\d+) hours/);
   check(!!q, "reason-set-q47: Q47 not found");
   if (q) refHas("reason-set-q47", 1 / (1 / +q[1] + 1 / +q[2] - 1 / +q[3]), 0);
+
+  // open-ended pages: the key facts of each expert reference, recomputed from the page
+  const hosp = tables("reason-hospital-letter.html")[0].slice(1), rate = (h, g) => { const row = hosp.find((r) => r[0] === h && r[1] === g); return row[3] / row[2]; };
+  check(["Low risk", "High risk"].every((g) => rate("Hillcrest", g) > rate("Riverside", g)), "reason-simpson-letter: Hillcrest ahead in both risk groups");
+  for (const g of ["Low risk", "High risk"]) for (const h of ["Hillcrest", "Riverside"]) refHas("reason-simpson-letter", 100 * rate(h, g), 0.0005);
+  check(/opens one of the other two doors at random, and it happens to reveal a goat/.test(text("reason-gameshow-exam.html")), "reason-ignorant-host: the host picks at random");
+  let hostWins = 0, hostValid = 0; // simulate: car uniform, host opens door 2 or 3 uniformly, keep games where he shows a goat
+  for (let car = 1; car <= 3; car++) for (const opened of [2, 3]) if (opened !== car) { hostValid++; if (car !== 1) hostWins++; }
+  refHas("reason-ignorant-host", hostWins / hostValid, 0);
+  const faces = text("reason-wason-tutorial.html").match(/The four cards on the table show (\w), (\w), (\w) and (\w)\./).slice(1);
+  const turn = faces.filter((f) => (/[A-Z]/.test(f) ? "AEIOU".includes(f) : +f % 2 === 1));
+  check(ref("reason-wason-why").startsWith(`Result: Turn over ${turn.join(" and ")} only`), "reason-wason-why: cards to turn");
+  let fams = 0, boys = 0;
+  for (let a = 0; a < 14; a++) for (let b = 0; b < 14; b++) if (a === 1 || b === 1) { fams++; if (a < 7 && b < 7) boys++; } // types 0–6 boys (1 = Tuesday), 7–13 girls
+  refHas("reason-tuesday-boy", boys / fams, 0.001);
+  const jobs = tables("reason-job-order.html")[0].slice(1).map(([id, , hours, due]) => ({ id, hours: +hours, due: +due }));
+  let clock = 0, worst = 0;
+  for (const j of [...jobs].sort((a, b) => a.due - b.due)) { clock += j.hours; worst = Math.max(worst, clock - j.due); }
+  const promise = +text("reason-job-order.html").match(/more than (\d+) hours late/)[1];
+  check(worst > promise && ref("reason-job-order").includes(`worst lateness ${worst} hours`), "reason-job-order: best worst-lateness beats the promise");
+  const [sat, sun] = text("reason-rain-quiz.html").match(/(\d+)% chance of rain on Saturday and a (\d+)% chance/).slice(1).map((v) => v / 100);
+  refHas("reason-rain-missing", 1 - (1 - sat) * (1 - sun), 0.001);
+  check(ref("reason-rain-missing").includes(`anything from ${Math.max(sat, sun)} to ${Math.min(1, sat + sun)}`), "reason-rain-missing: bounds");
 }

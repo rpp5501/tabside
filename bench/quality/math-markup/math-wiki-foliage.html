@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Weissberger's model - Open Encyclopedia</title>
+<style>body{margin:0;font:16px/1.6 sans-serif;color:#202122}.mw-page-container{max-width:1000px;margin:0 auto;padding:0 24px}.vector-header{padding:12px 0;border-bottom:1px solid #a2a9b1;font:600 18px/1.4 sans-serif}.firstHeading{font:28px/1.3 "Linux Libertine",Georgia,Times,serif;border-bottom:1px solid #a2a9b1;margin:16px 0 4px}.mw-parser-output h2{font:22px/1.3 "Linux Libertine",Georgia,Times,serif;border-bottom:1px solid #a2a9b1}</style>
+<style>.mwe-math-mathml-inline{display:inline !important}.mwe-math-mathml-display{margin-left:auto;margin-right:auto;display:block !important}.mwe-math-mathml-a11y{clip:rect(1px,1px,1px,1px);overflow:hidden;position:absolute;width:1px;height:1px;opacity:0;display:inline !important}.mwe-math-fallback-image-inline{display:inline-block;vertical-align:middle}.mwe-math-fallback-image-display{display:block;margin-left:1.6em !important;margin-right:auto !important}div.mwe-math-element{overflow-x:auto;max-width:100%}.mwe-math-fallback-image-display,.mwe-math-element-block{margin-top:.7em;margin-bottom:.7em}</style>
+</head>
+<body class="skin-vector mediawiki"><div class="mw-page-container"><header class="vector-header">Open Encyclopedia</header>
+<main id="content" class="mw-body"><header class="mw-body-header vector-page-titlebar"><h1 id="firstHeading" class="firstHeading mw-first-heading"><span class="mw-page-title-main">Weissberger's model</span></h1></header>
+<div id="bodyContent" class="vector-body"><div id="mw-content-text" class="mw-body-content"><div class="mw-content-ltr mw-parser-output" lang="en" dir="ltr"><p><b>Weissberger's model</b>, also called the modified exponential decay model, is an empirical formula for the extra attenuation a radio signal suffers when its path runs through trees. Link planners use it in link budgets for UHF and microwave links when a quick estimate of the foliage loss is enough and a full propagation simulation would be overkill.</p>
+<h2 id="Formula">Formula</h2>
+<p>The foliage loss <span class="mwe-math-element mwe-math-element-inline" typeof="mw:Extension/math" about="#mwt1" id="mwM1" data-mw="{&quot;name&quot;:&quot;math&quot;,&quot;attrs&quot;:{},&quot;body&quot;:{&quot;extsrc&quot;:&quot;L&quot;}}"><span class="mwe-math-mathml-a11y" style="display: none;"><math xmlns="http://www.w3.org/1998/Math/MathML" class="mathjax_ignore" alttext="{\displaystyle L}">
+  <semantics>
+    <mrow class="MJX-TeXAtom-ORD">
+      <mstyle displaystyle="true" scriptlevel="0">
+        <mi>L</mi>
+      </mstyle>
+    </mrow>
+    <annotation encoding="application/x-tex">{\displaystyle L}</annotation>
+  </semantics>
+</math></span><img src="https://wikimedia.org/api/rest_v1/media/math/render/svg/103168b86f781fe6e9a4a87b8ea1cebe0ad4ede8" class="mwe-math-fallback-image-inline mw-invert skin-invert" aria-hidden="true" style="vertical-align: -0.338ex; width:1.583ex; height:2.176ex;" alt="{\displaystyle L}"></span> in decibels depends on the frequency <span class="mwe-math-element mwe-math-element-inline" typeof="mw:Extension/math" about="#mwt2" id="mwM2" data-mw="{&quot;name&quot;:&quot;math&quot;,&quot;attrs&quot;:{},&quot;body&quot;:{&quot;extsrc&quot;:&quot;F&quot;}}"><span class="mwe-math-mathml-a11y" style="display: none;"><math xmlns="http://www.w3.org/1998/Math/MathML" class="mathjax_ignore" alttext="{\displaystyle F}">
+  <semantics>
+    <mrow class="MJX-TeXAtom-ORD">
+      <mstyle displaystyle="true" scriptlevel="0">
+        <mi>F</mi>
+      </mstyle>
+    </mrow>
+    <annotation encoding="application/x-tex">{\displaystyle F}</annotation>
+  </semantics>
+</math></span><img src="https://wikimedia.org/api/rest_v1/media/math/render/svg/545fd099af8541605f7ee55f08225526be88ce57" class="mwe-math-fallback-image-inline mw-invert skin-invert" aria-hidden="true" style="vertical-align: -0.338ex; width:1.741ex; height:2.176ex;" alt="{\displaystyle F}"></span> in gigahertz and on the depth of foliage <span class="mwe-math-element mwe-math-element-inline" typeof="mw:Extension/math" about="#mwt3" id="mwM3" data-mw="{&quot;name&quot;:&quot;math&quot;,&quot;attrs&quot;:{},&quot;body&quot;:{&quot;extsrc&quot;:&quot;d_f&quot;}}"><span class="mwe-math-mathml-a11y" style="display: none;"><math xmlns="http://www.w3.org/1998/Math/MathML" class="mathjax_ignore" alttext="{\displaystyle d_{f}}">
+  <semantics>
+    <mrow class="MJX-TeXAtom-ORD">
+      <mstyle displaystyle="true" scriptlevel="0">
+        <msub>
+          <mi>d</mi>
+          <mrow class="MJX-TeXAtom-ORD">
+            <mi>f</mi>
+          </mrow>
+        </msub>
+      </mstyle>
+    </mrow>
+    <annotation encoding="application/x-tex">{\displaystyle d_{f}}</annotation>
+  </semantics>
+</math></span><img src="https://wikimedia.org/api/rest_v1/media/math/render/svg/bb4b64bf957b1bcba033e0b27e5575a530b5d46c" class="mwe-math-fallback-image-inline mw-invert skin-invert" aria-hidden="true" style="vertical-align: -1.005ex; width:2.345ex; height:2.843ex;" alt="{\displaystyle d_{f}}"></span>, in metres, that lies along the direct path between the two antennas:</p>
+<p><span class="mwe-math-element mwe-math-element-block" typeof="mw:Extension/math" about="#mwt4" id="mwM4" data-mw="{&quot;name&quot;:&quot;math&quot;,&quot;attrs&quot;:{&quot;display&quot;:&quot;block&quot;},&quot;body&quot;:{&quot;extsrc&quot;:&quot;L(\\mathrm{dB}) = \\begin{cases} 1.33\\,F^{0.284}\\,d_f^{0.588} &amp; \\text{if } 14 &lt; d_f \\le 400 \\\\ 0.45\\,F^{0.284}\\,d_f &amp; \\text{if } 0 \\le d_f \\le 14 \\end{cases}&quot;}}"><span class="mwe-math-mathml-a11y" style="display: none;"><math xmlns="http://www.w3.org/1998/Math/MathML" class="mathjax_ignore" display="block" alttext="{\displaystyle L(\mathrm {dB} )={\begin{cases}1.33\,F^{0.284}\,d_{f}^{0.588}&amp;{\text{if }}14&lt;d_{f}\leq 400\\0.45\,F^{0.284}\,d_{f}&amp;{\text{if }}0\leq d_{f}\leq 14\end{cases}}}">
+  <semantics>
+    <mrow class="MJX-TeXAtom-ORD">
+      <mstyle displaystyle="true" scriptlevel="0">
+        <mi>L</mi>
+        <mo stretchy="false">(</mo>
+        <mrow class="MJX-TeXAtom-ORD">
+          <mi mathvariant="normal">d</mi>
+          <mi mathvariant="normal">B</mi>
+        </mrow>
+        <mo stretchy="false">)</mo>
+        <mo>=</mo>
+        <mrow class="MJX-TeXAtom-ORD">
+          <mrow>
+            <mo>{</mo>
+            <mtable columnalign="left left" rowspacing=".2em" columnspacing="1em" displaystyle="false">
+              <mtr>
+                <mtd>
+                  <mn>1.33</mn>
+                  <mspace width="thinmathspace" />
+                  <msup>
+                    <mi>F</mi>
+                    <mrow class="MJX-TeXAtom-ORD">
+                      <mn>0.284</mn>
+                    </mrow>
+                  </msup>
+                  <mspace width="thinmathspace" />
+                  <msubsup>
+                    <mi>d</mi>
+                    <mrow class="MJX-TeXAtom-ORD">
+                      <mi>f</mi>
+                    </mrow>
+                    <mrow class="MJX-TeXAtom-ORD">
+                      <mn>0.588</mn>
+                    </mrow>
+                  </msubsup>
+                </mtd>
+                <mtd>
+                  <mrow class="MJX-TeXAtom-ORD">
+                    <mtext>if&#xA0;</mtext>
+                  </mrow>
+                  <mn>14</mn>
+                  <mo>&lt;</mo>
+                  <msub>
+                    <mi>d</mi>
+                    <mrow class="MJX-TeXAtom-ORD">
+                      <mi>f</mi>
+                    </mrow>
+                  </msub>
+                  <mo>&#x2264;<!-- ≤ --></mo>
+                  <mn>400</mn>
+                </mtd>
+              </mtr>
+              <mtr>
+                <mtd>
+                  <mn>0.45</mn>
+                  <mspace width="thinmathspace" />
+                  <msup>
+                    <mi>F</mi>
+                    <mrow class="MJX-TeXAtom-ORD">
+                      <mn>0.284</mn>
+                    </mrow>
+                  </msup>
+                  <mspace width="thinmathspace" />
+                  <msub>
+                    <mi>d</mi>
+                    <mrow class="MJX-TeXAtom-ORD">
+                      <mi>f</mi>
+                    </mrow>
+                  </msub>
+                </mtd>
+                <mtd>
+                  <mrow class="MJX-TeXAtom-ORD">
+                    <mtext>if&#xA0;</mtext>
+                  </mrow>
+                  <mn>0</mn>
+                  <mo>&#x2264;<!-- ≤ --></mo>
+                  <msub>
+                    <mi>d</mi>
+                    <mrow class="MJX-TeXAtom-ORD">
+                      <mi>f</mi>
+                    </mrow>
+                  </msub>
+                  <mo>&#x2264;<!-- ≤ --></mo>
+                  <mn>14</mn>
+                </mtd>
+              </mtr>
+            </mtable>
+            <mo fence="true" stretchy="true" symmetric="true"></mo>
+          </mrow>
+        </mrow>
+      </mstyle>
+    </mrow>
+    <annotation encoding="application/x-tex">{\displaystyle L(\mathrm {dB} )={\begin{cases}1.33\,F^{0.284}\,d_{f}^{0.588}&amp;{\text{if }}14&lt;d_{f}\leq 400\\0.45\,F^{0.284}\,d_{f}&amp;{\text{if }}0\leq d_{f}\leq 14\end{cases}}}</annotation>
+  </semantics>
+</math></span><img src="https://wikimedia.org/api/rest_v1/media/math/render/svg/fd1fe35fea3dd7f5dab95933045356fb85f25cdb" class="mwe-math-fallback-image-display mw-invert skin-invert" aria-hidden="true" style="vertical-align: -2.838ex; width:46.436ex; height:6.843ex;" alt="{\displaystyle L(\mathrm {dB} )={\begin{cases}1.33\,F^{0.284}\,d_{f}^{0.588}&amp;{\text{if }}14&lt;d_{f}\leq 400\\0.45\,F^{0.284}\,d_{f}&amp;{\text{if }}0\leq d_{f}\leq 14\end{cases}}}"></span></p>
+<p>The two branches give almost the same loss at <span class="mwe-math-element mwe-math-element-inline" typeof="mw:Extension/math" about="#mwt5" id="mwM5" data-mw="{&quot;name&quot;:&quot;math&quot;,&quot;attrs&quot;:{},&quot;body&quot;:{&quot;extsrc&quot;:&quot;d_f = 14&quot;}}"><span class="mwe-math-mathml-a11y" style="display: none;"><math xmlns="http://www.w3.org/1998/Math/MathML" class="mathjax_ignore" alttext="{\displaystyle d_{f}=14}">
+  <semantics>
+    <mrow class="MJX-TeXAtom-ORD">
+      <mstyle displaystyle="true" scriptlevel="0">
+        <msub>
+          <mi>d</mi>
+          <mrow class="MJX-TeXAtom-ORD">
+            <mi>f</mi>
+          </mrow>
+        </msub>
+        <mo>=</mo>
+        <mn>14</mn>
+      </mstyle>
+    </mrow>
+    <annotation encoding="application/x-tex">{\displaystyle d_{f}=14}</annotation>
+  </semantics>
+</math></span><img src="https://wikimedia.org/api/rest_v1/media/math/render/svg/341b4407c961e86cc778924ae3c3f2b096158d0e" class="mwe-math-fallback-image-inline mw-invert skin-invert" aria-hidden="true" style="vertical-align: -1.005ex; width:7.769ex; height:2.843ex;" alt="{\displaystyle d_{f}=14}"></span> m, so the predicted loss does not jump where one branch hands over to the other.</p>
+<h2 id="Limitations">Assumptions and limitations</h2>
+<p>The model assumes that the direct path is blocked by dense, dry trees in full leaf. It ignores the part of the signal that diffracts over the tops of the trees, so on long paths through thin woodland it tends to overestimate the loss. Wet foliage adds loss that the formula does not include.</p>
+<h2 id="See_also">See also</h2>
+<ul><li>Free-space path loss</li><li>Link budget</li><li>Radio propagation model</li></ul></div></div></div></main></div></body></html>
