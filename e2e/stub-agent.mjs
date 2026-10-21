@@ -107,7 +107,8 @@ async function prompt(sessionId, blocks) {
     let out;
     try {
       const reply = await mcpCall(sessionId, m[1], JSON.parse(m[2]));
-      out = (reply.isError ? "mcp-error: " : "mcp-result: ") + reply.content.map(c => c.text).join("\n");
+      for (const c of reply.content) if (c.type === "image") record({ method: "mcp/image", mimeType: c.mimeType, data: c.data });
+      out = (reply.isError ? "mcp-error: " : "mcp-result: ") + reply.content.map(c => c.type === "image" ? `[image ${c.mimeType}]` : c.text).join("\n");
     } catch (e) { out = "mcp-failure: " + e.message; }
     update(sessionId, { sessionUpdate: "tool_call_update", toolCallId: "tc1", status: out.startsWith("mcp-result") ? "completed" : "failed" });
     text(sessionId, out);

@@ -71,7 +71,6 @@ const PHASE_2_TOOLS = new Set([
   "click",
   "type",
   "scroll",
-  "screenshot",
 ]);
 
 /**
@@ -1009,6 +1008,44 @@ export async function fetchDocument(args = {}) {
   throw new Error("This tab is not a PDF");
 }
 
+const SCREENSHOT_MAX_EDGE = 2000; // as the panel's image attachments: small text stays legible at 2x device pixels
+
+/**
+ * Tool: screenshot { tabId? }
+ * Returns: { tabId, url, width, height, mimeType, data } (width x height: the viewport; data: base64)
+ */
+export async function screenshot(args = {}) {
+  if (args && typeof args !== "object") {
+    throw new Error("Invalid arguments: expected an object");
+  }
+  const tab = await resolveTargetTab(args?.tabId);
+  // captureVisibleTab sees only the selected tab of a window, so say why instead of capturing the wrong tab.
+  const minimized = (await chrome.windows.get(tab.windowId)).state === "minimized";
+  if (!tab.active || minimized) {
+    throw new Error(`Tab ${tab.id} is not visible (${minimized ? "its window is minimized" : "another tab is showing in its window"}), so it cannot be captured. Ask the user to switch to it, then try again.`);
+  }
+  const shot = await (await fetch(await chrome.tabs.captureVisibleTab(tab.windowId, { format: "png" }))).blob();
+  const bmp = await createImageBitmap(shot);
+  try {
+    const k = Math.min(1, SCREENSHOT_MAX_EDGE / Math.max(bmp.width, bmp.height));
+    const canvas = new OffscreenCanvas(Math.max(1, Math.round(bmp.width * k)), Math.max(1, Math.round(bmp.height * k)));
+    canvas.getContext("2d").drawImage(bmp, 0, 0, canvas.width, canvas.height);
+    const png = k === 1 ? shot : await canvas.convertToBlob({ type: "image/png" });
+    const jpg = await canvas.convertToBlob({ type: "image/jpeg", quality: 0.85 });
+    const best = png.size <= jpg.size ? png : jpg; // PNG keeps text and line art crisp; JPEG wins on photos
+    return {
+      tabId: tab.id,
+      url: tab.url || "",
+      width: tab.width,
+      height: tab.height,
+      mimeType: best === png ? "image/png" : "image/jpeg",
+      data: uint8ArrayToBase64(new Uint8Array(await best.arrayBuffer())),
+    };
+  } finally {
+    bmp.close();
+  }
+}
+
 /**
  * Executes a browser tool by name.
  * Never throws out of service worker when called safely.
@@ -1035,6 +1072,8 @@ export async function executeTool(tool, args = {}) {
       return await searchHistory(args);
     case "fetch_document":
       return await fetchDocument(args);
+    case "screenshot":
+      return await screenshot(args);
     default:
       throw new Error(`Unknown tool: "${tool}".`);
   }

@@ -287,6 +287,19 @@ for (const [text, allow, expected] of [
   await h.next("turn_done");
 });
 
+test("an approval that names only an announced tool call (codex-acp MCP) is judged by the announced name", { timeout: 20_000 }, async t => {
+  const h = await harness(t); const sessionId = await h.session();
+  h.send({ type: "prompt", sessionId, text: "permission-announced:screenshot" }); // read-only: auto-allowed
+  assert.deepEqual(JSON.parse((await h.next("text_delta")).text), { outcome: "selected", optionId: "allow" });
+  await h.next("turn_done");
+  h.send({ type: "prompt", sessionId, text: "permission-announced:screenshot:unannounced" }); // no name at all: still rejected
+  assert.deepEqual(JSON.parse((await h.next("text_delta")).text), { outcome: "selected", optionId: "cancel" });
+  await h.next("turn_done");
+  h.send({ type: "prompt", sessionId, text: "permission-announced:navigate" }); // mutating: the user decides
+  assert.equal((await h.next("permission_request")).title, "mcp.aisp_browser.navigate");
+  assert.equal(h.messages.some(m => m.type === "permission_request"), false);
+});
+
 test("non-browser permission is auto-rejected when pcAccess is false (default)", { timeout: 20_000 }, async t => {
   const h = await harness(t); const sessionId = await h.session();
   h.send({ type: "prompt", sessionId, text: "permission-non-browser" });
@@ -320,6 +333,31 @@ for (const mode of ["normal", "stdio"]) for (const ok of [true, false]) test(`MC
   await h.next("turn_done");
 });
 
+const SHOT = { tabId: 42, url: "https://example.test/chart", width: 1280, height: 720, mimeType: "image/png", data: "iVBORw0KGgo=" };
+for (const mode of ["normal", "stdio"]) test(`MCP ${mode}: screenshot reaches the agent as an image block plus one text line`, { timeout: 20_000 }, async t => {
+  const h = await harness(t, mode); const sessionId = await h.session();
+  h.send({ type: "prompt", sessionId, text: "hello", contextTabIds: [42] });
+  for (let i = 0; i < 2; i++) { const pre = await h.next("tool_call"); h.send({ type: "tool_result", callId: pre.callId, ok: false, error: "skip" }); }
+  await h.next("text_delta"); await h.next("text_delta"); await h.next("turn_done");
+  h.send({ type: "prompt", sessionId, text: "mcp-screenshot" });
+  const call = await h.next("tool_call");
+  assert.equal(call.tool, "screenshot"); assert.deepEqual(call.args, { tabId: 42 });
+  h.send({ type: "tool_result", callId: call.callId, ok: true, result: SHOT });
+  assert.deepEqual(JSON.parse((await h.next("text_delta")).text), { content: [
+    { type: "text", text: "Screenshot of tab 42 (https://example.test/chart), viewport 1280x720." },
+    { type: "image", data: SHOT.data, mimeType: "image/png" },
+  ] });
+  await h.next("turn_done");
+});
+
+test("MCP: a model without image input is not offered screenshot and cannot call it", { timeout: 20_000 }, async t => {
+  const h = await harness(t, "no-image"); const sessionId = await h.session();
+  h.send({ type: "prompt", sessionId, text: "mcp-screenshot" }); // the stub asserts the listing has no screenshot
+  const reply = JSON.parse((await h.next("text_delta")).text);
+  assert.equal(reply.isError, true); assert.match(reply.content[0].text, /does not take images/);
+  await h.next("turn_done"); assert.equal(h.messages.some(m => m.type === "tool_call"), false);
+});
+
 async function until(check: () => Promise<boolean>): Promise<void> {
   const deadline = Date.now() + 5000;
   while (Date.now() < deadline) { if (await check()) return; await delay(20); }
@@ -336,7 +374,7 @@ for (const mode of ["normal", "stdio"]) test(`MCP transport follows adapter capa
   assert.equal(spec.name, "aisp_browser");
   if (mode === "normal") {
     assert.equal(spec.type, "http");
-    assert.match(spec.url, new RegExp(`^http://127\\.0\\.0\\.1:\\d+/mcp/${sessionId}$`));
+    assert.match(spec.url, new RegExp(`^http://127\\.0\\.0\\.1:\\d+/mcp/${sessionId}/images$`)); // the stub takes images
     assert.match(spec.headers[0].value, /^Bearer [a-f0-9]{64}$/);
     assert.equal(spec.command, undefined);
     const response = await fetch(spec.url, { method: "POST", headers: { Authorization: "Bearer " + "x".repeat(64) } });
