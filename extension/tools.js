@@ -71,7 +71,6 @@ const PHASE_2_TOOLS = new Set([
   "click",
   "type",
   "scroll",
-  "screenshot",
 ]);
 
 /**
@@ -321,45 +320,32 @@ function extractPageTextInContent(maxChars) {
   const BREAK = "\u0001"; // structural line break, merged with surrounding spaces at the end; real newlines in <pre> stay
   const out = [];
   let lead = null; // walked first, then skipped in the body pass
-  // Math comes once: as the page's TeX where it keeps it, else as linear MathML. The rendered glyph copies are skipped,
-  // since they read "x2" for x² and "f(x+h)−f(x)h" for a fraction. MathJax 2 keeps TeX in <script type="math/tex">,
-  // KaTeX and Wikipedia in an annotation, MathJax 4 in data-latex; MathJax 3 has only its assistive MathML.
-  const RENDERED = /(^|\s)(MathJax(_\w+)?|MJX(c|_)[\w-]*)(\s|$)/; // MathJax 2 frames and previews; 3+ uses <mjx-container>
-  const tex = (t, block) => block ? `${BREAK}$$${t.trim()}$$${BREAK}` : `$${t.trim().replace(/\s+/g, " ")}$`;
-  const linear = n => {
-    const k = [...n.children].map(linear), wrap = s => s.length > 1 ? `(${s})` : s;
+  // Math reads as TeX. Rendered glyphs flatten x² to "x2", and KaTeX, MathJax and Wikipedia repeat each formula in a
+  // hidden MathML or TeX copy, so the plain walk gave garbled duplicates.
+  const math = (tex, display) => out.push(display ? `${BREAK}$$${tex}$$${BREAK}` : `$${tex}$`);
+  const mathml = (n) => { // MathML without a TeX annotation (MathJax 3 assistive MathML, native MathML)
+    const k = [...n.children].map(mathml);
     switch (n.localName) {
-      case "mfrac": return `${wrap(k[0])}/${wrap(k[1])}`;
-      case "msup": case "mover": return /^[′″‴']+$/.test(k[1]) ? k[0] + k[1] : `${k[0]}^${wrap(k[1])}`;
-      case "msub": case "munder": return `${k[0]}_${wrap(k[1])}`;
-      case "msubsup": case "munderover": return `${k[0]}_${wrap(k[1])}^${wrap(k[2])}`;
-      case "msqrt": return `sqrt(${k.join("")})`;
-      case "mroot": return `root(${k[1]})(${k[0]})`;
-      case "mtr": case "mlabeledtr": return k.join(" ");
-      case "mtable": return k.join("; ");
-      case "semantics": return k[0] ?? "";
+      case "mi": case "mn": case "mo": case "ms": return n.textContent.trim();
+      case "mtext": return `\\text{${n.textContent}}`;
+      case "mfrac": return `\\frac{${k[0]}}{${k[1]}}`;
+      case "msqrt": return `\\sqrt{${k.join(" ")}}`;
+      case "mroot": return `\\sqrt[${k[1]}]{${k[0]}}`;
+      case "msup": return `{${k[0]}}^{${k[1]}}`;
+      case "msub": return `{${k[0]}}_{${k[1]}}`;
+      case "msubsup": case "munderover": return `{${k[0]}}_{${k[1]}}^{${k[2]}}`;
+      case "munder": return `\\underset{${k[1]}}{${k[0]}}`;
+      case "mover": return `\\overset{${k[1]}}{${k[0]}}`;
+      case "mtable": return `\\begin{matrix} ${k.join(" \\\\ ")} \\end{matrix}`;
+      case "mtr": case "mlabeledtr": return k.join(" & ");
       case "annotation": case "annotation-xml": case "mphantom": return "";
-      case "mtext": case "ms": case "mspace": return ` ${n.textContent.trim()} `;
-      default: return n.children.length ? k.join("") : n.textContent.replace(/[\u2061-\u2064\s]+/g, ""); // invisible times etc.
+      default: return k.filter(Boolean).join(" ");
     }
   };
-  const linearMath = (m, block) => { const t = linear(m).replace(/\s+/g, " ").trim(); return block ? `${BREAK}${t}${BREAK}` : t; };
-  const mathText = (node, tag) => { // null: not math, walk it as usual
-    if (tag === "SCRIPT") return /^math\/tex/i.test(node.type) ? tex(node.textContent, /mode=display/i.test(node.type)) : null;
-    if (tag === "MJX-CONTAINER") {
-      const m = node.querySelector("mjx-assistive-mml math"), block = node.getAttribute("display") === "true";
-      const source = node.querySelector("mjx-math")?.getAttribute("data-latex") || m?.getAttribute("data-latex");
-      return source ? tex(source, block) : m ? linearMath(m, block) : null;
-    }
-    if (tag === "MATH") {
-      const block = node.getAttribute("display") === "block";
-      const source = (node.querySelector('annotation[encoding="application/x-tex"]')?.textContent || node.getAttribute("data-latex") || "")
-        .trim().replace(/^\{\\displaystyle\s*([\s\S]*)\}$/, "$1"); // Wikipedia's wrapper
-      return source ? tex(source, block) : linearMath(node, block);
-    }
-    const cls = node.getAttribute?.("class") ?? "";
-    return RENDERED.test(cls) || (/(^|\s)katex-html(\s|$)/.test(cls) && node.getAttribute("aria-hidden") === "true") ? "" : null;
-  };
+  const texOf = (m) => (m.querySelector('annotation[encoding*="tex" i]')?.textContent || m.getAttribute("alttext") || mathml(m))
+    .trim().replace(/^\{\\(?:display|text)style\s*([\s\S]*)\}$/, "$1").trim(); // Wikipedia wraps its TeX in {\displaystyle ...}
+  const renderedCopy = (n) => n.nodeType === Node.ELEMENT_NODE && (/^MathJax-Element-\d+-Frame$/.test(n.id) || n.classList?.contains("MathJax_Preview") ||
+    (n.classList?.contains("katex-html") && n.getAttribute("aria-hidden") === "true")); // MathJax 2 output (its TeX is in a script) and KaTeX glyphs
   const walk = (node, pre) => {
     if (node.nodeType === Node.TEXT_NODE) {
       out.push(pre ? node.data : node.data.replace(/\s+/g, " "));
@@ -367,9 +353,10 @@ function extractPageTextInContent(maxChars) {
     }
     if (node.nodeType !== Node.ELEMENT_NODE && node.nodeType !== Node.DOCUMENT_FRAGMENT_NODE) return;
     const tag = node.nodeName.toUpperCase();
-    const math = node.nodeType === Node.ELEMENT_NODE ? mathText(node, tag) : null;
-    if (math !== null) { out.push(math); return; }
-    if (SKIP.has(tag) || (node === lead && out.length)) return;
+    if (tag === "SCRIPT" && /^math\/tex/i.test(node.type)) { math(node.textContent.trim(), /mode\s*=\s*display/i.test(node.type)); return; }
+    if (SKIP.has(tag) || (node === lead && out.length) || renderedCopy(node)) return;
+    const formula = tag === "MATH" ? node : tag === "MJX-CONTAINER" ? node.querySelector("math") : null;
+    if (formula) { math(texOf(formula), formula.getAttribute("display") === "block"); return; }
     const block = BLOCK.test(tag);
     if (block) out.push(BREAK);
     if ((tag === "TD" || tag === "TH") && node.cellIndex > 0) out.push(" | ");
@@ -1021,6 +1008,44 @@ export async function fetchDocument(args = {}) {
   throw new Error("This tab is not a PDF");
 }
 
+const SCREENSHOT_MAX_EDGE = 2000; // as the panel's image attachments: small text stays legible at 2x device pixels
+
+/**
+ * Tool: screenshot { tabId? }
+ * Returns: { tabId, url, width, height, mimeType, data } (width x height: the viewport; data: base64)
+ */
+export async function screenshot(args = {}) {
+  if (args && typeof args !== "object") {
+    throw new Error("Invalid arguments: expected an object");
+  }
+  const tab = await resolveTargetTab(args?.tabId);
+  // captureVisibleTab sees only the selected tab of a window, so say why instead of capturing the wrong tab.
+  const minimized = (await chrome.windows.get(tab.windowId)).state === "minimized";
+  if (!tab.active || minimized) {
+    throw new Error(`Tab ${tab.id} is not visible (${minimized ? "its window is minimized" : "another tab is showing in its window"}), so it cannot be captured. Ask the user to switch to it, then try again.`);
+  }
+  const shot = await (await fetch(await chrome.tabs.captureVisibleTab(tab.windowId, { format: "png" }))).blob();
+  const bmp = await createImageBitmap(shot);
+  try {
+    const k = Math.min(1, SCREENSHOT_MAX_EDGE / Math.max(bmp.width, bmp.height));
+    const canvas = new OffscreenCanvas(Math.max(1, Math.round(bmp.width * k)), Math.max(1, Math.round(bmp.height * k)));
+    canvas.getContext("2d").drawImage(bmp, 0, 0, canvas.width, canvas.height);
+    const png = k === 1 ? shot : await canvas.convertToBlob({ type: "image/png" });
+    const jpg = await canvas.convertToBlob({ type: "image/jpeg", quality: 0.85 });
+    const best = png.size <= jpg.size ? png : jpg; // PNG keeps text and line art crisp; JPEG wins on photos
+    return {
+      tabId: tab.id,
+      url: tab.url || "",
+      width: tab.width,
+      height: tab.height,
+      mimeType: best === png ? "image/png" : "image/jpeg",
+      data: uint8ArrayToBase64(new Uint8Array(await best.arrayBuffer())),
+    };
+  } finally {
+    bmp.close();
+  }
+}
+
 /**
  * Executes a browser tool by name.
  * Never throws out of service worker when called safely.
@@ -1047,6 +1072,8 @@ export async function executeTool(tool, args = {}) {
       return await searchHistory(args);
     case "fetch_document":
       return await fetchDocument(args);
+    case "screenshot":
+      return await screenshot(args);
     default:
       throw new Error(`Unknown tool: "${tool}".`);
   }

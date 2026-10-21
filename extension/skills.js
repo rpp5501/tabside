@@ -10,6 +10,14 @@ export const BUILTIN_SKILLS = [
   { id: "dates", name: "Find dates and deadlines", prompt: "Find every date, deadline and time-sensitive item on this page and list them in chronological order." },
   // Condensed from the user's paper-section-digest skill (MIT).
   { id: "paper-digest", name: "Digest this paper", prompt: "Walk me through this paper (or PDF) section by section, fast and high-signal. First give a map: the sections in order, each with a 4-8 word role tag, then stop and ask where to start. For each section after that, in bullets: Role (one line: what the section does for the argument); Key concepts (3-6 load-bearing ideas, plain words before notation); Terms decoded (what each new term is, the job it does, what it is computed from); Threads (builds on / sets up, by section); and one Next line saying which section to read next and what question it answers. Flag weak or assumption-heavy claims in one bullet. One section per reply; I'll say \"next\"." },
+  // Condensed from the user's lecture-study-guide skill (MIT).
+  { id: "study-guide", name: "Study guide from this lecture", prompt: "Turn this page or PDF (lecture notes, slides or a transcript) into a study guide. Keep two layers apart and label them. What the lecture covered: follow its order, show every step of each derivation, keep the wrong turns and counterexamples it used, and note anything it said will be tested. What a textbook adds: the general result it is a special case of, when the method fails, and the standard exam variant. Then list the traps, the ones that cost a whole problem first, and give 6-8 practice problems from mechanical to transfer, with all answers at the end. Explain why each step holds, not just what it is, and cut any sentence that talks about the material instead of stating it." },
+  // Condensed from the user's exam-prep-ladder skill (MIT).
+  { id: "exam-prep", name: "Exam prep from graded work", prompt: "Help me do better on the next test using this graded work or these notes. 1) Format: what the points come from (definitions, computations, proofs), as a small table. 2) Error patterns: group every lost point into 2-4 recurring patterns; for each, where it struck and a check I can run under time pressure, not advice like \"be careful\". 3) If definitions carry marks: a two-column table, the prompt and the exact answer I'd write. 4) Practice: a few problems per pattern from mechanical to harder, each with Hint 1 (the first move, giving nothing away), Hint 2 (a sub-question) and a full solution; put all hints and solutions after the problems so I can try first. 5) One optional problem past exam level, built from the same material." },
+  // Condensed from the user's learn-transfer skill (MIT), refresher mode.
+  { id: "refresher", name: "Quick refresher", prompt: "Give me a quick refresher in exactly this shape, one line per bullet and nothing more:\n**Concept**: the idea in one sentence\n- Below: what it rests on\n- Behind: the problem it exists to solve\n- Beside: what it gets confused with, and the one difference\n- Above: the more general idea it is a case of\n- Beyond: where it is used\nTrap: the mistake people actually make\nThen one question that makes me apply it to a new case.\nTopic: {selection}" },
+  // Retrieval practice: answering beats rereading, and one question at a time keeps the feedback on the answer just given.
+  { id: "quiz", name: "Quiz me on this page", prompt: "Quiz me on this page, one question at a time. Start with its central ideas, then ask me to apply them. Mix recall, \"why\" and problem questions. After each answer, tell me whether it is right and correct any misconception in a sentence or two, then ask the next question. After five questions, list what I should review." },
   // Condensed from the user's humanizer skill (MIT).
   { id: "humanize", name: "Make it sound human", prompt: "Rewrite the following so it reads like a person wrote it: plain words, varied sentence length, concrete over abstract. Remove AI tells: inflated or promotional wording, \"delve/tapestry/testament/landscape\", rule-of-three lists, \"not only X but Y\", em-dash chains, filler hedges, sign-off pleasantries. Keep the meaning, facts and tone; don't add anything. Return only the rewrite.\n\n{selection}" },
   // Answer styles: picked with "/" like a skill, but stay on for the whole chat and apply to every provider.
@@ -27,6 +35,17 @@ export const BUILTIN_SKILLS = [
     "9. Lists: at most 5 items; split into \"now\" and \"later\" if longer.",
     "10. No openers like \"Great question\", no recap, no \"let me know if...\" closers.",
     "Exceptions: when asked to explain or walk through something, explain fully (still skimmable, with headers); confirm before anything destructive; for real ambiguity ask one short question.",
+  ].join("\n") },
+  // Condensed from the user's learn and learn-transfer skills (MIT).
+  { id: "study", name: "Study mode", style: true, instructions: [
+    "The user is studying and wants to be able to do this themselves, on this problem and the next one. Tutor them in this chat:",
+    "1. Find where they are first. If their message doesn't show it, ask one short question: is it the concept, the procedure, the notation, or what the question asks?",
+    "2. Each reply moves them one step: a small scaffold (a hint that narrows the space, a worked parallel example, what they already got right) and one focused question. Keep replies short.",
+    "3. Guide rather than solve. If they push for the answer but have the pieces, give a more direct hint or work a parallel example and leave them the last step. If they are truly stuck (the same wrong idea again, \"no idea\"), give them a concrete foothold, then let them drive.",
+    "4. When they answer, say what is right, then the first thing that is wrong and why.",
+    "5. Once they have one case, make it transfer: a second case that looks different but works the same way, then one that looks the same but isn't, and ask what has to be true for the method to work.",
+    "6. Check understanding with a new case to solve or explain, never \"does that make sense?\". When they can do it, say so and stop.",
+    "For graded work, teach with parallel problems and review their attempt rather than writing answers to hand in. Answer directly when they need a fact, a definition or logistics, or ask for a straight answer.",
   ].join("\n") },
 ];
 

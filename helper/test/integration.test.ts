@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { HelperToPanel, PanelToHelper, ProviderId } from "../../shared/protocol.js";
 import { MAX_NATIVE_BYTES, splitMessage } from "../src/nm.js";
-import { ASSISTANT_PROMPT } from "../src/assistant-prompt.js";
+import { GUIDE } from "../src/guide.js";
 
 async function harness(t: TestContext, mode = "normal", windowsCommand = false, idleSeconds = 0, pcAccess?: boolean, config: object = {}) {
   const dir = await mkdtemp(join(tmpdir(), "helper-test-"));
@@ -287,6 +287,19 @@ for (const [text, allow, expected] of [
   await h.next("turn_done");
 });
 
+test("an approval that names only an announced tool call (codex-acp MCP) is judged by the announced name", { timeout: 20_000 }, async t => {
+  const h = await harness(t); const sessionId = await h.session();
+  h.send({ type: "prompt", sessionId, text: "permission-announced:screenshot" }); // read-only: auto-allowed
+  assert.deepEqual(JSON.parse((await h.next("text_delta")).text), { outcome: "selected", optionId: "allow" });
+  await h.next("turn_done");
+  h.send({ type: "prompt", sessionId, text: "permission-announced:screenshot:unannounced" }); // no name at all: still rejected
+  assert.deepEqual(JSON.parse((await h.next("text_delta")).text), { outcome: "selected", optionId: "cancel" });
+  await h.next("turn_done");
+  h.send({ type: "prompt", sessionId, text: "permission-announced:navigate" }); // mutating: the user decides
+  assert.equal((await h.next("permission_request")).title, "mcp.aisp_browser.navigate");
+  assert.equal(h.messages.some(m => m.type === "permission_request"), false);
+});
+
 test("non-browser permission is auto-rejected when pcAccess is false (default)", { timeout: 20_000 }, async t => {
   const h = await harness(t); const sessionId = await h.session();
   h.send({ type: "prompt", sessionId, text: "permission-non-browser" });
@@ -320,6 +333,31 @@ for (const mode of ["normal", "stdio"]) for (const ok of [true, false]) test(`MC
   await h.next("turn_done");
 });
 
+const SHOT = { tabId: 42, url: "https://example.test/chart", width: 1280, height: 720, mimeType: "image/png", data: "iVBORw0KGgo=" };
+for (const mode of ["normal", "stdio"]) test(`MCP ${mode}: screenshot reaches the agent as an image block plus one text line`, { timeout: 20_000 }, async t => {
+  const h = await harness(t, mode); const sessionId = await h.session();
+  h.send({ type: "prompt", sessionId, text: "hello", contextTabIds: [42] });
+  for (let i = 0; i < 2; i++) { const pre = await h.next("tool_call"); h.send({ type: "tool_result", callId: pre.callId, ok: false, error: "skip" }); }
+  await h.next("text_delta"); await h.next("text_delta"); await h.next("turn_done");
+  h.send({ type: "prompt", sessionId, text: "mcp-screenshot" });
+  const call = await h.next("tool_call");
+  assert.equal(call.tool, "screenshot"); assert.deepEqual(call.args, { tabId: 42 });
+  h.send({ type: "tool_result", callId: call.callId, ok: true, result: SHOT });
+  assert.deepEqual(JSON.parse((await h.next("text_delta")).text), { content: [
+    { type: "text", text: "Screenshot of tab 42 (https://example.test/chart), viewport 1280x720." },
+    { type: "image", data: SHOT.data, mimeType: "image/png" },
+  ] });
+  await h.next("turn_done");
+});
+
+test("MCP: a model without image input is not offered screenshot and cannot call it", { timeout: 20_000 }, async t => {
+  const h = await harness(t, "no-image"); const sessionId = await h.session();
+  h.send({ type: "prompt", sessionId, text: "mcp-screenshot" }); // the stub asserts the listing has no screenshot
+  const reply = JSON.parse((await h.next("text_delta")).text);
+  assert.equal(reply.isError, true); assert.match(reply.content[0].text, /does not take images/);
+  await h.next("turn_done"); assert.equal(h.messages.some(m => m.type === "tool_call"), false);
+});
+
 async function until(check: () => Promise<boolean>): Promise<void> {
   const deadline = Date.now() + 5000;
   while (Date.now() < deadline) { if (await check()) return; await delay(20); }
@@ -336,7 +374,7 @@ for (const mode of ["normal", "stdio"]) test(`MCP transport follows adapter capa
   assert.equal(spec.name, "aisp_browser");
   if (mode === "normal") {
     assert.equal(spec.type, "http");
-    assert.match(spec.url, new RegExp(`^http://127\\.0\\.0\\.1:\\d+/mcp/${sessionId}$`));
+    assert.match(spec.url, new RegExp(`^http://127\\.0\\.0\\.1:\\d+/mcp/${sessionId}/images$`)); // the stub takes images
     assert.match(spec.headers[0].value, /^Bearer [a-f0-9]{64}$/);
     assert.equal(spec.command, undefined);
     const response = await fetch(spec.url, { method: "POST", headers: { Authorization: "Bearer " + "x".repeat(64) } });
@@ -689,37 +727,44 @@ test("process-tree cleanup kills adapter child and descendants on helper exit", 
 });
 
 
-test("the browser-assistant prompt goes to each provider at system level, again unchanged on resume; \"off\" sends none", { timeout: 30_000 }, async t => {
-  const h = await harness(t, "normal", false, 0.15);
-  const claude = await h.session("claude"), gemini = await h.session("gemini");
-  await h.session("codex");
-  let records = await h.records();
-  const [claudeNew, geminiNew] = records.filter(r => r.method === "session/new").map(r => r.params._meta);
-  assert.deepEqual(claudeNew.claudeCode.options.systemPrompt, { type: "preset", preset: "claude_code", append: ASSISTANT_PROMPT });
-  assert.deepEqual(claudeNew.claudeCode.options.settingSources, []); // the lean setup without PC access stays
-  assert.deepEqual(geminiNew, { antigravity: { systemPrompt: { append: ASSISTANT_PROMPT } } });
-  const codex = JSON.parse(records.find(r => r.method === "launch" && r.codexConfig).codexConfig);
-  assert.equal(codex.developer_instructions, ASSISTANT_PROMPT);
-  // Idle adapters exit; the next prompt resumes each chat with the same _meta (Claude fingerprints its system prompt).
-  for (const r of records.filter(r => r.method === "launch")) await until(async () => !alive(r.pid));
-  for (const sessionId of [claude, gemini]) { h.send({ type: "prompt", sessionId, text: "again" }); await h.next("turn_done"); }
-  records = await h.records();
-  assert.deepEqual(records.filter(r => r.method === "session/resume").map(r => r.params._meta), [claudeNew, geminiNew]);
-
-  const off = await harness(t, "normal", false, 0, undefined, { assistantPrompt: "off" });
-  await off.session("claude"); await off.session("gemini"); await off.session("codex");
-  const offRecords = await off.records(), [claudeOff, geminiOff] = offRecords.filter(r => r.method === "session/new").map(r => r.params._meta);
-  assert.equal(claudeOff.claudeCode.options.systemPrompt, undefined);
-  assert.equal(geminiOff, undefined);
-  assert.equal(JSON.parse(offRecords.find(r => r.method === "launch" && r.codexConfig).codexConfig).developer_instructions, undefined);
+test("the panel guide goes to an adapter that takes a system prompt on session/new, never into the turn", { timeout: 20_000 }, async t => {
+  const h = await harness(t); const sessionId = await h.session("claude"); await h.next("session_config");
+  h.send({ type: "prompt", sessionId, text: "inspect-content" });
+  assert.deepEqual(JSON.parse((await h.next("text_delta")).text), [{ type: "text", text: "inspect-content" }]); await h.next("turn_done");
+  const created = (await h.records()).find(r => r.method === "session/new");
+  assert.deepEqual(created.params.systemPrompt, { mode: "append", content: [{ type: "text", text: GUIDE }] });
 });
 
-test("replace swaps Claude's coding prompt for the browser-assistant prompt only without PC access", { timeout: 20_000 }, async t => {
-  for (const pcAccess of [false, true]) {
-    const h = await harness(t, "normal", false, 0, pcAccess, { assistantPrompt: "replace" });
-    await h.session("claude");
-    const options = (await h.records()).find(r => r.method === "session/new").params._meta.claudeCode.options;
-    assert.deepEqual(options.systemPrompt, pcAccess ? { type: "preset", preset: "claude_code", append: ASSISTANT_PROMPT } : ASSISTANT_PROMPT);
-    assert.equal("settingSources" in options, !pcAccess);
+test("without a system prompt the guide leads the first turn only; Codex has it in its config instead", { timeout: 20_000 }, async t => {
+  const h = await harness(t, "no-resume");
+  for (const provider of ["gemini", "codex"] as const) {
+    const sessionId = await h.session(provider); await h.next("session_config");
+    for (const turn of [1, 2]) {
+      h.send({ type: "prompt", sessionId, text: "inspect-content" });
+      const blocks = JSON.parse((await h.next("text_delta")).text); await h.next("turn_done");
+      const expected = provider === "gemini" && turn === 1 ? [{ type: "text", text: `<panel-guide>\n${GUIDE}\n</panel-guide>` }] : [];
+      assert.deepEqual(blocks, [...expected, { type: "text", text: "inspect-content" }], `${provider} turn ${turn}`);
+    }
   }
+});
+
+test("a second reply message in one turn starts a new paragraph instead of running on", { timeout: 20_000 }, async t => {
+  const h = await harness(t); const sessionId = await h.session();
+  h.send({ type: "prompt", sessionId, text: "two-messages" });
+  await h.next("turn_done");
+  assert.equal(h.messages.filter(m => m.type === "text_delta").map(m => (m as { text: string }).text).join(""), "Checking the page. Done.\n\nThe answer is 4.");
+});
+
+test("assistantPrompt \"off\" (the bench's A/B baseline) sends the guide nowhere; \"replace\" overrides Claude's prompt only without PC access", { timeout: 30_000 }, async t => {
+  const off = await harness(t, "guide-off", false, 0, undefined, { assistantPrompt: "off" });
+  for (const provider of ["claude", "gemini"] as const) {
+    const sessionId = await off.session(provider); await off.next("session_config");
+    off.send({ type: "prompt", sessionId, text: "inspect-content" });
+    assert.deepEqual(JSON.parse((await off.next("text_delta")).text), [{ type: "text", text: "inspect-content" }], provider); await off.next("turn_done");
+  }
+  assert.equal((await off.records()).filter(r => r.method === "session/new").some(r => r.params.systemPrompt), false);
+  const replace = await harness(t, "guide-replace", false, 0, false, { assistantPrompt: "replace" });
+  await replace.session("claude"); await replace.next("session_config"); // the stub asserts mode "override"
+  const withAccess = await harness(t, "normal", false, 0, true, { assistantPrompt: "replace" });
+  await withAccess.session("claude"); await withAccess.next("session_config"); // with PC access: still "append"
 });

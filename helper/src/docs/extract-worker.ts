@@ -3,6 +3,7 @@
 // page labels, the outline and the metadata title. Release pdfjs before posting the result and exiting.
 import Module from "node:module";
 import { parentPort, workerData } from "node:worker_threads";
+import { isMathDense } from "./page-quality.js";
 import type { DocumentOutlineItem } from "./types.js";
 
 export interface RawTextItem {
@@ -32,6 +33,7 @@ export interface ExtractResult {
   fontSizes: number[];
   totalChars: number;
   pageChars: number[]; // trimmed text length per page of this worker's range
+  pageMath: boolean[]; // per page of this worker's range: equations that plain text garbles (isMathDense)
   // worker 0 only
   pageLabels?: string[];
   outline?: DocumentOutlineItem[];
@@ -58,7 +60,7 @@ const task = pdfjsLib.getDocument({ data: bytes, useSystemFonts: true, verbosity
 try {
 const doc = await task.promise;
 const numPages = doc.numPages;
-const result: ExtractResult = { numPages, pages: [], fontSizes: [], totalChars: 0, pageChars: [] };
+const result: ExtractResult = { numPages, pages: [], fontSizes: [], totalChars: 0, pageChars: [], pageMath: [] };
 
 if (k === 0) {
   try {
@@ -137,7 +139,7 @@ if (k === 0) {
 for (let p = Math.floor((k * numPages) / count) + 1; p <= Math.floor(((k + 1) * numPages) / count); p++) {
   const page = await doc.getPage(p);
   const content = await page.getTextContent();
-  const rawItems: RawTextItem[] = [];
+  const rawItems: RawTextItem[] = [], mathItems: RawTextItem[] = [];
   let chars = 0;
 
   for (const item of content.items) {
@@ -147,7 +149,10 @@ for (let p = Math.floor((k * numPages) / count) + 1; p <= Math.floor(((k + 1) * 
     const width = item.width || 0;
     const height = item.height || 0;
     const fontSize = Math.hypot(item.transform[0], item.transform[1]) || height || 10;
-    rawItems.push({ str: item.str, x, y, width, height, fontSize });
+    const raw = { str: item.str, x, y, width, height, fontSize };
+    rawItems.push(raw);
+    // Code listings are full of one-letter tokens and operators; pdfjs reports monospace fonts by their fallback family.
+    if (content.styles[item.fontName]?.fontFamily !== "monospace") mathItems.push(raw);
     result.fontSizes.push(fontSize);
     result.totalChars += item.str.trim().length;
     chars += item.str.trim().length;
@@ -175,6 +180,7 @@ for (let p = Math.floor((k * numPages) / count) + 1; p <= Math.floor(((k + 1) * 
 
   result.pages.push(lineBuckets);
   result.pageChars.push(chars);
+  result.pageMath.push(isMathDense(mathItems));
   page.cleanup();
 }
 

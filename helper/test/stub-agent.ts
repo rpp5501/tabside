@@ -13,7 +13,7 @@ import type { McpServer, SessionConfigOption } from "@agentclientprotocol/sdk";
 
 const mode = process.argv[2];
 const log = process.argv[3];
-if (log) appendFileSync(log, JSON.stringify({ method: "launch", pid: process.pid, codexConfig: process.env.CODEX_CONFIG }) + "\n");
+if (log) appendFileSync(log, JSON.stringify({ method: "launch", pid: process.pid }) + "\n");
 if (mode === "process-tree") {
   const descendant = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore", windowsHide: true });
   if (log) appendFileSync(log, JSON.stringify({ method: "descendant", pid: descendant.pid }) + "\n");
@@ -36,6 +36,14 @@ const pending = new Map<number, (result: any) => void>();
 const cancelled = new Map<string, () => void>();
 const clients = new Set<Client>();
 function send(message: unknown): void { process.stdout.write(JSON.stringify(message) + "\n"); }
+// The ACP rule: a client sends systemPrompt only to an agent that advertises it, and then on new, resume and load alike.
+function assertSystemPrompt(params: any): void {
+  // guide-off / guide-replace: the helper runs with config assistantPrompt "off" / "replace" (the quality bench's A/B arms).
+  if (mode === "load" || mode === "no-resume" || mode === "guide-off") { assert.equal(params.systemPrompt, undefined); return; }
+  assert.equal(params.systemPrompt?.mode, mode === "guide-replace" ? "override" : "append");
+  assert.equal(params.systemPrompt.content.length, 1);
+  assert.match(params.systemPrompt.content[0].text, /^You are the assistant in a browser side panel\./);
+}
 function update(sessionId: string, update: unknown): void { send({ jsonrpc: "2.0", method: "session/update", params: { sessionId, update } }); }
 function call(method: string, params: unknown): Promise<any> {
   const id = sequence++;
@@ -54,7 +62,7 @@ async function handle(m: any): Promise<void> {
       assert.equal(process.env.OPENAI_API_KEY, undefined);
       result = { protocolVersion: 1, agentCapabilities: {
         mcpCapabilities: mode === "stdio" || mode === "no-capabilities" ? undefined : { http: true, sse: false },
-        loadSession: mode !== "no-resume", sessionCapabilities: mode === "load" || mode === "no-resume" ? {} : { resume: {}, close: {} },
+        loadSession: mode !== "no-resume", sessionCapabilities: mode === "load" || mode === "no-resume" ? {} : { resume: {}, close: {}, systemPrompt: {} },
         promptCapabilities: mode === "no-capabilities" ? undefined : {
         image: mode !== "no-image", audio: mode === "audio" ? true : undefined, embeddedContext: mode !== "no-context",
       } }, authMethods: [{ id: "chat-gpt", name: "ChatGPT" }, { id: "oauth-personal", name: "Google" }] }; break;
@@ -69,6 +77,7 @@ async function handle(m: any): Promise<void> {
       assert.ok(isAbsolute(m.params.cwd));
       assert.equal(m.params.mcpServers.length, 1);
       assert.equal(m.params.mcpServers[0].name, "aisp_browser");
+      assertSystemPrompt(m.params);
       const sessionId = randomUUID(); sessions.set(sessionId, m.params.mcpServers[0]);
       configs.set(sessionId, configOptions());
       directories.set(sessionId, m.params.cwd);
@@ -82,7 +91,8 @@ async function handle(m: any): Promise<void> {
       assert.ok(sessions.delete(m.params.sessionId)); cancelled.get(m.params.sessionId)?.(); break;
     case "session/resume": case "session/load": {
       assert.equal(m.method, mode === "load" ? "session/load" : "session/resume");
-      assert.deepEqual(Object.keys(m.params).filter(k => k !== "_meta").sort(), ["cwd", "mcpServers", "sessionId"]); // _meta: the system prompt, resent on resume
+      assert.deepEqual(Object.keys(m.params).filter(k => k !== "systemPrompt").sort(), ["cwd", "mcpServers", "sessionId"]);
+      assertSystemPrompt(m.params);
       if (mode === "resume-fail") {
         send({ jsonrpc: "2.0", id: m.id, error: { code: -32603, message: "Session unavailable" } }); return;
       }
@@ -144,6 +154,12 @@ async function handle(m: any): Promise<void> {
         update(sessionId, { sessionUpdate: "config_option_update", configOptions: options });
         result = { stopReason: "end_turn" }; break;
       }
+      if (text === "two-messages") { // a progress note, then the answer, as Codex sends them
+        for (const [messageId, value] of [["m1", "Checking the page."], ["m1", " Done."], ["m2", "The answer is 4."]]) {
+          update(sessionId, { sessionUpdate: "agent_message_chunk", messageId, content: { type: "text", text: value } });
+        }
+        result = { stopReason: "end_turn" }; break;
+      }
       if (text === "die") process.exit(3);
       if (text === "inspect-mcp") {
         update(sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: JSON.stringify(sessions.get(sessionId)) } });
@@ -169,6 +185,14 @@ async function handle(m: any): Promise<void> {
         ];
         const permission = await call("session/request_permission", { sessionId, toolCall: { toolCallId: "p1", title: `aisp_browser: ${toolName}`, name: toolName }, options });
         update(sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: JSON.stringify(permission.outcome) } });
+      } else if (text.startsWith("permission-announced")) {
+        // codex-acp: the tool_call is announced first, then approval is asked with only its id.
+        const [, toolName, announced] = text.split(":");
+        const toolCallId = announced === "unannounced" ? "p3" : "p2";
+        if (announced !== "unannounced") update(sessionId, { sessionUpdate: "tool_call", toolCallId, title: `mcp.aisp_browser.${toolName}`, kind: "execute", status: "pending" });
+        const options = [{ optionId: "allow", kind: "allow_once", name: "Allow" }, { optionId: "cancel", kind: "reject_once", name: "Cancel" }];
+        const permission = await call("session/request_permission", { sessionId, toolCall: { toolCallId, kind: "execute", status: "pending" }, options });
+        update(sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: JSON.stringify(permission.outcome) } });
       } else if (text === "permission-non-browser") {
         const options = [
           { optionId: "allow", kind: "allow_once", name: "Allow" },
@@ -191,8 +215,10 @@ async function handle(m: any): Promise<void> {
           else if (spec.type === "http") await client.connect(new StreamableHTTPClientTransport(new URL(spec.url), { requestInit: { headers: Object.fromEntries(spec.headers.map(h => [h.name, h.value])) } }));
           else throw new Error("Unexpected SSE transport");
           const listing = await client.listTools();
-          assert.deepEqual(listing.tools.map(t => t.name), ["list_tabs", "get_page_text", "get_selection", "get_accessibility_tree", "search_history", "doc_outline", "doc_search", "doc_read"]);
-          const reply = await client.callTool({ name: text === "mcp-invalid" ? "navigate" : "get_page_text", arguments: { tabId: 42 } });
+          assert.deepEqual(listing.tools.map(t => t.name), ["list_tabs", "get_page_text", "get_selection", "get_accessibility_tree", "search_history",
+            ...(mode === "no-image" ? [] : ["screenshot"]), "doc_outline", "doc_search", "doc_read"]);
+          const name = text === "mcp-invalid" ? "navigate" : text === "mcp-screenshot" ? "screenshot" : "get_page_text";
+          const reply = await client.callTool({ name, arguments: { tabId: 42 } });
           update(sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: JSON.stringify(reply) } });
         } finally { await client.close(); clients.delete(client); }
       } else {

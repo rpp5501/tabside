@@ -4,7 +4,6 @@ import { rm } from "node:fs/promises";
 import { ClientApp, ndJsonStream, type AgentCapabilities, type ClientConnection, type RequestPermissionRequest, type RequestPermissionResponse, type SessionNotification } from "@agentclientprotocol/sdk";
 import type { PromptCapabilities, ProviderId } from "../../shared/protocol.js";
 import { adapterEnvironment, loadConfig, providerCommand, resolveCommand } from "./providers.js";
-import { assistantPrompt } from "./assistant-prompt.js";
 import { since, timing } from "./timing.js";
 import { cacheKey, cachedHome, harvest, harvestSync, invalidateCache, isPyInstallerOnefile, makeStaging, pyiCacheRoot, pyiEnv, sweepStages } from "./pyi.js";
 
@@ -101,7 +100,7 @@ export class Adapter {
     };
     const spawnAdapter = (env: NodeJS.ProcessEnv) => shell ? spawn([executable, ...command.args].map(quote).join(" "), [], { shell: true, windowsHide: true, env, stdio: "pipe" }) :
       spawn(executable, command.args, { windowsHide: true, env, stdio: "pipe" });
-    const baseEnv = adapterEnvironment(config.pcAccess ?? false, provider, assistantPrompt(config));
+    const baseEnv = adapterEnvironment(config.pcAccess ?? false, provider, config.assistantPrompt !== "off");
     const idleMs = idleSecondsFor(provider, config.idleSeconds) * 1000;
     const start = (child: ChildProcessWithoutNullStreams, initTimeout: number, attach?: (adapter: Adapter) => void) => Adapter.handshake(provider, child, hooks, signal, idleMs, initTimeout, started, attach);
 

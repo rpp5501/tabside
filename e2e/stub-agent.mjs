@@ -2,7 +2,8 @@
 // Usage (set per provider in config.json): node stub-agent.mjs <provider> <log.jsonl> [flag[=value],...]
 //   flags: auth (session/new needs authenticate first), delay-init=ms, delay-new=ms, delay-resume=ms,
 //          no-image, no-context, load (session/load instead of session/resume), stdio (no HTTP MCP),
-//          exit-on-new, signin-url=URL, delay-set=ms, no-close (do not advertise session/close), delay-prompt=ms (before the first reply chunk)
+//          exit-on-new, signin-url=URL, delay-set=ms, no-close (do not advertise session/close), delay-prompt=ms (before the first reply chunk),
+//          no-system-prompt (do not advertise ACP systemPrompt: the helper then puts its guide in the first turn)
 // The prompt text selects behaviour (see the `switch` in session/prompt). Everything the agent receives is appended
 // to <log.jsonl> so tests can assert on what actually reached the model.
 import { createInterface } from "node:readline";
@@ -106,7 +107,8 @@ async function prompt(sessionId, blocks) {
     let out;
     try {
       const reply = await mcpCall(sessionId, m[1], JSON.parse(m[2]));
-      out = (reply.isError ? "mcp-error: " : "mcp-result: ") + reply.content.map(c => c.text).join("\n");
+      for (const c of reply.content) if (c.type === "image") record({ method: "mcp/image", mimeType: c.mimeType, data: c.data });
+      out = (reply.isError ? "mcp-error: " : "mcp-result: ") + reply.content.map(c => c.type === "image" ? `[image ${c.mimeType}]` : c.text).join("\n");
     } catch (e) { out = "mcp-failure: " + e.message; }
     update(sessionId, { sessionUpdate: "tool_call_update", toolCallId: "tc1", status: out.startsWith("mcp-result") ? "completed" : "failed" });
     text(sessionId, out);
@@ -138,7 +140,7 @@ async function handle(m) {
       if (flags["delay-init"]) await sleep(Number(flags["delay-init"]));
       result = { protocolVersion: 1, authMethods: [{ id: "chat-gpt", name: "ChatGPT" }, { id: "oauth-personal", name: "Google" }], agentCapabilities: {
         mcpCapabilities: flags.stdio ? undefined : { http: true, sse: false }, loadSession: true,
-        sessionCapabilities: { ...(flags.load ? {} : { resume: {} }), ...(flags["no-close"] ? {} : { close: {} }) },
+        sessionCapabilities: { ...(flags.load ? {} : { resume: {} }), ...(flags["no-close"] ? {} : { close: {} }), ...(flags["no-system-prompt"] ? {} : { systemPrompt: {} }) },
         promptCapabilities: { image: !flags["no-image"], audio: false, embeddedContext: !flags["no-context"] } } };
       break;
     case "authenticate":

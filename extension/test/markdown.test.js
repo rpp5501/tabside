@@ -84,3 +84,15 @@ test("stream checkpoints preserve PDF citations in all markdown block types", ()
   const output = serialize(target);
   for (const page of [1, 2, 4, 5, 6, 7, 8]) assert.ok(output.includes(`file:///C:/reading/paper.pdf#page=${page}`));
 });
+
+test("escaped and price dollars stay text, real math renders, and TeX that fails shows its source", () => {
+  const html = src => serialize(renderMarkdown(src));
+  // A saved Gemini answer that used to read "...the normal \ParseError: Unexpected character: '\'".
+  assert.equal(html(String.raw`If the rule forces rent down to \$700 instead of the normal \$900, flats get scarce.`),
+    "<p>If the rule forces rent down to $700 instead of the normal $900, flats get scarce.</p>");
+  assert.equal(html("Tickets cost $5-$10, or US$6 at the door."), "<p>Tickets cost $5-$10, or US$6 at the door.</p>");
+  assert.equal(html(String.raw`\*not emphasis\*, a\_b, \`tick\` and C:\Users\me`), String.raw`<p>*not emphasis*, a_b, ` + "`tick`" + String.raw` and C:\Users\me</p>`);
+  assert.match(html(String.raw`Area is $\pi r^2$ and $$\frac{a}{b}$$.`), /^<p>Area is <math[^]*<\/math> and <math[^]*display="block"[^]*<\/math>\.<\/p>$/);
+  assert.equal(html(String.raw`Here $\undefinedmacro{x}$ fails.`), String.raw`<p>Here <code class=math-source>\undefinedmacro{x}</code> fails.</p>`);
+  assert.doesNotMatch(html(String.raw`$x^{2$ and \(\frac{1}{\)`), /ParseError/);
+});

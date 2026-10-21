@@ -136,17 +136,18 @@ test("code blocks: line breaks and indentation", async ({ ext, s }) => {
   expect.soft(t.all.includes("def secret_fn():\n    if ready:\n        return 4217"), `code: newlines/indentation preserved (got ${JSON.stringify((t.pages[0] ?? "").slice(-160))})`).toBe(true);
 });
 
-test("math markup: each formula once, as the page's TeX or linear MathML, not flattened glyphs", async ({ ext, s }) => {
+test("math: TeX from Wikipedia, KaTeX, MathJax 2/3 and plain MathML, not flattened duplicate glyphs", async ({ ext, s }) => {
   const { panel, tabId } = await setup(ext, `${s.a}/math.html`);
-  const t = await ask(ext, panel, "math", "What is the derivative on this page?");
-  await facts(ext, panel, "math", t, ["MATH-INTRO-FACT",
-    "$10^{-k}$", "$$0.999999999\\ldots=1$$", // MathJax 2: <script type="math/tex">
-    "$\\frac{dy}{dx}$", "$y'''$", // MathJax 4: data-latex
-    "(dy)/(dx)", // MathJax 3: assistive MathML only
-    "$\\frac{a}{b}$", "$\\sqrt{x}$", // KaTeX annotation
-    "$$x={\\frac {-b\\pm {\\sqrt {b^{2}-4ac}}}{2a}},$$", "$a$"], // Wikipedia annotation, {\displaystyle ...} removed
-  ["10−k", "𝑑", "\\displaystyle"], tabId); // rendered glyph copies
-  expect.soft((t.pages[0] ?? "").split("\\frac{a}{b}").length - 1, "math: the KaTeX formula comes once").toBe(1);
+  const t = await ask(ext, panel, "math", "Explain the formulas on this page.");
+  await facts(ext, panel, "math", t, [
+    "the theorem says $a^{2}+b^{2}=c^{2}$.",
+    String.raw`kinetic energy is $\frac{1}{2}mv^2$.`,
+    String.raw`$$\int_0^1 x^2\,dx = \frac{1}{3}$$`,
+    String.raw`Euler wrote $e^{i\pi}+1=0$.`,
+    String.raw`$$\sum_{k=1}^{n} k = \frac{n(n+1)}{2}$$`,
+    "the area grows as ${x}^{2}$ for side $x$.",
+    String.raw`$$\frac{1}{n} {∑}_{i = 1}^{n} {x}_{i}$$`,
+  ], ["a2+b2=c2", "12mv2", "∫01x2dx", "iπ+1=0", "∑k=1n", "x2 for side"], tabId);
 });
 
 test("non-UTF8 (windows-1252, Shift_JIS), RTL, CJK, emoji", async ({ ext, s }) => {

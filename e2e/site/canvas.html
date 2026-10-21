@@ -1,0 +1,12 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Canvas Page</title>
+<style>body { margin: 0; font: 16px system-ui } canvas { display: block }</style></head>
+<body><canvas id="c" width="600" height="160"></canvas><p>A drawing on a canvas.</p>
+<script>
+// A code that exists only as pixels: not in the DOM, the page source or the accessibility tree. Tests read window.__code.
+const chars = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+window.__code = Array.from(crypto.getRandomValues(new Uint8Array(6)), b => chars[b % chars.length]).join("");
+const g = document.getElementById("c").getContext("2d");
+g.fillStyle = "#e00000"; g.fillRect(0, 0, 120, 120);
+g.fillStyle = "#000"; g.font = "bold 48px monospace"; g.fillText(window.__code, 150, 80);
+</script></body></html>

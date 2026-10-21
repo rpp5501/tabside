@@ -5,12 +5,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawn } from "node:child_process";
-import { PDFDocument, PDFName, PDFString } from "pdf-lib";
+import { PDFDocument, PDFName, PDFString, StandardFonts, type PDFFont, type PDFPage } from "pdf-lib";
 import type { HelperToPanel, PanelToHelper } from "../../shared/protocol.js";
 import { convertPdfToMarkdown } from "../src/docs/converter.js";
 import { getOrConvertDocument, loadCachedDocument } from "../src/docs/cache.js";
 import { DocumentEngine } from "../src/docs/engine.js";
-import { buildDocumentContext, parseDocumentReferences, resolveDocumentReference } from "../src/docs/context.js";
+import { buildDocumentContext, buildPageImageBlocks, parseDocumentReferences, resolveDocumentReference } from "../src/docs/context.js";
+import { isMathDense } from "../src/docs/page-quality.js";
 
 test("page references use printed Arabic and Roman labels, with physical fallback only for unlabelled PDFs", async () => {
   const pdf = await PDFDocument.create();
@@ -777,33 +778,149 @@ test("scanned detection is per page: text pages stay text, image-only pages are 
 
 test("scanned pages are sent as JPEGs (cached on disk) to image-capable providers, capped, with a note", async () => {
   await inTempCache(async () => {
-    const { buildScannedPageBlocks } = await import("../src/docs/context.js");
     const engine = new DocumentEngine();
     const { metadata } = await engine.getOrConvert(await createImageOnlyPdf(8), "Scan");
     assert.deepEqual(metadata.scannedPages, [1, 2, 3, 4, 5, 6, 7, 8]);
     const doc = await engine.get(metadata.docId);
+    const texts = (blocks: any[]) => blocks.filter(b => b.type === "text").map(b => b.text);
 
-    const first = await buildScannedPageBlocks(doc, "summarize this", true);
+    const first = await buildPageImageBlocks([{ doc }], "summarize this", true);
     const images = first.filter(b => b.type === "image");
     assert.equal(images.length, 6);
     assert.equal((images[0] as any).mimeType, "image/jpeg");
     assert.equal(Buffer.from((images[0] as any).data, "base64").subarray(0, 2).toString("hex"), "ffd8");
-    assert.match((first[0] as any).text, /Pages 1, 2, 3, 4, 5, 6 .* attached .* At most 6 page images/);
+    assert.match((first[0] as any).text, /^Scanned pages 1, 2, 3, 4, 5, 6 \(no text layer\) of "Scan" are attached .* Scanned pages 7, 8 of "Scan" were not attached/);
+    assert.match((first[1] as any).text, /At most 6 page images/);
 
     const t0 = performance.now();
-    const second = await buildScannedPageBlocks(doc, "summarize this", true); // from the disk cache
+    const second = await buildPageImageBlocks([{ doc }], "summarize this", true); // from the disk cache
     assert.equal(second.filter(b => b.type === "image").length, 6);
     assert.ok(performance.now() - t0 < 1000);
 
-    const ref = await buildScannedPageBlocks(doc, "what is on page 7?", true);
-    assert.deepEqual(ref.filter(b => b.type === "text").map(b => (b as any).text).slice(1), ["[p. 7]"]);
+    const ref = await buildPageImageBlocks([{ doc }], "what is on page 7?", true);
+    assert.deepEqual(texts(ref).slice(1), ["[p. 7]"]);
     assert.equal(ref.filter(b => b.type === "image").length, 1);
-    assert.ok(!/At most/.test((ref[0] as any).text));
+    assert.ok(!texts(ref).some(t => /At most/.test(t)));
 
-    const bytes = await buildScannedPageBlocks(doc, "pages 1-8", true, 6, 1); // byte budget keeps at least one image
+    const bytes = await buildPageImageBlocks([{ doc }], "pages 1-8", true, 6, 1); // byte budget keeps at least one image
     assert.equal(bytes.filter(b => b.type === "image").length, 1);
-    assert.match((bytes[0] as any).text, /At most/);
+    assert.match(texts(bytes)[1], /At most/);
+
+    assert.match(texts(await buildPageImageBlocks([{ doc }], "page 2", false))[0], /^Pages 1, 2, 3, 4, 5, 6, 7, 8 of "Scan" are scanned images without a text layer, and this provider cannot read images/);
   });
+});
+
+// TeX-like math with pdf-lib: italic letters, upright digits and operators, Symbol-font signs, and ^c / _c as a small raised or
+// lowered glyph. Every glyph is its own text run, as TeX output reaches pdfjs.
+type MathFonts = Record<"i" | "r" | "s", PDFFont>;
+function drawEquation(page: PDFPage, fonts: MathFonts, tex: string, x: number, y: number, size = 12): void {
+  for (let i = 0; i < tex.length; i++) {
+    let c = tex[i], rise = 0, s = size;
+    if (c === " ") { x += size / 4; continue; }
+    if (c === "^" || c === "_") { rise = c === "^" ? size * 0.4 : -size * 0.25; s = size * 0.7; c = tex[++i]; }
+    const font = /[a-zA-Z]/.test(c) ? fonts.i : /[0-9()+=,./]/.test(c) ? fonts.r : fonts.s;
+    page.drawText(c, { x, y: y + rise, size: s, font });
+    x += font.widthOfTextAtSize(c, s);
+  }
+}
+
+// A problem set: 1 prose, 2 equations, 3 a code listing (one-letter tokens in monospace), 4 equations.
+async function createMathPdf(): Promise<Uint8Array> {
+  const doc = await PDFDocument.create();
+  const fonts: MathFonts = { i: await doc.embedFont(StandardFonts.TimesRomanItalic), r: await doc.embedFont(StandardFonts.TimesRoman), s: await doc.embedFont(StandardFonts.Symbol) };
+  const [courier, courierBold] = [await doc.embedFont(StandardFonts.Courier), await doc.embedFont(StandardFonts.CourierBold)];
+  const pages = Array.from({ length: 4 }, () => doc.addPage([612, 792]));
+  ["1 Warm-up", "2 Derivatives", "3 Code", "4 Integrals"].forEach((title, i) => pages[i].drawText(title, { x: 72, y: 720, size: 16, font: fonts.r }));
+  for (let line = 0; line < 12; line++) pages[0].drawText("Read the chapter on limits before class and bring questions about continuity.", { x: 72, y: 680 - line * 18, size: 12, font: fonts.r });
+  pages[1].drawText("Differentiate each function and simplify.", { x: 72, y: 690, size: 12, font: fonts.r });
+  ["f(x) = x^3 − 2x + 1", "g(t) = t^2 sin t", "h(x) = √x + 1/x^2", "y = αx^2 + βx + γ"].forEach((tex, i) => drawEquation(pages[1], fonts, tex, 90, 650 - i * 40));
+  for (let line = 0; line < 12; line++) ["x", "=", "a", "+", "b"].forEach((token, i) => pages[2].drawText(token, { x: 72 + i * 15, y: 680 - line * 18, size: 12, font: i % 2 ? courierBold : courier }));
+  pages[3].drawText("Evaluate the integrals and the sum.", { x: 72, y: 690, size: 12, font: fonts.r });
+  ["∫_0^1 x^2 dx = 1/3", "∫_0^π sin x dx = 2", "∑_k k^2 = n(n + 1)(2n + 1)/6"].forEach((tex, i) => drawEquation(pages[3], fonts, tex, 90, 650 - i * 40));
+  return await doc.save();
+}
+
+test("isMathDense: isolated glyphs, sub/superscripts and math symbols mark a page; prose and a lone formula do not", () => {
+  let x = 0;
+  const run = (str: string, y = 0, fontSize = 12) => { const item = { str, x, y, width: str.length * 6, fontSize }; x += item.width; return item; };
+  const prose = Array.from({ length: 40 }, () => run("words of an ordinary sentence"));
+  assert.equal(isMathDense(prose), false);
+  const formula = () => [run("f"), run("("), run("x"), run(")"), run("="), run("x"), run("2", 5, 8), run("+"), run("α")];
+  assert.equal(isMathDense([...prose.slice(0, 10), ...formula()]), false); // one formula: too few tokens
+  assert.equal(isMathDense([...prose.slice(0, 10), ...Array.from({ length: 4 }, formula).flat()]), true);
+  assert.equal(isMathDense([...prose, ...prose, ...prose, ...prose, ...prose, ...Array.from({ length: 3 }, formula).flat()]), false); // too sparse
+});
+
+test("equation pages are detected from the text layer and keep their text; prose and monospace code are not", async () => {
+  const { markdown, metadata } = await convertPdfToMarkdown(await createMathPdf(), "Problem set");
+  assert.deepEqual(metadata.mathPages, [2, 4]);
+  assert.equal(metadata.scannedPages, undefined);
+  assert.match(markdown, /Differentiate each function/);
+  assert.match(markdown, /∫/);
+  const { metadata: plain } = await convertPdfToMarkdown(await createSamplePdf(), "Plain");
+  assert.deepEqual(plain.mathPages, []);
+});
+
+test("equation page images: named pages and sections first, then the page in view, one budget across documents", async () => {
+  await inTempCache(async () => {
+    const engine = new DocumentEngine();
+    const math = await engine.get((await engine.getOrConvert(await createMathPdf(), "Problem set")).metadata.docId);
+    const scan = await engine.get((await engine.getOrConvert(await createImageOnlyPdf(3), "Scan")).metadata.docId);
+    const pages = (blocks: any[]) => blocks.filter(b => b.type === "text" && /^\[p\. \d+\]$/.test(b.text)).map(b => Number(b.text.slice(4, -1)));
+    const notes = (blocks: any[]) => blocks.filter(b => b.type === "text" && !/^\[p\./.test(b.text)).map(b => b.text).join("\n");
+
+    const named = await buildPageImageBlocks([{ doc: math }], "how do I start page 4?", true);
+    assert.deepEqual(pages(named), [4]);
+    // The fixture's fonts are the non-embedded standard ones: their glyphs must show up in the image, not a blank page.
+    const { createCanvas, loadImage } = await import("@napi-rs/canvas");
+    const jpeg = await loadImage(Buffer.from((named.find(b => b.type === "image") as any).data, "base64"));
+    const ctx = createCanvas(jpeg.width, jpeg.height).getContext("2d");
+    ctx.drawImage(jpeg, 0, 0);
+    const pixels = ctx.getImageData(0, 0, jpeg.width, jpeg.height).data;
+    let dark = 0;
+    for (let i = 0; i < pixels.length; i += 4) if (pixels[i] < 128) dark++;
+    assert.ok(dark > 2000, `rendered page has ${dark} dark pixels`);
+    assert.match(notes(named), /^Pages 4 \(equations, which the extracted text garbles\) of "Problem set" are attached below as images; read them directly, taking formulas from the images, and cite \[p\. N\]\. Pages 2 of "Problem set" have equations that the extracted text may garble; their images were not attached\. To see one, ask the user to name the page/);
+    assert.deepEqual(pages(await buildPageImageBlocks([{ doc: math }], "explain section 2", true)), [2]);
+    assert.deepEqual(pages(await buildPageImageBlocks([{ doc: math }], "explain page 1", true)), []); // named, but not an equation page
+    assert.deepEqual(pages(await buildPageImageBlocks([{ doc: math }], "solve all of these", true)), [2, 4]); // nothing named: the first ones
+
+    // The page in view comes first; without named pages its neighbours follow, within the budget.
+    const viewed = await buildPageImageBlocks([{ doc: math, page: 4 }], "what does this mean?", true, 1);
+    assert.deepEqual(pages(viewed), [4]);
+    assert.match(notes(viewed), /Pages 2 of "Problem set" have equations .* not attached[\s\S]*At most 1 page images/);
+    assert.deepEqual(pages(await buildPageImageBlocks([{ doc: math, page: 4 }], "compare with page 2", true)), [2, 4]);
+
+    // One budget for the prompt: documents take turns, scanned and equation pages alike, each with its own note.
+    const both = await buildPageImageBlocks([{ doc: math }, { doc: scan }], "summarize", true, 3);
+    assert.equal(both.filter(b => b.type === "image").length, 3);
+    assert.match(notes(both), /Pages 2, 4 \(equations[^\n]*"Problem set" are attached/);
+    assert.match(notes(both), /Scanned pages 1 \(no text layer\) of "Scan" are attached[^\n]*Scanned pages 2, 3 of "Scan" were not attached/);
+    assert.match(notes(both), /At most 3 page images/);
+    const none = await buildPageImageBlocks([{ doc: math }], "solve", true, 0); // attachments used up the budget
+    assert.deepEqual(pages(none), []);
+    assert.match(notes(none), /Pages 2, 4 of "Problem set" have equations/);
+
+    // Text-only providers are unchanged: equation pages add nothing.
+    assert.deepEqual(await buildPageImageBlocks([{ doc: math }], "page 2", false), []);
+  });
+});
+
+test("equation PDF prompt: image-capable provider gets page images and a note, no-image provider gets neither", { timeout: 40_000 }, async t => {
+  for (const [mode, expectImages] of [["normal", true], ["no-image", false]] as const) {
+    const h = await docHarness(t, mode);
+    const started = await h.session();
+    h.send({ type: "prompt", sessionId: started.sessionId, text: "inspect-content: solve problem 1", attachments: [
+      { kind: "file", name: "problems.pdf", mimeType: "application/pdf", data: Buffer.from(await createMathPdf()).toString("base64") },
+    ] });
+    await h.next("document_ready");
+    const blocks = JSON.parse((await h.next("text_delta")).text);
+    const text = JSON.stringify(blocks);
+    assert.match(text, /Differentiate each function/); // the text goes out either way
+    assert.equal(blocks.filter((b: any) => b.type === "image").length, expectImages ? 2 : 0);
+    assert.equal(/extracted text garbles/.test(text), expectImages);
+    await h.next("turn_done");
+  }
 });
 
 test("scanned PDF prompt: image-capable provider gets images, no-image provider gets a text note", { timeout: 40_000 }, async t => {
@@ -819,7 +936,7 @@ test("scanned PDF prompt: image-capable provider gets images, no-image provider 
     const text = JSON.stringify(blocks);
     if (expectImages) {
       assert.equal(images.length, 1);
-      assert.match(text, /scanned \(no text layer\) and attached below as images/);
+      assert.match(text, /Scanned pages 2 \(no text layer\) of .*? are attached below as images/);
     } else {
       assert.equal(images.length, 0);
       assert.match(text, /scanned images without a text layer, and this provider cannot read images/);

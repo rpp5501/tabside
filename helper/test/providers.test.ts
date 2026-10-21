@@ -6,6 +6,7 @@ import { dirname, resolve } from "node:path";
 import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { adapterEnvironment, loadConfig, providerCommand } from "../src/providers.js";
+import { GUIDE } from "../src/guide.js";
 import { adapterInitTimeout } from "../src/acp.js";
 import { isAispBrowserToolCall, isReadOnlyAispBrowserToolCall, READ_ONLY_AISP_TOOLS } from "../src/helper.js";
 
@@ -34,7 +35,7 @@ test("pcAccess defaults to false and accepts an explicit boolean", async () => {
     assert.equal((await loadConfig()).pcAccess, true);
     await writeFile(resolve(dir, "ai-side-panel/config.json"), JSON.stringify({ pcAccess: "yes" }));
     await assert.rejects(loadConfig(), /pcAccess must be a boolean/);
-    await writeFile(resolve(dir, "ai-side-panel/config.json"), JSON.stringify({ assistantPrompt: "on" })); // a typo would silently be today's default
+    await writeFile(resolve(dir, "ai-side-panel/config.json"), JSON.stringify({ assistantPrompt: "on" })); // a typo would silently run the default
     await assert.rejects(loadConfig(), /assistantPrompt must be "off", "append" or "replace"/);
   } finally {
     if (previous === undefined) delete process.env.LOCALAPPDATA; else process.env.LOCALAPPDATA = previous;
@@ -58,18 +59,16 @@ test("adapterEnvironment disables codex shell tools when pcAccess is false", () 
   assert.equal(config.features?.shell_tool, false);
   assert.equal(config.features?.unified_exec, false);
   assert.equal(config.features?.plugins, false);
-  assert.deepEqual(config.skills, { include_instructions: false }); // the user's personal Codex skills stay out of the panel
-  assert.equal(config.developer_instructions, undefined);
+  assert.deepEqual(config.skills, { include_instructions: false, bundled: { enabled: false } });
+  assert.equal(config.developer_instructions, GUIDE);
 
   const envWithAccess = adapterEnvironment(true, "codex");
   assert.equal(envWithAccess.INITIAL_AGENT_MODE, undefined);
-  assert.equal(envWithAccess.CODEX_CONFIG, undefined);
-});
-
-test("adapterEnvironment gives Codex the browser-assistant prompt as developer instructions in either access mode", () => {
-  assert.equal(JSON.parse(adapterEnvironment(false, "codex", "PROMPT").CODEX_CONFIG!).developer_instructions, "PROMPT");
-  assert.deepEqual(JSON.parse(adapterEnvironment(true, "codex", "PROMPT").CODEX_CONFIG!), { developer_instructions: "PROMPT" });
-  assert.equal(adapterEnvironment(true, "claude", "PROMPT").CODEX_CONFIG, undefined);
+  assert.deepEqual(JSON.parse(envWithAccess.CODEX_CONFIG!), { developer_instructions: GUIDE }, "PC access keeps the user's own Codex config apart from the panel guide");
+  // The bench's A/B baseline (assistantPrompt "off"): no guide, but the skills stay out.
+  const off = JSON.parse(adapterEnvironment(false, "codex", false).CODEX_CONFIG!);
+  assert.equal(off.developer_instructions, undefined);
+  assert.equal(off.skills.include_instructions, false);
 });
 
 test("Claude loads MCP tools directly without ToolSearch in either access mode", () => {
@@ -84,7 +83,8 @@ test("adapterInitTimeout allocates 180 s for gemini and 60 s for other providers
   assert.equal(adapterInitTimeout("codex"), 60_000);
 });
 
-test("isReadOnlyAispBrowserToolCall allowlists all 8 read tools and rejects mutating tools", () => {
+test("isReadOnlyAispBrowserToolCall allowlists all read tools (screenshot included) and rejects mutating tools", () => {
+  assert.ok(READ_ONLY_AISP_TOOLS.includes("screenshot"));
   for (const tool of READ_ONLY_AISP_TOOLS) {
     assert.equal(isReadOnlyAispBrowserToolCall({ title: `aisp_browser.${tool}` }), true);
     // rawInput is the model's own arguments and must never grant a permission

@@ -24,14 +24,15 @@ export function safeUrl(s) {
 
 function renderMath(tex, displayMode) {
   try {
-    let mathml = temml.renderToString(tex.trim(), { displayMode, throwOnError: false, trust: false });
+    let mathml = temml.renderToString(tex.trim(), { displayMode, throwOnError: true, trust: false });
     mathml = mathml.replace(/<mo>(&gt;|>)(<\/mo>)/g, "<mo>$1&#x200b;$2");
     const tmpl = document.createElement("template");
     tmpl.innerHTML = mathml;
     tmpl.content.firstElementChild?.setAttribute("data-tex", tex.trim()); // the source, so the quality bench reads math as TeX
     return tmpl.content;
   } catch {
-    return document.createTextNode(displayMode ? `\\[${tex}\\]` : `\\(${tex}\\)`);
+    // TeX that Temml can't parse (or Temml not loaded yet) reads as its source, not as a "ParseError: ..." message.
+    return el("code", "math-source", tex.trim());
   }
 }
 
@@ -52,6 +53,8 @@ function renderMath(tex, displayMode) {
 // closer is looked up in a table of "next closer from here" positions built in
 // one backward pass, so an unmatched `*a *a ...` run stops being quadratic.
 const SPACE = /\s/;
+const DIGIT = /\d/;
+const ESCAPABLE = /[!-/:-@[-`{-~]/; // ASCII punctuation
 const WORD = /[*\w]/;
 const CITATION = /\[(pp?\.\s*\d+(?:\s*[\u2013\u2014\-]\s*\d+)?)\](?!\()/y;
 const DELIMITER = /[`\\$*~\[]/;
@@ -124,6 +127,10 @@ export function inline(parent, text, ctx) {
     } else if (c === "\\" && text[i + 1] === "(") {
       const end = nextCloser("mathParen", null, isEscParen, i + 3);
       if (end >= 0) { append(renderMath(text.slice(i + 2, end), false)); i = last = end + 2; handled = true; }
+    }
+    // A backslash-escaped punctuation mark is that literal character (CommonMark): "\$5" is a price, not math.
+    if (!handled && c === "\\" && ESCAPABLE.test(text[i + 1] ?? "")) {
+      append(text[i + 1]); i = last = i + 2; handled = true;
     } else if (c === "$") {
       if (text[i + 1] === "$") {
         const end = nextCloser("mathDisplay", null, isDoubleDollar, i + 3);
@@ -131,7 +138,8 @@ export function inline(parent, text, ctx) {
       }
       if (!handled && text[i + 1] !== undefined && text[i + 1] !== "$" && !SPACE.test(text[i + 1])) {
         const end = nextCloser("mathInline", NEWLINE, isDollar, i + 1);
-        if (end >= i + 2 && !SPACE.test(text[end - 1])) { append(renderMath(text.slice(i + 1, end), false)); i = last = end + 1; handled = true; }
+        // Pandoc's rule: a closing $ is not followed by a digit, so "$5-$10" stays prices.
+        if (end >= i + 2 && !SPACE.test(text[end - 1]) && !DIGIT.test(text[end + 1] ?? "")) { append(renderMath(text.slice(i + 1, end), false)); i = last = end + 1; handled = true; }
       }
     } else if (c === "*") {
       if (text[i + 1] === "*") {

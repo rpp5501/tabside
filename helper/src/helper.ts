@@ -8,10 +8,20 @@ import { PROTOCOL_VERSION, type ConfigOption, type PanelToHelper, type HelperToP
 import type { Adapter } from "./acp.js";
 import type { BrowserBridge } from "./browser-mcp.js";
 import { contextBudget, loadConfig, PROVIDER_IDS, providerStatuses, type Config } from "./providers.js";
-import { assistantPrompt } from "./assistant-prompt.js";
-import { buildDocumentContext, buildScannedPageBlocks, buildWholeDocument } from "./docs/context.js";
+import { buildDocumentContext, buildPageImageBlocks, buildWholeDocument, MAX_PAGE_IMAGES } from "./docs/context.js";
 import { since, timing } from "./timing.js";
 import { GeminiPreparation } from "./prepare-gemini.js";
+import { GUIDE } from "./guide.js";
+
+// The panel guide rides on session/new, resume and load where the adapter takes a system prompt; Codex reads it from
+// its config (providers.ts); any other adapter gets it once in the chat's first turn. config.json "assistantPrompt" is the
+// quality bench's A/B switch: "off" sends no guide at all; "replace" swaps Claude's coding prompt for it (set per session).
+type GuideMode = Config["assistantPrompt"];
+const systemPrompt = (adapter: Adapter, guide: GuideMode) => guide !== "off" && adapter.capabilities.sessionCapabilities?.systemPrompt
+  ? { systemPrompt: { mode: guide === "replace" && adapter.provider === "claude" ? "override" : "append", content: [{ type: "text" as const, text: GUIDE }] } } : {};
+const guided = (adapter: Adapter, guide: GuideMode) => guide === "off" || adapter.provider === "codex" || !!adapter.capabilities.sessionCapabilities?.systemPrompt;
+// Replacing drops Claude Code's tool guidance, so only without PC access, where it has no tools to guide.
+const guideMode = (config: Config, pcAccess: boolean): GuideMode => config.assistantPrompt === "replace" && pcAccess ? "append" : config.assistantPrompt;
 
 interface Session {
   adapter: Adapter;
@@ -27,9 +37,10 @@ interface Session {
   documentCitationSent?: boolean;
   sentContext?: Map<string, string>; // source key -> content hash already sent in this chat
   pcAccess: boolean;
-  meta: { _meta?: Record<string, unknown> }; // sent unchanged on every new/resume/load: Claude fingerprints its system prompt
+  guide: GuideMode; // fixed for the session: Claude fingerprints its system prompt on resume
   promptStarted?: number; // set until the first reply text, for the timing log
   saved?: boolean; // a turn finished, so the agent has stored the chat (Codex keeps nothing before that)
+  messageId?: string; // of the last reply text in this turn
 }
 
 const LEAN_DISALLOWED_TOOLS = [
@@ -39,23 +50,6 @@ const LEAN_DISALLOWED_TOOLS = [
   "WebFetch", "Computer", "Task", "Agent", "RunAgent",
   "Glob", "Grep", "EnterWorktree", "ExitWorktree",
 ];
-
-/** Per-session agent options: Claude's lean setup without PC access, and the browser-assistant prompt at system level (Codex gets it in CODEX_CONFIG). */
-function sessionMeta(provider: ProviderId, pcAccess: boolean, config: Config): { _meta?: Record<string, unknown> } {
-  const prompt = assistantPrompt(config);
-  if (provider === "claude") {
-    const options = {
-      ...(!pcAccess ? { settingSources: [], strictMcpConfig: true, skills: [], plugins: [], disallowedTools: LEAN_DISALLOWED_TOOLS } : {}),
-      // Replacing drops Claude Code's coding prompt, so only without PC access, where its tool guidance has no tools to guide.
-      ...(prompt ? { systemPrompt: config.assistantPrompt === "replace" && !pcAccess ? prompt : { type: "preset", preset: "claude_code", append: prompt } } : {}),
-    };
-    return Object.keys(options).length ? { _meta: { claudeCode: { options } } } : {};
-  }
-  if (!prompt) return {};
-  if (provider === "gemini") return { _meta: { antigravity: { systemPrompt: { append: prompt } } } };
-  if (provider === "nvidia" || provider === "openrouter") return { _meta: { aisp: { systemPrompt: prompt } } };
-  return {};
-}
 
 function configOptions(options: SessionConfigOption[] | null | undefined): ConfigOption[] {
   return (options ?? []).filter(o => o.type === "select").map(o => ({
@@ -111,6 +105,7 @@ export const READ_ONLY_AISP_TOOLS = [
   "doc_outline",
   "doc_search",
   "doc_read",
+  "screenshot",
 ] as const;
 
 export const ALL_AISP_TOOLS = [
@@ -119,7 +114,6 @@ export const ALL_AISP_TOOLS = [
   "click",
   "type",
   "scroll",
-  "screenshot",
   "fetch_document",
 ] as const;
 
@@ -377,10 +371,10 @@ export class Helper {
   }
 
   private mcpServers(id: string, adapter: Adapter): McpServer[] {
-    const bridge = this.bridge!;
-    return adapter.capabilities.mcpCapabilities?.http ? [bridge.http(id)] : [{
+    const bridge = this.bridge!, images = !!adapter.promptCapabilities.image;
+    return adapter.capabilities.mcpCapabilities?.http ? [bridge.http(id, images)] : [{
       // Codex's own browser plugin shadows a server named "browser".
-      name: "aisp_browser", command: process.execPath, args: [fileURLToPath(new URL("./index.js", import.meta.url)), "--mcp"], env: bridge.env(id),
+      name: "aisp_browser", command: process.execPath, args: [fileURLToPath(new URL("./index.js", import.meta.url)), "--mcp"], env: bridge.env(id, images),
     }];
   }
 
@@ -391,7 +385,16 @@ export class Helper {
       try {
         if (session.adapter.connection.signal.aborted) await session.adapter.stopped;
         const adapter = await this.adapter(session.adapter.provider);
-        const request = { sessionId: session.remoteId, cwd: session.cwd, mcpServers: this.mcpServers(id, adapter), ...session.meta };
+        const request = {
+          sessionId: session.remoteId, cwd: session.cwd, mcpServers: this.mcpServers(id, adapter), ...systemPrompt(adapter, session.guide),
+          ...(!session.pcAccess && session.adapter.provider === "claude" ? {
+            _meta: { claudeCode: { options: {
+              settingSources: [], strictMcpConfig: true,
+              skills: [], plugins: [],
+              disallowedTools: LEAN_DISALLOWED_TOOLS,
+            } } },
+          } : {}),
+        };
         session.adapter = adapter;
         const started = performance.now();
         const reply = await (adapter.capabilities.sessionCapabilities?.resume != null ?
@@ -442,10 +445,17 @@ export class Helper {
     const cwd = await mkdtemp(join(tmpdir(), "ai-side-panel-"));
     const config = await loadConfig();
     const pcAccess = this.runtimePcAccess !== undefined ? this.runtimePcAccess : (config.pcAccess ?? false);
-    const session: Session = { adapter, remoteId: "", cwd, busy: false, cancelled: false, suspended: false, titles: new Map(), options: [], pcAccess, meta: sessionMeta(provider, pcAccess, config) };
+    const session: Session = { adapter, remoteId: "", cwd, busy: false, cancelled: false, suspended: false, titles: new Map(), options: [], pcAccess, guide: guideMode(config, pcAccess) };
     this.sessions.set(id, session);
     try {
-      const request: NewSessionRequest = { cwd, mcpServers: this.mcpServers(id, adapter), ...session.meta };
+      const request: NewSessionRequest = { cwd, mcpServers: this.mcpServers(id, adapter), ...systemPrompt(adapter, session.guide) };
+      if (!pcAccess && provider === "claude") {
+        (request as NewSessionRequest & { _meta?: unknown })._meta = { claudeCode: { options: {
+          settingSources: [], strictMcpConfig: true,
+          skills: [], plugins: [],
+          disallowedTools: LEAN_DISALLOWED_TOOLS,
+        } } };
+      }
       const started = performance.now();
       const reply = await adapter.connection.agent.request("session/new", request);
       if (this.closing || adapter.connection.signal.aborted) throw new Error("Adapter disconnected; start a new session.");
@@ -495,12 +505,21 @@ export class Helper {
         titles: new Map(),
         options: [],
         pcAccess,
-        meta: sessionMeta(provider, pcAccess, config),
+        guide: guideMode(config, pcAccess),
         saved: true,
         sentContext: this.sentByRemote.get(key),
       };
       this.sessions.set(id, session);
-      const request = { sessionId: remoteSessionId, cwd, mcpServers: this.mcpServers(id, adapter), ...session.meta };
+      const request = {
+        sessionId: remoteSessionId, cwd, mcpServers: this.mcpServers(id, adapter), ...systemPrompt(adapter, session.guide),
+        ...(!session.pcAccess && session.adapter.provider === "claude" ? {
+          _meta: { claudeCode: { options: {
+            settingSources: [], strictMcpConfig: true,
+            skills: [], plugins: [],
+            disallowedTools: LEAN_DISALLOWED_TOOLS,
+          } } },
+        } : {}),
+      };
       const reply = adapter.capabilities.sessionCapabilities?.resume != null
         ? await adapter.connection.agent.request<ResumeSessionResponse>("session/resume", request)
         : await adapter.connection.agent.request<LoadSessionResponse>("session/load", request);
@@ -611,7 +630,7 @@ export class Helper {
     const session = this.session(msg.sessionId);
     if (session.busy) throw new Error("A turn is already running; wait or press Stop.");
     const started = performance.now();
-    session.busy = true; session.cancelled = false; session.promptStarted = started;
+    session.busy = true; session.cancelled = false; session.promptStarted = started; session.messageId = undefined;
 
     let prompt: ContentBlock[] | undefined;
     try {
@@ -713,10 +732,15 @@ export class Helper {
           remaining -= chars(blocks);
           pdfBlocks.push(...blocks);
         }
-        pdfBlocks.push(...await buildScannedPageBlocks(doc, msg.text, session.adapter.promptCapabilities.image));
       }
 
       const otherBlocks = attachmentBlocks(otherAttachments, session.adapter);
+      // One image budget per prompt: attached images (e.g. the PDF viewer screenshot) count against it. The viewed page
+      // belongs to a PDF tab, not to an attached file.
+      const tabDocIds = new Set(tabDocuments.flatMap(t => t.doc ? [t.doc.metadata.docId] : []));
+      const viewedPage = typeof extras.pdfPage === "number" ? extras.pdfPage : undefined;
+      pdfBlocks.push(...await buildPageImageBlocks([...uniqueDocuments.values()].map(doc => ({ doc, page: tabDocIds.has(doc.metadata.docId) ? viewedPage : undefined })),
+        msg.text, session.adapter.promptCapabilities.image, MAX_PAGE_IMAGES - otherBlocks.filter(b => b.type === "image").length));
 
       const hasDoc = pdfBlocks.length > 0 || notes.length > 0;
       let citationInstruction = "";
@@ -748,13 +772,15 @@ export class Helper {
         ? `<answer-style>\nFollow these instructions for every answer in this chat until told otherwise:\n${style}\n</answer-style>\n\n`
         : "The answer-style instructions given earlier in this chat no longer apply; answer normally.\n\n";
       if (style !== priorStyle) newlySent.push(["style", style]);
+      const guide: ContentBlock[] = guided(session.adapter, session.guide) || sent.has("guide") ? [] : [{ type: "text", text: `<panel-guide>\n${GUIDE}\n</panel-guide>` }];
+      if (guide.length) newlySent.push(["guide", "sent"]);
       const context = styleNote + pageHint + (included.length ? `The text of the user's browser tab${included.length > 1 ? "s" : ""} (id ${included.join(", ")}) is included below; answer from it.\n\n` : "") +
         (pageTabIds.length ? `The user attached browser tab ids: ${pageTabIds.join(", ")}. Read them with the get_page_text tool of the aisp_browser MCP server; these ids are tabs in the user's own browser, which no other browser tool can see.\n\n` : "") +
         notes.map(n => n + "\n\n").join("");
       // Large context goes first and the question last, so the provider can cache the prefix.
       const large = pageBlocks.length > 0 || pdfBlocks.length > 0;
-      prompt = large ? [{ type: "text", text: citationInstruction + context }, ...pageBlocks, ...pdfBlocks, ...otherBlocks, { type: "text", text: msg.text }]
-        : [{ type: "text", text: citationInstruction + context + msg.text }, ...otherBlocks];
+      prompt = large ? [...guide, { type: "text", text: citationInstruction + context }, ...pageBlocks, ...pdfBlocks, ...otherBlocks, { type: "text", text: msg.text }]
+        : [...guide, { type: "text", text: citationInstruction + context + msg.text }, ...otherBlocks];
       // A Stop during the awaits above reached the agent before this prompt existed, so the agent would ignore it.
       if (session.cancelled) { this.send({ type: "turn_done", sessionId: msg.sessionId, stopReason: "cancelled" }); return; }
       timing(`${session.adapter.provider} prompt prepared ${since(started)}`);
@@ -793,7 +819,13 @@ export class Helper {
       if (session.promptStarted !== undefined && u.sessionUpdate === "agent_message_chunk") {
         timing(`${provider} first words ${since(session.promptStarted)}`); session.promptStarted = undefined;
       }
-      this.send({ type: u.sessionUpdate === "agent_message_chunk" ? "text_delta" : "thought_delta", sessionId, text: u.content.text });
+      let text = u.content.text;
+      if (u.sessionUpdate === "agent_message_chunk" && u.messageId) {
+        // A second message in one turn (Codex sends a progress note, then the answer) starts a new paragraph instead of running on.
+        if (session.messageId && session.messageId !== u.messageId) text = "\n\n" + text;
+        session.messageId = u.messageId;
+      }
+      this.send({ type: u.sessionUpdate === "agent_message_chunk" ? "text_delta" : "thought_delta", sessionId, text });
     } else if (u.sessionUpdate === "usage_update") {
       process.stderr.write(`[usage_update] ${JSON.stringify(u)}\n`);
     } else if (u.sessionUpdate === "config_option_update") {
@@ -810,11 +842,13 @@ export class Helper {
     const found = this.findSession(provider, params.sessionId);
     if (!found || found[1].cancelled) return { outcome: { outcome: "cancelled" } };
     const [sessionId, session] = found;
-    if (!session.pcAccess && !isAispBrowserToolCall(params.toolCall)) {
+    // codex-acp asks to approve a Codex MCP call with only the id of the tool_call it announced: name it from that announcement.
+    const toolCall = { ...params.toolCall, title: params.toolCall.title ?? session.titles.get(params.toolCall.toolCallId) };
+    if (!session.pcAccess && !isAispBrowserToolCall(toolCall)) {
       const reject = params.options.find(o => o.kind === "reject_once") ?? params.options.find(o => o.kind === "reject_always");
       return reject ? { outcome: { outcome: "selected", optionId: reject.optionId } } : { outcome: { outcome: "cancelled" } };
     }
-    if (this.autoAllowReadTools && isReadOnlyAispBrowserToolCall(params.toolCall)) {
+    if (this.autoAllowReadTools && isReadOnlyAispBrowserToolCall(toolCall)) {
       const allow = params.options.find(o => o.kind === "allow_once") ?? params.options.find(o => o.kind === "allow_always");
       if (allow) return { outcome: { outcome: "selected", optionId: allow.optionId } };
     }
@@ -825,7 +859,7 @@ export class Helper {
         const option = params.options.find(o => o.kind === "allow_once") ?? params.options.find(o => o.kind === "allow_always");
         resolve({ outcome: allow && option ? { outcome: "selected", optionId: option.optionId } : { outcome: "cancelled" } });
       } });
-      this.send({ type: "permission_request", sessionId, requestId, title: params.toolCall.title ?? "Allow agent tool?" });
+      this.send({ type: "permission_request", sessionId, requestId, title: toolCall.title ?? "Allow agent tool?" });
     });
   }
 
