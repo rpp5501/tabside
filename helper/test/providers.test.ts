@@ -77,7 +77,8 @@ test("adapterInitTimeout allocates 180 s for gemini and 60 s for other providers
   assert.equal(adapterInitTimeout("codex"), 60_000);
 });
 
-test("isReadOnlyAispBrowserToolCall allowlists all 8 read tools and rejects mutating tools", () => {
+test("isReadOnlyAispBrowserToolCall allowlists all read tools (screenshot included) and rejects mutating tools", () => {
+  assert.ok(READ_ONLY_AISP_TOOLS.includes("screenshot"));
   for (const tool of READ_ONLY_AISP_TOOLS) {
     assert.equal(isReadOnlyAispBrowserToolCall({ title: `aisp_browser.${tool}` }), true);
     // rawInput is the model's own arguments and must never grant a permission

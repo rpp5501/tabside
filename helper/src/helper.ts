@@ -100,6 +100,7 @@ export const READ_ONLY_AISP_TOOLS = [
   "doc_outline",
   "doc_search",
   "doc_read",
+  "screenshot",
 ] as const;
 
 export const ALL_AISP_TOOLS = [
@@ -108,7 +109,6 @@ export const ALL_AISP_TOOLS = [
   "click",
   "type",
   "scroll",
-  "screenshot",
   "fetch_document",
 ] as const;
 
@@ -366,10 +366,10 @@ export class Helper {
   }
 
   private mcpServers(id: string, adapter: Adapter): McpServer[] {
-    const bridge = this.bridge!;
-    return adapter.capabilities.mcpCapabilities?.http ? [bridge.http(id)] : [{
+    const bridge = this.bridge!, images = !!adapter.promptCapabilities.image;
+    return adapter.capabilities.mcpCapabilities?.http ? [bridge.http(id, images)] : [{
       // Codex's own browser plugin shadows a server named "browser".
-      name: "aisp_browser", command: process.execPath, args: [fileURLToPath(new URL("./index.js", import.meta.url)), "--mcp"], env: bridge.env(id),
+      name: "aisp_browser", command: process.execPath, args: [fileURLToPath(new URL("./index.js", import.meta.url)), "--mcp"], env: bridge.env(id, images),
     }];
   }
 
@@ -831,11 +831,13 @@ export class Helper {
     const found = this.findSession(provider, params.sessionId);
     if (!found || found[1].cancelled) return { outcome: { outcome: "cancelled" } };
     const [sessionId, session] = found;
-    if (!session.pcAccess && !isAispBrowserToolCall(params.toolCall)) {
+    // codex-acp asks to approve a Codex MCP call with only the id of the tool_call it announced: name it from that announcement.
+    const toolCall = { ...params.toolCall, title: params.toolCall.title ?? session.titles.get(params.toolCall.toolCallId) };
+    if (!session.pcAccess && !isAispBrowserToolCall(toolCall)) {
       const reject = params.options.find(o => o.kind === "reject_once") ?? params.options.find(o => o.kind === "reject_always");
       return reject ? { outcome: { outcome: "selected", optionId: reject.optionId } } : { outcome: { outcome: "cancelled" } };
     }
-    if (this.autoAllowReadTools && isReadOnlyAispBrowserToolCall(params.toolCall)) {
+    if (this.autoAllowReadTools && isReadOnlyAispBrowserToolCall(toolCall)) {
       const allow = params.options.find(o => o.kind === "allow_once") ?? params.options.find(o => o.kind === "allow_always");
       if (allow) return { outcome: { outcome: "selected", optionId: allow.optionId } };
     }
@@ -846,7 +848,7 @@ export class Helper {
         const option = params.options.find(o => o.kind === "allow_once") ?? params.options.find(o => o.kind === "allow_always");
         resolve({ outcome: allow && option ? { outcome: "selected", optionId: option.optionId } : { outcome: "cancelled" } });
       } });
-      this.send({ type: "permission_request", sessionId, requestId, title: params.toolCall.title ?? "Allow agent tool?" });
+      this.send({ type: "permission_request", sessionId, requestId, title: toolCall.title ?? "Allow agent tool?" });
     });
   }
 

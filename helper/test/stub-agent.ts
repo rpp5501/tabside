@@ -184,6 +184,14 @@ async function handle(m: any): Promise<void> {
         ];
         const permission = await call("session/request_permission", { sessionId, toolCall: { toolCallId: "p1", title: `aisp_browser: ${toolName}`, name: toolName }, options });
         update(sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: JSON.stringify(permission.outcome) } });
+      } else if (text.startsWith("permission-announced")) {
+        // codex-acp: the tool_call is announced first, then approval is asked with only its id.
+        const [, toolName, announced] = text.split(":");
+        const toolCallId = announced === "unannounced" ? "p3" : "p2";
+        if (announced !== "unannounced") update(sessionId, { sessionUpdate: "tool_call", toolCallId, title: `mcp.aisp_browser.${toolName}`, kind: "execute", status: "pending" });
+        const options = [{ optionId: "allow", kind: "allow_once", name: "Allow" }, { optionId: "cancel", kind: "reject_once", name: "Cancel" }];
+        const permission = await call("session/request_permission", { sessionId, toolCall: { toolCallId, kind: "execute", status: "pending" }, options });
+        update(sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: JSON.stringify(permission.outcome) } });
       } else if (text === "permission-non-browser") {
         const options = [
           { optionId: "allow", kind: "allow_once", name: "Allow" },
@@ -206,8 +214,10 @@ async function handle(m: any): Promise<void> {
           else if (spec.type === "http") await client.connect(new StreamableHTTPClientTransport(new URL(spec.url), { requestInit: { headers: Object.fromEntries(spec.headers.map(h => [h.name, h.value])) } }));
           else throw new Error("Unexpected SSE transport");
           const listing = await client.listTools();
-          assert.deepEqual(listing.tools.map(t => t.name), ["list_tabs", "get_page_text", "get_selection", "get_accessibility_tree", "search_history", "doc_outline", "doc_search", "doc_read"]);
-          const reply = await client.callTool({ name: text === "mcp-invalid" ? "navigate" : "get_page_text", arguments: { tabId: 42 } });
+          assert.deepEqual(listing.tools.map(t => t.name), ["list_tabs", "get_page_text", "get_selection", "get_accessibility_tree", "search_history",
+            ...(mode === "no-image" ? [] : ["screenshot"]), "doc_outline", "doc_search", "doc_read"]);
+          const name = text === "mcp-invalid" ? "navigate" : text === "mcp-screenshot" ? "screenshot" : "get_page_text";
+          const reply = await client.callTool({ name, arguments: { tabId: 42 } });
           update(sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: JSON.stringify(reply) } });
         } finally { await client.close(); clients.delete(client); }
       } else {

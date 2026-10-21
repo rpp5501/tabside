@@ -61,10 +61,10 @@ export class BrowserBridge {
     if (supplied.length !== expected.length || !timingSafeEqual(supplied, expected)) {
       response.writeHead(403).end(); req.resume(); return;
     }
-    const sessionId = req.url?.match(/^\/mcp\/([^/]+)$/)?.[1];
+    const [, sessionId, images] = req.url?.match(/^\/mcp\/([^/]+)(\/images)?$/) ?? [];
     if (sessionId) {
       if (!this.hasSession(sessionId)) { response.writeHead(404).end(); req.resume(); return; }
-      void this.handleMcp(sessionId, req, response); return;
+      void this.handleMcp(sessionId, !!images, req, response); return;
     }
     if (req.method !== "POST" || req.url !== "/call") { response.writeHead(403).end(); req.resume(); return; }
     let body = "";
@@ -110,11 +110,11 @@ export class BrowserBridge {
     return this.docEngine;
   }
 
-  private async handleMcp(sessionId: string, req: IncomingMessage, response: ServerResponse): Promise<void> {
+  private async handleMcp(sessionId: string, images: boolean, req: IncomingMessage, response: ServerResponse): Promise<void> {
     // Stateless transports must be fresh for each request (including concurrent clients).
     try {
       const { StreamableHTTPServerTransport } = await mcpSdk();
-      const server = await browserServer((tool, args, signal) => this.call(sessionId, tool, args, signal));
+      const server = await browserServer((tool, args, signal) => this.call(sessionId, tool, args, signal), images);
       const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
       this.mcpRequests.add(server);
       response.once("close", () => { this.mcpRequests.delete(server); void server.close(); });
@@ -265,16 +265,18 @@ export class BrowserBridge {
     });
   }
 
-  env(sessionId: string): { name: string; value: string }[] {
+  // images: the adapter's model takes images, so the server offers screenshot.
+  env(sessionId: string, images = false): { name: string; value: string }[] {
     return [
       { name: "AI_SIDE_PANEL_PORT", value: String((this.server.address() as AddressInfo).port) },
       { name: "AI_SIDE_PANEL_TOKEN", value: this.token },
       { name: "AI_SIDE_PANEL_SESSION", value: sessionId },
+      { name: "AI_SIDE_PANEL_IMAGES", value: images ? "1" : "0" },
     ];
   }
 
-  http(sessionId: string): { type: "http"; name: string; url: string; headers: { name: string; value: string }[] } {
-    return { type: "http", name: "aisp_browser", url: `http://127.0.0.1:${(this.server.address() as AddressInfo).port}/mcp/${sessionId}`,
+  http(sessionId: string, images = false): { type: "http"; name: string; url: string; headers: { name: string; value: string }[] } {
+    return { type: "http", name: "aisp_browser", url: `http://127.0.0.1:${(this.server.address() as AddressInfo).port}/mcp/${sessionId}${images ? "/images" : ""}`,
       headers: [{ name: "Authorization", value: `Bearer ${this.token}` }] };
   }
 
@@ -326,17 +328,27 @@ function forward(tool: string, args: Record<string, unknown>): Promise<unknown> 
   });
 }
 
-async function browserServer(call: (tool: string, args: Record<string, unknown>, signal: AbortSignal) => Promise<unknown>): Promise<Server> {
+async function browserServer(call: (tool: string, args: Record<string, unknown>, signal: AbortSignal) => Promise<unknown>, images: boolean): Promise<Server> {
   const { Server, types: { CallToolRequestSchema, ListToolsRequestSchema } } = await mcpSdk();
   const server = new Server({ name: "aisp_browser", version: "1.0.0" }, { capabilities: { tools: {} } });
   server.setRequestHandler(ListToolsRequestSchema, async () => ({
-    tools: agentTools.map(({ name, description, inputSchema }) => ({ name, description, inputSchema })),
+    tools: agentTools.filter(t => images || t.name !== "screenshot").map(({ name, description, inputSchema }) => ({ name, description, inputSchema })),
   }));
   server.setRequestHandler(CallToolRequestSchema, async (req, extra) => {
     try {
       const args = req.params.arguments ?? {};
       validateTool(req.params.name, args);
+      if (req.params.name === "screenshot" && !images) throw new Error("screenshot is not available: this model does not take images.");
       const result = await call(req.params.name, args, extra.signal);
+      if (req.params.name === "screenshot") {
+        // Pixels go to the model as an MCP image block, not as base64 inside JSON text.
+        const shot = result as { tabId?: number; url?: string; width?: number; height?: number; mimeType?: string; data?: unknown };
+        if (typeof shot?.data !== "string" || !/^image\/(png|jpeg)$/.test(shot.mimeType ?? "")) throw new Error("The browser returned no screenshot.");
+        return { content: [
+          { type: "text", text: `Screenshot of tab ${shot.tabId} (${shot.url}), viewport ${shot.width}x${shot.height}.` },
+          { type: "image", data: shot.data, mimeType: shot.mimeType! },
+        ] };
+      }
       return { content: [{ type: "text", text: typeof result === "string" ? result : (JSON.stringify(result) ?? "null") }] };
     } catch (error) { return { isError: true, content: [{ type: "text", text: (error as Error).message }] }; }
   });
@@ -344,7 +356,7 @@ async function browserServer(call: (tool: string, args: Record<string, unknown>,
 }
 
 export async function runMcp(): Promise<void> {
-  const server = await browserServer(forward);
+  const server = await browserServer(forward, process.env.AI_SIDE_PANEL_IMAGES === "1");
   const { StdioServerTransport } = await import("@modelcontextprotocol/sdk/server/stdio.js");
   await server.connect(new StdioServerTransport());
 }
