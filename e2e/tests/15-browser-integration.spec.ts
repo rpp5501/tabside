@@ -24,6 +24,16 @@ test.describe("current PDF view", () => {
     expect(sent.blocks.some((b: any) => b.type === "resource")).toBe(true);
   });
 
+  test("a page showing a video frame or drawing in an embedded player sends a screenshot of the visible page", async ({ ext }) => {
+    const media = await ext.openTab("/site/media.html");
+    const panel = await ext.openPanel({ over: media });
+    await panel.ready();
+    await panel.askTimed("what is drawn on the slide?");
+    expect(images(ext)).toHaveLength(1);
+    expect(ext.prompts().at(-1)!.text).toContain("Attached: a screenshot of what the user currently sees on the page");
+    await expect(panel.user.last().locator("img.msg-thumb")).toHaveAttribute("alt", "current-view.jpg");
+  });
+
   test("not attached for web pages, for a PDF that is not the active tab, or when the provider takes no images", async ({ ext }) => {
     const pdf = await ext.openPdf(`${ext.site.url}/sample.pdf`);
     const alpha = await ext.openTab("/site/alpha.html");

@@ -6,7 +6,7 @@ import { createDocument, serialize } from "./dom-harness.js";
 import { renderMarkdown, safeUrl, mathReady } from "../markdown.js";
 await mathReady;
 
-const source = (await readFile(new URL("../panel.js", import.meta.url), "utf8")).replace(/^import .*$/m, "");
+const source = (await readFile(new URL("../panel.js", import.meta.url), "utf8")).replace(/^import .*$/gm, "");
 const tick = () => new Promise(resolve => setImmediate(resolve));
 
 // Exercise the panel through its port and DOM callbacks, without a browser or private state mutations.
@@ -25,7 +25,7 @@ async function panel(extra = {}) {
       runtime: { connect: () => port }, tabs: { query: async () => [] },
       storage: { local: { get: async () => saved, set: async values => Object.assign(saved, values) } },
     },
-    document, console, renderMarkdown, safeUrl, mathReady, URLSearchParams, Blob,
+    document, console, renderMarkdown, safeUrl, mathReady, tabShowsVisualMedia: async () => false, URLSearchParams, Blob,
     addEventListener() {}, location: { search: "" }, window: { addEventListener() {} },
     setTimeout: (fn, ms) => { timers.set(++timer, { fn, ms }); return timer; },
     clearTimeout: id => timers.delete(id),
