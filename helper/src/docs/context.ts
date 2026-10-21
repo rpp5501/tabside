@@ -2,39 +2,68 @@ import type { ContentBlock } from "@agentclientprotocol/sdk";
 import type { LoadedDoc } from "./engine.js";
 import { renderDocumentPages } from "./render.js";
 
-export const MAX_SCANNED_IMAGES = 6;
-export const MAX_SCANNED_BYTES = 4_000_000;
+export const MAX_PAGE_IMAGES = 6;
+export const MAX_PAGE_IMAGE_BYTES = 4_000_000;
 
-/** Scanned pages the question refers to (else the first ones) as images, or a text note when the provider takes none. */
-export async function buildScannedPageBlocks(doc: LoadedDoc | undefined, text: string, acceptsImages: boolean, maxImages = MAX_SCANNED_IMAGES, maxBytes = MAX_SCANNED_BYTES): Promise<ContentBlock[]> {
-  const scanned = doc?.metadata.scannedPages;
-  if (!doc || !scanned?.length) return [];
-  const title = JSON.stringify(doc.metadata.title);
-  if (!acceptsImages) return [{ type: "text", text: `Pages ${scanned.length > 20 ? `${scanned.slice(0, 20).join(", ")}, ...` : scanned.join(", ")} of ${title} are scanned images without a text layer, and this provider cannot read images, so their content is unavailable. Tell the user instead of guessing.` }];
-  const wanted = new Set<number>();
-  for (const ref of parseDocumentReferences(text, true)) {
-    const range = resolveDocumentReference(doc, ref);
-    if (range) for (const p of scanned) if (p >= range.fromPage && p <= range.toPage) wanted.add(p);
-  }
-  const pages = [...(wanted.size ? wanted : scanned)].sort((a, b) => a - b);
-  const blocks: ContentBlock[] = [], sent: number[] = [];
-  let failed = false;
-  try {
-    const images = await renderDocumentPages(doc.metadata.docId, pages.slice(0, maxImages));
-    let bytes = 0;
-    for (const p of pages.slice(0, maxImages)) {
-      const jpeg = images.get(p);
-      if (!jpeg || (sent.length && bytes + jpeg.length > maxBytes)) break;
-      bytes += jpeg.length; sent.push(p);
-      blocks.push({ type: "text", text: `[p. ${p}]` }, { type: "image", mimeType: "image/jpeg", data: Buffer.from(jpeg).toString("base64") });
+const pageList = (pages: number[]) => pages.length > 20 ? `${pages.slice(0, 20).join(", ")}, ...` : pages.join(", ");
+
+/**
+ * Images of scanned pages and of equation pages (whose text garbles formulas), one budget for the whole prompt, most relevant
+ * first: pages the question names (directly or through a section or chapter), then the page in view, then, only when nothing
+ * is named, the pages nearest the one in view (else the first ones). Each document gets a note on what was attached and what
+ * was left out. Providers without images only hear about scanned pages, as before.
+ */
+export async function buildPageImageBlocks(docs: { doc: LoadedDoc; page?: number }[], text: string, acceptsImages: boolean, maxImages = MAX_PAGE_IMAGES, maxBytes = MAX_PAGE_IMAGE_BYTES): Promise<ContentBlock[]> {
+  const notes: ContentBlock[] = [], named: [LoadedDoc, number][] = [], viewed: [LoadedDoc, number][] = [], nearby: [LoadedDoc, number, number][] = [];
+  for (const { doc, page } of docs) {
+    const scanned = doc.metadata.scannedPages ?? [];
+    if (!acceptsImages) {
+      if (scanned.length) notes.push({ type: "text", text: `Pages ${pageList(scanned)} of ${JSON.stringify(doc.metadata.title)} are scanned images without a text layer, and this provider cannot read images, so their content is unavailable. Tell the user instead of guessing.` });
+      continue;
     }
-  } catch { failed = true; }
-  const more = pages.length > sent.length || (!wanted.size && scanned.length > sent.length);
-  const note = failed || !sent.length
-    ? `Scanned pages of ${title} could not be rendered as images; their content is unavailable.`
-    : `Pages ${sent.join(", ")} of ${title} are scanned (no text layer) and attached below as images; read them directly and cite [p. N].` +
-      (more ? ` At most ${maxImages} page images (about ${Math.round(maxBytes / 1e6)} MB) are attached per message; ask the user to name other pages (e.g. "page 12") to see them.` : "");
-  return [{ type: "text", text: note }, ...blocks];
+    const pages = [...scanned, ...doc.metadata.mathPages ?? []].sort((a, b) => a - b);
+    if (!pages.length) continue;
+    const ranges = parseDocumentReferences(text, true).flatMap(ref => resolveDocumentReference(doc, ref) ?? []);
+    for (const { fromPage, toPage } of ranges) for (const p of pages) if (p >= fromPage && p <= toPage) named.push([doc, p]);
+    if (page && pages.includes(page)) viewed.push([doc, page]);
+    if (!ranges.length) [...pages].sort((a, b) => Math.abs(a - (page ?? 0)) - Math.abs(b - (page ?? 0))).forEach((p, rank) => nearby.push([doc, p, rank]));
+  }
+  if (!acceptsImages) return notes;
+  // Several documents without named pages take turns: each one's nearest page, then each one's second nearest, ...
+  const ranked = [...named, ...viewed, ...nearby.sort((a, b) => a[2] - b[2]).map(([doc, p]) => [doc, p] as [LoadedDoc, number])]
+    .filter(([doc, p], i, all) => all.findIndex(([d, q]) => d === doc && q === p) === i);
+  const chosen = ranked.slice(0, Math.max(0, maxImages));
+  const images = new Map<LoadedDoc, Map<number, Uint8Array>>(), failed = new Set<LoadedDoc>();
+  await Promise.all([...new Set(chosen.map(([doc]) => doc))].map(doc =>
+    renderDocumentPages(doc.metadata.docId, chosen.flatMap(([d, p]) => d === doc ? [p] : [])).then(m => images.set(doc, m), () => failed.add(doc))));
+  const blocks: ContentBlock[] = [], sent = new Map<LoadedDoc, number[]>();
+  let bytes = 0, total = 0;
+  for (const [doc, p] of chosen) {
+    const jpeg = images.get(doc)?.get(p);
+    if (!jpeg || (total && bytes + jpeg.length > maxBytes)) continue; // the byte budget still lets the most relevant page through
+    bytes += jpeg.length; total++;
+    sent.set(doc, [...sent.get(doc) ?? [], p]);
+    blocks.push({ type: "text", text: `[p. ${p}]` }, { type: "image", mimeType: "image/jpeg", data: Buffer.from(jpeg).toString("base64") });
+  }
+  const budgetCut = ranked.length > total && !failed.size;
+  for (const { doc } of docs) {
+    const scanned = doc.metadata.scannedPages ?? [], math = doc.metadata.mathPages ?? [];
+    if (!scanned.length && !math.length) continue;
+    const title = JSON.stringify(doc.metadata.title), got = (sent.get(doc) ?? []).sort((a, b) => a - b);
+    const gotScanned = got.filter(p => scanned.includes(p)), gotMath = got.filter(p => math.includes(p));
+    const leftScanned = scanned.filter(p => !got.includes(p)), leftMath = math.filter(p => !got.includes(p));
+    const attached = [gotScanned.length ? `scanned pages ${gotScanned.join(", ")} (no text layer)` : "", gotMath.length ? `pages ${gotMath.join(", ")} (equations, which the extracted text garbles)` : ""].filter(Boolean).join(" and ");
+    const parts = [
+      failed.has(doc) ? `Page images of ${title} could not be rendered.` :
+        got.length ? `${attached[0].toUpperCase() + attached.slice(1)} of ${title} are attached below as images; read them directly${gotMath.length ? ", taking formulas from the images," : ""} and cite [p. N].` : "",
+      leftScanned.length ? `Scanned pages ${pageList(leftScanned)} of ${title} were not attached, so their content is unavailable.` : "",
+      leftMath.length ? `Pages ${pageList(leftMath)} of ${title} have equations that the extracted text may garble; their images were not attached.` : "",
+      (leftScanned.length || leftMath.length) && !failed.has(doc) ? `To see one, ask the user to name the page (e.g. "page 12").` : "",
+    ];
+    notes.push({ type: "text", text: parts.filter(Boolean).join(" ") });
+  }
+  if (budgetCut && notes.length) notes.push({ type: "text", text: `At most ${maxImages} page images (about ${Math.round(maxBytes / 1e6)} MB) are attached per message.` });
+  return [...notes, ...blocks];
 }
 
 export type DocumentReference =

@@ -17,6 +17,7 @@ export interface DocumentMetadata {
   pageLabels?: string[];
   quality?: { textPages: number; scannedPages: number; garbledPages: number };
   scannedPages?: number[]; // 1-based pages with (almost) no text layer; rendered as images on demand
+  mathPages?: number[]; // 1-based text pages whose equations plain text garbles; also rendered on demand for image-capable providers
 }
 
 export interface SearchResult {

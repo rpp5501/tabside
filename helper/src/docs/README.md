@@ -23,6 +23,28 @@ other attachments keep their 20 MB limit. Native input frames keep their 300 MB
 limit and now allocate the body once instead of concatenating it on every chunk.
 This matters for the supplied 73,129,769-byte RLbook2020.pdf.
 
+## Page images: scanned and equation pages
+
+PDF text garbles math (`x 2` for x², `X` for ∑, fraction and radical bars lost),
+so `isMathDense` (page-quality.ts) flags text pages with 20+ isolated letters,
+operators, sub/superscript baseline shifts and math symbols making up 15%+ of
+their items (monospace code excluded). On 957 pages of real lecture notes,
+papers, quizzes and slides that caught 89% of pages set in TeX math fonts; the
+misses were pages with only inline math, whose text reads fine.
+
+Those pages keep their text, and image-capable providers also get rendered
+page images from `buildPageImageBlocks` (context.ts): pages the question names
+(directly or through a section or chapter), then the page in view, then, when
+nothing is named, the pages nearest it. Scanned and equation pages share one
+budget of 6 images / 4 MB per prompt, minus any images the user attached. Each
+document gets a note listing what was attached and what was left out.
+Text-only providers get no images and no equation note.
+
+Live check (Claude, 2026-10-20): a problem set whose `f(x) = √(x + 7)` has its
+radical drawn as a path, as TeX draws it, so the text reads `f(x) = x + 7`.
+Asked for f(2), the build without page images answered 11 (it guessed x² + 7);
+with them, 3.
+
 ## Claude settings verified against the installed source
 
 The Claude adapter environment sets `ENABLE_TOOL_SEARCH=false`, so MCP tools

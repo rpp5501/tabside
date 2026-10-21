@@ -21,6 +21,34 @@ export function isGarbled(text: string): boolean {
   return total >= 8 && plausible / total <= 0.5;
 }
 
+// Greek, operators, math alphanumerics (Word/PowerPoint "Cambria Math", unicode-math), primes, ±, ×, ÷, ‖.
+const MATH_CHAR = /[Ͱ-Ͽ∀-⋿⟀-⟯⨀-⫿′-‷±×÷‖]|[\u{1D400}-\u{1D7FF}]/u;
+const MATH_GLYPH = /^[\p{L}\p{Sm}]$/u;
+
+/**
+ * Text items of one page in content order (code in monospace fonts left out): true when its equations will read garbled as
+ * plain text. TeX, Word and PowerPoint math comes out as isolated letters and operators (TeX's big operators even as "X", "Z"),
+ * sub/superscripts on their own baselines, and math symbols. On 957 real pages math pages scored 20+ such tokens and at least
+ * 15% of their items; prose, slides with bullets and web printouts with split apostrophes stayed below.
+ */
+export function isMathDense(items: { str: string; x: number; y: number; width: number; fontSize: number }[]): boolean {
+  let tokens = 0, count = 0, prev: (typeof items)[number] | undefined;
+  for (const item of items) {
+    const s = item.str.trim();
+    if (!s) continue;
+    count++;
+    if (MATH_GLYPH.test(s)) tokens++;
+    for (const c of s) if (MATH_CHAR.test(c)) tokens++;
+    if (prev) {
+      const size = Math.max(item.fontSize, prev.fontSize), dy = Math.abs(item.y - prev.y), gap = item.x - prev.x - prev.width;
+      // A sub/superscript or the return from one: a size change right after the previous glyphs, 15-70% of an em up or down.
+      if (dy > 0.15 * size && dy < 0.7 * size && Math.abs(item.fontSize - prev.fontSize) > 0.1 * size && gap > -2 && gap < size) tokens++;
+    }
+    prev = item;
+  }
+  return tokens >= 20 && tokens >= 0.15 * count;
+}
+
 const BAND = 2; // lines at the top and at the bottom of a page that may be running text
 const normalize = (line: string) => line.replace(/\d+/g, "#").replace(/\s+/g, " ").toLowerCase();
 const titleKey = (line: string) => line.trim().replace(/\s+/g, " ").toLowerCase();
