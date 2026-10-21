@@ -17,7 +17,8 @@ $tag = if ($env:BENCH_VARIANT) { "$Provider@$env:BENCH_VARIANT" } else { $Provid
 # ab.ps1 refuses to grade while this lock names a live process: the GPT juror shares codex's ChatGPT quota.
 $codexLock = Join-Path ([IO.Path]::GetTempPath()) "ai-side-panel-codex-arm.lock"
 if ($Provider -eq "codex") { Set-Content -LiteralPath $codexLock -Value $PID }
-try { node e2e/run.mjs e2e/tests/90-quality-bench.spec.ts --output "work/out-bench-$tag" *> "work/bench-$tag.log" }
+# Windows PowerShell turns any stderr line (e.g. a Node warning) into a terminating error under "Stop"; the exit code decides.
+try { $ErrorActionPreference = "Continue"; node e2e/run.mjs e2e/tests/90-quality-bench.spec.ts --output "work/out-bench-$tag" *> "work/bench-$tag.log" }
 finally { if ($Provider -eq "codex") { Remove-Item -LiteralPath $codexLock -ErrorAction SilentlyContinue } }
 if ($LASTEXITCODE -ne 0) { throw "$tag benchmark failed ($LASTEXITCODE); see work/bench-$tag.log" }
 Write-Host "$tag complete; records saved. Inspect error records before interpreting quality."
