@@ -1,5 +1,7 @@
 // worker_threads entry for render.ts: renders the requested pages to JPEG with pdfjs + @napi-rs/canvas.
 // Like extract-worker.ts it is the only place pdfjs is loaded, so the helper's main thread never sees it.
+import { createRequire } from "node:module";
+import { dirname, join, sep } from "node:path";
 import { parentPort, workerData } from "node:worker_threads";
 
 export interface RenderJob { bytes: Uint8Array; pages: number[]; longEdge: number; quality: number }
@@ -7,7 +9,10 @@ export interface RenderedPage { page: number; jpeg: Uint8Array }
 
 const { bytes, pages, longEdge, quality } = workerData as RenderJob;
 const pdfjsLib = await import("pdfjs-dist/legacy/build/pdf.mjs");
-const task = pdfjsLib.getDocument({ data: bytes, useSystemFonts: true, verbosity: 0 });
+// Fonts a PDF names without embedding (Times, Helvetica, Symbol...) come from pdfjs' own data: Node's canvas has no system
+// fonts, so with useSystemFonts their text would render blank.
+const standardFontDataUrl = join(dirname(createRequire(import.meta.url).resolve("pdfjs-dist/package.json")), "standard_fonts") + sep;
+const task = pdfjsLib.getDocument({ data: bytes, useSystemFonts: false, standardFontDataUrl, verbosity: 0 });
 const out: RenderedPage[] = [];
 try {
   const doc = await task.promise;

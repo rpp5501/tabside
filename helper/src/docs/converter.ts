@@ -134,6 +134,8 @@ export async function convertPdfToMarkdown(
     if (!scannedSet.has(i + 1) && isGarbled(page.texts.join("\n"))) { garbledPages.push(i + 1); page.texts = []; page.kept = []; }
   });
   const imagePages = [...scannedPages, ...garbledPages].sort((a, b) => a - b);
+  // Readable pages whose equations plain text garbles keep their text and also get an image for providers that read them.
+  const mathPages = parts.flatMap(part => part.pageMath).flatMap((math, i) => (math && !imagePages.includes(i + 1) ? [i + 1] : []));
   const running = runningLines(pageTexts.map(p => p.texts), new Set(imagePages), flatOutline.map(item => item.title));
   pageTexts.forEach((p, i) => {
     p.kept = p.kept.filter((_, j) => !running[i].has(j));
@@ -154,7 +156,8 @@ export async function convertPdfToMarkdown(
       for (const line of lines) {
         const text = line.items.map(i => i.str).join(" ").trim();
         if (!text) continue;
-        const isNumbered = /^(?:Chapter\s+\d+|[0-9]+(?:\.[0-9]+)*\b)/i.test(text);
+        // A number needs a word after it: lone sub/superscript digits and formulas such as "1/3" are lines of their own too.
+        const isNumbered = /^(?:Chapter\s+\d+|[0-9]+(?:\.[0-9]+)*\.?\s+\p{L}{2})/iu.test(text);
         const isLargerFont = line.fontSize >= medianFontSize * 1.25;
         if (isNumbered || isLargerFont) {
           let level = 2;
@@ -278,7 +281,7 @@ export async function convertPdfToMarkdown(
   }
 
   const quality = { textPages: numPages - imagePages.length, scannedPages: scannedPages.length, garbledPages: garbledPages.length };
-  timing(`pdf convert ${sha.slice(0, 8)} pages=${numPages} text=${quality.textPages} scanned=${quality.scannedPages} garbled=${quality.garbledPages} ${since(start)}`);
+  timing(`pdf convert ${sha.slice(0, 8)} pages=${numPages} text=${quality.textPages} scanned=${quality.scannedPages} garbled=${quality.garbledPages} math=${mathPages.length} ${since(start)}`);
 
   return {
     markdown,
@@ -289,6 +292,7 @@ export async function convertPdfToMarkdown(
       outline: effectiveOutline,
       pageOffsets: charOffsets,
       ...(imagePages.length ? { scannedPages: imagePages } : {}),
+      mathPages, // always present: cache.ts converts entries made before math detection again
       quality,
       ...(pageLabels ? { pageLabels } : {}),
     },

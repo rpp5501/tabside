@@ -8,7 +8,7 @@ import { PROTOCOL_VERSION, type ConfigOption, type PanelToHelper, type HelperToP
 import type { Adapter } from "./acp.js";
 import type { BrowserBridge } from "./browser-mcp.js";
 import { contextBudget, loadConfig, PROVIDER_IDS, providerStatuses } from "./providers.js";
-import { buildDocumentContext, buildScannedPageBlocks, buildWholeDocument } from "./docs/context.js";
+import { buildDocumentContext, buildPageImageBlocks, buildWholeDocument, MAX_PAGE_IMAGES } from "./docs/context.js";
 import { since, timing } from "./timing.js";
 import { GeminiPreparation } from "./prepare-gemini.js";
 import { GUIDE } from "./guide.js";
@@ -726,10 +726,15 @@ export class Helper {
           remaining -= chars(blocks);
           pdfBlocks.push(...blocks);
         }
-        pdfBlocks.push(...await buildScannedPageBlocks(doc, msg.text, session.adapter.promptCapabilities.image));
       }
 
       const otherBlocks = attachmentBlocks(otherAttachments, session.adapter);
+      // One image budget per prompt: attached images (e.g. the PDF viewer screenshot) count against it. The viewed page
+      // belongs to a PDF tab, not to an attached file.
+      const tabDocIds = new Set(tabDocuments.flatMap(t => t.doc ? [t.doc.metadata.docId] : []));
+      const viewedPage = typeof extras.pdfPage === "number" ? extras.pdfPage : undefined;
+      pdfBlocks.push(...await buildPageImageBlocks([...uniqueDocuments.values()].map(doc => ({ doc, page: tabDocIds.has(doc.metadata.docId) ? viewedPage : undefined })),
+        msg.text, session.adapter.promptCapabilities.image, MAX_PAGE_IMAGES - otherBlocks.filter(b => b.type === "image").length));
 
       const hasDoc = pdfBlocks.length > 0 || notes.length > 0;
       let citationInstruction = "";
