@@ -38,8 +38,8 @@ export function loadAnswers(dir) {
 
 // ---------- numbers ----------
 const NUM_WORDS = { zero: 0, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, twenty: 20, thirty: 30, forty: 40, fifty: 50, hundred: 100 };
-/** Every number an answer could mean: "1,240" and "1.240" yield both 1240 and 1.24; "2.408,55" and "1 527,44" are read European style. */
-export function numbers(text) {
+/** Every number in the text with its position and readings: "1,240" and "1.240" read as 1240 and 1.24; "2.408,55" and "1 527,44" European style. */
+function numberTokens(text) {
   const out = [], input = String(text);
   for (const match of input.matchAll(/\d{1,3}(?:[,  '’]\d{3})+(?:[.,]\d+)?|\d+(?:[.,]\d+)*/g)) {
     const tok = match[0], sign = input.slice(0, match.index).match(/[-−]\s*[$€£]?\s*$/u);
@@ -47,26 +47,50 @@ export function numbers(text) {
     // A unary minus is a sign; hyphens in dates, names and numeric ranges are separators.
     const negative = sign && !/[\p{L}\p{N}_)\]]$/u.test(before) && !/\d[.,%)]?\s*$/u.test(before);
     const t = (negative ? "-" : "") + tok.replace(/[  '’]/g, (m, i) => (/\d{3}/.test(tok.slice(i + 1, i + 4)) ? "" : m));
-    const seps = t.match(/[.,]/g) ?? [];
-    if (!seps.length) { out.push(+t); continue; }
-    const last = t.lastIndexOf(seps.at(-1)), mixed = new Set(seps).size > 1;
-    if (mixed) { out.push(+(t.slice(0, last).replace(/[.,]/g, "") + "." + t.slice(last + 1))); continue; }
-    const groups = t.split(seps[0]);
-    if (groups.length > 2) { // 1,234,567 or 1.234.567: thousands, unless the last group isn't 3 digits
-      out.push(+groups.join("")); continue;
+    const values = [], seps = t.match(/[.,]/g) ?? [];
+    const groups = t.split(seps[0]), last = t.lastIndexOf(seps.at(-1));
+    if (!seps.length) values.push(+t);
+    else if (new Set(seps).size > 1) values.push(+(t.slice(0, last).replace(/[.,]/g, "") + "." + t.slice(last + 1)));
+    else if (groups.length > 2) values.push(+groups.join("")); // 1,234,567 or 1.234.567: thousands
+    else {
+      if (groups[1].length === 3) values.push(+groups.join("")); // could be thousands...
+      values.push(+(groups[0] + "." + groups[1])); // ...or a decimal
     }
-    if (groups[1].length === 3) out.push(+groups.join("")); // could be thousands...
-    out.push(+(groups[0] + "." + groups[1])); // ...or a decimal
+    out.push({ values: values.filter(Number.isFinite), start: negative ? sign.index : match.index, end: match.index + tok.length });
   }
-  for (const [w] of String(text).toLowerCase().matchAll(/\b[a-z]+\b/g)) if (w in NUM_WORDS) out.push(NUM_WORDS[w]);
-  return out.filter(Number.isFinite);
+  for (const m of input.toLowerCase().matchAll(/\b[a-z]+\b/g)) if (m[0] in NUM_WORDS) out.push({ values: [NUM_WORDS[m[0]]], start: m.index, end: m.index + m[0].length, word: true });
+  return out.sort((a, b) => a.start - b.start);
 }
-/** Relative error within tol: full credit; within 5% (ChartQA's relaxed accuracy): half; else none. */
-export function numCredit(answer, { v, tol = 0.01 }) {
-  // shortcut: takes the closest number anywhere in the answer, so an answer listing many numbers can match by chance;
-  // the judge's correctness score is the check on that.
-  const err = Math.min(Infinity, ...numbers(answer).map((x) => Math.abs(x - v) / Math.max(Math.abs(v), 1e-9)));
-  return err <= tol + 1e-9 ? 1 : err <= 0.05 ? 0.5 : 0;
+export const numbers = (text) => numberTokens(text).flatMap((t) => t.values);
+
+// A stated number is negated by "not 5", "isn't 5", "≠ 5", "5 is wrong", "5 (incorrect)" or ~~5~~.
+const NEG_BEFORE = /(?:\b(?:not|never|isn't|aren't|wasn't|weren't|rather than|instead of|other than)\s+(?:(?:equal to|exactly|quite|about|really|the|a)\s+)*|≠\s*|!=\s*)[-−]?\s*[$€£]?\s*$/iu;
+const NEG_AFTER = /^\s*(?:%|\p{L}+\.?)?\s*\)?\s*(?:(?:is|was|are|were|would be)\s+(?:wrong|incorrect|a mistake|an error|not (?:right|correct|the answer))|\(?(?:wrong|incorrect)\b)/iu;
+// A concluding statement starts at one of these and runs to the end of its clause.
+const CUE = /\b(?:therefore|thus|hence|actually|correction|in fact|so the answer|(?:the |my )?(?:final|correct) answer|the answer is|answer\s*[:=])/giu;
+const LABEL = /(?<![\p{L}\p{N}_])(\p{L}[\p{L}\p{N}_]*(?:\([^()]*\))?)\s*(?:=|≈|:)\s*[-−]?\s*[$€£]?\s*$/u; // "x = 11", "P(D|+) ≈ 0.21", "Total: €52"
+const closeness = (x, { v, tol = 0.01 }) => { const err = Math.abs(x - v) / Math.max(Math.abs(v), 1e-9); return err <= tol + 1e-9 ? 1 : err <= 0.05 ? 0.5 : 0; };
+/**
+ * Credit for the result the answer states: within tol full credit, within 5% (ChartQA's relaxed accuracy) half, else none.
+ * A matching number counts unless it is negated, or a later number overrides it: the same label with another value
+ * ("x = 11" ... "x = −11") or a concluding clause ("therefore", "actually", "the answer is") whose numbers all miss.
+ */
+export function numCredit(answer, n) {
+  // shortcut: a correct number left standing anywhere still counts (an answer can bury it); the judge's accuracy score is the check on that.
+  const text = String(answer).replace(/\*\*|__/g, "");
+  const cuts = [{ at: 0 }, ...[...text.matchAll(/[.!?;](?=\s)|\n|\s[—–]\s/g)].map((m) => ({ at: m.index + m[0].length })), ...[...text.matchAll(CUE)].map((m) => ({ at: m.index, cue: true }))]
+    .sort((a, b) => a.at - b.at);
+  const toks = numberTokens(text).map((t) => {
+    const seg = cuts.findLastIndex((c) => c.at <= t.start), from = cuts[seg].at, to = cuts.find((c) => c.at > t.end)?.at ?? text.length;
+    const before = text.slice(from, t.start), after = text.slice(t.end, to), credit = Math.max(0, ...t.values.map((x) => closeness(x, n)));
+    // An operand inside an expression ("2x + 11 = −11", "4 × 13.99") is working, not a stated result.
+    const operand = /^\s*%?\s*(?:[+×*÷^=−]|-\s)/u.test(after) || /(?:[\p{L}\p{N})\]]\s*(?:[+−]|-\s)|[×*÷^])\s*[$€£]?\s*$/u.test(before); // "+20%" is a sign
+    return { ...t, seg, cue: !!cuts[seg].cue, credit: operand ? 0 : credit, label: before.match(LABEL)?.[1].toLowerCase(),
+      negated: NEG_BEFORE.test(before) || NEG_AFTER.test(after) || text.slice(0, t.start).split("~~").length % 2 === 0 };
+  }).filter((t) => !t.negated);
+  const overridden = (t) => toks.some((u) => u.start > t.end && !u.word && !u.credit && (
+    (t.label && u.label === t.label) || (u.cue && u.seg !== t.seg && !toks.some((w) => w.seg === u.seg && w.credit))));
+  return Math.max(0, ...toks.filter((t) => t.credit && !overridden(t)).map((t) => t.credit));
 }
 
 // ---------- short answers ----------

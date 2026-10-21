@@ -13,6 +13,20 @@ test("numeric signs survive ASCII and Unicode minus, including currencies", () =
   assert.deepEqual(numbers("-1,240"), [-1240, -1.24]);
 });
 
+test("numeric checks credit the stated result, not any matching number", () => {
+  for (const [answer, v, credit] of [
+    ["The answer is not 5. It is 4.", 5, 0], ["The answer is not 5. It is 4.", 4, 1],
+    ["5 is wrong; it's 4.", 5, 0], ["~~5~~ 4", 5, 0], ["x ≠ 5, so x = 4", 5, 0], ["It isn't 5.", 5, 0],
+    ["I first got 5, but actually it is 4.", 5, 0], ["The answer is 5 — actually 4.", 5, 0], ["Final answer: 4", 5, 0],
+    ["x = 11, and after the check x = −11", 11, 0], ["2x + 11 = −11, so x = −11", 11, 0],
+    ["**x = 11**", 11, 1], ["2x = 22, so x = 11", 11, 1], ["x = 11. Check: 2x = 22 ✓", 11, 1],
+    ["It takes 47 minutes. Other crossings take 30 and 55 minutes.", 47, 1], ["23 singers (founded in 1931).", 23, 1],
+    ["Therefore you need 675 g lentils and 1.8 L stock.", 675, 1], ["Lentils: 675 g. Stock: 1.8 L.", 1.8, 1],
+    ["You scored 3/5.", 3, 1], ["+20.1%", 20.1, 1], ["not only 5 but 6", 5, 1],
+    ["4 × $13.99 = $55.96", 13.99, 0], ["4 × $13.99 = $55.96", 55.96, 1],
+  ]) assert.equal(numCredit(answer, { v, tol: 0 }), credit, answer);
+});
+
 test("math-q7 rejects the wrong sign", () => {
   const c = CASES.find((c) => c.id === "math-q7");
   assert.equal(scoreAnswer(c, "x = 11").pass, true);

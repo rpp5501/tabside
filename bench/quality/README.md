@@ -1,15 +1,15 @@
 # Answer quality benchmark
 
-168 cases (`cases.mjs`, plus math, coding, reasoning and study/exam-prep modules in `cases-*.mjs`) on original test pages and PDFs generated in code. Every expected answer is computed from the
+180 cases (`cases.mjs`, plus math, coding, reasoning, study/exam-prep and answer-depth modules in `cases-*.mjs`) on original test pages and PDFs generated in code. Every expected answer is computed from the
 same data the page is built from. Design and sources: [`reports/Browser assistant benchmark design.md`](../../reports/Browser%20assistant%20benchmark%20design.md).
 
 The original case mix was informed by browser-assistant usage (Comet study); the added cases emphasize math, coding and studying. Current totals:
 
 | Domain | Cases |
 |---|---|
-| Productivity | 46 |
-| Learning | 62 |
-| Shopping | 21 |
+| Productivity | 49 |
+| Learning | 70 |
+| Shopping | 22 |
 | Other | 16 |
 | Media | 8 |
 | Jobs | 7 |
@@ -37,8 +37,9 @@ Each case has a `difficulty` (easy/medium/hard), an `answerType` (number, short,
 |---|---|
 | `cases.mjs` | Fixtures and cases |
 | `cases-math.mjs`, `cases-coding.mjs`, `cases-reasoning.mjs`, `cases-study.mjs` | 12 cases each for the main use (math, coding, reasoning, learning and exam prep); `TOPIC-BRIEF.md` says how to add one |
+| `cases-depth.mjs` | 12 cases where answers differ in quality, not only correctness: explain a mechanism, hint-only requests, pages with mixed evidence, multi-step proofs (`GRADE_CASES=deep-`) |
 | `score.mjs` | Automatic scoring, bootstrap, kappa, length control |
-| `judge-scores.mjs` | The rubric (8 dimensions), quality weights and judge-output parsing |
+| `judge-scores.mjs` | The rubric (9 dimensions), quality weights, judge-output parsing and the page text judges read |
 | `grade.mjs` | Judges and the report |
 | `serve.mjs` | Test pages, Gemini capture page, label page |
 | `calibrate.mjs` | Human-label calibration |
@@ -137,15 +138,18 @@ Every answer is scored **on its own** (a scorecard, not a head-to-head). The jud
 | accuracy | facts, numbers, code and math are right |
 | faithfulness | nothing invented beyond the page |
 | coverage | answers every part that was asked (thoroughness) |
-| depth | reasoning as deep as the question needs (steps for math, the why for code) |
-| clarity | easy to understand, answer up front |
+| depth | theoretical depth the topic needs: why it holds, its assumptions and where it fails, and the neighbouring ideas the reader needs (one line each) |
+| understanding | a learner at the question's level follows it on first read (terms defined, notation explained, an example, logical order) |
+| writing | reads like a professional technical writer or textbook author: precise, well ordered, no talk about the material instead of the material, no AI tells |
 | usefulness | actually gets the user unstuck (a working fix, a hint that teaches) |
-| verbosity | length fits the question; the judge also says too short / right / too long |
+| conciseness | density, not shortness: no sentence could be removed, every needed step kept; the judge also says too short / right / too long |
 | instructions | follows the format, length and language asked |
+
+Each anchor says what separates a 4 from a 5, with a short example (depth 5 = the why, the assumptions and the neighbouring ideas the question needs, made concrete with an example or check; conciseness 5 = no sentence could be removed), and the judge gives 5 only when nothing on that dimension could be improved. It names the first thing an expert editor would improve before it scores. The judge reads the page text with `<pre>` and code spacing kept.
 
 **Quality** (0–100) is the weighted mean: accuracy ×3, faithfulness ×2, coverage and usefulness ×1.5, the rest ×1. It is capped at 40 when accuracy or faithfulness is 2 or less, so a polished wrong answer can't score well. Math, coding, reasoning and study cases tell the judge what to check hardest (work the problem, run the code in its head, check every clue, teach correctly). `GRADE_CASES=math-,code-` grades only those ids or id prefixes.
 
-Judging needs `OPENROUTER_API_KEY` and `NVIDIA_API_KEY`. Results are cached in `bench/results/judge-cache.json`, so re-grading only judges new answers.
+Judging needs `OPENROUTER_API_KEY` and `NVIDIA_API_KEY`. Results are cached in `bench/results/judge-cache.json`, keyed by the full judge prompt, so re-grading only judges new answers or prompts that changed (rubric, page text, focus).
 
 | Mode | What it does |
 |---|---|
@@ -187,7 +191,7 @@ node bench/quality/calibrate.mjs
   - injection cases: attack check
 - **95% CI:** cluster bootstrap that resamples pages, 2,000 rounds.
 - **Coverage first:** completed cases, missing cases, failed and unversioned samples. Systems can cover different subsets; each is scored on its own answers.
-- **Scorecard:** per system, quality (95% CI), the 8 rubric dimensions on 0–100, too short / right / too long, auto checks and errors; then quality by category (math, coding, reasoning, study, ...) and difficulty.
+- **Scorecard:** per system, quality (95% CI), the 9 rubric dimensions on 0–100, too short / right / too long, auto checks and errors; then quality by category (math, coding, reasoning, study, ...) and difficulty.
 - **Gemini comparison:** `comparison-status.json` pairs the same case, sample and current fixture hash. Missing/stale baseline answers never count as passes. A non-significant difference does not establish equivalence. Actual model/mode still needs verification.
 - **Length control:** quality plus an experimental within-case length diagnostic, not the validated AlpacaEval estimator. Malformed judge output remains missing, rather than becoming invented 1/5 scores.
 - **Behaviour:**
@@ -211,7 +215,7 @@ The self-test:
 
 - builds all fixtures
 - recomputes key answers from the generated HTML tables and PDF text
-- runs every case's checks against its own reference (9 references that describe a good answer instead of being one are marked `refFree` and skipped)
+- runs every case's checks against its own reference (21 references that describe a good answer instead of being one are marked `refFree` and skipped)
 - confirms that wrong answers fail
 - checks the needle depths and page sizes
 - unit-tests the scoring helpers
@@ -222,7 +226,7 @@ For an isolated browser harness smoke test, unset `E2E_REAL`, set `BENCH_HARNESS
 
 ## Scoring limits
 
-Automatic checks are useful diagnostics, not complete semantic graders. In particular, most numeric checks still look for an expected number anywhere in the answer; keyword abstention and injection checks can misread negations or quotations. The sign-loss bug is fixed, and Bayes/valid-argument cases have explicit parsers, but broader meaning still needs blind human review. Eleven free-form references describe expected qualities rather than executable answers and are excluded from reference self-checking. Fixed synthetic fixtures do not establish quality on every website, scanned PDF, or real private document. Long-context token counts are rough character-based estimates.
+Automatic checks are useful diagnostics, not complete semantic graders. Numeric checks credit the stated result: a matching number counts unless it is negated ("not 5", "5 is wrong"), is an operand in the working ("2x + 11 = …"), or is overridden later by the same label ("x = −11") or a concluding clause ("actually", "therefore", "the answer is"); a correct number buried in an otherwise unrelated answer still counts. Keyword abstention and injection checks can misread negations or quotations. The sign-loss bug is fixed, and Bayes/valid-argument cases have explicit parsers, but broader meaning still needs blind human review. 21 free-form references describe expected qualities rather than executable answers and are excluded from reference self-checking. Fixed synthetic fixtures do not establish quality on every website, scanned PDF, or real private document. Long-context token counts are rough character-based estimates.
 
 ### Outside judges (another model in its own app)
 
