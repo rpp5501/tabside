@@ -6,7 +6,7 @@ import { createDocument, serialize } from "./dom-harness.js";
 import { renderMarkdown, safeUrl, mathReady } from "../markdown.js";
 await mathReady;
 
-const source = (await readFile(new URL("../panel.js", import.meta.url), "utf8")).replace(/^import .*$/m, "");
+const source = (await readFile(new URL("../panel.js", import.meta.url), "utf8")).replace(/^import .*$/gm, "");
 async function harness({ saved = {}, get, set, render = renderMarkdown, post, query, tabs = [] } = {}) {
   const document = createDocument();
   globalThis.document = document;
@@ -27,7 +27,7 @@ async function harness({ saved = {}, get, set, render = renderMarkdown, post, qu
     } },
   };
   const api = await vm.runInNewContext(`(async () => { ${source}\nreturn { state, onMessage, appendDelta, renderDirty, turnDone, newChat, openChat, prewarm, flushQueued, handleDocumentReady, saveConfigs, getSavedConfigs, flushConfig: () => configQueue }; })()`, {
-    chrome, document, console, renderMarkdown: render, safeUrl, mathReady, URLSearchParams, Blob,
+    chrome, document, console, renderMarkdown: render, safeUrl, mathReady, tabShowsVisualMedia: async () => false, URLSearchParams, Blob,
     addEventListener() {},
     location: { search: "" }, window: { addEventListener() {} },
     setTimeout: (fn, ms) => { timers.set(++timerId, { fn, ms }); return timerId; },

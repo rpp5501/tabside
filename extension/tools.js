@@ -247,6 +247,28 @@ export async function isPdfTab(tab) {
   return false;
 }
 
+// Runs in each frame: does a video, canvas or large image/drawing cover at least 10% of the frame's viewport?
+// That content (a lecture video, a chart, a slide) never shows up in the page text.
+function showsVisualMediaInContent() {
+  const vw = innerWidth, vh = innerHeight;
+  return [...document.querySelectorAll("video, canvas, img, svg, embed, object")].some((el) => {
+    const r = el.getBoundingClientRect();
+    const w = Math.min(r.right, vw) - Math.max(r.left, 0);
+    const h = Math.min(r.bottom, vh) - Math.max(r.top, 0);
+    return w > 0 && h > 0 && w * h >= 0.1 * vw * vh;
+  });
+}
+
+/** True when the tab's visible area shows a video, canvas or large image in any frame; false if it can't be scripted. */
+export async function tabShowsVisualMedia(tab) {
+  try {
+    const frames = await executeScriptOnTab(tab, showsVisualMediaInContent, [], { allFrames: true });
+    return frames.some((f) => f.result === true);
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Injects and executes a function in the context of the given tab.
  */

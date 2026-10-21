@@ -43,6 +43,7 @@ const jumpBtn = $("jump-latest");
 
 // ---- safe markdown -> DOM ----
 import { renderMarkdown, safeUrl, mathReady } from "./markdown.js";
+import { tabShowsVisualMedia } from "./tools.js";
 
 // ---- state ----
 const state = {
@@ -994,7 +995,7 @@ function newChat() {
   };
   renderStyles();
   if (early) {
-    const text = early.text.replace(`\n\n(${PDF_VIEW_NOTE})`, "");
+    const text = stripViewNote(early.text);
     state.queued = early;
     state.currentChat.title = text.slice(0, 60) || "New chat";
     state.currentChat.messages.push({ role: "user", text, attachments: (early.attachments || []).map((a) => ({ name: a.name, kind: a.kind })), time: Date.now() });
@@ -2023,7 +2024,7 @@ async function submit() {
     }
   }
 
-  const view = isSharingScreen ? null : await captureActivePdfView();
+  const view = isSharingScreen ? null : await captureActiveView();
   if (view?.attachment) processed.push(view.attachment);
 
   if (state.currentChat) {
@@ -2044,7 +2045,7 @@ async function submit() {
   addUser(text, processed);
   setRunning(true);
 
-  const msg = { type: "prompt", text: view?.attachment ? `${text}\n\n(${PDF_VIEW_NOTE})` : text };
+  const msg = { type: "prompt", text: view?.attachment ? `${text}\n\n(${view.note})` : text };
   if (state.selection) { // used once, then cleared
     const tab = state.chips.get(state.selection.tabId);
     msg.typed = text; // what goes back into the composer if the prompt cannot be sent
@@ -2068,9 +2069,9 @@ async function submit() {
 function flushQueued() {
   if (!state.queued || !state.sessionId || state.pendingConfig.size > 0) return;
   // Queued before the session reported its capabilities: drop the PDF view if this provider takes no images.
-  if (!state.promptCapabilities?.image && state.queued.attachments?.some((a) => a.name === PDF_VIEW_NAME)) {
-    state.queued.attachments = state.queued.attachments.filter((a) => a.name !== PDF_VIEW_NAME);
-    state.queued.text = state.queued.text.replace(`\n\n(${PDF_VIEW_NOTE})`, "");
+  if (!state.promptCapabilities?.image && state.queued.attachments?.some((a) => VIEW_NAMES.has(a.name))) {
+    state.queued.attachments = state.queued.attachments.filter((a) => !VIEW_NAMES.has(a.name));
+    state.queued.text = stripViewNote(state.queued.text);
     if (!state.queued.attachments.length) delete state.queued.attachments;
   }
   send({ ...state.queued, sessionId: state.sessionId });
@@ -2084,25 +2085,33 @@ function dropQueued() {
   setRunning(false);
 }
 
-// Like Gemini in Chrome, know where the user is in a PDF without asking: attach what the viewer shows
-// (captureVisibleTab needs no prompt with the <all_urls> host permission). Its toolbar shows the page number.
+// Like Gemini in Chrome, see what the user sees without asking: attach what a PDF viewer shows (its toolbar shows the
+// page number), or the visible part of a page showing a video, canvas or large image, which the page text can't carry
+// (captureVisibleTab needs no prompt with the <all_urls> host permission).
 const PDF_VIEW_NAME = "current-pdf-view.jpg";
 const PDF_VIEW_NOTE = "Attached: a screenshot of what the user currently sees in the PDF viewer; its toolbar shows the current page number.";
+const PAGE_VIEW_NAME = "current-view.jpg";
+const PAGE_VIEW_NOTE = "Attached: a screenshot of what the user currently sees on the page, including video frames, images and drawings that the page text does not contain.";
+const VIEW_NAMES = new Set([PDF_VIEW_NAME, PAGE_VIEW_NAME]);
+const stripViewNote = (text) => text.replace(`\n\n(${PDF_VIEW_NOTE})`, "").replace(`\n\n(${PAGE_VIEW_NOTE})`, "");
 // The viewer keeps the page in the tab URL as #page=N and rewrites it on a page jump.
 // shortcut: only #page=N is known; scroll position needs the viewer's page.
 const pdfPageOf = (url) => {
   const page = /[#?&]page=(\d+)/i.exec(url ?? "");
   return page ? Number(page[1]) : null;
 };
-// Returns { page, attachment? }: the page number rides along even when this provider takes no images.
-async function captureActivePdfView() {
+// Returns { page, note, attachment? }: a PDF's page number rides along even when this provider takes no images.
+async function captureActiveView() {
   const chip = state.chips.get(state.autoTabId);
   if (isMock || !chip) return null;
   try {
     const tab = await chrome.tabs.get(chip.id);
     const url = new URL(tab.url);
-    if (!tab.active || !(/\.pdf$/i.test(url.pathname) || tab.url === state.docUrl)) return null;
-    const page = pdfPageOf(tab.url);
+    if (!tab.active) return null;
+    const isPdf = /\.pdf$/i.test(url.pathname) || tab.url === state.docUrl;
+    if (!isPdf && (state.promptCapabilities?.image === false || !(await tabShowsVisualMedia(tab)))) return null;
+    const page = isPdf ? pdfPageOf(tab.url) : null;
+    const [name, note] = isPdf ? [PDF_VIEW_NAME, PDF_VIEW_NOTE] : [PAGE_VIEW_NAME, PAGE_VIEW_NOTE];
     // A file:// PDF is invisible to captureVisibleTab until "Allow access to file URLs" is on: say so once per panel.
     if (url.protocol === "file:" && !state.checkedFileAccess) {
       state.checkedFileAccess = true;
@@ -2112,8 +2121,8 @@ async function captureActivePdfView() {
     }
     if (state.promptCapabilities?.image === false) return { page };
     const dataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, { format: "jpeg", quality: 70 });
-    const shot = await shrinkImage(new File([await (await fetch(dataUrl)).blob()], PDF_VIEW_NAME, { type: "image/jpeg" }));
-    return { page, attachment: { kind: "image", name: PDF_VIEW_NAME, mimeType: "image/jpeg", data: await readFileAsBase64(shot) } };
+    const shot = await shrinkImage(new File([await (await fetch(dataUrl)).blob()], name, { type: "image/jpeg" }));
+    return { page, note, attachment: { kind: "image", name, mimeType: "image/jpeg", data: await readFileAsBase64(shot) } };
   } catch {
     return null; // e.g. file:// without "Allow access to file URLs"
   }
