@@ -72,7 +72,8 @@ const cached = async (parts, fn) => {
 /** name: a JUDGES key (panel; cache key unchanged from v1) or a jury model id. */
 async function judge(name, spec, c, answer) {
   return cached([name, c.id, c.fullPrompt, c.reference, answer], async () => {
-    for (let i = 0; i < 2; i++) { const s = parseScores(await callModel(spec, judgePrompt(c, answer))); if (s) return s; }
+    // Reasoning jurors (Step 5) spend output tokens thinking before the JSON: 3000 left 1 in 12 v5 replies unparsed, 16000 none.
+    for (let i = 0; i < 2; i++) { const s = parseScores(await callModel(spec, judgePrompt(c, answer), 16000)); if (s) return s; }
     return null;
   });
 }
