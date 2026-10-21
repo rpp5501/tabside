@@ -1316,7 +1316,7 @@ let skillsCache = null;
 
 function renderSkill() {
   const q = skill.q.toLowerCase();
-  skill.items = (skillsCache ?? []).filter((s) => s.name.toLowerCase().includes(q)).slice(0, 12);
+  skill.items = (skillsCache ?? []).filter((s) => s.name.toLowerCase().includes(q)).slice(0, 20);
   skill.index = Math.min(skill.index, Math.max(skill.items.length - 1, 0));
   listEl.setAttribute("aria-label", "Skills");
   listEl.replaceChildren(
