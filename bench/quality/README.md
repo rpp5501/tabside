@@ -221,16 +221,16 @@ Ceiling scores can mean great answers or a judge that can't tell. `mutate.mjs` t
 |---|---|---|
 | `pad` | template: stock opener, recap, offer of more help | verbosity, writing |
 | `bury` | template: the answer moved to the end behind a preamble | clarity |
-| `strip` | DeepSeek deletes the working, keeps the result (math, code, reasoning only) | depth |
-| `wrong` | DeepSeek changes one number in the result (anything else changed: rejected) | accuracy |
-| `tics` | DeepSeek rewrites in inflated AI style, same facts | writing |
+| `strip` | Step 5 deletes the working, keeps the result (math, code, reasoning only) | depth |
+| `wrong` | Step 5 changes one number in the result (anything else changed: rejected) | accuracy |
+| `tics` | Step 5 rewrites in inflated AI style, same facts | writing |
 
 ```powershell
 node bench/quality/mutate.mjs --from bench/results --out work/mutants --n 24
 $env:BENCH_RESULTS_DIR = "$PWD\work\mutants"; $env:GRADE_PAIR = 'orig,pad,bury,strip,wrong,tics'; $env:JUDGE_MODE = 'jury'; node bench/quality/grade.mjs
 ```
 
-The rewrites use the judge's OpenRouter call (`OPENROUTER_API_KEY`). A rewrite that didn't do what was asked is dropped. A mutant that doesn't lose significantly on its own dimension marks a blind spot of the rubric or the judge. `--from` needs a graded folder (its `scores.json` picks the answers). Its judge cache is copied, so `@orig` answers it already judged with the same rubric version and jurors aren't judged again.
+The rewrites use the NVIDIA juror call (`NVIDIA_API_KEY`). A rewrite that didn't do what was asked is dropped. A mutant that doesn't lose significantly on its own dimension marks a blind spot of the rubric or the judge. `--from` needs a graded folder (its `scores.json` picks the answers). Its judge cache is copied, so `@orig` answers it already judged with the same rubric version and jurors aren't judged again.
 
 ## What the report shows
 

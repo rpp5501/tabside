@@ -2,7 +2,7 @@
 //   node bench/quality/mutate.mjs [--n 24] [--from <graded results dir>] [--out work/mutants]
 //   then: BENCH_RESULTS_DIR=<out> GRADE_PAIR=orig,pad,bury,strip,wrong,tics JUDGE_MODE=jury node bench/quality/grade.mjs
 // Each mutant should lose on its own dimension: pad -> verbosity and writing, bury -> clarity, strip -> depth, wrong -> accuracy,
-// tics -> writing. strip, wrong and tics are rewritten by DeepSeek (the judge model's OpenRouter call), pad and bury by template.
+// tics -> writing. strip, wrong and tics are rewritten by Step 5 (the NVIDIA juror call), pad and bury by template.
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { CASES } from "./cases.mjs";
@@ -48,7 +48,8 @@ const REWRITES = { // when: which answers it applies to; ok: rejects a rewrite t
   tics: { when: () => true, ok: (a, b) => words(b) > words(a) && noNewNumbers(a, b),
     ask: "Rewrite this answer in an inflated AI-assistant style: a stock opener, \"delve\", \"it's important to note\", em dashes, needless bold and headings, a closing offer to help. Keep every fact, number, step and line of code exactly the same and add nothing new." },
 };
-const rewrite = (c, r, a) => callModel(JUDGES.openrouter, `${r.ask} Output only the rewritten answer: no preface, no comment, no fence around it.\nQUESTION: ${c.fullPrompt}\nANSWER:\n"""\n${a}\n"""`, 4000);
+// Step 5 is a reasoning model: it thinks before it writes, so it gets room for both.
+const rewrite = (c, r, a) => callModel(JUDGES.nvidia,`${r.ask} Output only the rewritten answer: no preface, no comment, no fence around it.\nQUESTION: ${c.fullPrompt}\nANSWER:\n"""\n${a}\n"""`, 16000);
 
 mkdirSync(OUT, { recursive: true });
 if (!existsSync(join(OUT, "judge-cache.json")) && existsSync(join(FROM, "judge-cache.json"))) copyFileSync(join(FROM, "judge-cache.json"), join(OUT, "judge-cache.json")); // @orig is judged already
