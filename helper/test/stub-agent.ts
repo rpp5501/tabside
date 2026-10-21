@@ -38,8 +38,9 @@ const clients = new Set<Client>();
 function send(message: unknown): void { process.stdout.write(JSON.stringify(message) + "\n"); }
 // The ACP rule: a client sends systemPrompt only to an agent that advertises it, and then on new, resume and load alike.
 function assertSystemPrompt(params: any): void {
-  if (mode === "load" || mode === "no-resume") { assert.equal(params.systemPrompt, undefined); return; }
-  assert.equal(params.systemPrompt?.mode, "append");
+  // guide-off / guide-replace: the helper runs with config assistantPrompt "off" / "replace" (the quality bench's A/B arms).
+  if (mode === "load" || mode === "no-resume" || mode === "guide-off") { assert.equal(params.systemPrompt, undefined); return; }
+  assert.equal(params.systemPrompt?.mode, mode === "guide-replace" ? "override" : "append");
   assert.equal(params.systemPrompt.content.length, 1);
   assert.match(params.systemPrompt.content[0].text, /^You are the assistant in a browser side panel\./);
 }

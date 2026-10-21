@@ -100,7 +100,7 @@ export class Adapter {
     };
     const spawnAdapter = (env: NodeJS.ProcessEnv) => shell ? spawn([executable, ...command.args].map(quote).join(" "), [], { shell: true, windowsHide: true, env, stdio: "pipe" }) :
       spawn(executable, command.args, { windowsHide: true, env, stdio: "pipe" });
-    const baseEnv = adapterEnvironment(config.pcAccess ?? false, provider);
+    const baseEnv = adapterEnvironment(config.pcAccess ?? false, provider, config.assistantPrompt !== "off");
     const idleMs = idleSecondsFor(provider, config.idleSeconds) * 1000;
     const start = (child: ChildProcessWithoutNullStreams, initTimeout: number, attach?: (adapter: Adapter) => void) => Adapter.handshake(provider, child, hooks, signal, idleMs, initTimeout, started, attach);
 

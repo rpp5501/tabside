@@ -28,6 +28,7 @@ function renderMath(tex, displayMode) {
     mathml = mathml.replace(/<mo>(&gt;|>)(<\/mo>)/g, "<mo>$1&#x200b;$2");
     const tmpl = document.createElement("template");
     tmpl.innerHTML = mathml;
+    tmpl.content.firstElementChild?.setAttribute("data-tex", tex.trim()); // the source, so the quality bench reads math as TeX
     return tmpl.content;
   } catch {
     // TeX that Temml can't parse (or Temml not loaded yet) reads as its source, not as a "ParseError: ..." message.

@@ -10,7 +10,7 @@ import type { HelperToPanel, PanelToHelper, ProviderId } from "../../shared/prot
 import { MAX_NATIVE_BYTES, splitMessage } from "../src/nm.js";
 import { GUIDE } from "../src/guide.js";
 
-async function harness(t: TestContext, mode = "normal", windowsCommand = false, idleSeconds = 0, pcAccess?: boolean) {
+async function harness(t: TestContext, mode = "normal", windowsCommand = false, idleSeconds = 0, pcAccess?: boolean, config: object = {}) {
   const dir = await mkdtemp(join(tmpdir(), "helper-test-"));
   await mkdir(join(dir, "ai-side-panel"));
   const stub = fileURLToPath(new URL("./stub-agent.js", import.meta.url));
@@ -21,7 +21,7 @@ async function harness(t: TestContext, mode = "normal", windowsCommand = false, 
     await writeFile(launcher, `@echo off\r\n"${process.execPath}" "${stub}" %*\r\n`);
     command.command = launcher; command.args = [mode, log];
   }
-  await writeFile(join(dir, "ai-side-panel/config.json"), JSON.stringify({ idleSeconds, ...(pcAccess !== undefined ? { pcAccess } : {}), providers: { claude: command, codex: command, gemini: command } }));
+  await writeFile(join(dir, "ai-side-panel/config.json"), JSON.stringify({ idleSeconds, ...(pcAccess !== undefined ? { pcAccess } : {}), ...config, providers: { claude: command, codex: command, gemini: command } }));
   const p = spawn(process.execPath, [fileURLToPath(new URL("../src/index.js", import.meta.url))], { env: { ...process.env, LOCALAPPDATA: dir, TEMP: dir, TMP: dir, OPENAI_API_KEY: "must-not-reach-adapter" } });
   const messages: HelperToPanel[] = [];
   const received: HelperToPanel["type"][] = [];
@@ -753,4 +753,18 @@ test("a second reply message in one turn starts a new paragraph instead of runni
   h.send({ type: "prompt", sessionId, text: "two-messages" });
   await h.next("turn_done");
   assert.equal(h.messages.filter(m => m.type === "text_delta").map(m => (m as { text: string }).text).join(""), "Checking the page. Done.\n\nThe answer is 4.");
+});
+
+test("assistantPrompt \"off\" (the bench's A/B baseline) sends the guide nowhere; \"replace\" overrides Claude's prompt only without PC access", { timeout: 30_000 }, async t => {
+  const off = await harness(t, "guide-off", false, 0, undefined, { assistantPrompt: "off" });
+  for (const provider of ["claude", "gemini"] as const) {
+    const sessionId = await off.session(provider); await off.next("session_config");
+    off.send({ type: "prompt", sessionId, text: "inspect-content" });
+    assert.deepEqual(JSON.parse((await off.next("text_delta")).text), [{ type: "text", text: "inspect-content" }], provider); await off.next("turn_done");
+  }
+  assert.equal((await off.records()).filter(r => r.method === "session/new").some(r => r.params.systemPrompt), false);
+  const replace = await harness(t, "guide-replace", false, 0, false, { assistantPrompt: "replace" });
+  await replace.session("claude"); await replace.next("session_config"); // the stub asserts mode "override"
+  const withAccess = await harness(t, "normal", false, 0, true, { assistantPrompt: "replace" });
+  await withAccess.session("claude"); await withAccess.next("session_config"); // with PC access: still "append"
 });

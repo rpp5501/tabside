@@ -35,6 +35,8 @@ test("pcAccess defaults to false and accepts an explicit boolean", async () => {
     assert.equal((await loadConfig()).pcAccess, true);
     await writeFile(resolve(dir, "ai-side-panel/config.json"), JSON.stringify({ pcAccess: "yes" }));
     await assert.rejects(loadConfig(), /pcAccess must be a boolean/);
+    await writeFile(resolve(dir, "ai-side-panel/config.json"), JSON.stringify({ assistantPrompt: "on" })); // a typo would silently run the default
+    await assert.rejects(loadConfig(), /assistantPrompt must be "off", "append" or "replace"/);
   } finally {
     if (previous === undefined) delete process.env.LOCALAPPDATA; else process.env.LOCALAPPDATA = previous;
     await rm(dir, { recursive: true, force: true });
@@ -63,6 +65,10 @@ test("adapterEnvironment disables codex shell tools when pcAccess is false", () 
   const envWithAccess = adapterEnvironment(true, "codex");
   assert.equal(envWithAccess.INITIAL_AGENT_MODE, undefined);
   assert.deepEqual(JSON.parse(envWithAccess.CODEX_CONFIG!), { developer_instructions: GUIDE }, "PC access keeps the user's own Codex config apart from the panel guide");
+  // The bench's A/B baseline (assistantPrompt "off"): no guide, but the skills stay out.
+  const off = JSON.parse(adapterEnvironment(false, "codex", false).CODEX_CONFIG!);
+  assert.equal(off.developer_instructions, undefined);
+  assert.equal(off.skills.include_instructions, false);
 });
 
 test("Claude loads MCP tools directly without ToolSearch in either access mode", () => {

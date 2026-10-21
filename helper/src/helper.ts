@@ -7,17 +7,21 @@ import type { ContentBlock, McpServer, NewSessionRequest, RequestPermissionReque
 import { PROTOCOL_VERSION, type ConfigOption, type PanelToHelper, type HelperToPanel, type ProviderId, type SignInState, type Attachment } from "../../shared/protocol.js";
 import type { Adapter } from "./acp.js";
 import type { BrowserBridge } from "./browser-mcp.js";
-import { contextBudget, loadConfig, PROVIDER_IDS, providerStatuses } from "./providers.js";
+import { contextBudget, loadConfig, PROVIDER_IDS, providerStatuses, type Config } from "./providers.js";
 import { buildDocumentContext, buildPageImageBlocks, buildWholeDocument, MAX_PAGE_IMAGES } from "./docs/context.js";
 import { since, timing } from "./timing.js";
 import { GeminiPreparation } from "./prepare-gemini.js";
 import { GUIDE } from "./guide.js";
 
 // The panel guide rides on session/new, resume and load where the adapter takes a system prompt; Codex reads it from
-// its config (providers.ts); any other adapter gets it once in the chat's first turn.
-const systemPrompt = (adapter: Adapter) => adapter.capabilities.sessionCapabilities?.systemPrompt
-  ? { systemPrompt: { mode: "append", content: [{ type: "text" as const, text: GUIDE }] } } : {};
-const guided = (adapter: Adapter) => adapter.provider === "codex" || !!adapter.capabilities.sessionCapabilities?.systemPrompt;
+// its config (providers.ts); any other adapter gets it once in the chat's first turn. config.json "assistantPrompt" is the
+// quality bench's A/B switch: "off" sends no guide at all; "replace" swaps Claude's coding prompt for it (set per session).
+type GuideMode = Config["assistantPrompt"];
+const systemPrompt = (adapter: Adapter, guide: GuideMode) => guide !== "off" && adapter.capabilities.sessionCapabilities?.systemPrompt
+  ? { systemPrompt: { mode: guide === "replace" && adapter.provider === "claude" ? "override" : "append", content: [{ type: "text" as const, text: GUIDE }] } } : {};
+const guided = (adapter: Adapter, guide: GuideMode) => guide === "off" || adapter.provider === "codex" || !!adapter.capabilities.sessionCapabilities?.systemPrompt;
+// Replacing drops Claude Code's tool guidance, so only without PC access, where it has no tools to guide.
+const guideMode = (config: Config, pcAccess: boolean): GuideMode => config.assistantPrompt === "replace" && pcAccess ? "append" : config.assistantPrompt;
 
 interface Session {
   adapter: Adapter;
@@ -33,6 +37,7 @@ interface Session {
   documentCitationSent?: boolean;
   sentContext?: Map<string, string>; // source key -> content hash already sent in this chat
   pcAccess: boolean;
+  guide: GuideMode; // fixed for the session: Claude fingerprints its system prompt on resume
   promptStarted?: number; // set until the first reply text, for the timing log
   saved?: boolean; // a turn finished, so the agent has stored the chat (Codex keeps nothing before that)
   messageId?: string; // of the last reply text in this turn
@@ -381,7 +386,7 @@ export class Helper {
         if (session.adapter.connection.signal.aborted) await session.adapter.stopped;
         const adapter = await this.adapter(session.adapter.provider);
         const request = {
-          sessionId: session.remoteId, cwd: session.cwd, mcpServers: this.mcpServers(id, adapter), ...systemPrompt(adapter),
+          sessionId: session.remoteId, cwd: session.cwd, mcpServers: this.mcpServers(id, adapter), ...systemPrompt(adapter, session.guide),
           ...(!session.pcAccess && session.adapter.provider === "claude" ? {
             _meta: { claudeCode: { options: {
               settingSources: [], strictMcpConfig: true,
@@ -440,10 +445,10 @@ export class Helper {
     const cwd = await mkdtemp(join(tmpdir(), "ai-side-panel-"));
     const config = await loadConfig();
     const pcAccess = this.runtimePcAccess !== undefined ? this.runtimePcAccess : (config.pcAccess ?? false);
-    const session: Session = { adapter, remoteId: "", cwd, busy: false, cancelled: false, suspended: false, titles: new Map(), options: [], pcAccess };
+    const session: Session = { adapter, remoteId: "", cwd, busy: false, cancelled: false, suspended: false, titles: new Map(), options: [], pcAccess, guide: guideMode(config, pcAccess) };
     this.sessions.set(id, session);
     try {
-      const request: NewSessionRequest = { cwd, mcpServers: this.mcpServers(id, adapter), ...systemPrompt(adapter) };
+      const request: NewSessionRequest = { cwd, mcpServers: this.mcpServers(id, adapter), ...systemPrompt(adapter, session.guide) };
       if (!pcAccess && provider === "claude") {
         (request as NewSessionRequest & { _meta?: unknown })._meta = { claudeCode: { options: {
           settingSources: [], strictMcpConfig: true,
@@ -500,12 +505,13 @@ export class Helper {
         titles: new Map(),
         options: [],
         pcAccess,
+        guide: guideMode(config, pcAccess),
         saved: true,
         sentContext: this.sentByRemote.get(key),
       };
       this.sessions.set(id, session);
       const request = {
-        sessionId: remoteSessionId, cwd, mcpServers: this.mcpServers(id, adapter), ...systemPrompt(adapter),
+        sessionId: remoteSessionId, cwd, mcpServers: this.mcpServers(id, adapter), ...systemPrompt(adapter, session.guide),
         ...(!session.pcAccess && session.adapter.provider === "claude" ? {
           _meta: { claudeCode: { options: {
             settingSources: [], strictMcpConfig: true,
@@ -766,7 +772,7 @@ export class Helper {
         ? `<answer-style>\nFollow these instructions for every answer in this chat until told otherwise:\n${style}\n</answer-style>\n\n`
         : "The answer-style instructions given earlier in this chat no longer apply; answer normally.\n\n";
       if (style !== priorStyle) newlySent.push(["style", style]);
-      const guide: ContentBlock[] = guided(session.adapter) || sent.has("guide") ? [] : [{ type: "text", text: `<panel-guide>\n${GUIDE}\n</panel-guide>` }];
+      const guide: ContentBlock[] = guided(session.adapter, session.guide) || sent.has("guide") ? [] : [{ type: "text", text: `<panel-guide>\n${GUIDE}\n</panel-guide>` }];
       if (guide.length) newlySent.push(["guide", "sent"]);
       const context = styleNote + pageHint + (included.length ? `The text of the user's browser tab${included.length > 1 ? "s" : ""} (id ${included.join(", ")}) is included below; answer from it.\n\n` : "") +
         (pageTabIds.length ? `The user attached browser tab ids: ${pageTabIds.join(", ")}. Read them with the get_page_text tool of the aisp_browser MCP server; these ids are tabs in the user's own browser, which no other browser tool can see.\n\n` : "") +

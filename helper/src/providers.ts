@@ -9,7 +9,8 @@ import { GUIDE } from "./guide.js";
 
 export const PROVIDER_IDS: ProviderId[] = ["claude", "codex", "gemini", "nvidia", "openrouter"];
 export interface Command { command: string; args: string[] }
-export interface Config { pcAccess?: boolean; geminiAcpPath?: string; idleSeconds?: number; pyiCache?: boolean; sweepStaleMei?: boolean; contextChars?: Partial<Record<ProviderId, number>>; providers?: Partial<Record<ProviderId, Command>> }
+export interface Config { pcAccess?: boolean; geminiAcpPath?: string; idleSeconds?: number; pyiCache?: boolean; sweepStaleMei?: boolean; contextChars?: Partial<Record<ProviderId, number>>; providers?: Partial<Record<ProviderId, Command>>;
+  assistantPrompt?: "off" | "append" | "replace" } // the panel guide; "off" is the quality bench's A/B baseline
 
 // Characters of page/PDF text inlined per turn: Claude's window is 1M tokens, Codex's about 258k usable.
 const DEFAULT_CONTEXT_CHARS: Record<ProviderId, number> = { claude: 400_000, codex: 300_000, gemini: 400_000, nvidia: 100_000, openrouter: 100_000 };
@@ -22,6 +23,7 @@ export async function loadConfig(): Promise<Config> {
     if (!config || typeof config !== "object" || Array.isArray(config)) throw new Error("expected an object");
     if (config.geminiAcpPath !== undefined && typeof config.geminiAcpPath !== "string") throw new Error("geminiAcpPath must be a path");
     if (config.pcAccess !== undefined && typeof config.pcAccess !== "boolean") throw new Error("pcAccess must be a boolean");
+    if (config.assistantPrompt !== undefined && !["off", "append", "replace"].includes(config.assistantPrompt)) throw new Error('assistantPrompt must be "off", "append" or "replace"');
     for (const flag of ["pyiCache", "sweepStaleMei"]) if (config[flag] !== undefined && typeof config[flag] !== "boolean") throw new Error(`${flag} must be a boolean`);
     if (config.idleSeconds !== undefined && (typeof config.idleSeconds !== "number" || !Number.isFinite(config.idleSeconds) || config.idleSeconds < 0 || config.idleSeconds * 1000 > 2_147_483_647)) {
       throw new Error("idleSeconds must be a nonnegative number no greater than 2147483.647");
@@ -93,7 +95,7 @@ export async function providerStatuses(states: Map<ProviderId, SignInState>): Pr
 }
 
 // Only runtime and OS paths are inherited; provider credentials belong to the adapters.
-export function adapterEnvironment(pcAccess = true, provider?: ProviderId): NodeJS.ProcessEnv {
+export function adapterEnvironment(pcAccess = true, provider?: ProviderId, guide = true): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
   for (const key of ["PATH", "PATHEXT", "SystemRoot", "WINDIR", "COMSPEC", "HOME", "USERPROFILE", "HOMEDRIVE", "HOMEPATH", "LOCALAPPDATA", "APPDATA", "TEMP", "TMP", "TMPDIR", "LANG"]) {
     if (process.env[key] !== undefined) env[key] = process.env[key];
@@ -104,8 +106,9 @@ export function adapterEnvironment(pcAccess = true, provider?: ProviderId): Node
   if (api?.extra) env.AISP_API_EXTRA = JSON.stringify(api.extra); // extra request fields (e.g. OpenRouter provider routing)
   if (provider === "codex") {
     // Codex has no ACP systemPrompt; developer instructions are its equivalent channel.
-    env.CODEX_CONFIG = JSON.stringify(pcAccess ? { developer_instructions: GUIDE } : {
-      developer_instructions: GUIDE,
+    const panel = guide ? { developer_instructions: GUIDE } : {};
+    env.CODEX_CONFIG = JSON.stringify(pcAccess ? panel : {
+      ...panel,
       approval_policy: "never",
       sandbox_mode: "read-only",
       mcp_servers: {},
