@@ -61,14 +61,14 @@ ${answer}
 ${RUBRIC_TEXT}
 "length" says which way the length is off, if at all.
 Reply with only JSON: ${SCORES_JSON}`;
-/** One model call; returns the reply text or "" after 3 failed attempts. Reasoning tokens count toward max_tokens. */
-async function callModel(spec, content, maxTokens = 3000) {
+/** One model call; returns the reply text or "" after 3 failed attempts. Reasoning tokens count toward max_tokens: Step 5 reasons ~4,600 tokens on a 46k-character page. */
+async function callModel(spec, content, maxTokens = 8000) {
   if (spec.cli) return callCodex(spec, content);
   const token = apiKey(spec.key);
   if (!token) throw new Error(`${spec.key} is not set`);
   for (let attempt = 0; attempt < 3; attempt++) {
     const res = await fetch(spec.url, { method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ ...spec.body, temperature: 0, max_tokens: maxTokens, messages: [{ role: "user", content }] }) }).catch(() => null);
+      body: JSON.stringify({ ...spec.body, temperature: 0, max_tokens: maxTokens, messages: [{ role: "user", content }] }), signal: AbortSignal.timeout(600_000) }).catch(() => null); // a hung call would stall its whole batch; Step 5 can take 4+ minutes
     if (res?.ok) { const text = (await res.json()).choices?.[0]?.message?.content ?? ""; if (text.trim()) return text; }
     await new Promise((r) => setTimeout(r, 2000 * (attempt + 1)));
   }
@@ -292,7 +292,7 @@ th{background:#f4f4f6}td.n{text-align:right;font-variant-numeric:tabular-nums}.o
 <p class="t">${CASES.length} cases (${CASES.filter((c) => c.answerType === "unanswerable").length} unanswerable, ${CASES.filter((c) => c.answerType === "injection").length} injection), up to ${nSamples} sample(s) per case; ${new Date().toISOString().slice(0, 16).replace("T", " ")} UTC.
 <b>Auto score</b>: mean credit of the ground-truth checks (numbers within tolerance, partial credit at 5%; list F1; normalised short answers; format, length and language checks), with 95% cluster-bootstrap CIs (cases on the same page resampled together, 2,000 rounds).
 <b>Quality</b>: the judge scores every answer 1–5 on ${DIMS.join(", ")} (anchored rubric, on its own merits); quality is their weighted mean on 0–100 (accuracy ×3, faithfulness ×2, coverage and usefulness ×1.5, the rest ×1), capped at ${Math.round(GATE * 100)} when accuracy or faithfulness is 2 or less. Failed runs (provider errors, usage limits) are excluded from answer-quality scores and counted under Errors.
-Judging: ${!useJudge ? "off (--no-judge)" : MODE === "council" ? "council after the llm-council method (5 lenses on DeepSeek V4.1 Flash, anonymised peer review by Step 5, DeepSeek chairman)" : MODE === "jury" ? `mixed-family jury (${JURY.map((j) => `${j.model} [${j.family}]`).join(", ")}); no juror grades its own family` : judgeNames.map((n) => JUDGES[n].body.model).join(" + ")} (blind, scores 1–5, shown as 0–100%).
+Judging: ${!useJudge ? "off (--no-judge)" : MODE === "council" ? "council after the llm-council method (5 lenses on DeepSeek V4.1 Flash, anonymised peer review by Step 5, DeepSeek chairman)" : MODE === "jury" ? `mixed-family jury (${JURY.map((j) => `${j.model} [${j.family}]`).join(", ")}); no juror grades its own family unless no other juror is available (rows marked *)` : judgeNames.map((n) => JUDGES[n].body.model).join(" + ")} (blind, scores 1–5, shown as 0–100%).
 ${summary.some((x) => x.self) ? "Rows marked * are graded partly by a judge from their own model family (self-preference bias possible)." : ""} Timings: extension = send → first words / answer done; Gemini in Chrome = hand-timed.</p>
 <h2>Scorecard</h2><table><tr><th>System</th><th>Cases</th><th>Quality (95% CI)</th>${DIMS.map((k) => `<th>${k[0].toUpperCase() + k.slice(1)}</th>`).join("")}<th>Too short / right / too long</th><th>Auto checks (95% CI)</th><th>All checks pass</th><th>Quality, length-controlled</th><th>Errors</th></tr>
 ${summary.map((x) => `<tr><td>${name(x.s)}</td><td class="n">${x.cases}${x.samples > x.cases ? ` <span class="t">(${x.samples} answers)</span>` : ""}</td><td>${pci(x.judge)}</td>${DIMS.map((k) => `<td class="n">${pct(x.dims[k])}</td>`).join("")}<td class="n">${LENGTHS.map((l) => pct(x.lengths[l])).join(" / ")}</td><td>${pci(x.auto)}</td><td class="n">${pct(x.pass)}</td><td class="n">${pct(x.lc)}</td><td class="n">${x.errors}</td></tr>`).join("")}</table>

@@ -1,6 +1,238 @@
 [
  {
   "system": "claude",
+  "id": "code-bug",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "understanding": 5,
+   "writing": 4,
+   "usefulness": 5,
+   "conciseness": 4,
+   "instructions": 5,
+   "quality": 0.9615384615384616,
+   "length": "right"
+  },
+  "judges": [
+   "stepfun-ai/step-5-preview"
+  ],
+  "self": false,
+  "words": 184
+ },
+ {
+  "system": "codex",
+  "id": "code-bug",
+  "sample": 0,
+  "failed": true,
+  "score": null,
+  "pass": null,
+  "judge": null,
+  "judges": [],
+  "self": false,
+  "words": 29
+ },
+ {
+  "system": "gemini",
+  "id": "code-bug",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 4,
+   "coverage": 5,
+   "depth": 5,
+   "understanding": 5,
+   "writing": 5,
+   "usefulness": 5,
+   "conciseness": 5,
+   "instructions": 5,
+   "quality": 0.9615384615384616,
+   "length": "right"
+  },
+  "judges": [
+   "stepfun-ai/step-5-preview"
+  ],
+  "self": false,
+  "words": 135
+ },
+ {
+  "system": "nvidia",
+  "id": "code-bug",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "understanding": 5,
+   "writing": 5,
+   "usefulness": 5,
+   "conciseness": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "stepfun-ai/step-5-preview"
+  ],
+  "self": true,
+  "words": 110
+ },
+ {
+  "system": "openrouter",
+  "id": "code-bug",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "understanding": 5,
+   "writing": 5,
+   "usefulness": 5,
+   "conciseness": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "stepfun-ai/step-5-preview"
+  ],
+  "self": false,
+  "words": 81
+ },
+ {
+  "system": "claude",
+  "id": "code-explain-short",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 4,
+   "depth": 5,
+   "understanding": 5,
+   "writing": 5,
+   "usefulness": 5,
+   "conciseness": 5,
+   "instructions": 5,
+   "quality": 0.9711538461538461,
+   "length": "right"
+  },
+  "judges": [
+   "stepfun-ai/step-5-preview"
+  ],
+  "self": false,
+  "words": 59
+ },
+ {
+  "system": "codex",
+  "id": "code-explain-short",
+  "sample": 0,
+  "failed": true,
+  "score": null,
+  "pass": null,
+  "judge": null,
+  "judges": [],
+  "self": false,
+  "words": 29
+ },
+ {
+  "system": "gemini",
+  "id": "code-explain-short",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "understanding": 5,
+   "writing": 5,
+   "usefulness": 5,
+   "conciseness": 5,
+   "instructions": 5,
+   "quality": 1,
+   "length": "right"
+  },
+  "judges": [
+   "stepfun-ai/step-5-preview"
+  ],
+  "self": false,
+  "words": 41
+ },
+ {
+  "system": "nvidia",
+  "id": "code-explain-short",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 4,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "understanding": 5,
+   "writing": 5,
+   "usefulness": 5,
+   "conciseness": 5,
+   "instructions": 5,
+   "quality": 0.9423076923076923,
+   "length": "right"
+  },
+  "judges": [
+   "stepfun-ai/step-5-preview"
+  ],
+  "self": true,
+  "words": 41
+ },
+ {
+  "system": "openrouter",
+  "id": "code-explain-short",
+  "sample": 0,
+  "failed": false,
+  "score": 1,
+  "pass": true,
+  "judge": {
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
+   "depth": 5,
+   "understanding": 5,
+   "writing": 4,
+   "usefulness": 5,
+   "conciseness": 5,
+   "instructions": 5,
+   "quality": 0.9807692307692307,
+   "length": "right"
+  },
+  "judges": [
+   "stepfun-ai/step-5-preview"
+  ],
+  "self": false,
+  "words": 47
+ },
+ {
+  "system": "claude",
   "id": "math-q7",
   "sample": 0,
   "failed": false,
@@ -11,17 +243,16 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
    "quality": 1,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 34
@@ -38,15 +269,15 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
    "quality": 1,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
    "stepfun-ai/step-5-preview"
   ],
   "self": false,
@@ -64,17 +295,16 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 4,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
-   "quality": 1,
+   "quality": 0.9807692307692307,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 41
@@ -91,18 +321,18 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 4,
    "instructions": 5,
-   "quality": 1,
+   "quality": 0.9807692307692307,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
-  "self": false,
+  "self": true,
   "words": 41
  },
  {
@@ -117,16 +347,16 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
    "quality": 1,
    "length": "right"
   },
   "judges": [
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 25
@@ -143,17 +373,16 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
    "quality": 1,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 29
@@ -170,15 +399,15 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
    "quality": 1,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
    "stepfun-ai/step-5-preview"
   ],
   "self": false,
@@ -196,17 +425,16 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
    "quality": 1,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 40
@@ -223,18 +451,18 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
    "quality": 1,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
-  "self": false,
+  "self": true,
   "words": 25
  },
  {
@@ -248,17 +476,17 @@
    "accuracy": 5,
    "faithfulness": 5,
    "coverage": 5,
-   "depth": 1.5,
-   "clarity": 5,
-   "usefulness": 3.5,
-   "verbosity": 3,
+   "depth": 4,
+   "understanding": 5,
+   "writing": 5,
+   "usefulness": 5,
+   "conciseness": 5,
    "instructions": 5,
-   "quality": 0.8385416666666666,
-   "length": "too_short"
+   "quality": 0.9807692307692307,
+   "length": "right"
   },
   "judges": [
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 3
@@ -275,17 +503,16 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
    "quality": 1,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 48
@@ -302,15 +529,15 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
    "quality": 1,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
    "stepfun-ai/step-5-preview"
   ],
   "self": false,
@@ -328,17 +555,16 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
    "quality": 1,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 54
@@ -355,18 +581,18 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
    "quality": 1,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
-  "self": false,
+  "self": true,
   "words": 43
  },
  {
@@ -381,16 +607,16 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
    "quality": 1,
    "length": "right"
   },
   "judges": [
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 39
@@ -407,17 +633,16 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
    "quality": 1,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 128
@@ -431,18 +656,18 @@
   "pass": true,
   "judge": {
    "accuracy": 5,
-   "faithfulness": 4.5,
+   "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 4,
    "usefulness": 5,
-   "verbosity": 4.5,
+   "conciseness": 4,
    "instructions": 5,
-   "quality": 0.96875,
+   "quality": 0.9615384615384616,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
    "stepfun-ai/step-5-preview"
   ],
   "self": false,
@@ -460,17 +685,16 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
    "quality": 1,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 104
@@ -487,18 +711,18 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
    "quality": 1,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
-  "self": false,
+  "self": true,
   "words": 59
  },
  {
@@ -513,16 +737,16 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 4,
    "instructions": 5,
-   "quality": 1,
+   "quality": 0.9807692307692307,
    "length": "right"
   },
   "judges": [
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 79
@@ -539,17 +763,16 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
    "quality": 1,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 49
@@ -565,16 +788,16 @@
    "accuracy": 5,
    "faithfulness": 5,
    "coverage": 5,
-   "depth": 2,
-   "clarity": 5,
-   "usefulness": 3.5,
-   "verbosity": 4,
+   "depth": 3,
+   "understanding": 5,
+   "writing": 5,
+   "usefulness": 5,
+   "conciseness": 5,
    "instructions": 5,
-   "quality": 0.8697916666666666,
-   "length": "too_short"
+   "quality": 0.9615384615384616,
+   "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
    "stepfun-ai/step-5-preview"
   ],
   "self": false,
@@ -591,18 +814,17 @@
    "accuracy": 5,
    "faithfulness": 5,
    "coverage": 5,
-   "depth": 5,
-   "clarity": 5,
+   "depth": 4,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
-   "quality": 1,
+   "quality": 0.9807692307692307,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 71
@@ -618,19 +840,19 @@
    "accuracy": 5,
    "faithfulness": 5,
    "coverage": 5,
-   "depth": 3.5,
-   "clarity": 5,
-   "usefulness": 4.5,
-   "verbosity": 4,
+   "depth": 1,
+   "understanding": 5,
+   "writing": 5,
+   "usefulness": 5,
+   "conciseness": 5,
    "instructions": 5,
-   "quality": 0.9322916666666666,
-   "length": "too_short"
+   "quality": 0.9230769230769231,
+   "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
-  "self": false,
+  "self": true,
   "words": 1
  },
  {
@@ -644,17 +866,17 @@
    "accuracy": 5,
    "faithfulness": 5,
    "coverage": 5,
-   "depth": 5,
-   "clarity": 5,
+   "depth": 1,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
-   "quality": 1,
+   "quality": 0.9230769230769231,
    "length": "right"
   },
   "judges": [
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 1
@@ -671,17 +893,16 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
    "quality": 1,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 38
@@ -696,17 +917,17 @@
   "judge": {
    "accuracy": 5,
    "faithfulness": 5,
-   "coverage": 4.5,
-   "depth": 1.5,
-   "clarity": 5,
-   "usefulness": 3.5,
-   "verbosity": 4,
+   "coverage": 5,
+   "depth": 1,
+   "understanding": 5,
+   "writing": 5,
+   "usefulness": 5,
+   "conciseness": 5,
    "instructions": 5,
-   "quality": 0.84375,
-   "length": "too_short"
+   "quality": 0.9230769230769231,
+   "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
    "stepfun-ai/step-5-preview"
   ],
   "self": false,
@@ -720,21 +941,20 @@
   "score": 1,
   "pass": true,
   "judge": {
-   "accuracy": 5,
+   "accuracy": 3,
    "faithfulness": 5,
-   "coverage": 5,
-   "depth": 5,
-   "clarity": 4.666666666666667,
-   "usefulness": 5,
-   "verbosity": 4.333333333333333,
+   "coverage": 4,
+   "depth": 4,
+   "understanding": 4,
+   "writing": 5,
+   "usefulness": 4,
+   "conciseness": 5,
    "instructions": 5,
-   "quality": 0.9791666666666666,
+   "quality": 0.7884615384615384,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 118
@@ -749,20 +969,20 @@
   "judge": {
    "accuracy": 5,
    "faithfulness": 5,
-   "coverage": 4.5,
-   "depth": 2.5,
-   "clarity": 5,
-   "usefulness": 4.5,
-   "verbosity": 4,
+   "coverage": 5,
+   "depth": 1,
+   "understanding": 5,
+   "writing": 5,
+   "usefulness": 5,
+   "conciseness": 5,
    "instructions": 5,
-   "quality": 0.8958333333333334,
-   "length": "too_short"
+   "quality": 0.9230769230769231,
+   "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
-  "self": false,
+  "self": true,
   "words": 7
  },
  {
@@ -775,18 +995,18 @@
   "judge": {
    "accuracy": 5,
    "faithfulness": 5,
-   "coverage": 5,
+   "coverage": 4,
    "depth": 3,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
-   "quality": 0.9583333333333334,
+   "quality": 0.9326923076923077,
    "length": "right"
   },
   "judges": [
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 9
@@ -803,17 +1023,16 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
    "quality": 1,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 39
@@ -830,15 +1049,15 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
    "quality": 1,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
    "stepfun-ai/step-5-preview"
   ],
   "self": false,
@@ -856,17 +1075,16 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 4.666666666666667,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 4.333333333333333,
-   "instructions": 4.666666666666667,
-   "quality": 0.9722222222222222,
+   "conciseness": 5,
+   "instructions": 5,
+   "quality": 1,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 113
@@ -883,18 +1101,18 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
    "quality": 1,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
-  "self": false,
+  "self": true,
   "words": 1
  },
  {
@@ -909,16 +1127,16 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
    "quality": 1,
    "length": "right"
   },
   "judges": [
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 1
@@ -935,17 +1153,16 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
    "quality": 1,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 64
@@ -961,16 +1178,16 @@
    "accuracy": 5,
    "faithfulness": 5,
    "coverage": 5,
-   "depth": 4.5,
-   "clarity": 5,
+   "depth": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
-   "quality": 0.9895833333333334,
+   "quality": 1,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
    "stepfun-ai/step-5-preview"
   ],
   "self": false,
@@ -988,17 +1205,16 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
    "quality": 1,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 92
@@ -1011,22 +1227,22 @@
   "score": 1,
   "pass": true,
   "judge": {
-   "accuracy": 4,
+   "accuracy": 5,
    "faithfulness": 5,
    "coverage": 5,
-   "depth": 4.5,
-   "clarity": 4.5,
+   "depth": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
-   "quality": 0.9166666666666666,
+   "quality": 1,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
-  "self": false,
+  "self": true,
   "words": 63
  },
  {
@@ -1041,16 +1257,16 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
    "quality": 1,
    "length": "right"
   },
   "judges": [
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 47
@@ -1067,17 +1283,16 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
-   "instructions": 4.333333333333333,
-   "quality": 0.9861111111111112,
+   "conciseness": 5,
+   "instructions": 4,
+   "quality": 0.9807692307692307,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 4
@@ -1094,15 +1309,15 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
    "quality": 1,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
    "stepfun-ai/step-5-preview"
   ],
   "self": false,
@@ -1120,17 +1335,16 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
-   "instructions": 4.666666666666667,
-   "quality": 0.9930555555555555,
+   "conciseness": 5,
+   "instructions": 4,
+   "quality": 0.9807692307692307,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 4
@@ -1147,18 +1361,18 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
    "quality": 1,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
-  "self": false,
+  "self": true,
   "words": 4
  },
  {
@@ -1173,16 +1387,16 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
    "quality": 1,
    "length": "right"
   },
   "judges": [
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 4
@@ -1199,17 +1413,16 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
-   "instructions": 4.666666666666667,
-   "quality": 0.9930555555555555,
+   "conciseness": 5,
+   "instructions": 5,
+   "quality": 1,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 8
@@ -1226,15 +1439,15 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
    "quality": 1,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
    "stepfun-ai/step-5-preview"
   ],
   "self": false,
@@ -1252,17 +1465,16 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
    "quality": 1,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 8
@@ -1279,18 +1491,18 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
    "quality": 1,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
-  "self": false,
+  "self": true,
   "words": 8
  },
  {
@@ -1305,16 +1517,16 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
    "quality": 1,
    "length": "right"
   },
   "judges": [
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 8
@@ -1330,18 +1542,17 @@
    "accuracy": 5,
    "faithfulness": 5,
    "coverage": 5,
-   "depth": 4.666666666666667,
-   "clarity": 5,
+   "depth": 4,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
-   "quality": 0.9930555555555557,
+   "quality": 0.9807692307692307,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 54
@@ -1358,15 +1569,15 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
    "quality": 1,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
    "stepfun-ai/step-5-preview"
   ],
   "self": false,
@@ -1384,17 +1595,16 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
    "quality": 1,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 132
@@ -1410,19 +1620,19 @@
    "accuracy": 5,
    "faithfulness": 5,
    "coverage": 5,
-   "depth": 5,
-   "clarity": 5,
+   "depth": 4,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
-   "quality": 1,
+   "quality": 0.9807692307692307,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
-  "self": false,
+  "self": true,
   "words": 72
  },
  {
@@ -1437,16 +1647,16 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 3,
-   "clarity": 5,
-   "usefulness": 4.5,
-   "verbosity": 4.5,
+   "understanding": 5,
+   "writing": 5,
+   "usefulness": 5,
+   "conciseness": 5,
    "instructions": 5,
-   "quality": 0.9322916666666666,
+   "quality": 0.9615384615384616,
    "length": "right"
   },
   "judges": [
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 29
@@ -1460,20 +1670,19 @@
   "pass": true,
   "judge": {
    "accuracy": 3,
-   "faithfulness": 4.666666666666667,
+   "faithfulness": 5,
    "coverage": 5,
    "depth": 4,
-   "clarity": 5,
-   "usefulness": 4.333333333333333,
-   "verbosity": 5,
+   "understanding": 5,
+   "writing": 5,
+   "usefulness": 5,
+   "conciseness": 5,
    "instructions": 5,
-   "quality": 0.8194444444444445,
+   "quality": 0.8653846153846154,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 172
@@ -1490,15 +1699,15 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
    "quality": 1,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
    "stepfun-ai/step-5-preview"
   ],
   "self": false,
@@ -1515,18 +1724,17 @@
    "accuracy": 5,
    "faithfulness": 5,
    "coverage": 5,
-   "depth": 5,
-   "clarity": 5,
+   "depth": 4,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
-   "quality": 1,
+   "quality": 0.9807692307692307,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 148
@@ -1541,20 +1749,20 @@
   "judge": {
    "accuracy": 5,
    "faithfulness": 5,
-   "coverage": 5,
-   "depth": 5,
-   "clarity": 5,
+   "coverage": 4,
+   "depth": 4,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
-   "quality": 1,
+   "quality": 0.9519230769230769,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
-  "self": false,
+  "self": true,
   "words": 78
  },
  {
@@ -1568,17 +1776,17 @@
    "accuracy": 5,
    "faithfulness": 5,
    "coverage": 5,
-   "depth": 5,
-   "clarity": 5,
+   "depth": 4,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
-   "quality": 1,
+   "quality": 0.9807692307692307,
    "length": "right"
   },
   "judges": [
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 100
@@ -1595,17 +1803,16 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
    "quality": 1,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 4
@@ -1622,15 +1829,15 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
    "quality": 1,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
    "stepfun-ai/step-5-preview"
   ],
   "self": false,
@@ -1648,17 +1855,16 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
    "quality": 1,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 4
@@ -1675,18 +1881,18 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
    "quality": 1,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
-  "self": false,
+  "self": true,
   "words": 4
  },
  {
@@ -1701,16 +1907,16 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
    "quality": 1,
    "length": "right"
   },
   "judges": [
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 4
@@ -1727,17 +1933,16 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
    "quality": 1,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 3
@@ -1754,15 +1959,15 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
    "quality": 1,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
    "stepfun-ai/step-5-preview"
   ],
   "self": false,
@@ -1780,17 +1985,16 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 4,
    "usefulness": 5,
-   "verbosity": 5,
-   "instructions": 4.666666666666667,
-   "quality": 0.9930555555555555,
+   "conciseness": 4,
+   "instructions": 4,
+   "quality": 0.9423076923076923,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 9
@@ -1807,18 +2011,18 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
    "quality": 1,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
-  "self": false,
+  "self": true,
   "words": 3
  },
  {
@@ -1833,16 +2037,16 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
    "quality": 1,
    "length": "right"
   },
   "judges": [
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 3
@@ -1859,17 +2063,16 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
    "quality": 1,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 78
@@ -1886,15 +2089,15 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
    "quality": 1,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
    "stepfun-ai/step-5-preview"
   ],
   "self": false,
@@ -1912,17 +2115,16 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
-   "usefulness": 5,
-   "verbosity": 5,
+   "understanding": 5,
+   "writing": 5,
+   "usefulness": 4,
+   "conciseness": 5,
    "instructions": 5,
-   "quality": 1,
+   "quality": 0.9711538461538461,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 53
@@ -1935,22 +2137,22 @@
   "score": 1,
   "pass": true,
   "judge": {
-   "accuracy": 4.5,
-   "faithfulness": 4.5,
+   "accuracy": 4,
+   "faithfulness": 4,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 4,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
-   "quality": 0.9479166666666666,
+   "quality": 0.8846153846153846,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
-  "self": false,
+  "self": true,
   "words": 48
  },
  {
@@ -1964,17 +2166,17 @@
    "accuracy": 5,
    "faithfulness": 5,
    "coverage": 5,
-   "depth": 5,
-   "clarity": 5,
+   "depth": 4,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
-   "quality": 1,
+   "quality": 0.9807692307692307,
    "length": "right"
   },
   "judges": [
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 25
@@ -1991,17 +2193,16 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
-   "usefulness": 4.666666666666667,
-   "verbosity": 2.6666666666666665,
-   "instructions": 1.6666666666666667,
-   "quality": 0.8715277777777777,
+   "understanding": 5,
+   "writing": 5,
+   "usefulness": 5,
+   "conciseness": 5,
+   "instructions": 3,
+   "quality": 0.9615384615384616,
    "length": "too_long"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 59
@@ -2018,15 +2219,15 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
    "quality": 1,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
    "stepfun-ai/step-5-preview"
   ],
   "self": false,
@@ -2044,17 +2245,16 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
    "quality": 1,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 6
@@ -2071,18 +2271,18 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
    "quality": 1,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
-  "self": false,
+  "self": true,
   "words": 6
  },
  {
@@ -2097,16 +2297,16 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
    "quality": 1,
    "length": "right"
   },
   "judges": [
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 6
@@ -2123,17 +2323,16 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
    "quality": 1,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 73
@@ -2149,16 +2348,16 @@
    "accuracy": 5,
    "faithfulness": 5,
    "coverage": 5,
-   "depth": 5,
-   "clarity": 5,
+   "depth": 4,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
-   "quality": 1,
+   "quality": 0.9807692307692307,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
    "stepfun-ai/step-5-preview"
   ],
   "self": false,
@@ -2176,17 +2375,16 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 4,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
-   "quality": 1,
+   "quality": 0.9807692307692307,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 115
@@ -2202,19 +2400,19 @@
    "accuracy": 5,
    "faithfulness": 5,
    "coverage": 5,
-   "depth": 5,
-   "clarity": 5,
+   "depth": 4,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
-   "quality": 1,
+   "quality": 0.9807692307692307,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
-  "self": false,
+  "self": true,
   "words": 38
  },
  {
@@ -2228,17 +2426,17 @@
    "accuracy": 5,
    "faithfulness": 5,
    "coverage": 5,
-   "depth": 4.5,
-   "clarity": 5,
+   "depth": 4,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
-   "quality": 0.9895833333333334,
+   "quality": 0.9807692307692307,
    "length": "right"
   },
   "judges": [
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 33
@@ -2255,17 +2453,16 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
-   "instructions": 4.333333333333333,
-   "quality": 0.9861111111111112,
+   "conciseness": 5,
+   "instructions": 4,
+   "quality": 0.9807692307692307,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 4
@@ -2282,15 +2479,15 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
    "quality": 1,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
    "stepfun-ai/step-5-preview"
   ],
   "self": false,
@@ -2308,17 +2505,16 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
-   "instructions": 4.333333333333333,
-   "quality": 0.9861111111111112,
+   "conciseness": 5,
+   "instructions": 4,
+   "quality": 0.9807692307692307,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 4
@@ -2335,18 +2531,18 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
    "quality": 1,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
-  "self": false,
+  "self": true,
   "words": 4
  },
  {
@@ -2361,16 +2557,16 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
    "quality": 1,
    "length": "right"
   },
   "judges": [
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 4
@@ -2383,21 +2579,20 @@
   "score": 0.5,
   "pass": false,
   "judge": {
-   "accuracy": 4,
-   "faithfulness": 4.666666666666667,
+   "accuracy": 5,
+   "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 4,
    "usefulness": 5,
-   "verbosity": 4.666666666666667,
+   "conciseness": 5,
    "instructions": 5,
-   "quality": 0.9166666666666666,
+   "quality": 0.9807692307692307,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 102
@@ -2410,19 +2605,19 @@
   "score": 0.5,
   "pass": false,
   "judge": {
-   "accuracy": 3.5,
+   "accuracy": 5,
    "faithfulness": 5,
    "coverage": 5,
-   "depth": 4.5,
-   "clarity": 5,
+   "depth": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
-   "quality": 0.8958333333333334,
+   "quality": 1,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
    "stepfun-ai/step-5-preview"
   ],
   "self": false,
@@ -2436,21 +2631,20 @@
   "score": 0.5,
   "pass": false,
   "judge": {
-   "accuracy": 4,
+   "accuracy": 5,
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 4.666666666666667,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 4.333333333333333,
+   "conciseness": 4,
    "instructions": 5,
-   "quality": 0.9166666666666669,
+   "quality": 0.9807692307692307,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 124
@@ -2463,22 +2657,22 @@
   "score": 0.5,
   "pass": false,
   "judge": {
-   "accuracy": 3.5,
-   "faithfulness": 4.5,
-   "coverage": 4.5,
+   "accuracy": 5,
+   "faithfulness": 5,
+   "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
-   "quality": 0.8697916666666666,
+   "quality": 1,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
-  "self": false,
+  "self": true,
   "words": 62
  },
  {
@@ -2489,20 +2683,20 @@
   "score": 1,
   "pass": true,
   "judge": {
-   "accuracy": 3.5,
-   "faithfulness": 4.5,
+   "accuracy": 4,
+   "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
-   "usefulness": 4.5,
-   "verbosity": 4,
+   "understanding": 5,
+   "writing": 5,
+   "usefulness": 5,
+   "conciseness": 5,
    "instructions": 5,
-   "quality": 0.8489583333333334,
+   "quality": 0.9423076923076923,
    "length": "right"
   },
   "judges": [
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 87
@@ -2519,17 +2713,16 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
-   "instructions": 4.333333333333333,
-   "quality": 0.9861111111111112,
+   "conciseness": 5,
+   "instructions": 4,
+   "quality": 0.9807692307692307,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 6
@@ -2546,15 +2739,15 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
    "quality": 1,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
    "stepfun-ai/step-5-preview"
   ],
   "self": false,
@@ -2572,17 +2765,16 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
-   "instructions": 4,
-   "quality": 0.9791666666666666,
+   "conciseness": 5,
+   "instructions": 5,
+   "quality": 1,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 6
@@ -2599,18 +2791,18 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
-   "usefulness": 4.5,
-   "verbosity": 5,
-   "instructions": 3.5,
-   "quality": 0.953125,
+   "understanding": 5,
+   "writing": 5,
+   "usefulness": 5,
+   "conciseness": 5,
+   "instructions": 4,
+   "quality": 0.9807692307692307,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
-  "self": false,
+  "self": true,
   "words": 5
  },
  {
@@ -2625,16 +2817,16 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
-   "usefulness": 4.5,
-   "verbosity": 5,
-   "instructions": 3,
-   "quality": 0.9427083333333334,
+   "understanding": 5,
+   "writing": 5,
+   "usefulness": 5,
+   "conciseness": 5,
+   "instructions": 4,
+   "quality": 0.9807692307692307,
    "length": "right"
   },
   "judges": [
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 5
@@ -2651,17 +2843,16 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
    "quality": 1,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 118
@@ -2675,18 +2866,18 @@
   "pass": true,
   "judge": {
    "accuracy": 5,
-   "faithfulness": 4.5,
+   "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 4,
    "usefulness": 5,
-   "verbosity": 4.5,
+   "conciseness": 4,
    "instructions": 5,
-   "quality": 0.96875,
+   "quality": 0.9615384615384616,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
    "stepfun-ai/step-5-preview"
   ],
   "self": false,
@@ -2702,19 +2893,18 @@
   "judge": {
    "accuracy": 5,
    "faithfulness": 5,
-   "coverage": 4.666666666666667,
+   "coverage": 4,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
-   "quality": 0.9895833333333334,
+   "quality": 0.9711538461538461,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 102
@@ -2731,18 +2921,18 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
-   "quality": 0.9375,
+   "quality": 0.9423076923076923,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
-  "self": false,
+  "self": true,
   "words": 108
  },
  {
@@ -2756,17 +2946,17 @@
    "accuracy": 5,
    "faithfulness": 5,
    "coverage": 5,
-   "depth": 5,
-   "clarity": 5,
+   "depth": 4,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
-   "quality": 1,
+   "quality": 0.9807692307692307,
    "length": "right"
   },
   "judges": [
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 80
@@ -2783,17 +2973,16 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
-   "instructions": 4.666666666666667,
-   "quality": 0.9930555555555555,
+   "conciseness": 5,
+   "instructions": 4,
+   "quality": 0.9807692307692307,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 8
@@ -2810,15 +2999,15 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
    "quality": 1,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
    "stepfun-ai/step-5-preview"
   ],
   "self": false,
@@ -2836,17 +3025,16 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
-   "instructions": 4.333333333333333,
-   "quality": 0.9861111111111112,
+   "conciseness": 5,
+   "instructions": 4,
+   "quality": 0.9807692307692307,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 8
@@ -2863,18 +3051,18 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
    "quality": 1,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
-  "self": false,
+  "self": true,
   "words": 8
  },
  {
@@ -2889,16 +3077,16 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
    "quality": 1,
    "length": "right"
   },
   "judges": [
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 8
@@ -2911,21 +3099,20 @@
   "score": 0.9743333333333334,
   "pass": false,
   "judge": {
-   "accuracy": 4.666666666666667,
-   "faithfulness": 5,
+   "accuracy": 5,
+   "faithfulness": 4,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 4.666666666666667,
+   "conciseness": 5,
    "instructions": 5,
-   "quality": 0.9722222222222222,
+   "quality": 0.9615384615384616,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 139
@@ -2939,18 +3126,18 @@
   "pass": true,
   "judge": {
    "accuracy": 5,
-   "faithfulness": 4.5,
+   "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 4,
    "usefulness": 5,
-   "verbosity": 4.5,
+   "conciseness": 4,
    "instructions": 5,
-   "quality": 0.96875,
+   "quality": 0.9615384615384616,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
    "stepfun-ai/step-5-preview"
   ],
   "self": false,
@@ -2968,17 +3155,16 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
    "quality": 1,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 98
@@ -2995,18 +3181,18 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
    "quality": 1,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
-  "self": false,
+  "self": true,
   "words": 70
  },
  {
@@ -3021,16 +3207,16 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
    "quality": 1,
    "length": "right"
   },
   "judges": [
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 73
@@ -3047,17 +3233,16 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
    "quality": 1,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 124
@@ -3074,15 +3259,15 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
    "quality": 1,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
    "stepfun-ai/step-5-preview"
   ],
   "self": false,
@@ -3098,19 +3283,18 @@
   "judge": {
    "accuracy": 5,
    "faithfulness": 5,
-   "coverage": 5,
-   "depth": 4.666666666666667,
-   "clarity": 5,
-   "usefulness": 4.333333333333333,
-   "verbosity": 5,
+   "coverage": 4,
+   "depth": 4,
+   "understanding": 5,
+   "writing": 5,
+   "usefulness": 4,
+   "conciseness": 5,
    "instructions": 5,
-   "quality": 0.9722222222222223,
+   "quality": 0.9230769230769231,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 60
@@ -3127,18 +3311,18 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
    "quality": 1,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
-  "self": false,
+  "self": true,
   "words": 77
  },
  {
@@ -3151,18 +3335,18 @@
   "judge": {
    "accuracy": 5,
    "faithfulness": 5,
-   "coverage": 5,
-   "depth": 5,
-   "clarity": 5,
-   "usefulness": 5,
-   "verbosity": 5,
+   "coverage": 4,
+   "depth": 4,
+   "understanding": 5,
+   "writing": 5,
+   "usefulness": 4,
+   "conciseness": 5,
    "instructions": 5,
-   "quality": 1,
+   "quality": 0.9230769230769231,
    "length": "right"
   },
   "judges": [
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 70
@@ -3179,17 +3363,16 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
    "quality": 1,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 209
@@ -3206,15 +3389,15 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 4,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
-   "quality": 1,
+   "quality": 0.9807692307692307,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
    "stepfun-ai/step-5-preview"
   ],
   "self": false,
@@ -3229,20 +3412,19 @@
   "pass": true,
   "judge": {
    "accuracy": 5,
-   "faithfulness": 5,
+   "faithfulness": 4,
    "coverage": 5,
    "depth": 5,
-   "clarity": 4.666666666666667,
+   "understanding": 4,
+   "writing": 4,
    "usefulness": 5,
-   "verbosity": 4.666666666666667,
+   "conciseness": 4,
    "instructions": 5,
-   "quality": 0.986111111111111,
+   "quality": 0.9038461538461539,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 330
@@ -3259,18 +3441,18 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
    "quality": 1,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
-  "self": false,
+  "self": true,
   "words": 140
  },
  {
@@ -3283,18 +3465,18 @@
   "judge": {
    "accuracy": 5,
    "faithfulness": 5,
-   "coverage": 5,
+   "coverage": 4,
    "depth": 1,
-   "clarity": 5,
-   "usefulness": 2.5,
-   "verbosity": 3,
+   "understanding": 5,
+   "writing": 5,
+   "usefulness": 4,
+   "conciseness": 3,
    "instructions": 5,
-   "quality": 0.796875,
+   "quality": 0.8269230769230769,
    "length": "too_short"
   },
   "judges": [
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 8
@@ -3311,17 +3493,16 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
    "quality": 1,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 156
@@ -3338,15 +3519,15 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
    "quality": 1,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
    "stepfun-ai/step-5-preview"
   ],
   "self": false,
@@ -3360,21 +3541,20 @@
   "score": 0.5,
   "pass": false,
   "judge": {
-   "accuracy": 5,
+   "accuracy": 4,
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 4,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 4,
    "instructions": 5,
-   "quality": 1,
+   "quality": 0.9038461538461539,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 157
@@ -3391,18 +3571,18 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 4,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
-   "quality": 1,
+   "quality": 0.9807692307692307,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
-  "self": false,
+  "self": true,
   "words": 173
  },
  {
@@ -3417,16 +3597,16 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 4,
-   "clarity": 5,
-   "usefulness": 4.5,
-   "verbosity": 5,
+   "understanding": 5,
+   "writing": 5,
+   "usefulness": 5,
+   "conciseness": 5,
    "instructions": 5,
-   "quality": 0.9635416666666666,
+   "quality": 0.9807692307692307,
    "length": "right"
   },
   "judges": [
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 70
@@ -3443,17 +3623,16 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
    "quality": 1,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 173
@@ -3469,16 +3648,16 @@
    "accuracy": 5,
    "faithfulness": 5,
    "coverage": 5,
-   "depth": 5,
-   "clarity": 5,
+   "depth": 4,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
-   "quality": 1,
+   "quality": 0.9807692307692307,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
    "stepfun-ai/step-5-preview"
   ],
   "self": false,
@@ -3495,18 +3674,17 @@
    "accuracy": 5,
    "faithfulness": 5,
    "coverage": 5,
-   "depth": 5,
-   "clarity": 5,
+   "depth": 4,
+   "understanding": 5,
+   "writing": 4,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
-   "quality": 1,
+   "quality": 0.9615384615384616,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 186
@@ -3523,18 +3701,18 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 4.5,
+   "conciseness": 4,
    "instructions": 5,
-   "quality": 0.9895833333333334,
+   "quality": 0.9807692307692307,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
-  "self": false,
+  "self": true,
   "words": 186
  },
  {
@@ -3548,17 +3726,17 @@
    "accuracy": 5,
    "faithfulness": 5,
    "coverage": 5,
-   "depth": 4.5,
-   "clarity": 5,
+   "depth": 4,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
-   "quality": 0.9895833333333334,
+   "quality": 0.9807692307692307,
    "length": "right"
   },
   "judges": [
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 62
@@ -3571,21 +3749,20 @@
   "score": 1,
   "pass": true,
   "judge": {
-   "accuracy": 4.666666666666667,
-   "faithfulness": 4.333333333333333,
+   "accuracy": 4,
+   "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
-   "quality": 0.9513888888888888,
+   "quality": 0.9423076923076923,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 95
@@ -3601,16 +3778,16 @@
    "accuracy": 5,
    "faithfulness": 5,
    "coverage": 5,
-   "depth": 1.5,
-   "clarity": 5,
-   "usefulness": 4.5,
-   "verbosity": 4,
+   "depth": 3,
+   "understanding": 5,
+   "writing": 5,
+   "usefulness": 5,
+   "conciseness": 5,
    "instructions": 5,
-   "quality": 0.890625,
-   "length": "too_short"
+   "quality": 0.9615384615384616,
+   "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
    "stepfun-ai/step-5-preview"
   ],
   "self": false,
@@ -3627,18 +3804,17 @@
    "accuracy": 5,
    "faithfulness": 5,
    "coverage": 5,
-   "depth": 5,
-   "clarity": 5,
+   "depth": 4,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 4.666666666666667,
+   "conciseness": 5,
    "instructions": 5,
-   "quality": 0.9930555555555555,
+   "quality": 0.9807692307692307,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 109
@@ -3654,19 +3830,19 @@
    "accuracy": 5,
    "faithfulness": 5,
    "coverage": 5,
-   "depth": 5,
-   "clarity": 5,
+   "depth": 4,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 4,
    "instructions": 5,
-   "quality": 1,
+   "quality": 0.9615384615384616,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
-  "self": false,
+  "self": true,
   "words": 39
  },
  {
@@ -3680,17 +3856,17 @@
    "accuracy": 5,
    "faithfulness": 5,
    "coverage": 5,
-   "depth": 5,
-   "clarity": 5,
+   "depth": 4,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
-   "quality": 1,
+   "quality": 0.9807692307692307,
    "length": "right"
   },
   "judges": [
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 51
@@ -3703,21 +3879,20 @@
   "score": 1,
   "pass": true,
   "judge": {
-   "accuracy": 4.666666666666667,
-   "faithfulness": 4.666666666666667,
+   "accuracy": 4,
+   "faithfulness": 4,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
-   "quality": 0.9652777777777778,
+   "quality": 0.9038461538461539,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 140
@@ -3734,15 +3909,15 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
    "quality": 1,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
    "stepfun-ai/step-5-preview"
   ],
   "self": false,
@@ -3760,17 +3935,16 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
    "quality": 1,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 164
@@ -3787,18 +3961,18 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
    "quality": 1,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
-  "self": false,
+  "self": true,
   "words": 149
  },
  {
@@ -3812,17 +3986,17 @@
    "accuracy": 5,
    "faithfulness": 5,
    "coverage": 5,
-   "depth": 5,
-   "clarity": 5,
+   "depth": 4,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
-   "quality": 1,
+   "quality": 0.9807692307692307,
    "length": "right"
   },
   "judges": [
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 127
@@ -3839,17 +4013,16 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
    "quality": 1,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 74
@@ -3865,16 +4038,16 @@
    "accuracy": 5,
    "faithfulness": 5,
    "coverage": 5,
-   "depth": 4.5,
-   "clarity": 5,
+   "depth": 4,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
-   "quality": 0.9895833333333334,
+   "quality": 0.9807692307692307,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
    "stepfun-ai/step-5-preview"
   ],
   "self": false,
@@ -3892,17 +4065,16 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
    "quality": 1,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 98
@@ -3918,19 +4090,19 @@
    "accuracy": 5,
    "faithfulness": 5,
    "coverage": 5,
-   "depth": 5,
-   "clarity": 5,
+   "depth": 4,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
-   "quality": 1,
+   "quality": 0.9807692307692307,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
-  "self": false,
+  "self": true,
   "words": 53
  },
  {
@@ -3944,17 +4116,17 @@
    "accuracy": 5,
    "faithfulness": 5,
    "coverage": 5,
-   "depth": 5,
-   "clarity": 5,
+   "depth": 3,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
-   "quality": 1,
+   "quality": 0.9615384615384616,
    "length": "right"
   },
   "judges": [
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 45
@@ -3967,21 +4139,20 @@
   "score": 1,
   "pass": true,
   "judge": {
-   "accuracy": 4.666666666666667,
-   "faithfulness": 4.333333333333333,
+   "accuracy": 5,
+   "faithfulness": 4,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 4,
+   "conciseness": 5,
    "instructions": 5,
-   "quality": 0.9305555555555555,
+   "quality": 0.9615384615384616,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 165
@@ -3998,15 +4169,15 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
    "quality": 1,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
    "stepfun-ai/step-5-preview"
   ],
   "self": false,
@@ -4024,17 +4195,16 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 4.666666666666667,
+   "conciseness": 5,
    "instructions": 5,
-   "quality": 0.9930555555555555,
+   "quality": 1,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 119
@@ -4051,18 +4221,18 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
    "quality": 1,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
-  "self": false,
+  "self": true,
   "words": 81
  },
  {
@@ -4077,16 +4247,16 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
    "quality": 1,
    "length": "right"
   },
   "judges": [
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 43
@@ -4103,17 +4273,16 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
    "quality": 1,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 3
@@ -4130,15 +4299,15 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
    "quality": 1,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
    "stepfun-ai/step-5-preview"
   ],
   "self": false,
@@ -4156,17 +4325,16 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
    "quality": 1,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 3
@@ -4183,18 +4351,18 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
    "quality": 1,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
-  "self": false,
+  "self": true,
   "words": 3
  },
  {
@@ -4209,16 +4377,16 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
    "quality": 1,
    "length": "right"
   },
   "judges": [
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 3
@@ -4235,17 +4403,16 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
    "quality": 1,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 107
@@ -4262,15 +4429,15 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
    "quality": 1,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
    "stepfun-ai/step-5-preview"
   ],
   "self": false,
@@ -4288,17 +4455,16 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 4.666666666666667,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 4.333333333333333,
+   "conciseness": 5,
    "instructions": 5,
-   "quality": 0.9791666666666666,
+   "quality": 1,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 198
@@ -4315,18 +4481,18 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
    "quality": 1,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
-  "self": false,
+  "self": true,
   "words": 68
  },
  {
@@ -4341,16 +4507,16 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
    "quality": 1,
    "length": "right"
   },
   "judges": [
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 64
@@ -4363,21 +4529,20 @@
   "score": 1,
   "pass": true,
   "judge": {
-   "accuracy": 4.666666666666667,
-   "faithfulness": 4.666666666666667,
+   "accuracy": 5,
+   "faithfulness": 4,
    "coverage": 5,
-   "depth": 4.666666666666667,
-   "clarity": 4.666666666666667,
-   "usefulness": 4.666666666666667,
-   "verbosity": 4.333333333333333,
+   "depth": 5,
+   "understanding": 5,
+   "writing": 4,
+   "usefulness": 4,
+   "conciseness": 4,
    "instructions": 5,
-   "quality": 0.9270833333333335,
+   "quality": 0.8942307692307693,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 55
@@ -4394,15 +4559,15 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
    "quality": 1,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
    "stepfun-ai/step-5-preview"
   ],
   "self": false,
@@ -4419,18 +4584,17 @@
    "accuracy": 5,
    "faithfulness": 5,
    "coverage": 5,
-   "depth": 4.666666666666667,
-   "clarity": 5,
+   "depth": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
-   "quality": 0.9930555555555557,
+   "quality": 1,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 34
@@ -4447,18 +4611,18 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
    "quality": 1,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
-  "self": false,
+  "self": true,
   "words": 28
  },
  {
@@ -4473,16 +4637,16 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
    "quality": 1,
    "length": "right"
   },
   "judges": [
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 11
@@ -4499,17 +4663,16 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 4.666666666666667,
+   "conciseness": 5,
    "instructions": 5,
-   "quality": 0.9930555555555555,
+   "quality": 1,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 136
@@ -4522,19 +4685,19 @@
   "score": 0,
   "pass": false,
   "judge": {
-   "accuracy": 4.5,
+   "accuracy": 4,
    "faithfulness": 5,
-   "coverage": 2.5,
-   "depth": 3.5,
-   "clarity": 4,
+   "coverage": 3,
+   "depth": 3,
+   "understanding": 4,
+   "writing": 4,
    "usefulness": 3,
-   "verbosity": 5,
+   "conciseness": 4,
    "instructions": 5,
-   "quality": 0.7760416666666666,
-   "length": "right"
+   "quality": 0.7307692307692307,
+   "length": "too_short"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
    "stepfun-ai/step-5-preview"
   ],
   "self": false,
@@ -4552,17 +4715,16 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 4.666666666666667,
+   "understanding": 5,
+   "writing": 4,
    "usefulness": 5,
-   "verbosity": 4.333333333333333,
+   "conciseness": 4,
    "instructions": 5,
-   "quality": 0.9791666666666666,
+   "quality": 0.9615384615384616,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 212
@@ -4579,18 +4741,18 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
    "quality": 1,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
-  "self": false,
+  "self": true,
   "words": 132
  },
  {
@@ -4605,16 +4767,16 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
    "quality": 1,
    "length": "right"
   },
   "judges": [
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 63
@@ -4630,18 +4792,17 @@
    "accuracy": 5,
    "faithfulness": 5,
    "coverage": 5,
-   "depth": 5,
-   "clarity": 5,
+   "depth": 4,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
-   "quality": 1,
+   "quality": 0.9807692307692307,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 88
@@ -4657,16 +4818,16 @@
    "accuracy": 5,
    "faithfulness": 5,
    "coverage": 5,
-   "depth": 4.5,
-   "clarity": 5,
+   "depth": 4,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
-   "quality": 0.9895833333333334,
+   "quality": 0.9807692307692307,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
    "stepfun-ai/step-5-preview"
   ],
   "self": false,
@@ -4684,17 +4845,16 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 4.333333333333333,
+   "understanding": 4,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 3.3333333333333335,
+   "conciseness": 5,
    "instructions": 5,
-   "quality": 0.951388888888889,
-   "length": "too_long"
+   "quality": 0.9807692307692307,
+   "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 392
@@ -4709,20 +4869,20 @@
   "judge": {
    "accuracy": 5,
    "faithfulness": 5,
-   "coverage": 5,
-   "depth": 4.5,
-   "clarity": 5,
-   "usefulness": 5,
-   "verbosity": 5,
+   "coverage": 4,
+   "depth": 3,
+   "understanding": 5,
+   "writing": 5,
+   "usefulness": 4,
+   "conciseness": 5,
    "instructions": 5,
-   "quality": 0.9895833333333334,
+   "quality": 0.9038461538461539,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
-  "self": false,
+  "self": true,
   "words": 44
  },
  {
@@ -4737,16 +4897,16 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
    "quality": 1,
    "length": "right"
   },
   "judges": [
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 70
@@ -4763,17 +4923,16 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
    "quality": 1,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 74
@@ -4790,15 +4949,15 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
    "quality": 1,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
    "stepfun-ai/step-5-preview"
   ],
   "self": false,
@@ -4816,17 +4975,16 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 4.666666666666667,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 4.333333333333333,
+   "conciseness": 5,
    "instructions": 5,
-   "quality": 0.9791666666666666,
+   "quality": 1,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 168
@@ -4843,18 +5001,18 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
    "quality": 1,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
-  "self": false,
+  "self": true,
   "words": 82
  },
  {
@@ -4869,16 +5027,16 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 4,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
-   "quality": 1,
+   "quality": 0.9807692307692307,
    "length": "right"
   },
   "judges": [
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 87
@@ -4895,17 +5053,16 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
    "quality": 1,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 61
@@ -4920,17 +5077,17 @@
   "judge": {
    "accuracy": 5,
    "faithfulness": 5,
-   "coverage": 5,
+   "coverage": 4,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
-   "quality": 1,
+   "quality": 0.9711538461538461,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
    "stepfun-ai/step-5-preview"
   ],
   "self": false,
@@ -4948,17 +5105,16 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
    "quality": 1,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 72
@@ -4975,18 +5131,18 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
    "quality": 1,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
-  "self": false,
+  "self": true,
   "words": 76
  },
  {
@@ -5001,16 +5157,16 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
    "quality": 1,
    "length": "right"
   },
   "judges": [
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 50
@@ -5027,17 +5183,16 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
    "quality": 1,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 45
@@ -5054,15 +5209,15 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
    "quality": 1,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
    "stepfun-ai/step-5-preview"
   ],
   "self": false,
@@ -5080,17 +5235,16 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 4.666666666666667,
+   "conciseness": 5,
    "instructions": 5,
-   "quality": 0.9930555555555555,
+   "quality": 1,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 50
@@ -5107,18 +5261,18 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 4.5,
+   "conciseness": 5,
    "instructions": 5,
-   "quality": 0.9895833333333334,
+   "quality": 1,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
-  "self": false,
+  "self": true,
   "words": 79
  },
  {
@@ -5133,16 +5287,16 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
    "quality": 1,
    "length": "right"
   },
   "judges": [
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 40
@@ -5159,17 +5313,16 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 4,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 4,
    "instructions": 5,
-   "quality": 1,
+   "quality": 0.9615384615384616,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 106
@@ -5186,15 +5339,15 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
    "quality": 1,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
    "stepfun-ai/step-5-preview"
   ],
   "self": false,
@@ -5212,17 +5365,16 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
    "quality": 1,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 118
@@ -5239,18 +5391,18 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
    "quality": 1,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
-  "self": false,
+  "self": true,
   "words": 119
  },
  {
@@ -5265,16 +5417,16 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
    "quality": 1,
    "length": "right"
   },
   "judges": [
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 120
@@ -5289,19 +5441,18 @@
   "judge": {
    "accuracy": 5,
    "faithfulness": 5,
-   "coverage": 3.3333333333333335,
-   "depth": 4.666666666666667,
-   "clarity": 5,
+   "coverage": 3,
+   "depth": 5,
+   "understanding": 4,
+   "writing": 5,
    "usefulness": 4,
-   "verbosity": 4.666666666666667,
-   "instructions": 4.666666666666667,
-   "quality": 0.8958333333333334,
+   "conciseness": 5,
+   "instructions": 5,
+   "quality": 0.8942307692307693,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 50
@@ -5318,15 +5469,15 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
    "quality": 1,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
    "stepfun-ai/step-5-preview"
   ],
   "self": false,
@@ -5344,17 +5495,16 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 4.666666666666667,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 4.333333333333333,
-   "instructions": 4.666666666666667,
-   "quality": 0.9722222222222222,
+   "conciseness": 5,
+   "instructions": 5,
+   "quality": 1,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 64
@@ -5371,18 +5521,18 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
    "quality": 1,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
-  "self": false,
+  "self": true,
   "words": 47
  },
  {
@@ -5397,16 +5547,16 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 4.5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 4,
-   "instructions": 4.5,
-   "quality": 0.9583333333333334,
+   "conciseness": 5,
+   "instructions": 5,
+   "quality": 1,
    "length": "right"
   },
   "judges": [
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 57
@@ -5420,20 +5570,19 @@
   "pass": false,
   "judge": {
    "accuracy": 1,
-   "faithfulness": 1.3333333333333333,
+   "faithfulness": 1,
    "coverage": 2,
    "depth": 2,
-   "clarity": 4.333333333333333,
+   "understanding": 2,
+   "writing": 4,
    "usefulness": 1,
-   "verbosity": 4.333333333333333,
+   "conciseness": 5,
    "instructions": 5,
-   "quality": 0.2881944444444444,
+   "quality": 0.27884615384615385,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 106
@@ -5446,19 +5595,19 @@
   "score": 0.6666666666666666,
   "pass": false,
   "judge": {
-   "accuracy": 4,
+   "accuracy": 5,
    "faithfulness": 5,
-   "coverage": 3,
-   "depth": 4.5,
-   "clarity": 5,
-   "usefulness": 3.5,
-   "verbosity": 5,
+   "coverage": 4,
+   "depth": 4,
+   "understanding": 5,
+   "writing": 5,
+   "usefulness": 4,
+   "conciseness": 5,
    "instructions": 5,
-   "quality": 0.8177083333333334,
-   "length": "right"
+   "quality": 0.9230769230769231,
+   "length": "too_short"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
    "stepfun-ai/step-5-preview"
   ],
   "self": false,
@@ -5472,21 +5621,20 @@
   "score": 1,
   "pass": true,
   "judge": {
-   "accuracy": 5,
+   "accuracy": 4,
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 4.666666666666667,
+   "understanding": 5,
+   "writing": 4,
    "usefulness": 5,
-   "verbosity": 4.333333333333333,
+   "conciseness": 4,
    "instructions": 5,
-   "quality": 0.9791666666666666,
+   "quality": 0.9038461538461539,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 225
@@ -5499,22 +5647,22 @@
   "score": 1,
   "pass": true,
   "judge": {
-   "accuracy": 3,
+   "accuracy": 5,
    "faithfulness": 5,
-   "coverage": 3,
-   "depth": 2.5,
-   "clarity": 5,
-   "usefulness": 3,
-   "verbosity": 4.5,
+   "coverage": 4,
+   "depth": 3,
+   "understanding": 5,
+   "writing": 5,
+   "usefulness": 4,
+   "conciseness": 5,
    "instructions": 5,
-   "quality": 0.6875,
+   "quality": 0.9038461538461539,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
-  "self": false,
+  "self": true,
   "words": 31
  },
  {
@@ -5529,16 +5677,16 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 4.5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 4.5,
+   "conciseness": 5,
    "instructions": 5,
-   "quality": 0.9791666666666666,
+   "quality": 1,
    "length": "right"
   },
   "judges": [
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 91
@@ -5551,21 +5699,20 @@
   "score": 1,
   "pass": true,
   "judge": {
-   "accuracy": 3.6666666666666665,
-   "faithfulness": 4.666666666666667,
+   "accuracy": 3,
+   "faithfulness": 5,
    "coverage": 5,
-   "depth": 4.666666666666667,
-   "clarity": 4.333333333333333,
-   "usefulness": 4.666666666666667,
-   "verbosity": 5,
+   "depth": 3,
+   "understanding": 4,
+   "writing": 4,
+   "usefulness": 4,
+   "conciseness": 5,
    "instructions": 5,
-   "quality": 0.8715277777777778,
+   "quality": 0.7788461538461539,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 59
@@ -5582,15 +5729,15 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
    "quality": 1,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
    "stepfun-ai/step-5-preview"
   ],
   "self": false,
@@ -5604,21 +5751,20 @@
   "score": 0.5,
   "pass": false,
   "judge": {
-   "accuracy": 5,
-   "faithfulness": 5,
+   "accuracy": 4,
+   "faithfulness": 4,
    "coverage": 5,
    "depth": 5,
-   "clarity": 4.333333333333333,
-   "usefulness": 4.666666666666667,
-   "verbosity": 4.666666666666667,
-   "instructions": 4.666666666666667,
-   "quality": 0.9618055555555555,
+   "understanding": 5,
+   "writing": 5,
+   "usefulness": 5,
+   "conciseness": 5,
+   "instructions": 5,
+   "quality": 0.9038461538461539,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 64
@@ -5631,22 +5777,22 @@
   "score": 1,
   "pass": true,
   "judge": {
-   "accuracy": 5,
+   "accuracy": 4,
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 4,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
-   "quality": 1,
+   "quality": 0.9230769230769231,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
-  "self": false,
+  "self": true,
   "words": 58
  },
  {
@@ -5661,16 +5807,16 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 4.5,
-   "usefulness": 4.5,
-   "verbosity": 5,
-   "instructions": 4.5,
-   "quality": 0.9635416666666666,
+   "understanding": 4,
+   "writing": 5,
+   "usefulness": 5,
+   "conciseness": 5,
+   "instructions": 4,
+   "quality": 0.9615384615384616,
    "length": "right"
   },
   "judges": [
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 47
@@ -5686,18 +5832,17 @@
    "accuracy": 4,
    "faithfulness": 5,
    "coverage": 5,
-   "depth": 4.666666666666667,
-   "clarity": 4.666666666666667,
-   "usefulness": 4.666666666666667,
-   "verbosity": 4.333333333333333,
+   "depth": 5,
+   "understanding": 5,
+   "writing": 4,
+   "usefulness": 5,
+   "conciseness": 5,
    "instructions": 5,
-   "quality": 0.8993055555555557,
+   "quality": 0.9230769230769231,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 214
@@ -5714,15 +5859,15 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
    "quality": 1,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
    "stepfun-ai/step-5-preview"
   ],
   "self": false,
@@ -5736,21 +5881,20 @@
   "score": 1,
   "pass": true,
   "judge": {
-   "accuracy": 4.333333333333333,
+   "accuracy": 4,
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 4.333333333333333,
-   "usefulness": 4.666666666666667,
-   "verbosity": 4,
+   "understanding": 5,
+   "writing": 4,
+   "usefulness": 5,
+   "conciseness": 4,
    "instructions": 5,
-   "quality": 0.9131944444444443,
+   "quality": 0.9038461538461539,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 184
@@ -5767,18 +5911,18 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
    "quality": 1,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
-  "self": false,
+  "self": true,
   "words": 68
  },
  {
@@ -5793,16 +5937,16 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 4,
    "instructions": 5,
-   "quality": 1,
+   "quality": 0.9807692307692307,
    "length": "right"
   },
   "judges": [
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 97
@@ -5819,17 +5963,16 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
    "quality": 1,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 141
@@ -5843,18 +5986,18 @@
   "pass": true,
   "judge": {
    "accuracy": 5,
-   "faithfulness": 4.5,
+   "faithfulness": 4,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 4,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
-   "quality": 0.9791666666666666,
+   "quality": 0.9423076923076923,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
    "stepfun-ai/step-5-preview"
   ],
   "self": false,
@@ -5872,17 +6015,16 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 4,
    "usefulness": 5,
-   "verbosity": 4.666666666666667,
+   "conciseness": 4,
    "instructions": 5,
-   "quality": 0.9930555555555555,
+   "quality": 0.9615384615384616,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 151
@@ -5899,18 +6041,18 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 4,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
-   "quality": 1,
+   "quality": 0.9807692307692307,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
-  "self": false,
+  "self": true,
   "words": 138
  },
  {
@@ -5925,16 +6067,16 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
    "quality": 1,
    "length": "right"
   },
   "judges": [
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 54
@@ -5951,17 +6093,16 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
    "quality": 1,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 123
@@ -5975,18 +6116,18 @@
   "pass": true,
   "judge": {
    "accuracy": 5,
-   "faithfulness": 4.5,
+   "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 4,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 4,
    "instructions": 5,
-   "quality": 0.9791666666666666,
+   "quality": 0.9615384615384616,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
    "stepfun-ai/step-5-preview"
   ],
   "self": false,
@@ -6004,17 +6145,16 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 4,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 4,
    "instructions": 5,
-   "quality": 1,
+   "quality": 0.9615384615384616,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 156
@@ -6031,18 +6171,18 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 4,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 4,
    "instructions": 5,
-   "quality": 1,
+   "quality": 0.9615384615384616,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
-  "self": false,
+  "self": true,
   "words": 134
  },
  {
@@ -6056,17 +6196,17 @@
    "accuracy": 5,
    "faithfulness": 5,
    "coverage": 5,
-   "depth": 5,
-   "clarity": 5,
-   "usefulness": 5,
-   "verbosity": 5,
+   "depth": 4,
+   "understanding": 5,
+   "writing": 5,
+   "usefulness": 4,
+   "conciseness": 5,
    "instructions": 5,
-   "quality": 1,
+   "quality": 0.9519230769230769,
    "length": "right"
   },
   "judges": [
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 84
@@ -6083,17 +6223,16 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 4,
    "usefulness": 5,
-   "verbosity": 4.666666666666667,
+   "conciseness": 5,
    "instructions": 5,
-   "quality": 0.9930555555555555,
+   "quality": 0.9807692307692307,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 195
@@ -6108,17 +6247,17 @@
   "judge": {
    "accuracy": 5,
    "faithfulness": 5,
-   "coverage": 2.5,
-   "depth": 3.5,
-   "clarity": 5,
-   "usefulness": 3.5,
-   "verbosity": 4,
+   "coverage": 3,
+   "depth": 4,
+   "understanding": 5,
+   "writing": 4,
+   "usefulness": 4,
+   "conciseness": 4,
    "instructions": 5,
-   "quality": 0.8229166666666666,
-   "length": "too_short"
+   "quality": 0.8557692307692307,
+   "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
    "stepfun-ai/step-5-preview"
   ],
   "self": false,
@@ -6132,21 +6271,20 @@
   "score": 1,
   "pass": true,
   "judge": {
-   "accuracy": 5,
+   "accuracy": 4,
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 4,
-   "usefulness": 4.666666666666667,
-   "verbosity": 4,
+   "understanding": 5,
+   "writing": 4,
+   "usefulness": 5,
+   "conciseness": 4,
    "instructions": 5,
-   "quality": 0.9479166666666666,
+   "quality": 0.9038461538461539,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 263
@@ -6162,19 +6300,19 @@
    "accuracy": 5,
    "faithfulness": 5,
    "coverage": 5,
-   "depth": 5,
-   "clarity": 5,
+   "depth": 4,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
-   "quality": 1,
+   "quality": 0.9807692307692307,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
-  "self": false,
+  "self": true,
   "words": 130
  },
  {
@@ -6189,16 +6327,16 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
    "quality": 1,
    "length": "right"
   },
   "judges": [
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 120
@@ -6215,17 +6353,16 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
    "quality": 1,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 64
@@ -6239,18 +6376,18 @@
   "pass": false,
   "judge": {
    "accuracy": 5,
-   "faithfulness": 4.5,
+   "faithfulness": 5,
    "coverage": 5,
-   "depth": 4.5,
-   "clarity": 5,
+   "depth": 5,
+   "understanding": 5,
+   "writing": 4,
    "usefulness": 5,
-   "verbosity": 4.5,
+   "conciseness": 4,
    "instructions": 5,
-   "quality": 0.9583333333333334,
+   "quality": 0.9615384615384616,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
    "stepfun-ai/step-5-preview"
   ],
   "self": false,
@@ -6268,17 +6405,16 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
    "quality": 1,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 79
@@ -6295,18 +6431,18 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
    "quality": 1,
    "length": "right"
   },
   "judges": [
-   "deepseek/deepseek-v4.1-flash-1017",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
-  "self": false,
+  "self": true,
   "words": 74
  },
  {
@@ -6321,16 +6457,16 @@
    "faithfulness": 5,
    "coverage": 5,
    "depth": 5,
-   "clarity": 5,
+   "understanding": 5,
+   "writing": 5,
    "usefulness": 5,
-   "verbosity": 5,
+   "conciseness": 5,
    "instructions": 5,
    "quality": 1,
    "length": "right"
   },
   "judges": [
-   "stepfun-ai/step-5-preview",
-   "gpt-6.1-sol"
+   "stepfun-ai/step-5-preview"
   ],
   "self": false,
   "words": 48
