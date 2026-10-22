@@ -351,8 +351,9 @@ async function launch(site: Site, setup: Setup, testInfo: TestInfo): Promise<Ext
   mkdirSync(env.HOME, { recursive: true });
   const headless = (!WINDOWS && !process.env.DISPLAY) || process.env.E2E_HEADLESS === "1";
   const isExtensionWorker = (worker: Worker) => worker.url().startsWith("chrome-extension://") && new URL(worker.url()).pathname === "/background.js";
-  // Now and then a fresh Chrome never starts the unpacked extension's worker (seen on Windows, about 1 in 25 launches);
-  // nothing in the page can wake it, so the second attempt relaunches with a wiped profile (same path: installHost writes into it).
+  // Now and then a fresh Chrome never starts the unpacked extension's worker (seen on Windows, in bursts, so a relaunch
+  // can fail too). Nothing in a page wakes it (a selection message didn't), so each retry relaunches with a wiped profile
+  // (same path: installHost writes into it).
   const profile = join(dir, "profile");
   let context!: BrowserContext, sw: Worker | undefined;
   for (let attempt = 1; !sw; attempt++) {
@@ -366,12 +367,12 @@ async function launch(site: Site, setup: Setup, testInfo: TestInfo): Promise<Ext
       if (!process.env.E2E_KEEP) removeTestDirectory(dir);
       throw error;
     });
-    sw = context.serviceWorkers().find(isExtensionWorker) ?? await context.waitForEvent("serviceworker", { predicate: isExtensionWorker, timeout: 20_000 }).catch(async error => {
-      await context.close().catch(() => {});
-      if (attempt < 2) { console.warn("[e2e] the extension's service worker did not start; relaunching Chrome once"); return undefined; }
-      if (!process.env.E2E_KEEP) removeTestDirectory(dir);
-      throw error;
-    });
+    sw = context.serviceWorkers().find(isExtensionWorker) ?? await context.waitForEvent("serviceworker", { predicate: isExtensionWorker, timeout: 20_000 }).catch(() => undefined);
+    if (sw) break;
+    await context.close().catch(() => {});
+    if (attempt < 3) { console.warn("[e2e] the extension's service worker did not start; relaunching Chrome"); continue; }
+    if (!process.env.E2E_KEEP) removeTestDirectory(dir);
+    throw new Error("The extension's service worker did not start in 3 launches of Chrome");
   }
   const id = new URL(sw.url()).host;
   const ext = new Ext(context, id, dir, site, setup, hostName);

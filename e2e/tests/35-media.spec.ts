@@ -162,6 +162,10 @@ test.describe("select an area: other behaviour", () => {
     expect(r).toBeLessThan(80); expect(g).toBeLessThan(80); expect(b).toBeLessThan(80); // #222 header
   });
 
+  // A real window, not an emulated viewport: Chrome screenshots its real surface (974x548 for a 1000x700 emulated viewport in
+  // most headless launches), so under emulation the whole-viewport crop came out short. Real users have no emulation.
+  test.describe("real window", () => {
+  test.use({ setup: { flags: {}, config: {}, sync: {}, noHost: false, args: ["--force-device-scale-factor=1", "--window-size=1100,900"] } });
   test("whole-viewport selection (nearest to 'screenshot of the page') matches the viewport size", async ({ ext }) => {
     const page = await serveFixture(ext, "sticky.html");
     await page.evaluate(() => scrollTo(0, 1400));
@@ -171,7 +175,8 @@ test.describe("select an area: other behaviour", () => {
     await panel.input.fill("shot #attach"); await panel.input.press("Enter"); await panel.answer();
     const d = dims(images(ext)[0].data);
     console.log(`[media] whole-viewport box ${w - 4}x${h - 4} css -> crop ${d.w}x${d.h}`);
-    expect(Math.abs(d.w - (w - 4))).toBeLessThanOrEqual(0.05 * w); expect(Math.abs(d.h - (h - 4))).toBeLessThanOrEqual(0.05 * h); // 5%: emulated viewport vs real window surface
+    expect(Math.abs(d.w - (w - 4))).toBeLessThanOrEqual(2); expect(Math.abs(d.h - (h - 4))).toBeLessThanOrEqual(2); // rounding only
+  });
   });
 
   test.describe("provider without images", () => {
