@@ -9,11 +9,11 @@ import { test, expect, REAL, ROOT, type Ext, type Panel, type ProviderId } from 
 // @ts-ignore: plain ESM module shared with the capture server
 import { CASES } from "../../bench/quality/cases.mjs";
 // @ts-ignore
-import { startServer, BASE, RESULTS } from "../../bench/quality/serve.mjs";
+import { startServer, BASE, RESULTS, FIXTURES } from "../../bench/quality/serve.mjs";
 // @ts-ignore
 import { failed } from "../../bench/quality/score.mjs";
 // @ts-ignore
-import { provenance, reusable, validateSelection, orderedTrials } from "../../bench/quality/run-plan.mjs";
+import { provenance, caseFingerprint, reusable, validateSelection, orderedTrials } from "../../bench/quality/run-plan.mjs";
 
 const PROVIDERS = (process.env.BENCH_PROVIDERS ?? "gemini").split(",") as ProviderId[];
 const ONLY = process.env.BENCH_CASES ? new Set(process.env.BENCH_CASES.split(",")) : null;
@@ -107,15 +107,18 @@ for (const provider of PROVIDERS) test(`quality: ${provider}`, async ({ ext }) =
   // This is the deliberate cross-origin fixture, not an external website.
   await ext.context.route(/^http:\/\/localhost:8787\//, route => route.continue());
   // Resume: samples already answered (no error, no provider failure such as a usage limit) are skipped; BENCH_REDO=1 asks everything again.
+  // Each record carries its case's own hash, so editing or adding other cases never re-asks this one (fixtures are built by now).
+  const caseHash = new Map(CASES.map((c: any) => [c.id, caseFingerprint(c, FIXTURES, PROVENANCE.suiteHash)]));
   const good = new Map<string, Set<number>>();
   if (!process.env.BENCH_REDO && existsSync(out)) for (const r of readFileSync(out, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l))) {
-    if (!failed(r) && reusable(r, PROVENANCE, { reuseLegacy: process.env.BENCH_REUSE_LEGACY === "1" })) { if (!good.has(r.id)) good.set(r.id, new Set()); good.get(r.id)!.add(r.sample ?? 0); }
+    if (caseHash.has(r.id) && !failed(r) && reusable(r, { ...PROVENANCE, caseHash: caseHash.get(r.id) }, { reuseLegacy: process.env.BENCH_REUSE_LEGACY === "1" })) { if (!good.has(r.id)) good.set(r.id, new Set()); good.get(r.id)!.add(r.sample ?? 0); }
   }
   const todo = orderedTrials(cases.flatMap((c) => Array.from({ length: SAMPLES }, (_, s) => [c, s] as [any, number]).filter(([, s]) => !good.get(c.id)?.has(s))), SEED) as [any, number][];
+  console.log(`[bench] ${system}: ${todo.length} to ask, ${cases.length * SAMPLES - todo.length} reused`);
   let panel: Panel | undefined;
   let errors = 0, consecutiveErrors = 0;
   for (const [c, sample] of todo) {
-    const rec: any = { ...PROVENANCE, run: RUN, seed: SEED, provider, id: c.id, sample, category: c.category, at: new Date().toISOString(),
+    const rec: any = { ...PROVENANCE, caseHash: caseHash.get(c.id), run: RUN, seed: SEED, provider, id: c.id, sample, category: c.category, at: new Date().toISOString(),
       browserVersion: ext.context.browser()?.version() ?? "unknown", capture: "rendered-markdown+raw", route: HARNESS ? "stub-harness-NOT-quality-evidence" : "isolated-extension-browser" };
     try {
       for (const p of ext.context.pages()) if (!p.url().startsWith("chrome-extension://") && p.url() !== "about:blank") await p.close().catch(() => {});

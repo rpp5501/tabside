@@ -1,6 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { suiteFingerprint, validateSelection, reusable, orderedTrials } from "./run-plan.mjs";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { suiteFingerprint, caseFingerprint, validateSelection, reusable, orderedTrials } from "./run-plan.mjs";
 test("resume invalidates changed fixtures, instructions and implementation while keeping legacy opt-in", () => {
   const cases = [{ id: "x", fullPrompt: "question", tabs: ["x.html"] }];
   const current = { suiteHash: suiteFingerprint(cases, [["cases.mjs", "fixture v1"]]), implementationHash: "one" };
@@ -29,4 +32,23 @@ test("trial order is repeatable and preserves every case/sample", () => {
   assert.notDeepEqual(orderedTrials(input, "a"), orderedTrials(input, "b"));
   assert.equal(orderedTrials(input, "a").length, input.length);
   assert.deepEqual(input.map(([c, s]) => `${c.id}:${s}`).sort(), orderedTrials(input, "a").map(([c, s]) => `${c.id}:${s}`).sort());
+});
+test("an answer survives edits to other cases but not to its own question or pages", () => {
+  const dir = mkdtempSync(join(tmpdir(), "case-hash-"));
+  const page = (n, s) => writeFileSync(join(dir, n), s);
+  page("a.html", '<iframe src="frame.html"></iframe>'); page("frame.html", "v1"); page("other.html", "x"); page("doc.pdf", "%PDF");
+  const c = { id: "a", tabs: ["a.html"], prompt: "q", reference: "r", checks: { contains: ["r"] } };
+  const h = (x, suite = "s1") => caseFingerprint(x, dir, suite);
+  const saved = { suiteHash: "s1", implementationHash: "i", caseHash: h(c) };
+  assert.ok(reusable(saved, { suiteHash: "s2", implementationHash: "i", caseHash: h(c, "s2") }), "another case was added or edited");
+  assert.equal(h({ ...c, reference: "fixed", checks: {} }), h(c), "grading-only fields don't re-ask");
+  assert.notEqual(h({ ...c, prompt: "q2" }), h(c));
+  assert.notEqual(h({ ...c, tabs: ["a.html", "other.html"] }), h(c));
+  page("frame.html", "v2");
+  assert.notEqual(h(c), saved.caseHash, "a page the case's page embeds changed");
+  const pdf = { ...c, tabs: ["doc.pdf"] }, missing = { ...c, tabs: ["nope.html?x=1"] };
+  assert.notEqual(h(pdf, "s1"), h(pdf, "s2"), "PDFs embed a build time, so they follow the suite hash");
+  assert.notEqual(h(missing, "s1"), h(missing, "s2"), "a page that isn't a built fixture follows the suite hash");
+  assert.ok(!reusable({ suiteHash: "s1", implementationHash: "i" }, { suiteHash: "s2", implementationHash: "i", caseHash: h(c) }), "a record from before case hashes needs the same suite");
+  assert.ok(!reusable({ ...saved, implementationHash: "old" }, { ...saved }), "product code still matters");
 });

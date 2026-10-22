@@ -35,10 +35,30 @@ export function validateSelection(cases, ids, samples, providers) {
   const known = new Set(cases.map((c) => c.id));
   if (ids?.some((id) => !known.has(id))) throw new Error("Unknown BENCH_CASES id");
 }
+// What one case puts in front of the AI: the fields the run sends and the built pages it opens, with any fixture files
+// those pages name. Grading-only fields (reference, checks) are left out, so fixing a reference keeps the answers.
+// A PDF embeds its build time, and a page that is not a built fixture can't be hashed, so either falls back to the suite hash.
+export function caseFingerprint(c, fixturesDir, suiteHash) {
+  const names = new Set(readdirSync(fixturesDir)), seen = new Set();
+  const parts = [JSON.stringify([c.id, c.tabs, c.prompt, c.select, c.skill, c.slash])];
+  const add = (name) => {
+    const f = name.split("?")[0];
+    if (seen.has(f)) return;
+    seen.add(f);
+    if (f.endsWith(".pdf") || !names.has(f)) { parts.push(suiteHash); return; }
+    const text = readFileSync(join(fixturesDir, f), "latin1");
+    parts.push(f, hash(text));
+    for (const n of names) if (n !== f && text.includes(n)) add(n);
+  };
+  for (const t of c.tabs ?? []) add(t);
+  return hash(JSON.stringify(parts));
+}
 export function reusable(record, current, { reuseLegacy = false } = {}) {
   if (!record.suiteHash || !record.implementationHash) return reuseLegacy;
+  // A record that carries its case's own hash survives edits to other cases; older records need the whole suite unchanged.
+  const sameCase = record.caseHash && current.caseHash ? record.caseHash === current.caseHash : record.suiteHash === current.suiteHash;
   // An A/B arm's extra helper config must match too (records from before configs ran with none).
-  return record.suiteHash === current.suiteHash && record.implementationHash === current.implementationHash
+  return sameCase && record.implementationHash === current.implementationHash
     && JSON.stringify(record.config ?? {}) === JSON.stringify(current.config ?? {});
 }
 export function orderedTrials(trials, seed) {
