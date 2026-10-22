@@ -95,7 +95,7 @@ async function startSite(): Promise<Site> {
   const bigPdf = process.env.E2E_BIG_PDF ?? BENCH_BOOK;
   const files: Record<string, [string, string]> = {};
   const serve = (prefix: string, dir: string, names: string[]) => names.forEach(n => (files[`/${prefix}/${n}`] = [join(dir, n), "text/html; charset=utf-8"]));
-  serve("site", join(HERE, "site"), ["alpha.html", "beta.html", "canvas.html"]);
+  serve("site", join(HERE, "site"), ["alpha.html", "beta.html", "canvas.html", "media.html"]);
   serve("fx", join(EXTENSION, "test/fixtures"), ["article.html", "no-article.html", "form.html", "long-page.html", "selection.html"]);
   const hits: string[] = []; // "GET /sample.pdf" ... for every request the fixture server saw
   const server: Server = createServer((req, res) => {

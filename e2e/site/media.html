@@ -1,0 +1,8 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Media Gallery</title></head>
+<body>
+  <h1>Lecture recording</h1>
+  <!-- Like an LMS media gallery: the player lives in an embedded frame and its slide is pixels, not page text. -->
+  <iframe width="800" height="450" srcdoc="<canvas id=c width=800 height=450></canvas><script>const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,800,450);x.strokeStyle='red';x.lineWidth=6;x.beginPath();x.moveTo(100,100);x.lineTo(400,300);x.stroke()</script>"></iframe>
+  <p>From the course media gallery.</p>
+</body></html>

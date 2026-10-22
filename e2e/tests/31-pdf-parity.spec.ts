@@ -466,18 +466,21 @@ test("scanned / image-only PDF: pages are rendered as images with [p. N] labels,
   const text = lastText(ext);
   const labels = imageLabels(ext);
   console.log(`[pdf31] scanned: images=${images(ext).length} labels=${JSON.stringify(labels)}; doc chip=${JSON.stringify(await panel.page.locator(".doc-ready-chip").first().innerText().catch(() => ""))}`);
-  expect(text).toMatch(/scanned \(no text layer\) and attached below as images/);
+  expect(text).toMatch(/Scanned pages 1, 2 \(no text layer\) of .* are attached below as images/);
   expect(text).not.toMatch(/OCR not supported/);
   expect(labels.slice(0, 2)).toEqual(["[p. 1]", "[p. 2]"]);
   expect(images(ext).length, "2 page images + the viewer screenshot").toBe(3);
   // The panel itself only says "Converted: ... (2 pages)": the model is told the PDF is scanned, the user is not.
   expect.soft(await everything(panel), "panel UI never tells the user the PDF has no text layer").toMatch(/scanned|no text|image/i);
 });
-test("scanned 10-page PDF: at most 6 page images per message, a named page is what gets sent, the model is told how to ask for more", async ({ ext }) => {
+test("scanned 10-page PDF: at most 6 images per message, a named page is what gets sent, the model is told how to ask for more", async ({ ext }) => {
   const { panel } = await openWithPanel(ext, `${origin}/files/scan10.pdf`);
   await panel.askTimed("summarize this");
-  expect(imageLabels(ext).filter(l => /^\[p\. \d+\]$/.test(l)).length).toBe(6);
-  expect(lastText(ext)).toMatch(/At most 6 page images/);
+  // One image budget per prompt: the viewer screenshot takes one of the 6 places.
+  expect(images(ext).length).toBe(6);
+  expect(imageLabels(ext).filter(l => /^\[p\. \d+\]$/.test(l)).length).toBe(5);
+  expect(lastText(ext)).toMatch(/At most 5 page images/);
+  expect(lastText(ext)).toMatch(/ask the user to name the page/);
   await panel.askTimed("what is on page 8?");
   expect(imageLabels(ext)).toContain("[p. 8]");
   expect(imageLabels(ext)).not.toContain("[p. 1]");
