@@ -1,0 +1,20 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { BUILTIN_SKILLS, loadSkills } from "../skills.js";
+
+test("built-in skills have unique ids, a name, and a prompt or (for answer styles) instructions", () => {
+  assert.equal(new Set(BUILTIN_SKILLS.map((s) => s.id)).size, BUILTIN_SKILLS.length);
+  for (const s of BUILTIN_SKILLS) {
+    assert.ok(s.name, s.id);
+    assert.ok(s.style ? s.instructions?.length > 50 : s.prompt?.length > 20, s.id);
+  }
+});
+
+test("Practice on new problems and Review this draft are offered next to the skills they extend", async () => {
+  const ids = (await loadSkills()).map((s) => s.id);
+  assert.ok(ids.indexOf("transfer") === ids.indexOf("refresher") + 1);
+  assert.ok(ids.indexOf("review") === ids.indexOf("humanize") + 1);
+  const review = BUILTIN_SKILLS.find((s) => s.id === "review").prompt;
+  assert.ok(review.endsWith("\n\n{selection}"), "text typed before the slash is what gets reviewed");
+  assert.match(BUILTIN_SKILLS.find((s) => s.id === "transfer").prompt, /Never state the general principle before I try it/);
+});
