@@ -342,7 +342,6 @@ async function launch(site: Site, setup: Setup, testInfo: TestInfo): Promise<Ext
     chmodSync(host, 0o755);
   }
 
-  const profile = join(dir, "profile");
   // A sanitized environment: nothing from the caller's shell (tokens, API keys) reaches the browser or the helper.
   const env: Record<string, string> = { PATH: process.env.PATH ?? "", HOME: join(dir, "home"), DISPLAY: process.env.DISPLAY ?? "", XAUTHORITY: process.env.XAUTHORITY ?? "", LANG: "C.UTF-8", TMPDIR: dir, XDG_RUNTIME_DIR: dir, TMP: dir, TEMP: dir, LOCALAPPDATA: localAppData };
   if (WINDOWS) Object.assign(env, { SystemRoot: process.env.SystemRoot ?? "C:\\Windows", WINDIR: process.env.WINDIR ?? "C:\\Windows", ComSpec: process.env.ComSpec ?? "C:\\Windows\\System32\\cmd.exe", USERPROFILE: env.HOME, APPDATA: join(dir, "appdata") });
@@ -351,21 +350,29 @@ async function launch(site: Site, setup: Setup, testInfo: TestInfo): Promise<Ext
     ...(process.env.HOMEDRIVE ? { HOMEDRIVE: process.env.HOMEDRIVE, HOMEPATH: process.env.HOMEPATH ?? "" } : {}) });
   mkdirSync(env.HOME, { recursive: true });
   const headless = (!WINDOWS && !process.env.DISPLAY) || process.env.E2E_HEADLESS === "1";
-  const context = await chromium.launchPersistentContext(profile, {
-    // No viewport emulation when the test forces a device scale factor: emulation would override it.
-    headless: false, env, viewport: setup.args.some(a => a.startsWith("--force-device-scale-factor")) ? null : { width: 1000, height: 700 },
-    args: [`--disable-extensions-except=${extension}`, `--load-extension=${extension}`, "--no-first-run", "--no-default-browser-check", "--disable-background-timer-throttling", "--disable-renderer-backgrounding", "--disable-backgrounding-occluded-windows",
-      ...(headless ? ["--headless=new"] : []), ...setup.args],
-  }).catch(error => {
-    if (!process.env.E2E_KEEP) removeTestDirectory(dir);
-    throw error;
-  });
   const isExtensionWorker = (worker: Worker) => worker.url().startsWith("chrome-extension://") && new URL(worker.url()).pathname === "/background.js";
-  const sw = context.serviceWorkers().find(isExtensionWorker) ?? await context.waitForEvent("serviceworker", { predicate: isExtensionWorker, timeout: 20_000 }).catch(async error => {
-    await context.close().catch(() => {});
-    if (!process.env.E2E_KEEP) removeTestDirectory(dir);
-    throw error;
-  });
+  // Now and then a fresh Chrome never starts the unpacked extension's worker (seen on Windows, about 1 in 25 launches);
+  // nothing in the page can wake it, so the second attempt relaunches with a wiped profile (same path: installHost writes into it).
+  const profile = join(dir, "profile");
+  let context!: BrowserContext, sw: Worker | undefined;
+  for (let attempt = 1; !sw; attempt++) {
+    if (attempt > 1) rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    context = await chromium.launchPersistentContext(profile, {
+      // No viewport emulation when the test forces a device scale factor: emulation would override it.
+      headless: false, env, viewport: setup.args.some(a => a.startsWith("--force-device-scale-factor")) ? null : { width: 1000, height: 700 },
+      args: [`--disable-extensions-except=${extension}`, `--load-extension=${extension}`, "--no-first-run", "--no-default-browser-check", "--disable-background-timer-throttling", "--disable-renderer-backgrounding", "--disable-backgrounding-occluded-windows",
+        ...(headless ? ["--headless=new"] : []), ...setup.args],
+    }).catch(error => {
+      if (!process.env.E2E_KEEP) removeTestDirectory(dir);
+      throw error;
+    });
+    sw = context.serviceWorkers().find(isExtensionWorker) ?? await context.waitForEvent("serviceworker", { predicate: isExtensionWorker, timeout: 20_000 }).catch(async error => {
+      await context.close().catch(() => {});
+      if (attempt < 2) { console.warn("[e2e] the extension's service worker did not start; relaunching Chrome once"); return undefined; }
+      if (!process.env.E2E_KEEP) removeTestDirectory(dir);
+      throw error;
+    });
+  }
   const id = new URL(sw.url()).host;
   const ext = new Ext(context, id, dir, site, setup, hostName);
   try {

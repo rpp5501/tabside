@@ -349,3 +349,11 @@ test("native failure clears ownership and pending requests before reconnect", as
   await h.complete(h.requests("close_session").at(-1));
   assert.equal(h.timers.size, 1, "no pending request from the dead helper blocks idle shutdown");
 });
+
+test("a panel's close_session still reaches the helper when the panel disconnects in the same tick (pagehide)", async () => {
+  const h = harness(); const panel = h.connect(); await flush();
+  await h.start(panel);
+  panel.onMessage.emit({ type: "close_session", sessionId: "chat" });
+  panel.disconnect(); await flush();
+  assert.deepEqual(h.requests("close_session").map(m => m.sessionId), ["chat"], "closed exactly once, not dropped by both paths");
+});

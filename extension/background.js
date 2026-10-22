@@ -198,7 +198,8 @@ async function sendToHelper(msg, expectedPort, origin = null) {
   try {
     await nativeReady;
     if (nativePort !== port) throw new Error("Helper disconnected");
-    if (origin && (!panelPorts.has(origin) || (isAcquisition(msg) && latestAcquisitions.get(origin) !== msg.requestId))) {
+    // A departing panel's close_session still goes out: its disconnect cleanup skipped the session because this close was pending.
+    if (origin && msg.type !== "close_session" && (!panelPorts.has(origin) || (isAcquisition(msg) && latestAcquisitions.get(origin) !== msg.requestId))) {
       pendingOperations.delete(msg.requestId);
       if (!panelPorts.size) scheduleIdle();
       return;

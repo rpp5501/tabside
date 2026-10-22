@@ -25,7 +25,9 @@ const baseline = (ext: Ext): Baseline => ({ nm: ext.nm().length, agent: ext.agen
 
 function record(group: string, sample: number, name: string, value: number, unit = "ms") {
   expect(Number.isFinite(value), `${group}: ${name} is finite`).toBe(true);
-  expect(value, `${group}: ${name} is nonnegative (clock/order invariant)`).toBeGreaterThanOrEqual(0);
+  // (epoch) values subtract Date.now taken in Chrome from Date.now taken in another process. On Windows Chrome's clock
+  // moves in 15.6 ms system ticks while Node's is precise, so the two can disagree by up to a tick (seen: -1 and -7 ms).
+  expect(value, `${group}: ${name} is nonnegative (clock/order invariant)`).toBeGreaterThanOrEqual(name.endsWith("(epoch)") ? -16 : 0);
   metric(group, `${name} / sample ${sample}`, value, unit);
   let values = series.get(group);
   if (!values) series.set(group, values = new Map());
