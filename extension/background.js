@@ -14,6 +14,10 @@ chrome.sidePanel
 // Right-click "Ask AI" on selected text, as in Gemini in Chrome: open the panel with the selection ready to ask about.
 chrome.runtime.onInstalled.addListener(() => {
   chrome.contextMenus.create({ id: "ask-selection", title: "Ask AI about \"%s\"", contexts: ["selection"] });
+  // Chrome injects content scripts only into pages loaded later, so a selection on an already open tab went unseen.
+  chrome.tabs.query({}).then((tabs) => {
+    for (const t of tabs) chrome.scripting.executeScript({ target: { tabId: t.id, allFrames: true }, files: ["selection.js"] }).catch(() => {});
+  }, () => {});
 });
 chrome.contextMenus.onClicked.addListener((info, tab) => {
   if (info.menuItemId !== "ask-selection" || !tab) return;

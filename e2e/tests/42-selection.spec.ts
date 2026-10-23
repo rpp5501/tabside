@@ -22,7 +22,8 @@ test("selected text on the current tab shows as a chip, goes with the next quest
   expect(sent).toContain('"""\nquick brown fox\n"""');
   expect(sent).toContain("what animal is this?");
   await expect(chip).toHaveCount(0); // used once
-  await expect(panel.user.last()).toHaveText(/^what animal is this\?/); // the bubble shows what was typed
+  await expect(panel.user.last().locator(".msg-text")).toHaveText("what animal is this?"); // the bubble shows what was typed
+  await expect(panel.user.last().locator(".msg-quote")).toHaveText("“quick brown fox”"); // and the selection it went with
   await panel.askTimed("and now?");
   expect(ext.prompts().at(-1)!.blocks.map((b: any) => b.text ?? "").join("\n")).not.toContain("quick brown fox");
 

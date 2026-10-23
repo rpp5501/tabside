@@ -399,7 +399,7 @@ function setEmpty(text) {
   messagesEl.replaceChildren(text ? el("div", "empty", text) : "");
 }
 
-function addUser(text, attachments) {
+function addUser(text, attachments, quote, index) {
   stickyScroll(() => {
     messagesEl.querySelector(".empty")?.remove();
     const bubble = el("div", "msg user");
@@ -425,9 +425,15 @@ function addUser(text, attachments) {
       }
       bubble.append(attsEl);
     }
+    if (quote) { // the selected text it was sent with, as in Gemini in Chrome
+      const q = el("div", "msg-quote", `“${quote.replace(/\s+/g, " ")}”`);
+      q.title = quote.slice(0, 1000);
+      bubble.append(q);
+    }
     if (text) {
       bubble.append(el("div", "msg-text", text));
     }
+    if (index !== undefined) addMsgAction(bubble, "Edit", "Edit this message in a new branch", () => forkChat(index, text));
     messagesEl.append(bubble);
   });
 }
@@ -444,10 +450,38 @@ function assistant() {
   return state.cur;
 }
 
+// ---- edit and fork: a branch is a new chat holding the earlier messages; the model gets them once, as a transcript ----
+// No provider can rewind its own session to an earlier message, so this works the same for every one of them.
+const CARRY_CHARS = 60_000;
+const transcript = (messages) => {
+  const t = messages.map((m) => `${m.role === "user" ? "User" : "Assistant"}: ${m.text}`).join("\n\n");
+  return t.length > CARRY_CHARS ? `[earlier messages cut]\n${t.slice(-CARRY_CHARS)}` : t;
+};
+// Copy, Fork, Edit and Continue share one row under the message, so they cost one line of height.
+const actionRow = (bubble) => bubble.querySelector(":scope > .msg-actions") ?? bubble.appendChild(el("div", "msg-actions"));
+function addMsgAction(bubble, label, aria, onclick) {
+  const btn = el("button", "msg-action", label);
+  btn.type = "button";
+  btn.setAttribute("aria-label", aria);
+  btn.onclick = onclick;
+  actionRow(bubble).append(btn);
+}
+function forkChat(upTo, draft) { // messages [0, upTo) go into the branch; draft, if any, into the composer
+  if (state.running || !state.currentChat) return;
+  const src = state.currentChat, kept = src.messages.slice(0, upTo).map((m) => ({ ...m }));
+  newChat();
+  Object.assign(state.currentChat, { title: `${src.title || "Chat"} (branch)`, messages: kept, docUrl: src.docUrl ?? null, styles: src.styles });
+  if (kept.length) state.currentChat.carry = transcript(kept);
+  state.docUrl = state.currentChat.docUrl;
+  renderStyles();
+  if (kept.length) { messagesEl.replaceChildren(); renderMessages(kept); void saveCurrentChat(); }
+  if (draft !== undefined) { input.value = draft; autosize(); updateSendEnabled(); input.focus(); }
+}
+
 const CONTINUE_PROMPT = "Continue exactly where your last reply stopped, without repeating any of it.";
 let continueBtn = null; // only the latest stopped reply can be continued
 function addContinue(bubble) {
-  const btn = continueBtn = el("button", "msg-copy msg-continue", "Continue");
+  const btn = continueBtn = el("button", "msg-action msg-continue", "Continue");
   btn.type = "button";
   btn.setAttribute("aria-label", "Continue the answer where it stopped");
   btn.onclick = () => {
@@ -458,7 +492,7 @@ function addContinue(bubble) {
     input.value = draft;
     autosize();
   };
-  bubble.append(btn);
+  actionRow(bubble).append(btn);
 }
 
 // Copy whole answer: same feedback as the code block's .code-copy, on the finished message.
@@ -482,7 +516,7 @@ function addCopyAnswer(bubble, text) {
       } catch {}
     });
   };
-  bubble.append(btn);
+  actionRow(bubble).append(btn);
 }
 
 function addPart(node) {
@@ -611,9 +645,17 @@ function turnDone(m) {
     saveCurrentChat();
   }
   state.cur?.el.removeAttribute("aria-busy");
-  if (state.cur?.allRawText) addCopyAnswer(state.cur.el, state.cur.allRawText);
-  // A reply that stopped early (Stop, an error, the length limit) can be picked up where it left off, as in the Claude app.
-  if (state.cur?.allRawText && m.stopReason !== "end_turn" && state.sessionId) addContinue(state.cur.el);
+  if (m.stopReason !== "error" && state.currentChat?.carry) { delete state.currentChat.carry; saveCurrentChat(); } // the session has it now
+  const cur = state.cur;
+  if (cur?.allRawText) stickyScroll(() => { // the buttons must not push a followed transcript off the bottom
+    addCopyAnswer(cur.el, cur.allRawText);
+    if (state.currentChat) {
+      const i = state.currentChat.messages.length - 1;
+      addMsgAction(cur.el, "Fork", "Continue from here in a new branch", () => forkChat(i + 1));
+    }
+    // A reply that stopped early (Stop, an error, the length limit) can be picked up where it left off, as in the Claude app.
+    if (m.stopReason !== "end_turn" && state.sessionId) addContinue(cur.el);
+  });
   state.cur = null;
   setRunning(false);
 }
@@ -938,9 +980,19 @@ async function openChat(chat) {
 
   // Re-render messages
   messagesEl.replaceChildren();
-  for (const msg of chat.messages || []) {
+  renderMessages(chat.messages || []);
+  if (!chat.messages?.length) {
+    setEmpty("No messages in this chat.");
+  } else {
+    messagesEl.querySelector(".empty")?.remove();
+  }
+  updateSendEnabled();
+}
+
+function renderMessages(messages) {
+  messages.forEach((msg, i) => {
     if (msg.role === "user") {
-      addUser(msg.text, msg.attachments);
+      addUser(msg.text, msg.attachments, msg.quote, i);
     } else if (msg.role === "assistant") {
       const bubble = el("div", "msg assistant");
       bubble.setAttribute("aria-label", "Assistant");
@@ -949,15 +1001,10 @@ async function openChat(chat) {
       mdDiv.append(renderMarkdown(msg.text, { docUrl: state.docUrl }));
       bubble.append(mdDiv);
       if (msg.text) addCopyAnswer(bubble, msg.text);
+      addMsgAction(bubble, "Fork", "Continue from here in a new branch", () => forkChat(i + 1));
       messagesEl.append(bubble);
     }
-  }
-  if (!chat.messages?.length) {
-    setEmpty("No messages in this chat.");
-  } else {
-    messagesEl.querySelector(".empty")?.remove();
-  }
-  updateSendEnabled();
+  });
 }
 
 // ---- sessions ----
@@ -2049,6 +2096,7 @@ async function submit() {
   const view = isSharingScreen ? null : await captureActiveView();
   if (view?.attachment) processed.push(view.attachment);
 
+  const quote = state.selection?.text;
   if (state.currentChat) {
     const isFirstUserMsg = !state.currentChat.messages.some((m) => m.role === "user");
     if (isFirstUserMsg && text) {
@@ -2058,13 +2106,14 @@ async function submit() {
       role: "user",
       text,
       attachments: processed.map((a) => ({ name: a.name, kind: a.kind })),
+      ...(quote ? { quote } : {}),
       time: Date.now(),
     });
     state.currentChat.updatedAt = Date.now();
     saveCurrentChat();
   }
 
-  addUser(text, processed);
+  addUser(text, processed, quote, state.currentChat ? state.currentChat.messages.length - 1 : undefined);
   setRunning(true);
 
   const msg = { type: "prompt", text: view?.attachment ? `${text}\n\n(${view.note})` : text };
@@ -2074,6 +2123,10 @@ async function submit() {
     msg.text = `The user selected this text on the page ${JSON.stringify(tab?.title ?? "")} (tab ${state.selection.tabId}):\n"""\n${state.selection.text}\n"""\n\n${msg.text}`;
     state.selection = null;
     renderSelection();
+  }
+  if (state.currentChat?.carry) { // a branch: the model hasn't seen the earlier messages yet
+    msg.typed ??= text;
+    msg.text = `<earlier-conversation>\nThis chat continues an earlier conversation. Its messages so far, oldest first:\n${state.currentChat.carry}\n</earlier-conversation>\n\n${msg.text}`;
   }
   if (view?.page) msg.pdfPage = view.page;
   if (state.chips.size) {

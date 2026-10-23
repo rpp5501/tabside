@@ -264,7 +264,7 @@ body.controls-collapsed :is(#providers, .settings-bar) { display: none !importan
   font-size: 12px;
   text-transform: lowercase;
 }
-.code-copy, .msg-copy {
+.code-copy, .msg-copy, .msg-action {
   background: transparent;
   border: 1px solid transparent;
   border-radius: 4px;
@@ -277,12 +277,13 @@ body.controls-collapsed :is(#providers, .settings-bar) { display: none !importan
   cursor: pointer;
   margin-left: auto;
 }
-.code-copy:hover, .msg-copy:hover {
+.code-copy:hover, .msg-copy:hover, .msg-action:hover {
   color: var(--fg);
   border-color: var(--border);
   background: var(--bg);
 }
-.msg-copy { align-self: flex-start; margin: 2px 0 0; }
+.msg-actions { display: flex; flex-wrap: wrap; gap: 4px; align-self: flex-start; }
+.msg-copy, .msg-action { margin: 2px 0 0; }
 
 :is(.md, .msg.assistant) pre {
   margin: 0 0 8px;
@@ -743,3 +744,4 @@ details.thinking div { white-space: pre-wrap; margin-top: 4px; padding-left: 8px
   padding: 24px;
   font-size: 12px;
 }
+.msg-quote { font-size: 0.85em; opacity: 0.8; border-left: 3px solid var(--border); padding: 2px 8px; margin-bottom: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
