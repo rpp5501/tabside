@@ -69,6 +69,14 @@ test("Stop mid-stream cancels the turn at the agent and the chat keeps working",
   expect(ext.agent("session/cancel")).toHaveLength(1);
   expect(ext.nm("turn_done", "out").at(-1)!.msg.stopReason).toBe("cancelled");
   await expect(panel.assistant.last()).not.toHaveAttribute("aria-busy", "true");
+  // Continue picks the stopped reply up in the same chat, and keeps the user's draft in the composer.
+  await panel.input.fill("my draft");
+  await panel.press(panel.assistant.last().getByRole("button", { name: "Continue the answer where it stopped" }));
+  await expect.poll(() => ext.prompts().at(-1)?.text ?? "").toContain("Continue exactly where your last reply stopped");
+  await expect(panel.input).toHaveValue("my draft");
+  await expect(panel.send).toBeVisible();
+  await expect(panel.page.locator(".msg-continue")).toHaveCount(0); // the old button went, and the continued reply finished normally
+  await panel.input.fill("");
   // The same session answers the next question.
   const a = await panel.askTimed("after stop");
   expect(a.text).toContain("after stop");

@@ -444,6 +444,23 @@ function assistant() {
   return state.cur;
 }
 
+const CONTINUE_PROMPT = "Continue exactly where your last reply stopped, without repeating any of it.";
+let continueBtn = null; // only the latest stopped reply can be continued
+function addContinue(bubble) {
+  const btn = continueBtn = el("button", "msg-copy msg-continue", "Continue");
+  btn.type = "button";
+  btn.setAttribute("aria-label", "Continue the answer where it stopped");
+  btn.onclick = () => {
+    if (state.running) return;
+    const draft = input.value; // submit() takes the composer text synchronously; the user's draft comes back after
+    input.value = CONTINUE_PROMPT;
+    void submit();
+    input.value = draft;
+    autosize();
+  };
+  bubble.append(btn);
+}
+
 // Copy whole answer: same feedback as the code block's .code-copy, on the finished message.
 function addCopyAnswer(bubble, text) {
   const btn = el("button", "msg-copy", "Copy");
@@ -595,6 +612,8 @@ function turnDone(m) {
   }
   state.cur?.el.removeAttribute("aria-busy");
   if (state.cur?.allRawText) addCopyAnswer(state.cur.el, state.cur.allRawText);
+  // A reply that stopped early (Stop, an error, the length limit) can be picked up where it left off, as in the Claude app.
+  if (state.cur?.allRawText && m.stopReason !== "end_turn" && state.sessionId) addContinue(state.cur.el);
   state.cur = null;
   setRunning(false);
 }
@@ -1898,6 +1917,8 @@ async function startScreenShare() {
     }
     setSharingScreenActive(true);
   } catch (err) {
+    // Dismissing Chrome's picker is a choice, not a failure: no fallback tab, no error.
+    if (err?.name === "NotAllowedError" && /by user/i.test(err.message)) return setSharingScreenActive(false);
     console.warn("Direct getDisplayMedia failed, falling back to share.html:", err);
     if (!isMock && globalThis.chrome?.tabs?.create) {
       try {
@@ -1998,6 +2019,7 @@ async function submit() {
   if ((!text && !hasAtts && !isSharingScreen) || state.running || (!state.sessionId && !state.sessionPending)) return;
 
   const rawAtts = [...state.attachments];
+  continueBtn?.remove(); continueBtn = null;
   input.value = "";
   autosize();
   closeMention();

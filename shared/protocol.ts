@@ -69,7 +69,7 @@ export type HelperToPanel =
   | { type: "tool_status"; sessionId: string; callId: string; title: string; status: "running" | "done" | "failed" }
   | { type: "permission_request"; requestId: string; sessionId: string; title: string; detail?: string }
   | { type: "tool_call"; sessionId: string; callId: string; tool: BrowserToolName; args: Record<string, unknown> } // extension must answer with tool_result
-  | { type: "turn_done"; sessionId: string; stopReason: "end_turn" | "cancelled" | "error" }
+  | { type: "turn_done"; sessionId: string; stopReason: "end_turn" | "cancelled" | "error" | "max_tokens" } // max_tokens: cut off at the length limit
   | { type: "error"; sessionId?: string; requestId?: string; message: string };
 
 // ---- browser tools (MCP server "browser" in the helper; executed by the extension) ----

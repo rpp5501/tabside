@@ -791,7 +791,7 @@ export class Helper {
       if ((result as { _meta?: unknown })._meta) {
         process.stderr.write(`[prompt_meta] ${JSON.stringify((result as { _meta?: unknown })._meta)}\n`);
       }
-      this.send({ type: "turn_done", sessionId: msg.sessionId, stopReason: result.stopReason === "cancelled" || session.closing ? "cancelled" : "end_turn" });
+      this.send({ type: "turn_done", sessionId: msg.sessionId, stopReason: result.stopReason === "cancelled" || session.closing ? "cancelled" : result.stopReason === "max_tokens" ? "max_tokens" : "end_turn" });
     } catch (error) {
       this.send({ type: "error", sessionId: msg.sessionId, message: prompt ? `${session.adapter.provider} prompt failed: ${(error as Error).message}. Start a new session if the adapter disconnected.` : (error as Error).message });
       this.send({ type: "turn_done", sessionId: msg.sessionId, stopReason: "error" });
