@@ -225,11 +225,12 @@ function renderSummary() {
 $("controls-toggle")?.addEventListener("click", () => setCollapsed(!document.body.classList.contains("controls-collapsed")));
 
 // ---- zoom: trackpad pinch (Chrome sends it as wheel + ctrlKey), Ctrl +/-/0; the side panel has no browser zoom of its own ----
+// Only the conversation scales: the header and the composer keep their size.
 const ZOOM_KEY = "panelZoom", ZOOM_MIN = 0.7, ZOOM_MAX = 2;
 let zoom = 1, zoomSave = 0;
 function setZoom(z, save = true) {
   zoom = Math.round(Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, z)) * 100) / 100;
-  document.documentElement.style.zoom = zoom === 1 ? "" : String(zoom);
+  messagesEl.style.zoom = zoom === 1 ? "" : String(zoom);
   if (!save) return;
   clearTimeout(zoomSave); // a pinch is dozens of events: store once it settles
   zoomSave = setTimeout(() => Promise.resolve(isMock ? localStorage.setItem(ZOOM_KEY, String(zoom)) : chrome.storage?.local?.set({ [ZOOM_KEY]: zoom })).catch(() => {}), 300);

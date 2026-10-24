@@ -446,15 +446,19 @@ test("new chat while streaming cancels the turn; late chunks do not appear in th
   await expect(panel.page.locator("#settings select").first()).toHaveValue("claude-large"); // chosen model survives New chat
 });
 
-test("zoom: trackpad pinch (ctrl + wheel) and Ctrl +/-/0 scale the panel, and the level is remembered", async ({ ext }) => {
+test("zoom: trackpad pinch (ctrl + wheel) and Ctrl +/-/0 scale the conversation only, and the level is remembered", async ({ ext }) => {
   const panel = await ext.openPanel();
   await panel.ready();
-  const zoom = () => panel.page.evaluate(() => Number(document.documentElement.style.zoom || 1));
+  const zoom = () => panel.page.evaluate(() => Number(document.getElementById("messages")!.style.zoom || 1));
+  const chrome = () => panel.page.evaluate(() => ["header", "#composer"].map(s => document.querySelector(s)!.getBoundingClientRect().height));
+  const before = await chrome();
   await panel.page.mouse.move(100, 200);
   await panel.page.keyboard.down("Control");
   await panel.page.mouse.wheel(0, -50); // pinch out
   await panel.page.keyboard.up("Control");
   await expect.poll(zoom).toBeGreaterThan(1.2);
+  expect(await chrome()).toEqual(before); // header and composer keep their size
+  expect(await panel.page.evaluate(() => document.documentElement.style.zoom)).toBe("");
   await panel.page.evaluate(() => window.scrollTo(0, 0));
   await panel.page.waitForTimeout(500); // saved once the pinch settles
   await panel.page.reload(); await panel.ready();
