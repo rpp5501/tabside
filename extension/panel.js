@@ -189,10 +189,16 @@ async function saveConfigs(provider, options) {
 }
 
 // ---- session settings bar ----
+// An On/Off option (Claude's Fast mode) is a toggle button, not a two-item menu.
+const isToggle = (opt) => opt.options?.length === 2 && opt.options.every((c) => c.value === "on" || c.value === "off");
+// Used until the user picks something: Sonnet 5.5 at medium effort, tools approved by Claude's auto mode.
+const FIRST_RUN_CONFIG = { claude: { model: "sonnet", effort: "medium", mode: "auto" } };
+
 function getOptionRank(opt) {
   const cat = opt.category?.toLowerCase() || "";
   const id = opt.id?.toLowerCase() || "";
   if (cat === "model" || id === "model") return 1;
+  if (isToggle(opt)) return 1.5;
   if (cat === "thought_level" || id === "thought_level" || id === "reasoning" || id === "reasoning_effort" || id === "effort") return 2;
   if (cat === "mode" || id === "mode") return 3;
   return 4;
@@ -273,14 +279,36 @@ function renderSettings() {
       const label = el("label", "setting-label", labelText);
       label.setAttribute("for", selectId);
 
+      if (isToggle(opt)) {
+        const on = (state.pendingConfig.get(opt.id) ?? opt.currentValue) === "on";
+        const btn = el("button", "setting-toggle", opt.name || opt.id);
+        btn.type = "button";
+        btn.id = selectId;
+        btn.title = opt.description || labelText;
+        btn.setAttribute("aria-pressed", String(on));
+        btn.disabled = state.pendingConfig.has(opt.id);
+        btn.onclick = () => {
+          const val = on ? "off" : "on";
+          state.pendingConfig.set(opt.id, val);
+          btn.disabled = true;
+          saveConfigs(state.provider, { [opt.id]: val });
+          send({ type: "set_config", sessionId: state.sessionId, optionId: opt.id, value: val });
+        };
+        return el("div", "setting-group", btn);
+      }
+
       const select = el("select", "setting-select");
       select.id = selectId;
       select.setAttribute("aria-label", labelText);
 
+      let older = null; // Claude's dated ids (claude-opus-4-8) are older models; the bare aliases are the current ones
       for (const choice of opt.options || []) {
         const o = el("option", "", choice.name);
         o.value = choice.value;
-        select.append(o);
+        if (/^claude-.*\d/.test(choice.value) && getOptionRank(opt) === 1) {
+          if (!older) { older = el("optgroup"); older.label = "Older models"; select.append(older); }
+          older.append(o);
+        } else select.append(o);
       }
       select.value = state.pendingConfig.get(opt.id) ?? opt.currentValue;
 
@@ -313,7 +341,7 @@ async function handleSessionConfig(m) {
     const savedValues = await getSavedConfigs(provider, state.configOptions);
     if (m.sessionId !== state.sessionId || provider !== state.provider) return;
     for (const opt of state.configOptions) {
-      const saved = savedValues[`config:${provider}:${opt.id}`];
+      const saved = savedValues[`config:${provider}:${opt.id}`] ?? FIRST_RUN_CONFIG[provider]?.[opt.id];
       if (saved && saved !== opt.currentValue && opt.options?.some((o) => o.value === saved)) {
         state.pendingConfig.set(opt.id, saved);
         send({ type: "set_config", sessionId: state.sessionId, optionId: opt.id, value: saved });

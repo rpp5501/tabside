@@ -32,6 +32,19 @@ test("the settings bar lists the agent's options, a change reaches the agent and
   expect(a.text).toContain("echo(claude claude-large high)");
 });
 
+test("an On/Off option (Claude's Fast mode) is a toggle button beside the model, and a press reaches the agent", async ({ ext }) => {
+  const panel = await ext.openPanel();
+  await panel.ready();
+  const fast = panel.page.getByRole("button", { name: "Fast mode" });
+  await expect(fast).toHaveAttribute("aria-pressed", "false");
+  await panel.press(fast);
+  await expect(panel.page.getByRole("button", { name: "Fast mode" })).toHaveAttribute("aria-pressed", "true");
+  await expect(panel.page.getByRole("button", { name: "Fast mode" })).toBeEnabled();
+  expect(ext.agent("session/set_config_option").map(r => [r.params.configId, r.params.value])).toEqual([["fast", "on"]]);
+  expect(await stored(ext, "config:claude:fast")).toBe("on");
+  expect(panel.errors).toEqual([]);
+});
+
 test("saved choices are per provider and applied automatically to the next session of that provider", async ({ ext }) => {
   const panel = await ext.openPanel();
   await panel.ready();

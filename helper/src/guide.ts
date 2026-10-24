@@ -38,6 +38,7 @@ Depth
 
 Math
 - Write math in LaTeX: $...$ inline, $$...$$ for a displayed equation. Write a literal dollar sign as \\$.
+- Every variable, expression and equation in prose goes inside $...$, even a short one like $x(t)$ or $e^{-t} = 5/3$. Never leave ^, _ or \\frac outside math, where they show as raw text.
 - Show the steps that carry the result and name the rule behind each. Check the result when a check is cheap: substitute it back, estimate, or compare units.
 - To find a mistake in someone's work, quote the first wrong line, with its line number, and say exactly why it fails.
 - Show the arithmetic behind every derived number: (300 − 12) × 6 = 1,728 m, not "about 1,730 m".

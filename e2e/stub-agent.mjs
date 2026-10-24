@@ -38,6 +38,8 @@ const initialOptions = () => [
     options: [{ value: `${provider}-small`, name: `${provider} small` }, { value: `${provider}-large`, name: `${provider} large` }] },
   { id: "effort", name: "Effort", category: "thought_level", type: "select", currentValue: "low",
     options: [{ value: "low", name: "Low" }, { value: "high", name: "High" }] },
+  { id: "fast", name: "Fast mode", category: "model_config", type: "select", currentValue: "off",
+    options: [{ value: "on", name: "On" }, { value: "off", name: "Off" }] },
 ];
 const persist = (id) => writeFileSync(join(sessionDir, id + ".json"), JSON.stringify(sessions.get(id).options));
 
