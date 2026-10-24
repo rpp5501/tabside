@@ -1228,6 +1228,14 @@ function onMessage(m) {
       // The chat restored on reopen can still be live in another panel (OPEN_CHAT_KEY is shared): nobody asked for it
       // here, so start a fresh chat instead of leaving the panel stuck on "Starting session…".
       if (state.autoRestore && /another panel/i.test(m.message || "")) { newChat(); break; }
+      // The AI no longer has this chat, or never had a turn of it (a branch closed before its first message): carry on in a
+      // new session that gets the saved messages once, as a branch does.
+      if (state.resuming && /could not reopen this chat/i.test(m.message || "") && state.currentChat?.messages?.length) { // helper.ts resumeSession
+        state.resuming = false;
+        state.currentChat.carry ??= transcript(state.currentChat.messages);
+        send({ type: "new_session", provider: state.currentChat.provider });
+        break;
+      }
       showError(m.message);
       if (!state.sessionId) { state.sessionPending = false; dropQueued(); updateSendEnabled(); }
       // The turn cannot finish (session or helper gone): give the composer back instead of a stuck Stop button.

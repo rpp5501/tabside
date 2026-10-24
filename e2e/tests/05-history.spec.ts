@@ -115,7 +115,7 @@ test.describe("agent resumes with session/load", () => {
   });
 });
 
-test("a chat that the agent no longer knows becomes read-only with a clear message", async ({ ext }) => {
+test("a chat that the agent no longer knows continues in a new session that gets the saved messages once", async ({ ext }) => {
   const panel = await ext.openPanel();
   await panel.ready();
   await panel.askTimed("soon forgotten");
@@ -126,13 +126,17 @@ test("a chat that the agent no longer knows becomes read-only with a clear messa
   rmSync(`${ext.dir}/sessions-claude/${remote}.json`);
   await openHistory(panel);
   await panel.press(item(panel, "soon forgotten").locator(".history-item-main"));
-  await expect(panel.banner).toContainText("Couldn't reopen with the AI");
-  await expect(panel.input).toBeDisabled();
-  await expect(panel.send).toBeDisabled();
-  await expect(panel.user.first()).toContainText("soon forgotten"); // the stored transcript is still readable
-  await panel.press(panel.page.locator("#new-chat"));
   await panel.ready();
   await expect(panel.input).toBeEnabled();
+  await expect(panel.banner).toBeHidden();
+  await expect(panel.user.first()).toContainText("soon forgotten"); // the stored transcript is still there
+  await panel.askTimed("and now?");
+  const sent = () => ext.prompts().at(-1)!.blocks.map((b: any) => b.text ?? "").join("\n");
+  expect(sent()).toContain("<earlier-conversation>");
+  expect(sent()).toContain("User: soon forgotten");
+  await panel.askTimed("once more");
+  expect(sent()).not.toContain("<earlier-conversation>");
+  expect(panel.errors).toEqual([]);
 });
 
 test("opening the panel or starting a new chat without writing anything does not fill the history with empty chats", async ({ ext }) => {
