@@ -1477,21 +1477,37 @@ async function showSelection(tabId, text) {
   state.selection = text ? { tabId, text } : null;
   renderSelection();
 }
-// Chrome's PDF viewer runs no content scripts, so selection.js never sees a selection there. Its <embed> answers
-// {type: "getSelectedText"} from the page world, so while the panel is open the PDF tab being viewed is asked every 800 ms.
-function readPdfSelection(tabId) {
-  return chrome.scripting.executeScript({ target: { tabId }, world: "MAIN", func: () => new Promise((resolve) => {
+// Chrome's PDF viewer runs no content scripts, so selection.js never sees a selection there. The viewer answers
+// {type: "getSelectedText"}, so while the panel is open the PDF tab being viewed is asked every 800 ms. Current Chrome
+// (OOPIF viewer) keeps it in an <iframe> inside a closed shadow root that only an extension's isolated world can open;
+// older Chrome has an <embed> whose postMessage exists only in the page world. null: the tab shows no PDF.
+function askPdfViewer(tabId, world, func) {
+  return chrome.scripting.executeScript({ target: { tabId }, world, func }).then((r) => r[0]?.result ?? null, () => null);
+}
+async function readPdfSelection(tabId) {
+  // The two functions run in the tab, so each one is self-contained.
+  const oopif = await askPdfViewer(tabId, "ISOLATED", () => {
+    const root = [document.body, ...(document.body?.children ?? [])].map((e) => e && chrome.dom?.openOrClosedShadowRoot?.(e)).find(Boolean);
+    const frame = root?.querySelector('iframe[type="application/pdf"]');
+    if (!frame?.contentWindow) return null;
+    return new Promise((resolve) => {
+      const on = (e) => { if (typeof e.data?.selectedText === "string") { removeEventListener("message", on); resolve(e.data.selectedText); } };
+      addEventListener("message", on);
+      frame.contentWindow.postMessage({ type: "getSelectedText" }, "*");
+      setTimeout(() => { removeEventListener("message", on); resolve(""); }, 1000); // still loading
+    });
+  });
+  if (oopif !== null) return oopif;
+  return askPdfViewer(tabId, "MAIN", () => {
     const embed = document.querySelector('embed[type="application/pdf"]');
-    if (typeof embed?.postMessage !== "function") return resolve(null);
-    const done = (e) => {
-      if (typeof e.data?.selectedText !== "string") return;
-      removeEventListener("message", done);
-      resolve(e.data.selectedText);
-    };
-    addEventListener("message", done);
-    embed.postMessage({ type: "getSelectedText" });
-    setTimeout(() => { removeEventListener("message", done); resolve(""); }, 1000); // still loading
-  }) }).then((r) => r[0]?.result ?? null, () => null);
+    if (typeof embed?.postMessage !== "function") return null;
+    return new Promise((resolve) => {
+      const on = (e) => { if (typeof e.data?.selectedText === "string") { removeEventListener("message", on); resolve(e.data.selectedText); } };
+      addEventListener("message", on);
+      embed.postMessage({ type: "getSelectedText" });
+      setTimeout(() => { removeEventListener("message", on); resolve(""); }, 1000); // still loading
+    });
+  });
 }
 let pdfGen = 0;
 function watchPdf(tabId) {
