@@ -1325,6 +1325,7 @@ async function tabActivated(tab) {
   if (tab.url?.startsWith(chrome.runtime.getURL(""))) return; // the panel's own page opened in a tab is not a site
   const left = shownTabId;
   shownTabId = tab.id;
+  watchPdf(tab.id);
   if (state.running) return; // an answer is streaming: leave the chat (and its tab) alone
   if (state.currentChat?.messages?.length && left != null) {
     tabChats.set(left, { id: state.currentChat.id, tabs: [...state.chips.keys()].filter((id) => id !== state.autoTabId) });
@@ -1344,13 +1345,14 @@ async function tabActivated(tab) {
 }
 
 if (!isMock && chrome.tabs?.onActivated) {
-  queryTabs({ active: true, lastFocusedWindow: true }).then((t) => { shownTabId ??= t[0]?.id ?? null; }, () => {});
+  queryTabs({ active: true, lastFocusedWindow: true }).then((t) => { shownTabId ??= t[0]?.id ?? null; watchPdf(shownTabId); }, () => {});
   let panelWindow = null; // the side panel belongs to one window; tab switches elsewhere are not ours
   chrome.windows?.getCurrent?.().then((w) => { panelWindow = w.id; }, () => {});
   chrome.tabs.onActivated.addListener(({ tabId, windowId }) => { if (panelWindow == null || windowId === panelWindow) chrome.tabs.get(tabId).then(tabActivated, () => {}); });
   // Keep chips current when a tab navigates (the chip shows the page the AI will read).
   chrome.tabs.onUpdated?.addListener((tabId, change, tab) => {
     if (state.chips.has(tabId) && (change.title || change.url)) { state.chips.set(tabId, tab); renderChips(); }
+    if (tabId === shownTabId && change.status === "complete") watchPdf(tabId); // it may have become a PDF
   });
   chrome.tabs.onRemoved?.addListener((tabId) => {
     if (!state.chips.delete(tabId)) return;
@@ -1472,6 +1474,40 @@ async function showSelection(tabId, text) {
   if (!state.chips.has(tabId)) return;
   state.selection = text ? { tabId, text } : null;
   renderSelection();
+}
+// Chrome's PDF viewer runs no content scripts, so selection.js never sees a selection there. Its <embed> answers
+// {type: "getSelectedText"} from the page world, so while the panel is open the PDF tab being viewed is asked every 800 ms.
+function readPdfSelection(tabId) {
+  return chrome.scripting.executeScript({ target: { tabId }, world: "MAIN", func: () => new Promise((resolve) => {
+    const embed = document.querySelector('embed[type="application/pdf"]');
+    if (typeof embed?.postMessage !== "function") return resolve(null);
+    const done = (e) => {
+      if (typeof e.data?.selectedText !== "string") return;
+      removeEventListener("message", done);
+      resolve(e.data.selectedText);
+    };
+    addEventListener("message", done);
+    embed.postMessage({ type: "getSelectedText" });
+    setTimeout(() => { removeEventListener("message", done); resolve(""); }, 1000); // still loading
+  }) }).then((r) => r[0]?.result ?? null, () => null);
+}
+let pdfGen = 0;
+function watchPdf(tabId) {
+  const gen = ++pdfGen;
+  if (isMock || tabId == null) return;
+  let last = "";
+  const tick = async () => {
+    if (gen !== pdfGen) return;
+    if (!document.hidden) {
+      const text = await readPdfSelection(tabId);
+      if (gen !== pdfGen || text === null) return; // another tab is shown, or this one is not a PDF
+      const t = text.trim().slice(0, 20_000);
+      if (t !== last) void showSelection(tabId, t);
+      last = t;
+    }
+    setTimeout(tick, 800);
+  };
+  void tick();
 }
 function renderSelection() {
   const s = state.selection;

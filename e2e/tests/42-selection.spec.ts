@@ -67,3 +67,29 @@ test("the right-click menu's selection (which also works in PDFs) becomes the Se
   await expect(panel.input).toHaveValue("");
   expect(panel.errors).toEqual([]);
 });
+
+test("text selected in Chrome's PDF viewer shows as the Selected chip and goes with the next question", async ({ ext }) => {
+  const url = `${ext.site.url}/sample.pdf`;
+  const pdf = await ext.openPdf(url);
+  const panel = await ext.openPanel({ over: pdf });
+  await panel.ready();
+  // Select in the viewer the way a user's drag would end up: through the viewer's own scripting API.
+  await expect.poll(() => ext.sw.evaluate(async (u) => {
+    const [tab] = await chrome.tabs.query({ url: u });
+    const [r] = await chrome.scripting.executeScript({ target: { tabId: tab.id! }, world: "MAIN", func: () => {
+      const embed: any = document.querySelector('embed[type="application/pdf"]');
+      embed?.postMessage({ type: "selectAll" });
+      return Boolean(embed);
+    } });
+    return r.result;
+  }, url)).toBe(true);
+  const chip = panel.page.locator("#selection li");
+  await expect(chip).toContainText("Introduction to machine learning", { timeout: 10_000 });
+  await panel.askTimed("summarize the selection");
+  const sent = ext.prompts().at(-1)!.blocks.map((b: any) => b.text ?? "").join("\n");
+  expect(sent).toContain("Introduction to machine learning");
+  await expect(chip).toHaveCount(0); // used once; the PDF's selection is unchanged, so it does not come back
+  await panel.page.waitForTimeout(2000);
+  await expect(chip).toHaveCount(0);
+  expect(panel.errors).toEqual([]);
+});
