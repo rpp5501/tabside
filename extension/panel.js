@@ -1177,6 +1177,8 @@ function onMessage(m) {
       state.resuming = false; state.autoRestore = false;
       setReadOnly(false);
       applyAsk(); // a right-click selection that opened the panel: the chat's tabs are set up now
+      // The helper reports sign-in only when the panel connects, before any session ("unknown"): a session means signed in.
+      if (state.status[m.provider]) { state.status[m.provider].signIn = "signed_in"; renderProviders(); }
       if (state.currentChat) {
         state.currentChat.remoteSessionId = m.remoteSessionId;
         state.currentChat.provider = m.provider;
