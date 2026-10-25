@@ -22,7 +22,7 @@ chrome.runtime.onInstalled.addListener(() => {
 chrome.contextMenus.onClicked.addListener((info, tab) => {
   if (info.menuItemId !== "ask-selection" || !tab) return;
   chrome.sidePanel.open({ windowId: tab.windowId }).catch(() => {}); // must stay synchronous inside the click gesture
-  void chrome.storage.session.set({ askSelection: info.selectionText });
+  void chrome.storage.session.set({ askSelection: { text: info.selectionText, tabId: tab.id } });
 });
 
 // Active panel connections (one per window)

@@ -36,13 +36,34 @@ test("selected text on the current tab shows as a chip, goes with the next quest
   expect(panel.errors).toEqual([]);
 });
 
-test("a selection on a tab that is not in the chat is ignored", async ({ ext }) => {
+test("selecting on the tab being viewed brings it back into the chat; a tab in the background is ignored", async ({ ext }) => {
+  const beta = await ext.openTab("/site/beta.html");
   const alpha = await ext.openTab("/site/alpha.html");
+  await alpha.bringToFront();
   const panel = await ext.openPanel({ over: alpha });
   await panel.ready();
   await panel.press(panel.chips.first().getByRole("button")); // remove the current tab from the chat
   await expect(panel.chips).toHaveCount(0);
-  expect(await select(alpha, "quick brown fox")).toBe(true);
+  expect(await select(beta, "five dozen")).toBe(true); // not the tab being viewed
   await panel.page.waitForTimeout(800);
   await expect(panel.page.locator("#selection li")).toHaveCount(0);
+  expect(await select(alpha, "quick brown fox")).toBe(true);
+  await expect(panel.page.locator("#selection li")).toContainText("quick brown fox");
+  await expect(panel.chips).toHaveText([/Alpha Page/]);
+  await panel.askTimed("what animal?");
+  expect(ext.nm("prompt", "in").at(-1)!.msg.contextTabIds).toHaveLength(1);
+  expect(panel.errors).toEqual([]);
+});
+
+test("the right-click menu's selection (which also works in PDFs) becomes the Selected chip with its tab", async ({ ext }) => {
+  const alpha = await ext.openTab("/site/alpha.html");
+  const panel = await ext.openPanel({ over: alpha });
+  await panel.ready();
+  await panel.press(panel.chips.first().getByRole("button"));
+  const tabId = await ext.sw.evaluate(() => chrome.tabs.query({ url: "*://*/site/alpha.html" }).then(t => t[0].id));
+  await ext.sw.evaluate((id) => chrome.storage.session.set({ askSelection: { text: "jumps over", tabId: id } }), tabId);
+  await expect(panel.page.locator("#selection li")).toContainText("Selected: “jumps over”");
+  await expect(panel.chips).toHaveText([/Alpha Page/]);
+  await expect(panel.input).toHaveValue("");
+  expect(panel.errors).toEqual([]);
 });

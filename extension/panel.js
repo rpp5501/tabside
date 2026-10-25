@@ -1176,6 +1176,7 @@ function onMessage(m) {
       state.sessionConfigApplied = false;
       state.resuming = false; state.autoRestore = false;
       setReadOnly(false);
+      applyAsk(); // a right-click selection that opened the panel: the chat's tabs are set up now
       if (state.currentChat) {
         state.currentChat.remoteSessionId = m.remoteSessionId;
         state.currentChat.provider = m.provider;
@@ -1193,10 +1194,8 @@ function onMessage(m) {
     case "document_ready":
       handleDocumentReady(m);
       break;
-    case "page_selection": // text highlighted on a tab that is in this chat (selection.js)
-      if (!state.chips.has(m.tabId)) break;
-      state.selection = m.text ? { tabId: m.tabId, text: m.text } : null;
-      renderSelection();
+    case "page_selection": // text highlighted on a tab (selection.js): one in this chat, or the one being viewed
+      if (state.chips.has(m.tabId) || m.tabId === shownTabId) void showSelection(m.tabId, m.text);
       break;
     case "context_trimmed": {
       const q = (l) => l.map((t) => `"${t}"`).join(", ");
@@ -1461,6 +1460,19 @@ function updateSkill() {
 }
 
 // ---- selected text: highlighted on a tab in the chat, it goes with the next question, as in Gemini in Chrome ----
+// Selecting on the tab being viewed is asking about it, so that tab joins the chat even if its chip was removed.
+async function showSelection(tabId, text) {
+  if (text && !state.chips.has(tabId)) {
+    if (state.chips.size >= MAX_TABS) { $("tab-note").textContent = `The selected text was not added. ${TAB_LIMIT_NOTE}`; return; }
+    const tab = await chrome.tabs.get(tabId).catch(() => null);
+    if (!tab) return;
+    state.chips.set(tab.id, tab);
+    renderChips();
+  }
+  if (!state.chips.has(tabId)) return;
+  state.selection = text ? { tabId, text } : null;
+  renderSelection();
+}
 function renderSelection() {
   const s = state.selection;
   if (s && !state.chips.has(s.tabId)) state.selection = null; // its tab left the chat
@@ -2379,11 +2391,19 @@ async function selectArea() {
 }
 $("select-area-btn").onclick = selectArea;
 
-// Selection sent from the right-click "Ask AI" menu (background.js).
+// Selection sent from the right-click "Ask AI" menu (background.js). It also works in Chrome's PDF viewer, where
+// selection.js cannot run. { text, tabId } becomes the Selected chip once the chat is ready; a bare string is quoted.
+let askPending = null;
+function applyAsk() {
+  const a = askPending;
+  askPending = null;
+  if (a) void showSelection(a.tabId, a.text).then(() => { input.focus(); prewarm(); });
+}
 async function takeSelection() {
   const { askSelection } = await chrome.storage.session.get("askSelection");
   if (!askSelection) return;
   await chrome.storage.session.remove("askSelection");
+  if (typeof askSelection === "object") { askPending = askSelection; if (state.sessionId) applyAsk(); return; }
   input.value = `> ${askSelection.replace(/\n/g, "\n> ")}\n\n`;
   autosize();
   updateSendEnabled();
