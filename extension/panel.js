@@ -356,7 +356,7 @@ async function handleSessionConfig(m) {
     }
     saveConfigs(provider, confirmed);
   }
-  renderSettings();
+  stickyScroll(renderSettings); // the model bar coming back must not push a followed transcript off the bottom
   flushQueued();
 }
 
@@ -370,17 +370,22 @@ function renderProviders() {
       const dot = el("span", `dot ${missing ? "missing" : (st?.signIn ?? "unknown")}`);
       dot.setAttribute("aria-hidden", "true");
       const label = missing ? "not installed" : SIGN_IN_LABEL[st?.signIn ?? "unknown"];
+      // A new session now would lose the reply on its way; forkChat refuses then too.
+      const locked = !missing && state.running && p.id !== state.provider && state.currentChat?.messages?.length > 0;
       const b = el("button", "", dot, p.label, el("span", "sr", ` (${label})`));
       b.type = "button";
-      b.title = `${p.label}: ${label}`;
-      b.disabled = !!missing;
+      b.title = locked ? `${p.label}: wait for the reply to finish, or press Stop` : `${p.label}: ${label}`;
+      b.disabled = !!missing || locked;
       b.setAttribute("aria-pressed", String(p.id === state.provider));
       // Launch the provider's adapter while the pointer is on its button.
       b.onpointerenter = b.onfocus = () => p.id !== state.provider && !missing && send({ type: "prewarm", provider: p.id });
       b.onclick = () => {
         if (p.id === state.provider && state.sessionId) return;
-        state.provider = p.id;
+        const keep = state.currentChat?.messages?.length > 0; // only an empty chat starts over
+        if (keep && (state.running || (p.id === state.provider && state.sessionPending))) return;
         if (!isMock) Promise.resolve(chrome.storage?.local?.set({ lastProvider: p.id })).catch(() => {});
+        if (keep) return switchProvider(p.id);
+        state.provider = p.id;
         newChat();
       };
       return b;
@@ -483,7 +488,7 @@ function assistant() {
 // No provider can rewind its own session to an earlier message, so this works the same for every one of them.
 const CARRY_CHARS = 60_000;
 const transcript = (messages) => {
-  const t = messages.map((m) => `${m.role === "user" ? "User" : "Assistant"}: ${m.text}`).join("\n\n");
+  const t = messages.map((m) => `${m.role === "user" ? "User" : "Assistant"}: ${m.quote ? `[selected text: """${m.quote}"""]\n` : ""}${m.text}`).join("\n\n");
   return t.length > CARRY_CHARS ? `[earlier messages cut]\n${t.slice(-CARRY_CHARS)}` : t;
 };
 // Copy, Fork, Edit and Continue share one row under the message, so they cost one line of height.
@@ -505,6 +510,40 @@ function forkChat(upTo, draft) { // messages [0, upTo) go into the branch; draft
   renderStyles();
   if (kept.length) { messagesEl.replaceChildren(); renderMessages(kept); void saveCurrentChat(); }
   if (draft !== undefined) { input.value = draft; autosize(); updateSendEnabled(); input.focus(); }
+}
+// Another provider takes over the open chat: the view and its History entry stay, a new session gets the messages once.
+// id can be the current provider: a retry after a failed start or a sign-in.
+function switchProvider(id) {
+  const chat = state.currentChat, left = state.provider;
+  closeHistory();
+  $("banner").hidden = true;
+  if (state.sessionId) send({ type: "close_session", sessionId: state.sessionId });
+  lastPrewarm = 0;
+  state.provider = id;
+  state.sessionId = null;
+  state.cur = null;
+  state.signInNote = "";
+  state.configOptions = [];
+  state.pendingConfig.clear();
+  state.sessionConfigApplied = false;
+  state.tools.clear();
+  state.perms.clear();
+  state.resuming = state.autoRestore = false; // a reopen still in flight must not fall back to the provider just left
+  setReadOnly(false);
+  for (const m of chat.messages) if (m.role === "assistant") m.provider ??= left; // Save as .md names who gave each answer
+  Object.assign(chat, { provider: id, remoteSessionId: null, carry: transcript(chat.messages), updatedAt: Date.now() });
+  void saveCurrentChat();
+  renderProviders();
+  renderSettings();
+  if (id !== left) {
+    const note = el("div", "msg notice", `Switched to ${PROVIDERS.find((p) => p.id === id).label}`);
+    note.setAttribute("role", "status");
+    stickyScroll(() => messagesEl.append(note));
+  }
+  send({ type: "new_session", provider: id });
+  state.sessionPending = true;
+  updateSendEnabled();
+  input.focus(); // the pressed button was just replaced
 }
 
 const CONTINUE_PROMPT = "Continue exactly where your last reply stopped, without repeating any of it.";
@@ -674,7 +713,8 @@ function turnDone(m) {
     saveCurrentChat();
   }
   state.cur?.el.removeAttribute("aria-busy");
-  if (m.stopReason !== "error" && state.currentChat?.carry) { delete state.currentChat.carry; saveCurrentChat(); } // the session has it now
+  // The session has it now. A stopped turn may never have reached the model: repeating the messages beats losing them.
+  if (m.stopReason !== "error" && m.stopReason !== "cancelled" && state.currentChat?.carry) { delete state.currentChat.carry; saveCurrentChat(); }
   const cur = state.cur;
   if (cur?.allRawText) stickyScroll(() => { // the buttons must not push a followed transcript off the bottom
     addCopyAnswer(cur.el, cur.allRawText);
@@ -694,6 +734,7 @@ function setRunning(r) {
   $("send").hidden = r;
   $("stop").hidden = !r;
   updateSendEnabled();
+  renderProviders(); // the other providers lock while a reply is on its way
 }
 
 function updateSendEnabled() {
@@ -1108,11 +1149,11 @@ $("new-chat").onclick = newChat;
 
 /** The chat as Markdown: answers are already Markdown, so they go in as written. */
 function chatMarkdown(chat) {
-  const who = PROVIDERS.find((p) => p.id === chat.provider)?.label ?? chat.provider;
+  const who = (id) => PROVIDERS.find((p) => p.id === id)?.label ?? id;
   const when = new Date(chat.createdAt || Date.now()).toLocaleString();
-  return [`# ${chat.title || "Chat"}`, `*${who} · ${when}*`, ...(chat.messages || []).map((m) => {
+  return [`# ${chat.title || "Chat"}`, `*${who(chat.provider)} · ${when}*`, ...(chat.messages || []).map((m) => {
     const files = m.attachments?.length ? `\n\n*Attached: ${m.attachments.map((a) => a.name).join(", ")}*` : "";
-    return m.role === "user" ? `## You\n\n${m.text}${files}` : `## ${who}\n\n${m.text}`;
+    return m.role === "user" ? `## You\n\n${m.text}${files}` : `## ${who(m.provider ?? chat.provider)}\n\n${m.text}`;
   })].join("\n\n") + "\n";
 }
 $("save-chat").onclick = () => {
@@ -1149,6 +1190,8 @@ function onMessage(m) {
           setEmpty("");
         }
       }
+      // Signed in for a chat that was waiting on it: carry on. An empty chat waits for New chat, as it always has.
+      if (cur?.signIn === "signed_in" && state.signInNote && !state.sessionId && !state.sessionPending && state.currentChat?.messages?.length) switchProvider(state.provider);
       if (cur?.signIn === "signed_in") state.signInNote = "";
       renderProviders();
       break;
@@ -1169,7 +1212,8 @@ function onMessage(m) {
         if (state.currentChat) { state.currentChat.remoteSessionId = m.remoteSessionId; saveCurrentChat(); }
         break;
       }
-      if (m.provider !== state.provider || state.sessionId) break;
+      // The background closes a superseded request's session, but not one already on its way here when the user moved on.
+      if (m.provider !== state.provider || state.sessionId) { send({ type: "close_session", sessionId: m.sessionId }); break; }
       state.sessionId = m.sessionId;
       state.sessionPending = false;
       state.promptCapabilities = m.promptCapabilities || { image: true, audio: false, embeddedContext: true };
@@ -1184,6 +1228,7 @@ function onMessage(m) {
         state.currentChat.provider = m.provider;
         saveCurrentChat();
       }
+      dropPendingImages();
       updateAttachCapabilities();
       updateShareCapabilities();
       if (!state.currentChat?.messages?.length && !messagesEl.querySelector(".doc-ready-chip")) {
@@ -2246,14 +2291,25 @@ async function submit() {
 // Typing can start before the session (and the saved model choice) is ready; the prompt waits here until it is.
 function flushQueued() {
   if (!state.queued || !state.sessionId || state.pendingConfig.size > 0) return;
-  // Queued before the session reported its capabilities: drop the PDF view if this provider takes no images.
-  if (!state.promptCapabilities?.image && state.queued.attachments?.some((a) => VIEW_NAMES.has(a.name))) {
-    state.queued.attachments = state.queued.attachments.filter((a) => !VIEW_NAMES.has(a.name));
+  // Queued before the session reported its capabilities: one image this provider can't take would fail the whole prompt.
+  if (!state.promptCapabilities?.image && state.queued.attachments?.some((a) => a.kind === "image")) {
+    const lost = state.queued.attachments.filter((a) => a.kind === "image" && !VIEW_NAMES.has(a.name)).map((a) => a.name);
+    state.queued.attachments = state.queued.attachments.filter((a) => a.kind !== "image");
     state.queued.text = stripViewNote(state.queued.text);
     if (!state.queued.attachments.length) delete state.queued.attachments;
+    if (lost.length) imagesLeftOut(lost);
   }
   send({ ...state.queued, sessionId: state.sessionId });
   state.queued = null;
+}
+
+const imagesLeftOut = (names) => showError(`${PROVIDERS.find((p) => p.id === state.provider).label} does not accept images, so ${names.join(", ")} will not be sent.`);
+// Attachments stay across a provider switch, until the new session says what it takes.
+function dropPendingImages() {
+  if (state.promptCapabilities?.image !== false) return;
+  const images = state.attachments.filter((a) => a.isImg);
+  for (const a of images) removeAttachment(a.id);
+  if (images.length) imagesLeftOut(images.map((a) => a.file.name));
 }
 
 function dropQueued() {

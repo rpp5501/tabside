@@ -26,14 +26,14 @@ async function harness({ saved = {}, get, set, render = renderMarkdown, post, qu
       set: async values => { writes.push(values); if (set) await set(values); Object.assign(saved, values); },
     } },
   };
-  const api = await vm.runInNewContext(`(async () => { ${source}\nreturn { state, onMessage, appendDelta, renderDirty, turnDone, newChat, openChat, prewarm, flushQueued, handleDocumentReady, saveConfigs, getSavedConfigs, flushConfig: () => configQueue }; })()`, {
+  const api = await vm.runInNewContext(`(async () => { ${source}\nreturn { state, onMessage, appendDelta, renderDirty, turnDone, newChat, openChat, prewarm, flushQueued, handleDocumentReady, saveConfigs, getSavedConfigs, setRunning, transcript, chatMarkdown, submit, flushConfig: () => configQueue }; })()`, {
     chrome, document, console, renderMarkdown: render, safeUrl, mathReady, tabShowsVisualMedia: async () => false, URLSearchParams, Blob,
     addEventListener() {},
     location: { search: "" }, window: { addEventListener() {} },
     setTimeout: (fn, ms) => { timers.set(++timerId, { fn, ms }); return timerId; },
     clearTimeout: id => timers.delete(id),
   });
-  return { ...api, document, sent, reads, writes, timers };
+  return { ...api, document, sent, reads, writes, timers, saved };
 }
 
 function config(sessionId, model = "default", effort = "medium", mode = "chat") {
@@ -285,4 +285,225 @@ test("prewarm remains throttled and does not wake an actively answering session"
   h.state.running = true;
   h.prewarm();
   assert.equal(h.sent.filter(m => m.type === "prewarm" && m.sessionId).length, 1);
+});
+
+// ---- switching provider inside a chat ----
+const EXCHANGE = [{ role: "user", text: "first question" }, { role: "assistant", text: "first answer" }];
+/** A chat with one exchange, live on Claude. */
+async function liveChat(options) {
+  const h = await harness(options);
+  h.state.started = true;
+  await h.openChat({ id: "c1", provider: "claude", remoteSessionId: "r1", title: "first question", messages: structuredClone(EXCHANGE) });
+  h.onMessage({ type: "session_started", provider: "claude", sessionId: "s1", remoteSessionId: "r1", promptCapabilities: { image: true } });
+  return h;
+}
+const pill = (h, label) => h.document.getElementById("providers").children.find(b => b.textContent.includes(label));
+const started = (id, provider, promptCapabilities = { image: true }) => ({ type: "session_started", provider, sessionId: id, remoteSessionId: `remote-${id}`, promptCapabilities });
+const plain = value => JSON.parse(JSON.stringify(value));
+const shown = h => serialize(h.document.getElementById("messages"));
+
+test("switching keeps the chat and its History entry; the next session gets the messages in its first prompt only", async () => {
+  const h = await liveChat();
+  const chat = h.state.currentChat, input = h.document.getElementById("input");
+  h.state.chips.set(7, { id: 7, title: "Page", url: "https://example.test/" });
+  h.state.docUrl = chat.docUrl = "file:///C:/paper.pdf";
+  input.value = "my draft";
+  pill(h, "Gemini").onclick();
+
+  assert.deepEqual(plain(h.sent.slice(-2)), [{ type: "close_session", sessionId: "s1" }, { type: "new_session", provider: "gemini" }]);
+  assert.equal(h.state.currentChat, chat);
+  assert.equal(h.state.sessionId, null);
+  assert.equal(h.state.sessionPending, true);
+  assert.equal(chat.provider, "gemini");
+  assert.equal(chat.remoteSessionId, null);
+  assert.equal(chat.carry, "User: first question\n\nAssistant: first answer");
+  assert.ok(shown(h).includes("first question") && shown(h).includes("first answer"));
+  assert.equal(input.value, "my draft");
+  assert.equal(h.state.chips.has(7), true);
+  assert.equal(h.state.docUrl, "file:///C:/paper.pdf");
+  const notice = h.document.getElementById("messages").children.at(-1);
+  assert.equal(notice.className, "msg notice");
+  assert.equal(notice.textContent, "Switched to Gemini");
+  assert.equal(notice.attributes.get("role"), "status");
+  assert.equal(pill(h, "Gemini").attributes.get("aria-pressed"), "true");
+  assert.equal(h.document.getElementById("settings").hidden, true); // Claude's model menu is gone
+  assert.deepEqual(plain(h.writes.find(w => "lastProvider" in w)), { lastProvider: "gemini" });
+  await new Promise(r => setTimeout(r, 0));
+  assert.deepEqual(plain(h.saved.chats.map(c => [c.id, c.provider, c.remoteSessionId])), [["c1", "gemini", null]]); // reopening finds it under Gemini
+
+  h.onMessage(started("s2", "gemini"));
+  assert.equal(chat.remoteSessionId, "remote-s2");
+  input.value = "next question";
+  await h.submit();
+  const first = h.sent.at(-1);
+  assert.equal(first.sessionId, "s2");
+  assert.match(first.text, /<earlier-conversation>[\s\S]*User: first question[\s\S]*Assistant: first answer[\s\S]*<\/earlier-conversation>\n\nnext question$/);
+  h.turnDone({ stopReason: "end_turn" });
+  input.value = "another question";
+  await h.submit();
+  assert.equal(h.sent.at(-1).text, "another question");
+});
+
+test("a second switch replaces a carry the first provider never used", async () => {
+  const h = await liveChat();
+  pill(h, "Gemini").onclick();
+  h.state.currentChat.messages.push({ role: "user", text: "added later" });
+  pill(h, "ChatGPT").onclick();
+  assert.equal(h.state.currentChat.carry, "User: first question\n\nAssistant: first answer\n\nUser: added later");
+});
+
+test("a reply on its way locks the other providers, visibly, and a click cannot touch the turn", async () => {
+  const h = await liveChat();
+  h.setRunning(true);
+  const codex = pill(h, "ChatGPT");
+  assert.equal(codex.disabled, true);
+  assert.match(codex.title, /wait for the reply/i);
+  assert.equal(pill(h, "Claude").disabled, false);
+  const before = h.sent.length;
+  codex.onclick();
+  assert.equal(h.sent.length, before);
+  assert.equal(h.state.provider, "claude");
+  assert.equal(h.state.sessionId, "s1");
+  assert.equal(h.writes.some(w => "lastProvider" in w), false);
+  h.turnDone({ stopReason: "end_turn" });
+  assert.equal(pill(h, "ChatGPT").disabled, false);
+  assert.match(pill(h, "ChatGPT").title, /^ChatGPT: /);
+});
+
+test("sign-in required: the chat stays, a prompt queued meanwhile goes back as typed, and switching back carries on", async () => {
+  const h = await liveChat();
+  const input = h.document.getElementById("input");
+  pill(h, "ChatGPT").onclick();
+  input.value = "typed right away";
+  await h.submit();
+  assert.equal(h.state.running, true);
+  h.onMessage({ type: "sign_in_required", provider: "codex" });
+  assert.equal(input.value, "typed right away"); // not the transcript the prompt was wrapped in
+  assert.equal(h.state.running, false);
+  assert.equal(h.state.sessionPending, false);
+  assert.equal(h.document.getElementById("signin").hidden, false);
+  assert.ok(shown(h).includes("first answer"));
+  pill(h, "Claude").onclick();
+  assert.equal(h.document.getElementById("signin").hidden, true);
+  assert.deepEqual(plain(h.sent.at(-1)), { type: "new_session", provider: "claude" });
+  assert.match(h.state.currentChat.carry, /Assistant: first answer/);
+  assert.equal(h.state.currentChat.provider, "claude");
+});
+
+test("finishing the sign-in starts the session for the chat that was waiting, with its messages", async () => {
+  const h = await liveChat();
+  pill(h, "ChatGPT").onclick();
+  h.onMessage({ type: "sign_in_required", provider: "codex" });
+  const statuses = signIn => ["claude", "codex"].map(id => ({ id, installed: true, signIn: id === "codex" ? signIn : "signed_in" }));
+  const before = h.sent.length;
+  h.onMessage({ type: "providers", providers: statuses("signed_out") });
+  assert.equal(h.sent.length, before);
+  h.onMessage({ type: "providers", providers: statuses("signed_in") });
+  assert.deepEqual(plain(h.sent.at(-1)), { type: "new_session", provider: "codex" });
+  assert.equal(h.document.getElementById("signin").hidden, true);
+  assert.match(h.state.currentChat.carry, /User: first question/);
+  h.onMessage(started("s2", "codex"));
+  h.onMessage({ type: "providers", providers: statuses("signed_in") }); // a later refresh is not a sign-in
+  assert.equal(h.sent.filter(m => m.type === "new_session" && m.provider === "codex").length, 2);
+});
+
+test("a failed session start keeps the chat, clicking the provider again retries in place, and one start at a time", async () => {
+  const h = await liveChat();
+  pill(h, "Gemini").onclick();
+  h.onMessage({ type: "error", message: "gemini adapter failed" });
+  assert.equal(h.document.getElementById("banner").hidden, false);
+  assert.equal(h.state.sessionPending, false);
+  assert.ok(shown(h).includes("first answer"));
+  const notices = () => h.document.getElementById("messages").children.filter(e => e.className === "msg notice").length;
+  assert.equal(notices(), 1);
+  pill(h, "Gemini").onclick(); // same provider, no session
+  assert.deepEqual(plain(h.sent.at(-1)), { type: "new_session", provider: "gemini" });
+  assert.equal(h.document.getElementById("banner").hidden, true);
+  assert.ok(shown(h).includes("first answer"));
+  assert.equal(notices(), 1); // nothing switched
+  const before = h.sent.length;
+  pill(h, "Gemini").onclick(); // that start is on its way
+  assert.equal(h.sent.length, before);
+});
+
+test("a session from a provider the user left, or one too many, is closed instead of left running", async () => {
+  const h = await liveChat();
+  pill(h, "Gemini").onclick();
+  pill(h, "ChatGPT").onclick();
+  h.onMessage(started("late", "gemini"));
+  assert.equal(h.state.sessionId, null);
+  assert.deepEqual(plain(h.sent.at(-1)), { type: "close_session", sessionId: "late" });
+  h.onMessage(started("s2", "codex"));
+  assert.equal(h.state.sessionId, "s2");
+  assert.equal(h.state.currentChat.provider, "codex");
+  h.onMessage(started("extra", "codex"));
+  assert.equal(h.state.sessionId, "s2");
+  assert.deepEqual(plain(h.sent.at(-1)), { type: "close_session", sessionId: "extra" });
+});
+
+test("switching while a chat is still reopening: a late failure neither restarts the old provider nor locks the chat", async () => {
+  const h = await harness();
+  await h.openChat({ id: "c1", provider: "claude", remoteSessionId: "r1", messages: structuredClone(EXCHANGE) });
+  pill(h, "Gemini").onclick();
+  h.onMessage({ type: "error", message: "could not reopen this chat; start a new one" });
+  assert.equal(h.sent.filter(m => m.type === "new_session").map(m => m.provider).join(), "gemini");
+  assert.equal(h.state.isReadOnly, false);
+  assert.ok(shown(h).includes("first answer"));
+});
+
+test("a chat that could not reopen and went read-only can be picked up by another provider", async () => {
+  const h = await harness();
+  await h.openChat({ id: "c1", provider: "claude", remoteSessionId: "r1", messages: structuredClone(EXCHANGE) });
+  h.onMessage({ type: "error", message: "boom" });
+  assert.equal(h.state.isReadOnly, true);
+  pill(h, "Gemini").onclick();
+  assert.equal(h.state.isReadOnly, false);
+  assert.equal(h.document.getElementById("input").disabled, false);
+  assert.ok(shown(h).includes("first answer"));
+  assert.match(h.state.currentChat.carry, /first answer/);
+});
+
+test("a stopped turn keeps the carry: the model may never have received it", async () => {
+  const h = await liveChat();
+  h.state.currentChat.carry = "earlier";
+  h.setRunning(true);
+  h.turnDone({ stopReason: "cancelled" });
+  assert.equal(h.state.currentChat.carry, "earlier");
+});
+
+test("the transcript handed over keeps the text a message quoted", async () => {
+  const h = await harness();
+  const text = h.transcript([{ role: "user", text: "what does this mean?", quote: "the selected sentence" }, { role: "assistant", text: "It means this." }]);
+  assert.match(text, /^User: .*the selected sentence[\s\S]*what does this mean\?\n\nAssistant: It means this\.$/);
+});
+
+test("Save as .md credits each answer to the provider that gave it", async () => {
+  const h = await liveChat();
+  pill(h, "Gemini").onclick();
+  h.state.currentChat.messages.push({ role: "user", text: "second question" }, { role: "assistant", text: "second answer" });
+  const md = h.chatMarkdown(h.state.currentChat);
+  assert.ok(md.includes("## Claude\n\nfirst answer"));
+  assert.ok(md.includes("## Gemini\n\nsecond answer"));
+});
+
+test("images the new provider cannot take leave the composer with a message; the other attachments stay", async () => {
+  const h = await liveChat();
+  h.state.attachments.push({ id: "a", file: { name: "dot.png", size: 1 }, isImg: true }, { id: "b", file: { name: "notes.txt", size: 1 }, isImg: false });
+  pill(h, "Gemini").onclick();
+  assert.equal(h.state.attachments.length, 2); // what Gemini takes is not known yet
+  h.onMessage(started("s2", "gemini", { image: false }));
+  assert.deepEqual(plain(h.state.attachments.map(a => a.file.name)), ["notes.txt"]);
+  assert.match(h.document.getElementById("banner-text").textContent, /dot\.png/);
+});
+
+test("images in a prompt queued during the switch are left out when the new provider takes none", async () => {
+  const h = await liveChat();
+  pill(h, "Gemini").onclick();
+  h.state.queued = { type: "prompt", text: "look", attachments: [{ kind: "image", name: "dot.png", mimeType: "image/png", data: "x" }, { kind: "file", name: "notes.txt", mimeType: "text/plain", text: "y" }] };
+  h.onMessage(started("s2", "gemini", { image: false }));
+  h.flushQueued();
+  const prompt = h.sent.at(-1);
+  assert.equal(prompt.type, "prompt");
+  assert.deepEqual(plain(prompt.attachments.map(a => a.name)), ["notes.txt"]);
+  assert.match(h.document.getElementById("banner-text").textContent, /dot\.png/);
 });

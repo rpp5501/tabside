@@ -57,8 +57,8 @@ test("provider switching: claude -> codex -> gemini -> claude, each with a promp
   const closes = ext.agent("session/close");
   expect(closes.map(c => [c.provider, c.params.sessionId])).toEqual(started.slice(0, 3).map(s => [s.provider, s.remote]));
   expect(ext.nm("close_session", "in")).toHaveLength(3);
-  // The old messages are gone from the transcript; the new chat only shows its own turn.
-  await expect(panel.user).toHaveCount(1);
+  // One chat throughout: switching keeps the conversation on screen.
+  await expect(panel.user).toHaveCount(4);
   expect(panel.errors).toEqual([]);
 });
 
@@ -85,6 +85,8 @@ test("history is saved per chat with provider and first prompt as title; clickin
   await panel.press(panel.provider("claude")); // already active with a session: no new chat
   expect(ext.nm("new_session", "in")).toHaveLength(1);
   await panel.askTimed("chat one about claude");
+  await panel.press(panel.page.locator("#new-chat")); // switching alone would keep this chat going on codex
+  await panel.ready();
   await panel.press(panel.provider("codex"));
   await panel.ready();
   await panel.askTimed("chat two about codex");

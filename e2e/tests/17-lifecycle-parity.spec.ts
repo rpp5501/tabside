@@ -37,12 +37,14 @@ test.describe("overlapping startup", () => {
   });
 });
 
-test("switching providers during a stream closes the old session and ignores its remaining output", async ({ ext }) => {
+// The other providers are locked during a reply (46-provider-switch.spec.ts): New chat is how a running chat is abandoned.
+test("leaving a chat during a stream for another provider closes the old session and ignores its remaining output", async ({ ext }) => {
   const panel = await ext.openPanel();
   await panel.ready();
   const original = ext.nm("session_started", "out")[0].msg;
   await panel.ask("abandoned stream #slow");
   await expect(panel.assistant.last()).toContainText("tick2");
+  await panel.press(panel.page.locator("#new-chat"));
   await panel.press(panel.provider("codex"));
   const answer = await panel.askTimed("replacement provider question");
   expect(answer.text).toContain("echo(codex codex-small low)");
@@ -55,12 +57,13 @@ test("switching providers during a stream closes the old session and ignores its
   expect(panel.errors).toEqual([]);
 });
 
-test("switching providers with a permission pending cancels only the abandoned permission", async ({ ext }) => {
+test("leaving a chat for another provider with a permission pending cancels only the abandoned permission", async ({ ext }) => {
   const panel = await ext.openPanel();
   await panel.ready();
   await panel.ask("#perm:navigate:aisp");
   await expect(panel.page.locator(".perm")).toBeVisible();
   const pending = ext.nm("permission_request", "out").at(-1)!.msg;
+  await panel.press(panel.page.locator("#new-chat"));
   await panel.press(panel.provider("gemini"));
   await panel.ready();
   await expect(panel.page.locator(".perm")).toHaveCount(0);
