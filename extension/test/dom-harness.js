@@ -63,6 +63,7 @@ export function createDocument() {
       return null;
     }
     focus() {}
+    contains(node) { for (let n = node; n; n = n.parentNode) if (n === this) return true; return false; }
   }
   const ids = new Map();
   return {

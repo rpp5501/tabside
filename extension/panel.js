@@ -463,6 +463,7 @@ function addUser(text, attachments, quote, index) {
     if (text) {
       bubble.append(el("div", "msg-text", text));
     }
+    if (text) addReply(bubble, text);
     if (index !== undefined) addMsgAction(bubble, "Edit", "Edit this message in a new branch", () => forkChat(index, text));
     messagesEl.append(bubble);
   });
@@ -487,7 +488,7 @@ const transcript = (messages) => {
   const t = messages.map((m) => `${m.role === "user" ? "User" : "Assistant"}: ${m.text}`).join("\n\n");
   return t.length > CARRY_CHARS ? `[earlier messages cut]\n${t.slice(-CARRY_CHARS)}` : t;
 };
-// Copy, Fork, Edit and Continue share one row under the message, so they cost one line of height.
+// Copy, Reply, Fork, Edit and Continue share one row under the message, so they cost one line of height.
 const actionRow = (bubble) => bubble.querySelector(":scope > .msg-actions") ?? bubble.appendChild(el("div", "msg-actions"));
 function addMsgAction(bubble, label, aria, onclick) {
   const btn = el("button", "msg-action", label);
@@ -495,6 +496,16 @@ function addMsgAction(bubble, label, aria, onclick) {
   btn.setAttribute("aria-label", aria);
   btn.onclick = onclick;
   actionRow(bubble).append(btn);
+}
+// Reply: the message, or the part of it selected here, goes with the next question. selection.js can't run in the panel's page.
+function addReply(bubble, text) {
+  addMsgAction(bubble, "Reply", "Quote this message in your next question", () => {
+    const sel = getSelection();
+    const part = bubble.contains(sel.anchorNode) && bubble.contains(sel.focusNode) ? sel.toString().trim() : "";
+    state.selection = { reply: true, text: (part || text).slice(0, 20_000) };
+    renderSelection();
+    input.focus();
+  });
 }
 function forkChat(upTo, draft) { // messages [0, upTo) go into the branch; draft, if any, into the composer
   if (state.running || !state.currentChat) return;
@@ -679,6 +690,7 @@ function turnDone(m) {
   const cur = state.cur;
   if (cur?.allRawText) stickyScroll(() => { // the buttons must not push a followed transcript off the bottom
     addCopyAnswer(cur.el, cur.allRawText);
+    addReply(cur.el, cur.allRawText);
     if (state.currentChat) {
       const i = state.currentChat.messages.length - 1;
       addMsgAction(cur.el, "Fork", "Continue from here in a new branch", () => forkChat(i + 1));
@@ -987,6 +999,8 @@ async function openChat(chat) {
   clearAttachments();
   renderProviders();
   renderSettings();
+  state.selection = null; // a quote belongs to the chat being left
+  renderSelection();
   renderChips();
   state.tools.clear();
   state.perms.clear();
@@ -1030,7 +1044,7 @@ function renderMessages(messages) {
       const mdDiv = el("div", "md");
       mdDiv.append(renderMarkdown(msg.text, { docUrl: state.docUrl }));
       bubble.append(mdDiv);
-      if (msg.text) addCopyAnswer(bubble, msg.text);
+      if (msg.text) { addCopyAnswer(bubble, msg.text); addReply(bubble, msg.text); }
       addMsgAction(bubble, "Fork", "Continue from here in a new branch", () => forkChat(i + 1));
       messagesEl.append(bubble);
     }
@@ -1071,6 +1085,8 @@ function newChat() {
   setReadOnly(false);
   clearAttachments();
   renderSettings();
+  state.selection = null; // a quote belongs to the chat being left
+  renderSelection();
   renderChips();
   state.tools.clear();
   state.perms.clear();
@@ -1467,6 +1483,7 @@ function updateSkill() {
 // ---- selected text: highlighted on a tab in the chat, it goes with the next question, as in Gemini in Chrome ----
 // Selecting on the tab being viewed is asking about it, so that tab joins the chat even if its chip was removed.
 async function showSelection(tabId, text) {
+  if (!text && state.selection?.reply) return; // a page losing its selection says nothing about a quoted message
   if (text && !state.chips.has(tabId)) {
     if (state.chips.size >= MAX_TABS) { $("tab-note").textContent = `The selected text was not added. ${TAB_LIMIT_NOTE}`; return; }
     const tab = await chrome.tabs.get(tabId).catch(() => null);
@@ -1544,13 +1561,13 @@ function watchPdf(tabId) {
 }
 function renderSelection() {
   const s = state.selection;
-  if (s && !state.chips.has(s.tabId)) state.selection = null; // its tab left the chat
+  if (s && !s.reply && !state.chips.has(s.tabId)) state.selection = null; // its tab left the chat
   $("selection")?.replaceChildren(...(state.selection ? [(() => {
     const x = el("button", "", "×");
     x.type = "button";
-    x.setAttribute("aria-label", "Don't include the selected text");
+    x.setAttribute("aria-label", s.reply ? "Don't include the quoted message" : "Don't include the selected text");
     x.onclick = () => { state.selection = null; renderSelection(); };
-    const quote = el("span", "", `Selected: “${state.selection.text.replace(/\s+/g, " ")}”`);
+    const quote = el("span", "", `${s.reply ? "Replying to" : "Selected"}: “${state.selection.text.replace(/\s+/g, " ")}”`);
     quote.title = state.selection.text.slice(0, 1000);
     return el("li", "", quote, x);
   })()] : []));
@@ -2238,7 +2255,8 @@ async function submit() {
   if (state.selection) { // used once, then cleared
     const tab = state.chips.get(state.selection.tabId);
     msg.typed = text; // what goes back into the composer if the prompt cannot be sent
-    msg.text = `The user selected this text on the page ${JSON.stringify(tab?.title ?? "")} (tab ${state.selection.tabId}):\n"""\n${state.selection.text}\n"""\n\n${msg.text}`;
+    const from = state.selection.reply ? "The user is replying to this passage from an earlier message in this chat" : `The user selected this text on the page ${JSON.stringify(tab?.title ?? "")} (tab ${state.selection.tabId})`;
+    msg.text = `${from}:\n"""\n${state.selection.text}\n"""\n\n${msg.text}`;
     state.selection = null;
     renderSelection();
   }

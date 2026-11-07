@@ -291,7 +291,7 @@ body.controls-collapsed :is(#providers, .settings-bar) { display: none !importan
   border-color: var(--border);
   background: var(--bg);
 }
-.msg-actions { display: flex; flex-wrap: wrap; gap: 4px; align-self: flex-start; }
+.msg-actions { display: flex; flex-wrap: wrap; gap: 4px; align-self: flex-start; user-select: none; }
 .msg-copy, .msg-action { margin: 2px 0 0; }
 
 :is(.md, .msg.assistant) pre {

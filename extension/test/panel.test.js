@@ -357,3 +357,51 @@ test("a local PDF is not polled, because the viewer's answer can't reach it, and
   h.watchPdf(7); await settle();
   assert.equal(h.document.getElementById("banner-text").textContent, "");
 });
+
+const replyButton = (node) => (node.textContent === "Reply" && node.onclick ? node : node.childNodes.map(replyButton).find(Boolean));
+
+test("Reply quotes a saved message, capped like a selection, and an unsent prompt gives back only what was typed", async () => {
+  const h = await harness();
+  await h.openChat({ id: "c1", provider: "claude", remoteSessionId: "r1", messages: [{ role: "assistant", text: "x".repeat(30_000) }] });
+  replyButton(h.document.getElementById("messages")).onclick();
+  assert.equal(h.state.selection.text.length, 20_000);
+  assert.match(h.document.getElementById("selection").textContent, /^Replying to: /);
+  const input = h.document.getElementById("input");
+  input.value = "what about this?";
+  await h.submit();
+  assert.match(h.state.queued.text, /an earlier message in this chat:\n"""\nx/);
+  assert.equal(h.state.queued.typed, "what about this?");
+  assert.equal(h.state.selection, null);
+  assert.equal(h.document.getElementById("selection").textContent, "");
+  h.onMessage({ type: "sign_in_required", provider: "claude" });
+  assert.equal(input.value, "what about this?");
+});
+
+test("an answer that just finished streaming can be replied to", async () => {
+  const h = await harness();
+  h.newChat();
+  h.state.sessionId = "s1";
+  h.onMessage({ type: "text_delta", sessionId: "s1", text: "fresh answer" });
+  h.onMessage({ type: "turn_done", sessionId: "s1", stopReason: "end_turn" });
+  replyButton(h.document.getElementById("messages")).onclick();
+  assert.equal(h.state.selection.text, "fresh answer");
+});
+
+test("a page losing its selection does not drop a quoted message; a new or reopened chat does", async () => {
+  const h = await harness();
+  await h.openChat({ id: "c1", provider: "claude", remoteSessionId: "r1", messages: [{ role: "assistant", text: "kept" }] });
+  replyButton(h.document.getElementById("messages")).onclick();
+  h.state.chips.set(7, { id: 7, title: "Paper" });
+  h.onMessage({ type: "page_selection", tabId: 7, text: "" });
+  await settle();
+  assert.equal(h.state.selection?.text, "kept");
+  h.newChat();
+  assert.equal(h.state.selection, null);
+  assert.equal(h.document.getElementById("selection").textContent, "");
+
+  await h.openChat({ id: "c2", provider: "claude", remoteSessionId: "r2", messages: [{ role: "assistant", text: "other" }] });
+  replyButton(h.document.getElementById("messages")).onclick();
+  await h.openChat({ id: "c3", provider: "claude", remoteSessionId: "r3", messages: [{ role: "user", text: "third" }] });
+  assert.equal(h.state.selection, null);
+  assert.equal(h.document.getElementById("selection").textContent, "");
+});
