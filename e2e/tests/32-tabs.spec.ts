@@ -273,11 +273,11 @@ test("a chat stays with its tab: another tab gets a new chat, and coming back re
     await panel.askTimed("about tab two");
     expect(lastIds(ext)).toHaveLength(1);
     await a.bringToFront(); // back to tab one: its conversation returns
-    await expect(panel.page.locator("#messages .msg.user")).toHaveText(["about tab one"]);
+    await expect(panel.page.locator("#messages .msg.user .msg-text")).toHaveText(["about tab one"]);
     await panel.ready();
     await expect(panel.chips).toHaveText([/Tabfact01/]);
     await b.bringToFront();
-    await expect(panel.page.locator("#messages .msg.user")).toHaveText(["about tab two"]);
+    await expect(panel.page.locator("#messages .msg.user .msg-text")).toHaveText(["about tab two"]);
     expect(panel.errors).toEqual([]);
   });
 });

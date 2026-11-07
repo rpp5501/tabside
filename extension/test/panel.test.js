@@ -8,14 +8,15 @@ import { renderMarkdown, safeUrl, mathReady } from "../markdown.js";
 await mathReady;
 
 const source = (await readFile(new URL("../panel.js", import.meta.url), "utf8")).replace(/^import .*$/gm, "");
-async function harness({ saved = {}, get, set, render = renderMarkdown, post, query, tabs = [] } = {}) {
+async function harness({ saved = {}, get, set, render = renderMarkdown, post, query, tabs = [], scripting, dom, protocol = "https:" } = {}) {
   const document = createDocument();
   globalThis.document = document;
-  const sent = [], reads = [], writes = [], timers = new Map();
+  const sent = [], reads = [], writes = [], timers = new Map(), listeners = new Set();
   let timerId = 0;
   const port = { postMessage: msg => { post?.(msg); sent.push(msg); }, onMessage: { addListener() {} }, onDisconnect: { addListener() {} } };
   const chrome = {
     runtime: { connect: () => port },
+    scripting, dom,
     tabs: { query: async q => { query?.(q); return tabs; } },
     storage: { local: {
       get: async keys => {
@@ -27,14 +28,15 @@ async function harness({ saved = {}, get, set, render = renderMarkdown, post, qu
       set: async values => { writes.push(values); if (set) await set(values); Object.assign(saved, values); },
     } },
   };
-  const api = await vm.runInNewContext(`(async () => { ${source}\nreturn { state, onMessage, appendDelta, renderDirty, turnDone, newChat, openChat, prewarm, flushQueued, handleDocumentReady, importChats, saveConfigs, getSavedConfigs, setRunning, transcript, chatMarkdown, submit, flushConfig: () => configQueue }; })()`, {
+  const api = await vm.runInNewContext(`(async () => { ${source}\nreturn { state, onMessage, appendDelta, renderDirty, turnDone, newChat, openChat, prewarm, flushQueued, handleDocumentReady, importChats, saveConfigs, getSavedConfigs, setRunning, transcript, chatMarkdown, submit, flushConfig: () => configQueue, watchPdf }; })()`, {
     chrome, document, console, renderMarkdown: render, safeUrl, mathReady, tabShowsVisualMedia: async () => false, URLSearchParams, Blob,
-    addEventListener() {},
-    location: { search: "" }, window: { addEventListener() {} },
+    addEventListener: (type, fn) => { if (type === "message") listeners.add(fn); }, removeEventListener: (_type, fn) => listeners.delete(fn),
+    getSelection: () => ({ anchorNode: null, focusNode: null, toString: () => "" }),
+    location: { search: "", protocol }, window: { addEventListener() {} },
     setTimeout: (fn, ms) => { timers.set(++timerId, { fn, ms }); return timerId; },
     clearTimeout: id => timers.delete(id),
   });
-  return { ...api, document, sent, reads, writes, timers, saved };
+  return { ...api, document, sent, reads, writes, timers, saved, listeners };
 }
 
 function config(sessionId, model = "default", effort = "medium", mode = "chat") {
@@ -183,7 +185,9 @@ for (const remoteSessionId of ["remote-saved", null]) test(`history starts its $
     : { type: "new_session", provider: "codex" };
   assert.deepEqual(JSON.parse(JSON.stringify(h.sent.slice(-2))), [{ type: "close_session", sessionId: "old" }, acquisition]);
   assert.deepEqual(structuredClone(rendered), chat.messages.filter(m => m.role === "assistant").map(m => ({ text: m.text, options: { docUrl: chat.docUrl } })));
-  assert.deepEqual(chat, original);
+  const { carry, ...kept } = chat;
+  assert.deepEqual(kept, original);
+  assert.equal(Boolean(carry), !remoteSessionId); // nothing to resume: the new session gets the messages once
   const transcript = serialize(h.document.getElementById("messages"));
   for (const evidence of ["東京 😀", "diagram.png", "file:///C:/paper.pdf#page=2", "const evidence = 123;", "END_OF_HISTORY"])
     assert.ok(transcript.includes(evidence), `preserve ${evidence}`);
@@ -541,4 +545,128 @@ test("a file that isn't a list of chats changes nothing and says so", async () =
     assert.match(h.document.getElementById("history-note").textContent, /^Could not import that file/);
   }
   assert.ok(saved.chats.some(c => c.id === "a"));
+});
+
+// Chrome's PDF viewer for the functions watchPdf injects: they run here, against this document and the frame given.
+function pdfTab({ contentType = "application/pdf", protocol, attached = true } = {}) {
+  const pdf = { contentType, protocol, attached, asked: [], calls: [] };
+  const frame = { contentWindow: { postMessage: (m) => pdf.asked.push(m) } };
+  pdf.scripting = { executeScript: async ({ target, world, func }) => { pdf.calls.push({ target, world }); return [{ frameId: 0, result: await func() }]; } };
+  pdf.dom = { openOrClosedShadowRoot: () => (pdf.attached ? { querySelector: () => frame } : null) };
+  return pdf;
+}
+const settle = async () => { for (let i = 0; i < 6; i++) await new Promise(r => setImmediate(r)); };
+async function pdfHarness(pdf) {
+  const h = await harness({ scripting: pdf.scripting, dom: pdf.dom, protocol: pdf.protocol });
+  Object.assign(h.document, { contentType: pdf.contentType, body: { children: [{}] }, querySelector: () => null });
+  h.state.chips.set(7, { id: 7, title: "Paper", url: "https://example.com/paper.pdf" });
+  h.fire = async (ms) => { for (const [id, t] of [...h.timers]) if (t.ms === ms) { h.timers.delete(id); t.fn(); } await settle(); };
+  h.answer = async (selectedText) => { for (const on of [...h.listeners]) on({ data: { selectedText } }); await settle(); };
+  h.chip = () => h.document.getElementById("selection").textContent;
+  return h;
+}
+
+test("a PDF viewer that answers too late leaves the selected text alone", async () => {
+  const pdf = pdfTab();
+  const h = await pdfHarness(pdf);
+  h.watchPdf(7); await settle();
+  await h.answer("picked in the viewer");
+  assert.match(h.chip(), /picked in the viewer/);
+  await h.fire(800); // the next look at the viewer
+  assert.ok(pdf.asked.length >= 2);
+  await h.fire(1000); // and no answer
+  assert.match(h.chip(), /picked in the viewer/);
+  assert.equal(h.state.selection?.text, "picked in the viewer");
+});
+
+test("a PDF whose viewer isn't attached yet is asked again; an ordinary page is asked once", async () => {
+  const pdf = pdfTab({ attached: false });
+  const h = await pdfHarness(pdf);
+  h.watchPdf(7); await settle();
+  pdf.attached = true;
+  await h.fire(800);
+  await h.answer("picked once it loaded");
+  assert.match(h.chip(), /picked once it loaded/);
+
+  const page = pdfTab({ contentType: "text/html" });
+  const o = await pdfHarness(page);
+  o.watchPdf(7); await settle();
+  const asked = page.calls.length;
+  await o.fire(800); await o.fire(800);
+  assert.equal(page.calls.length, asked);
+  assert.deepEqual(page.asked, []);
+});
+
+test("PDF frames inside a page are asked too", async () => {
+  const pdf = pdfTab();
+  const h = await pdfHarness(pdf);
+  h.watchPdf(7); await settle();
+  assert.equal(pdf.calls[0].target.allFrames, true);
+});
+
+test("a local PDF is not polled, because the viewer's answer can't reach it, and the user is told once", async () => {
+  const pdf = pdfTab({ protocol: "file:" });
+  const h = await pdfHarness(pdf);
+  h.watchPdf(7); await settle();
+  assert.deepEqual(pdf.asked, []);
+  assert.match(h.document.getElementById("banner-text").textContent, /right-click/);
+  assert.equal([...h.timers.values()].filter(t => t.ms === 800).length, 0);
+  h.document.getElementById("banner-text").textContent = "";
+  h.watchPdf(7); await settle();
+  assert.equal(h.document.getElementById("banner-text").textContent, "");
+});
+
+const replyButton = (node) => (node.textContent === "Reply" && node.onclick ? node : node.childNodes.map(replyButton).find(Boolean));
+
+test("Reply quotes a saved message, capped like a selection, and an unsent prompt gives back only what was typed", async () => {
+  const h = await harness();
+  await h.openChat({ id: "c1", provider: "claude", remoteSessionId: "r1", messages: [{ role: "assistant", text: "x".repeat(30_000) }] });
+  replyButton(h.document.getElementById("messages")).onclick();
+  assert.equal(h.state.selection.text.length, 20_000);
+  assert.match(h.document.getElementById("selection").textContent, /^Replying to: /);
+  const input = h.document.getElementById("input");
+  input.value = "what about this?";
+  await h.submit();
+  assert.match(h.state.queued.text, /an earlier message in this chat:\n"""\nx/);
+  assert.equal(h.state.queued.typed, "what about this?");
+  assert.equal(h.state.selection, null);
+  assert.equal(h.document.getElementById("selection").textContent, "");
+  h.onMessage({ type: "sign_in_required", provider: "claude" });
+  assert.equal(input.value, "what about this?");
+});
+
+test("an answer that just finished streaming can be replied to", async () => {
+  const h = await harness();
+  h.newChat();
+  h.state.sessionId = "s1";
+  h.onMessage({ type: "text_delta", sessionId: "s1", text: "fresh answer" });
+  h.onMessage({ type: "turn_done", sessionId: "s1", stopReason: "end_turn" });
+  replyButton(h.document.getElementById("messages")).onclick();
+  assert.equal(h.state.selection.text, "fresh answer");
+});
+
+test("a page losing its selection does not drop a quoted message; a new or reopened chat does", async () => {
+  const h = await harness();
+  await h.openChat({ id: "c1", provider: "claude", remoteSessionId: "r1", messages: [{ role: "assistant", text: "kept" }] });
+  replyButton(h.document.getElementById("messages")).onclick();
+  h.state.chips.set(7, { id: 7, title: "Paper" });
+  h.onMessage({ type: "page_selection", tabId: 7, text: "" });
+  await settle();
+  assert.equal(h.state.selection?.text, "kept");
+  h.newChat();
+  assert.equal(h.state.selection, null);
+  assert.equal(h.document.getElementById("selection").textContent, "");
+
+  await h.openChat({ id: "c2", provider: "claude", remoteSessionId: "r2", messages: [{ role: "assistant", text: "other" }] });
+  replyButton(h.document.getElementById("messages")).onclick();
+  await h.openChat({ id: "c3", provider: "claude", remoteSessionId: "r3", messages: [{ role: "user", text: "third" }] });
+  assert.equal(h.state.selection, null);
+  assert.equal(h.document.getElementById("selection").textContent, "");
+});
+
+test("a chat with messages but no agent session hands them to its new session", async () => {
+  const h = await harness();
+  await h.openChat({ id: "c1", provider: "claude", remoteSessionId: null, messages: [{ role: "user", text: "earlier" }, { role: "assistant", text: "reply" }] });
+  assert.equal(h.sent.at(-1).type, "new_session");
+  assert.match(h.state.currentChat.carry, /User: earlier/);
 });

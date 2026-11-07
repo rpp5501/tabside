@@ -1,5 +1,8 @@
 // Text highlighted on the page becomes context for the next question, as in Gemini in Chrome.
-import { test, expect } from "../fixtures";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { test, expect, samplePdfBytes } from "../fixtures";
 
 const select = (page: any, text: string) => page.evaluate((t: string) => {
   const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
@@ -102,6 +105,59 @@ for (const [viewer, args] of [["embed viewer", []], ["OOPIF viewer", ["--enable-
     await expect(chip).toHaveCount(0); // used once; the PDF's selection is unchanged, so it does not come back
     await panel.page.waitForTimeout(2000);
     await expect(chip).toHaveCount(0);
+    expect(panel.errors).toEqual([]);
+  });
+});
+
+// A real mouse drag, not the viewer's scripting API. At the harness's 1000x700 page 1's line sits here, in a tab or an iframe.
+const LINE = "Introduction to machine learning and pattern classification";
+const dragPdf = async (page: any) => { await page.mouse.move(346, 96); await page.mouse.down(); await page.mouse.move(612, 96, { steps: 8 }); await page.mouse.up(); };
+const dragUntilChip = (page: any, chip: any) => expect(async () => { await dragPdf(page); await expect(chip).toContainText(LINE, { timeout: 2000 }); }).toPass({ timeout: 20_000 });
+
+test.describe("real drag in the OOPIF viewer", () => {
+  test.use({ setup: { flags: {}, config: {}, sync: {}, noHost: false, args: ["--enable-features=PdfOopif"] } });
+
+  test("a viewer too busy to answer in time leaves the chip alone, and the dragged text reaches the prompt", async ({ ext }) => {
+    const pdf = await ext.openPdf(`${ext.site.url}/sample.pdf`);
+    const panel = await ext.openPanel({ over: pdf });
+    await panel.ready();
+    const chip = panel.page.locator("#selection li");
+    await dragUntilChip(pdf, chip);
+    const wiped = panel.page.evaluate(() => new Promise<boolean>((done) => {
+      new MutationObserver(() => { if (!document.querySelector("#selection li")) done(true); }).observe(document.getElementById("selection")!, { childList: true });
+      setTimeout(() => done(false), 3500);
+    }));
+    const viewer = pdf.frames().find((f: any) => f.url().startsWith("chrome-extension://mhjf"))!;
+    await viewer.evaluate(() => { const end = Date.now() + 2500; while (Date.now() < end); }); // longer than the panel waits for an answer
+    expect(await wiped).toBe(false);
+    await panel.askTimed("what does this say?");
+    const sent = ext.prompts().at(-1)!.blocks.map((b: any) => b.text ?? "").join("\n");
+    expect(sent).toContain(`"""\n${LINE}\n"""`);
+    expect(panel.errors).toEqual([]);
+  });
+
+  test("text dragged over in a PDF embedded in a page's iframe goes with the next question", async ({ ext }) => {
+    await ext.context.route("**/embedded.html", r => r.fulfill({ contentType: "text/html", body: "<!doctype html><title>Host page</title><body style=margin:0><iframe src=/sample.pdf style='border:0;width:1000px;height:700px'></iframe>" }));
+    const host = await ext.openTab("/embedded.html");
+    const panel = await ext.openPanel({ over: host });
+    await panel.ready();
+    await dragUntilChip(host, panel.page.locator("#selection li"));
+    await panel.askTimed("what does this say?");
+    expect(ext.prompts().at(-1)!.blocks.map((b: any) => b.text ?? "").join("\n")).toContain(`"""\n${LINE}\n"""`);
+    expect(panel.errors).toEqual([]);
+  });
+
+  test("a local PDF can't be read, even with file access on: the panel says so and doesn't keep asking", async ({ ext }) => {
+    const file = join(ext.dir, "local.pdf");
+    writeFileSync(file, await samplePdfBytes());
+    const pdf = await ext.openPdf(pathToFileURL(file).href);
+    const dropped: string[] = []; // the viewer's answer to a local page never arrives; Chrome logs each one
+    pdf.on("console", (m: any) => { if (m.text().includes("postMessage")) dropped.push(m.text()); });
+    const panel = await ext.openPanel({ over: pdf });
+    await panel.ready();
+    await expect(panel.banner).toContainText("right-click", { timeout: 5000 });
+    await panel.page.waitForTimeout(2500);
+    expect(dropped).toEqual([]);
     expect(panel.errors).toEqual([]);
   });
 });

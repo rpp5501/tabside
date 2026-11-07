@@ -70,6 +70,7 @@ const state = {
   docUrl: null,
   resuming: false,
   checkedFileAccess: false, // chrome.extension.isAllowedFileSchemeAccess is asked at most once per panel
+  toldLocalPdf: false, // the note about selecting in a local PDF shows once per panel
 };
 const send = (msg) => { if (!state.disconnected) port.postMessage(msg); }; // a dead port throws on postMessage
 
@@ -467,6 +468,7 @@ function addUser(text, attachments, quote, index) {
     if (text) {
       bubble.append(el("div", "msg-text", text));
     }
+    if (text) addReply(bubble, text);
     if (index !== undefined) addMsgAction(bubble, "Edit", "Edit this message in a new branch", () => forkChat(index, text));
     messagesEl.append(bubble);
   });
@@ -491,7 +493,7 @@ const transcript = (messages) => {
   const t = messages.map((m) => `${m.role === "user" ? "User" : "Assistant"}: ${m.quote ? `[selected text: """${m.quote}"""]\n` : ""}${m.text}`).join("\n\n");
   return t.length > CARRY_CHARS ? `[earlier messages cut]\n${t.slice(-CARRY_CHARS)}` : t;
 };
-// Copy, Fork, Edit and Continue share one row under the message, so they cost one line of height.
+// Copy, Reply, Fork, Edit and Continue share one row under the message, so they cost one line of height.
 const actionRow = (bubble) => bubble.querySelector(":scope > .msg-actions") ?? bubble.appendChild(el("div", "msg-actions"));
 function addMsgAction(bubble, label, aria, onclick) {
   const btn = el("button", "msg-action", label);
@@ -499,6 +501,16 @@ function addMsgAction(bubble, label, aria, onclick) {
   btn.setAttribute("aria-label", aria);
   btn.onclick = onclick;
   actionRow(bubble).append(btn);
+}
+// Reply: the message, or the part of it selected here, goes with the next question. selection.js can't run in the panel's page.
+function addReply(bubble, text) {
+  addMsgAction(bubble, "Reply", "Quote this message in your next question", () => {
+    const sel = getSelection();
+    const part = bubble.contains(sel.anchorNode) && bubble.contains(sel.focusNode) ? sel.toString().trim() : "";
+    state.selection = { reply: true, text: (part || text).slice(0, 20_000) };
+    renderSelection();
+    input.focus();
+  });
 }
 function forkChat(upTo, draft) { // messages [0, upTo) go into the branch; draft, if any, into the composer
   if (state.running || !state.currentChat) return;
@@ -718,6 +730,7 @@ function turnDone(m) {
   const cur = state.cur;
   if (cur?.allRawText) stickyScroll(() => { // the buttons must not push a followed transcript off the bottom
     addCopyAnswer(cur.el, cur.allRawText);
+    addReply(cur.el, cur.allRawText);
     if (state.currentChat) {
       const i = state.currentChat.messages.length - 1;
       addMsgAction(cur.el, "Fork", "Continue from here in a new branch", () => forkChat(i + 1));
@@ -1048,6 +1061,8 @@ async function openChat(chat) {
   clearAttachments();
   renderProviders();
   renderSettings();
+  state.selection = null; // a quote belongs to the chat being left
+  renderSelection();
   renderChips();
   state.tools.clear();
   state.perms.clear();
@@ -1062,6 +1077,7 @@ async function openChat(chat) {
     if (chat.remoteSessionId) {
       send({ type: "resume_session", provider: chat.provider, remoteSessionId: chat.remoteSessionId });
     } else {
+      if (chat.messages?.length) chat.carry ??= transcript(chat.messages); // nothing to resume: the new session gets them once
       send({ type: "new_session", provider: chat.provider });
     }
   } catch (error) {
@@ -1091,7 +1107,7 @@ function renderMessages(messages) {
       const mdDiv = el("div", "md");
       mdDiv.append(renderMarkdown(msg.text, { docUrl: state.docUrl }));
       bubble.append(mdDiv);
-      if (msg.text) addCopyAnswer(bubble, msg.text);
+      if (msg.text) { addCopyAnswer(bubble, msg.text); addReply(bubble, msg.text); }
       addMsgAction(bubble, "Fork", "Continue from here in a new branch", () => forkChat(i + 1));
       messagesEl.append(bubble);
     }
@@ -1132,6 +1148,8 @@ function newChat() {
   setReadOnly(false);
   clearAttachments();
   renderSettings();
+  state.selection = null; // a quote belongs to the chat being left
+  renderSelection();
   renderChips();
   state.tools.clear();
   state.perms.clear();
@@ -1532,6 +1550,7 @@ function updateSkill() {
 // ---- selected text: highlighted on a tab in the chat, it goes with the next question, as in Gemini in Chrome ----
 // Selecting on the tab being viewed is asking about it, so that tab joins the chat even if its chip was removed.
 async function showSelection(tabId, text) {
+  if (!text && state.selection?.reply) return; // a page losing its selection says nothing about a quoted message
   if (text && !state.chips.has(tabId)) {
     if (state.chips.size >= MAX_TABS) { $("tab-note").textContent = `The selected text was not added. ${TAB_LIMIT_NOTE}`; return; }
     const tab = await chrome.tabs.get(tabId).catch(() => null);
@@ -1546,34 +1565,41 @@ async function showSelection(tabId, text) {
 // Chrome's PDF viewer runs no content scripts, so selection.js never sees a selection there. The viewer answers
 // {type: "getSelectedText"}, so while the panel is open the PDF tab being viewed is asked every 800 ms. Current Chrome
 // (OOPIF viewer) keeps it in an <iframe> inside a closed shadow root that only an extension's isolated world can open;
-// older Chrome has an <embed> whose postMessage exists only in the page world. null: the tab shows no PDF.
+// older Chrome has an <embed> whose postMessage exists only in the page world. Every frame is asked: a page can embed a PDF.
+// The result: the text; false, a PDF that didn't answer (still loading, or busy); true, a local PDF; null, no PDF here.
 function askPdfViewer(tabId, world, func) {
-  return chrome.scripting.executeScript({ target: { tabId }, world, func }).then((r) => r[0]?.result ?? null, () => null);
+  return chrome.scripting.executeScript({ target: { tabId, allFrames: true }, world, func }).then((r) => {
+    const all = r.map((f) => f.result ?? null);
+    return all.find(Boolean) ?? all.find((a) => a !== null) ?? null;
+  }, () => null);
 }
 async function readPdfSelection(tabId) {
   // The two functions run in the tab, so each one is self-contained.
   const oopif = await askPdfViewer(tabId, "ISOLATED", () => {
+    if (document.contentType !== "application/pdf") return null;
+    // The viewer answers only a window of the PDF's own origin. A local page's origin is "null", so Chrome drops the answer.
+    if (location.protocol === "file:") return true;
     const root = [document.body, ...(document.body?.children ?? [])].map((e) => e && chrome.dom?.openOrClosedShadowRoot?.(e)).find(Boolean);
     const frame = root?.querySelector('iframe[type="application/pdf"]');
-    if (!frame?.contentWindow) return null;
+    if (!frame?.contentWindow) return false;
     return new Promise((resolve) => {
       const on = (e) => { if (typeof e.data?.selectedText === "string") { removeEventListener("message", on); resolve(e.data.selectedText); } };
       addEventListener("message", on);
       frame.contentWindow.postMessage({ type: "getSelectedText" }, "*");
-      setTimeout(() => { removeEventListener("message", on); resolve(""); }, 1000); // still loading
+      setTimeout(() => { removeEventListener("message", on); resolve(false); }, 1000);
     });
   });
-  if (oopif !== null) return oopif;
-  return askPdfViewer(tabId, "MAIN", () => {
+  if (oopif !== false) return oopif;
+  return (await askPdfViewer(tabId, "MAIN", () => {
     const embed = document.querySelector('embed[type="application/pdf"]');
     if (typeof embed?.postMessage !== "function") return null;
     return new Promise((resolve) => {
       const on = (e) => { if (typeof e.data?.selectedText === "string") { removeEventListener("message", on); resolve(e.data.selectedText); } };
       addEventListener("message", on);
       embed.postMessage({ type: "getSelectedText" });
-      setTimeout(() => { removeEventListener("message", on); resolve(""); }, 1000); // still loading
+      setTimeout(() => { removeEventListener("message", on); resolve(false); }, 1000);
     });
-  });
+  })) ?? false;
 }
 let pdfGen = 0;
 function watchPdf(tabId) {
@@ -1584,10 +1610,17 @@ function watchPdf(tabId) {
     if (gen !== pdfGen) return;
     if (!document.hidden) {
       const text = await readPdfSelection(tabId);
-      if (gen !== pdfGen || text === null) return; // another tab is shown, or this one is not a PDF
-      const t = text.trim().slice(0, 20_000);
-      if (t !== last) void showSelection(tabId, t);
-      last = t;
+      if (gen !== pdfGen || text === null) return; // another tab is shown, or this one shows no PDF
+      if (text === true) {
+        if (!state.toldLocalPdf) showError("Your browser doesn't let extensions read text selected in a local PDF. To add it here, right-click the selection and choose Ask AI.");
+        state.toldLocalPdf = true;
+        return;
+      }
+      if (text !== false) {
+        const t = text.trim().slice(0, 20_000);
+        if (t !== last) void showSelection(tabId, t);
+        last = t;
+      }
     }
     setTimeout(tick, 800);
   };
@@ -1595,13 +1628,13 @@ function watchPdf(tabId) {
 }
 function renderSelection() {
   const s = state.selection;
-  if (s && !state.chips.has(s.tabId)) state.selection = null; // its tab left the chat
+  if (s && !s.reply && !state.chips.has(s.tabId)) state.selection = null; // its tab left the chat
   $("selection")?.replaceChildren(...(state.selection ? [(() => {
     const x = el("button", "", "×");
     x.type = "button";
-    x.setAttribute("aria-label", "Don't include the selected text");
+    x.setAttribute("aria-label", s.reply ? "Don't include the quoted message" : "Don't include the selected text");
     x.onclick = () => { state.selection = null; renderSelection(); };
-    const quote = el("span", "", `Selected: “${state.selection.text.replace(/\s+/g, " ")}”`);
+    const quote = el("span", "", `${s.reply ? "Replying to" : "Selected"}: “${state.selection.text.replace(/\s+/g, " ")}”`);
     quote.title = state.selection.text.slice(0, 1000);
     return el("li", "", quote, x);
   })()] : []));
@@ -2289,7 +2322,8 @@ async function submit() {
   if (state.selection) { // used once, then cleared
     const tab = state.chips.get(state.selection.tabId);
     msg.typed = text; // what goes back into the composer if the prompt cannot be sent
-    msg.text = `The user selected this text on the page ${JSON.stringify(tab?.title ?? "")} (tab ${state.selection.tabId}):\n"""\n${state.selection.text}\n"""\n\n${msg.text}`;
+    const from = state.selection.reply ? "The user is replying to this passage from an earlier message in this chat" : `The user selected this text on the page ${JSON.stringify(tab?.title ?? "")} (tab ${state.selection.tabId})`;
+    msg.text = `${from}:\n"""\n${state.selection.text}\n"""\n\n${msg.text}`;
     state.selection = null;
     renderSelection();
   }
