@@ -1015,6 +1015,7 @@ async function openChat(chat) {
     if (chat.remoteSessionId) {
       send({ type: "resume_session", provider: chat.provider, remoteSessionId: chat.remoteSessionId });
     } else {
+      if (chat.messages?.length) chat.carry ??= transcript(chat.messages); // nothing to resume: the new session gets them once
       send({ type: "new_session", provider: chat.provider });
     }
   } catch (error) {

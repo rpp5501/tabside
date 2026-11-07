@@ -184,7 +184,9 @@ for (const remoteSessionId of ["remote-saved", null]) test(`history starts its $
     : { type: "new_session", provider: "codex" };
   assert.deepEqual(JSON.parse(JSON.stringify(h.sent.slice(-2))), [{ type: "close_session", sessionId: "old" }, acquisition]);
   assert.deepEqual(structuredClone(rendered), chat.messages.filter(m => m.role === "assistant").map(m => ({ text: m.text, options: { docUrl: chat.docUrl } })));
-  assert.deepEqual(chat, original);
+  const { carry, ...kept } = chat;
+  assert.deepEqual(kept, original);
+  assert.equal(Boolean(carry), !remoteSessionId); // nothing to resume: the new session gets the messages once
   const transcript = serialize(h.document.getElementById("messages"));
   for (const evidence of ["東京 😀", "diagram.png", "file:///C:/paper.pdf#page=2", "const evidence = 123;", "END_OF_HISTORY"])
     assert.ok(transcript.includes(evidence), `preserve ${evidence}`);
@@ -404,4 +406,11 @@ test("a page losing its selection does not drop a quoted message; a new or reope
   await h.openChat({ id: "c3", provider: "claude", remoteSessionId: "r3", messages: [{ role: "user", text: "third" }] });
   assert.equal(h.state.selection, null);
   assert.equal(h.document.getElementById("selection").textContent, "");
+});
+
+test("a chat with messages but no agent session hands them to its new session", async () => {
+  const h = await harness();
+  await h.openChat({ id: "c1", provider: "claude", remoteSessionId: null, messages: [{ role: "user", text: "earlier" }, { role: "assistant", text: "reply" }] });
+  assert.equal(h.sent.at(-1).type, "new_session");
+  assert.match(h.state.currentChat.carry, /User: earlier/);
 });

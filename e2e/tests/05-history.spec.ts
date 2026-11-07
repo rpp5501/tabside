@@ -139,6 +139,26 @@ test("a chat that the agent no longer knows continues in a new session that gets
   expect(panel.errors).toEqual([]);
 });
 
+test("a chat with messages but no agent session reopens in a new session that gets them once", async ({ ext }) => {
+  const panel = await ext.openPanel();
+  await panel.ready();
+  await panel.askTimed("no session behind it");
+  await panel.press(panel.page.locator("#new-chat"));
+  await panel.ready();
+  // As saved by a panel closed before the session started: a prompt was waiting on "Connecting…".
+  await ext.sw.evaluate(async () => { const { chats } = await chrome.storage.local.get("chats"); for (const c of chats) c.remoteSessionId = null; await chrome.storage.local.set({ chats }); });
+  await openHistory(panel);
+  await panel.press(item(panel, "no session behind it").locator(".history-item-main"));
+  await panel.ready();
+  await panel.askTimed("and now?");
+  const sent = () => ext.prompts().at(-1)!.blocks.map((b: any) => b.text ?? "").join("\n");
+  expect(sent()).toContain("<earlier-conversation>");
+  expect(sent()).toContain("User: no session behind it");
+  await panel.askTimed("once more");
+  expect(sent()).not.toContain("<earlier-conversation>");
+  expect(panel.errors).toEqual([]);
+});
+
 test("opening the panel or starting a new chat without writing anything does not fill the history with empty chats", async ({ ext }) => {
   const panel = await ext.openPanel();
   await panel.ready();
