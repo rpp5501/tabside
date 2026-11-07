@@ -7,14 +7,15 @@ import { renderMarkdown, safeUrl, mathReady } from "../markdown.js";
 await mathReady;
 
 const source = (await readFile(new URL("../panel.js", import.meta.url), "utf8")).replace(/^import .*$/gm, "");
-async function harness({ saved = {}, get, set, render = renderMarkdown, post, query, tabs = [] } = {}) {
+async function harness({ saved = {}, get, set, render = renderMarkdown, post, query, tabs = [], scripting, dom, protocol = "https:" } = {}) {
   const document = createDocument();
   globalThis.document = document;
-  const sent = [], reads = [], writes = [], timers = new Map();
+  const sent = [], reads = [], writes = [], timers = new Map(), listeners = new Set();
   let timerId = 0;
   const port = { postMessage: msg => { post?.(msg); sent.push(msg); }, onMessage: { addListener() {} }, onDisconnect: { addListener() {} } };
   const chrome = {
     runtime: { connect: () => port },
+    scripting, dom,
     tabs: { query: async q => { query?.(q); return tabs; } },
     storage: { local: {
       get: async keys => {
@@ -26,14 +27,15 @@ async function harness({ saved = {}, get, set, render = renderMarkdown, post, qu
       set: async values => { writes.push(values); if (set) await set(values); Object.assign(saved, values); },
     } },
   };
-  const api = await vm.runInNewContext(`(async () => { ${source}\nreturn { state, onMessage, appendDelta, renderDirty, turnDone, newChat, openChat, prewarm, flushQueued, handleDocumentReady, saveConfigs, getSavedConfigs, flushConfig: () => configQueue }; })()`, {
+  const api = await vm.runInNewContext(`(async () => { ${source}\nreturn { state, onMessage, appendDelta, renderDirty, turnDone, newChat, openChat, prewarm, flushQueued, handleDocumentReady, watchPdf, submit, saveConfigs, getSavedConfigs, flushConfig: () => configQueue }; })()`, {
     chrome, document, console, renderMarkdown: render, safeUrl, mathReady, tabShowsVisualMedia: async () => false, URLSearchParams, Blob,
-    addEventListener() {},
-    location: { search: "" }, window: { addEventListener() {} },
+    addEventListener: (type, fn) => { if (type === "message") listeners.add(fn); }, removeEventListener: (_type, fn) => listeners.delete(fn),
+    getSelection: () => ({ anchorNode: null, focusNode: null, toString: () => "" }),
+    location: { search: "", protocol }, window: { addEventListener() {} },
     setTimeout: (fn, ms) => { timers.set(++timerId, { fn, ms }); return timerId; },
     clearTimeout: id => timers.delete(id),
   });
-  return { ...api, document, sent, reads, writes, timers };
+  return { ...api, document, sent, reads, writes, timers, listeners };
 }
 
 function config(sessionId, model = "default", effort = "medium", mode = "chat") {
@@ -285,4 +287,73 @@ test("prewarm remains throttled and does not wake an actively answering session"
   h.state.running = true;
   h.prewarm();
   assert.equal(h.sent.filter(m => m.type === "prewarm" && m.sessionId).length, 1);
+});
+
+// Chrome's PDF viewer for the functions watchPdf injects: they run here, against this document and the frame given.
+function pdfTab({ contentType = "application/pdf", protocol, attached = true } = {}) {
+  const pdf = { contentType, protocol, attached, asked: [], calls: [] };
+  const frame = { contentWindow: { postMessage: (m) => pdf.asked.push(m) } };
+  pdf.scripting = { executeScript: async ({ target, world, func }) => { pdf.calls.push({ target, world }); return [{ frameId: 0, result: await func() }]; } };
+  pdf.dom = { openOrClosedShadowRoot: () => (pdf.attached ? { querySelector: () => frame } : null) };
+  return pdf;
+}
+const settle = async () => { for (let i = 0; i < 6; i++) await new Promise(r => setImmediate(r)); };
+async function pdfHarness(pdf) {
+  const h = await harness({ scripting: pdf.scripting, dom: pdf.dom, protocol: pdf.protocol });
+  Object.assign(h.document, { contentType: pdf.contentType, body: { children: [{}] }, querySelector: () => null });
+  h.state.chips.set(7, { id: 7, title: "Paper", url: "https://example.com/paper.pdf" });
+  h.fire = async (ms) => { for (const [id, t] of [...h.timers]) if (t.ms === ms) { h.timers.delete(id); t.fn(); } await settle(); };
+  h.answer = async (selectedText) => { for (const on of [...h.listeners]) on({ data: { selectedText } }); await settle(); };
+  h.chip = () => h.document.getElementById("selection").textContent;
+  return h;
+}
+
+test("a PDF viewer that answers too late leaves the selected text alone", async () => {
+  const pdf = pdfTab();
+  const h = await pdfHarness(pdf);
+  h.watchPdf(7); await settle();
+  await h.answer("picked in the viewer");
+  assert.match(h.chip(), /picked in the viewer/);
+  await h.fire(800); // the next look at the viewer
+  assert.ok(pdf.asked.length >= 2);
+  await h.fire(1000); // and no answer
+  assert.match(h.chip(), /picked in the viewer/);
+  assert.equal(h.state.selection?.text, "picked in the viewer");
+});
+
+test("a PDF whose viewer isn't attached yet is asked again; an ordinary page is asked once", async () => {
+  const pdf = pdfTab({ attached: false });
+  const h = await pdfHarness(pdf);
+  h.watchPdf(7); await settle();
+  pdf.attached = true;
+  await h.fire(800);
+  await h.answer("picked once it loaded");
+  assert.match(h.chip(), /picked once it loaded/);
+
+  const page = pdfTab({ contentType: "text/html" });
+  const o = await pdfHarness(page);
+  o.watchPdf(7); await settle();
+  const asked = page.calls.length;
+  await o.fire(800); await o.fire(800);
+  assert.equal(page.calls.length, asked);
+  assert.deepEqual(page.asked, []);
+});
+
+test("PDF frames inside a page are asked too", async () => {
+  const pdf = pdfTab();
+  const h = await pdfHarness(pdf);
+  h.watchPdf(7); await settle();
+  assert.equal(pdf.calls[0].target.allFrames, true);
+});
+
+test("a local PDF is not polled, because the viewer's answer can't reach it, and the user is told once", async () => {
+  const pdf = pdfTab({ protocol: "file:" });
+  const h = await pdfHarness(pdf);
+  h.watchPdf(7); await settle();
+  assert.deepEqual(pdf.asked, []);
+  assert.match(h.document.getElementById("banner-text").textContent, /right-click/);
+  assert.equal([...h.timers.values()].filter(t => t.ms === 800).length, 0);
+  h.document.getElementById("banner-text").textContent = "";
+  h.watchPdf(7); await settle();
+  assert.equal(h.document.getElementById("banner-text").textContent, "");
 });

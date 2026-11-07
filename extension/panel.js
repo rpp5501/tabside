@@ -70,6 +70,7 @@ const state = {
   docUrl: null,
   resuming: false,
   checkedFileAccess: false, // chrome.extension.isAllowedFileSchemeAccess is asked at most once per panel
+  toldLocalPdf: false, // the note about selecting in a local PDF shows once per panel
 };
 const send = (msg) => { if (!state.disconnected) port.postMessage(msg); }; // a dead port throws on postMessage
 
@@ -1480,34 +1481,41 @@ async function showSelection(tabId, text) {
 // Chrome's PDF viewer runs no content scripts, so selection.js never sees a selection there. The viewer answers
 // {type: "getSelectedText"}, so while the panel is open the PDF tab being viewed is asked every 800 ms. Current Chrome
 // (OOPIF viewer) keeps it in an <iframe> inside a closed shadow root that only an extension's isolated world can open;
-// older Chrome has an <embed> whose postMessage exists only in the page world. null: the tab shows no PDF.
+// older Chrome has an <embed> whose postMessage exists only in the page world. Every frame is asked: a page can embed a PDF.
+// The result: the text; false, a PDF that didn't answer (still loading, or busy); true, a local PDF; null, no PDF here.
 function askPdfViewer(tabId, world, func) {
-  return chrome.scripting.executeScript({ target: { tabId }, world, func }).then((r) => r[0]?.result ?? null, () => null);
+  return chrome.scripting.executeScript({ target: { tabId, allFrames: true }, world, func }).then((r) => {
+    const all = r.map((f) => f.result ?? null);
+    return all.find(Boolean) ?? all.find((a) => a !== null) ?? null;
+  }, () => null);
 }
 async function readPdfSelection(tabId) {
   // The two functions run in the tab, so each one is self-contained.
   const oopif = await askPdfViewer(tabId, "ISOLATED", () => {
+    if (document.contentType !== "application/pdf") return null;
+    // The viewer answers only a window of the PDF's own origin. A local page's origin is "null", so Chrome drops the answer.
+    if (location.protocol === "file:") return true;
     const root = [document.body, ...(document.body?.children ?? [])].map((e) => e && chrome.dom?.openOrClosedShadowRoot?.(e)).find(Boolean);
     const frame = root?.querySelector('iframe[type="application/pdf"]');
-    if (!frame?.contentWindow) return null;
+    if (!frame?.contentWindow) return false;
     return new Promise((resolve) => {
       const on = (e) => { if (typeof e.data?.selectedText === "string") { removeEventListener("message", on); resolve(e.data.selectedText); } };
       addEventListener("message", on);
       frame.contentWindow.postMessage({ type: "getSelectedText" }, "*");
-      setTimeout(() => { removeEventListener("message", on); resolve(""); }, 1000); // still loading
+      setTimeout(() => { removeEventListener("message", on); resolve(false); }, 1000);
     });
   });
-  if (oopif !== null) return oopif;
-  return askPdfViewer(tabId, "MAIN", () => {
+  if (oopif !== false) return oopif;
+  return (await askPdfViewer(tabId, "MAIN", () => {
     const embed = document.querySelector('embed[type="application/pdf"]');
     if (typeof embed?.postMessage !== "function") return null;
     return new Promise((resolve) => {
       const on = (e) => { if (typeof e.data?.selectedText === "string") { removeEventListener("message", on); resolve(e.data.selectedText); } };
       addEventListener("message", on);
       embed.postMessage({ type: "getSelectedText" });
-      setTimeout(() => { removeEventListener("message", on); resolve(""); }, 1000); // still loading
+      setTimeout(() => { removeEventListener("message", on); resolve(false); }, 1000);
     });
-  });
+  })) ?? false;
 }
 let pdfGen = 0;
 function watchPdf(tabId) {
@@ -1518,10 +1526,17 @@ function watchPdf(tabId) {
     if (gen !== pdfGen) return;
     if (!document.hidden) {
       const text = await readPdfSelection(tabId);
-      if (gen !== pdfGen || text === null) return; // another tab is shown, or this one is not a PDF
-      const t = text.trim().slice(0, 20_000);
-      if (t !== last) void showSelection(tabId, t);
-      last = t;
+      if (gen !== pdfGen || text === null) return; // another tab is shown, or this one shows no PDF
+      if (text === true) {
+        if (!state.toldLocalPdf) showError("Your browser doesn't let extensions read text selected in a local PDF. To add it here, right-click the selection and choose Ask AI.");
+        state.toldLocalPdf = true;
+        return;
+      }
+      if (text !== false) {
+        const t = text.trim().slice(0, 20_000);
+        if (t !== last) void showSelection(tabId, t);
+        last = t;
+      }
     }
     setTimeout(tick, 800);
   };
