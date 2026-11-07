@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import vm from "node:vm";
+import { createHash } from "node:crypto";
 import { createDocument, serialize } from "./dom-harness.js";
 import { renderMarkdown, safeUrl, mathReady } from "../markdown.js";
 await mathReady;
@@ -26,7 +27,7 @@ async function harness({ saved = {}, get, set, render = renderMarkdown, post, qu
       set: async values => { writes.push(values); if (set) await set(values); Object.assign(saved, values); },
     } },
   };
-  const api = await vm.runInNewContext(`(async () => { ${source}\nreturn { state, onMessage, appendDelta, renderDirty, turnDone, newChat, openChat, prewarm, flushQueued, handleDocumentReady, saveConfigs, getSavedConfigs, setRunning, transcript, chatMarkdown, submit, flushConfig: () => configQueue }; })()`, {
+  const api = await vm.runInNewContext(`(async () => { ${source}\nreturn { state, onMessage, appendDelta, renderDirty, turnDone, newChat, openChat, prewarm, flushQueued, handleDocumentReady, importChats, saveConfigs, getSavedConfigs, setRunning, transcript, chatMarkdown, submit, flushConfig: () => configQueue }; })()`, {
     chrome, document, console, renderMarkdown: render, safeUrl, mathReady, tabShowsVisualMedia: async () => false, URLSearchParams, Blob,
     addEventListener() {},
     location: { search: "" }, window: { addEventListener() {} },
@@ -506,4 +507,38 @@ test("images in a prompt queued during the switch are left out when the new prov
   assert.equal(prompt.type, "prompt");
   assert.deepEqual(plain(prompt.attachments.map(a => a.name)), ["notes.txt"]);
   assert.match(h.document.getElementById("banner-text").textContent, /dot\.png/);
+});
+
+test("the extension ID is pinned, so history and the helper's allowed origin don't depend on the install folder", async () => {
+  const { key } = JSON.parse(await readFile(new URL("../manifest.json", import.meta.url), "utf8"));
+  const hex = createHash("sha256").update(Buffer.from(key, "base64")).digest("hex").slice(0, 32);
+  assert.equal([...hex].map(c => String.fromCharCode(97 + parseInt(c, 16))).join(""), "cbobhdegaecakgiibjdikmebcjlgbipn");
+});
+
+test("importing chats adds new ones, keeps existing ones, and skips anything that isn't a chat", async () => {
+  const saved = { chats: [{ id: "a", provider: "claude", title: "mine", updatedAt: 3, messages: [{ role: "user", text: "kept" }] }] };
+  const h = await harness({ saved });
+  await h.importChats({ text: async () => JSON.stringify([
+    { id: "a", provider: "claude", title: "clash", messages: [] },
+    { id: "b", provider: "codex", remoteSessionId: "gone", docUrl: "javascript:alert(1)", updatedAt: 2, messages: [{ role: "assistant", text: "back" }] },
+    { id: "c", provider: "nobody", messages: [] },
+    { id: "d", provider: "claude", messages: [{ role: "system", text: "x" }] },
+  ]) });
+  const byId = Object.fromEntries(saved.chats.map(c => [c.id, c]));
+  assert.equal(byId.a.title, "mine");
+  assert.equal(byId.b.messages[0].text, "back");
+  assert.equal(byId.b.remoteSessionId, null);
+  assert.equal(byId.b.docUrl, null);
+  assert.ok(!byId.c && !byId.d);
+  assert.equal(h.document.getElementById("history-note").textContent, "Imported 1 of 4 chats.");
+});
+
+test("a file that isn't a list of chats changes nothing and says so", async () => {
+  const saved = { chats: [{ id: "a", provider: "claude", updatedAt: 3, messages: [] }] };
+  const h = await harness({ saved });
+  for (const body of ["not json", '{"chats":[]}']) {
+    await h.importChats({ text: async () => body });
+    assert.match(h.document.getElementById("history-note").textContent, /^Could not import that file/);
+  }
+  assert.ok(saved.chats.some(c => c.id === "a"));
 });

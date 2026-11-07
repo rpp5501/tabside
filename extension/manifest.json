@@ -3,6 +3,7 @@
   "name": "AI Side Panel",
   "version": "0.0.1",
   "description": "Chat with Claude, ChatGPT or Gemini about the current page, using your own subscription.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAuuL05BvDvq0HZXlwd2+v5Rc70dOOxWnvgSxnmzCFY6/ftpsVL5s21I4D8T2m5dAcvIBOkWDExur1WvjTy/v6VbqTYQWMqJTyaqs+SMvW6ZhHwDewTNShXeD7VUUe20WMp6fEM/mV2RDjwFAanHHV5Vi/coV/XpRMPckIQks0wcEE2NfYscL9aK1ZNknwBbJ7hhxCsik67wW1W7Hha8naiIIaNms2yJDSJA5D7Nu0zxde6D5VAXgjbnY5eP+PAFD82WZ0W/KFuYwEEaZ568IBhga9i8JWQYmm0i7QPuzaG+TCuyGWFVmgxEAh3xYb76EVfpeucSt3SATmE0mmf3IhNwIDAQAB",
   "minimum_chrome_version": "114",
   "permissions": [
     "sidePanel",

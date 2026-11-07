@@ -1002,6 +1002,27 @@ async function deleteChat(id) {
   renderHistoryList();
 }
 
+// History lives only in this extension's storage, so a file of chats (rebuilt, or from another install) comes back here.
+async function importChats(file) {
+  const note = $("history-note");
+  try {
+    const parsed = JSON.parse(await file.text());
+    if (!Array.isArray(parsed)) throw new Error("it is not a list of chats");
+    const chats = await loadAllChats(), have = new Set(chats.map((c) => c.id));
+    const isMessage = (m) => (m?.role === "user" || m?.role === "assistant") && typeof m.text === "string";
+    const fresh = parsed.filter((c) => typeof c?.id === "string" && !have.has(c.id) && PROVIDERS.some((p) => p.id === c.provider) && Array.isArray(c.messages) && c.messages.every(isMessage))
+      .map((c) => ({ ...c, remoteSessionId: null, docUrl: (c.docUrl && safeUrl(c.docUrl)) || null })); // no agent holds these sessions
+    await saveAllChats([...chats, ...fresh]);
+    const kept = new Set((await loadAllChats()).map((c) => c.id)); // saving swallows a full store, and pruning can drop the oldest
+    note.textContent = `Imported ${fresh.filter((c) => kept.has(c.id)).length} of ${parsed.length} chats.`;
+  } catch (e) {
+    note.textContent = `Could not import that file: ${e.message}`;
+  }
+  renderHistoryList();
+}
+$("history-import").onclick = () => $("history-file").click();
+$("history-file").onchange = (e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void importChats(f); };
+
 async function openChat(chat) {
   clearTimeout(renderTimer);
   renderTimer = 0;
