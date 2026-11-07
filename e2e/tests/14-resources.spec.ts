@@ -33,6 +33,8 @@ test.describe("with idle suspend", () => {
     // Ten chats on three providers, each closed by starting the next one.
     const ids = ["claude", "codex", "gemini"] as const;
     for (let i = 0; i < 10; i++) {
+      await panel.press(panel.page.locator("#new-chat")); // switching alone would keep one chat going
+      await panel.ready();
       await panel.press(panel.provider(ids[i % 3]));
       await panel.ready();
       await panel.askTimed(`chat ${i}`);

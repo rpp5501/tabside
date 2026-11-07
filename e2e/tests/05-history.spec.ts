@@ -4,6 +4,8 @@ import { test, expect, knownBug, metric, type Ext, type Panel } from "../fixture
 async function twoChats(ext: Ext, panel: Panel) {
   await panel.ready();
   await panel.askTimed("history one: ask claude");
+  await panel.press(panel.page.locator("#new-chat")); // switching alone would keep this chat going on codex
+  await panel.ready();
   await panel.press(panel.provider("codex"));
   await panel.ready();
   await panel.askTimed("history two: ask codex");
@@ -30,8 +32,8 @@ test("opening an old chat resumes the agent session (session/resume), restores t
   // Resumed rather than created: same remote id, no new session on that adapter, and the codex chat we left was closed.
   expect(ext.nm("resume_session", "in").at(-1)!.msg).toMatchObject({ provider: "claude", remoteSessionId: claudeRemote });
   expect(ext.agent("session/resume").map(r => r.params.sessionId)).toEqual([claudeRemote]);
-  expect(ext.agent("session/new")).toHaveLength(2);
-  expect(ext.agent("session/close").map(r => r.provider)).toEqual(["claude", "codex"]); // claude closed on the switch, codex on opening history
+  expect(ext.agent("session/new")).toHaveLength(3);
+  expect(ext.agent("session/close").map(r => r.provider)).toEqual(["claude", "claude", "codex"]); // claude closed on New chat and on the switch, codex on opening history
   const a = await panel.askTimed("history one: follow up");
   expect(a.text).toContain("follow up");
   expect(ext.agent("session/prompt").at(-1)!.params.sessionId).toBe(claudeRemote);
