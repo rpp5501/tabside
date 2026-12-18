@@ -21,6 +21,12 @@ export interface RawLine {
   fontSize: number;
 }
 
+export interface ExtractedPage {
+  lines: string[]; // join #1 trimmed, non-empty, sorted top-to-bottom
+  fontSizes: number[]; // max item fontSize per line, parallel to lines
+  outlineLines?: [number, string][]; // [lineIndex, join #2 trimmed] when different from lines[lineIndex]
+}
+
 export interface ExtractJob {
   bytes: Uint8Array;
   k: number;
@@ -29,9 +35,9 @@ export interface ExtractJob {
 
 export interface ExtractResult {
   numPages: number;
-  pages: RawLine[][]; // lines of this worker's pages, in page order
-  fontSizes: number[];
-  totalChars: number;
+  pages: ExtractedPage[]; // lines of this worker's pages, in page order
+  fontSizes: Float64Array; // distinct font sizes across this worker's range
+  fontCounts: Uint32Array; // occurrences per distinct font size, parallel to fontSizes
   pageChars: number[]; // trimmed text length per page of this worker's range
   pageMath: boolean[]; // per page of this worker's range: equations that plain text garbles (isMathDense)
   // worker 0 only
@@ -60,7 +66,11 @@ const task = pdfjsLib.getDocument({ data: bytes, useSystemFonts: true, verbosity
 try {
 const doc = await task.promise;
 const numPages = doc.numPages;
-const result: ExtractResult = { numPages, pages: [], fontSizes: [], totalChars: 0, pageChars: [], pageMath: [] };
+const fontSizeCounts = new Map<number, number>();
+const pages: ExtractedPage[] = [];
+const pageChars: number[] = [];
+const pageMath: boolean[] = [];
+const result: ExtractResult = { numPages, pages, fontSizes: new Float64Array(0), fontCounts: new Uint32Array(0), pageChars, pageMath };
 
 if (k === 0) {
   try {
@@ -153,8 +163,7 @@ for (let p = Math.floor((k * numPages) / count) + 1; p <= Math.floor(((k + 1) * 
     rawItems.push(raw);
     // Code listings are full of one-letter tokens and operators; pdfjs reports monospace fonts by their fallback family.
     if (content.styles[item.fontName]?.fontFamily !== "monospace") mathItems.push(raw);
-    result.fontSizes.push(fontSize);
-    result.totalChars += item.str.trim().length;
+    fontSizeCounts.set(fontSize, (fontSizeCounts.get(fontSize) ?? 0) + 1);
     chars += item.str.trim().length;
   }
 
@@ -173,16 +182,47 @@ for (let p = Math.floor((k * numPages) / count) + 1; p <= Math.floor(((k + 1) * 
   // Sort lines descending by y (top of page to bottom)
   lineBuckets.sort((a, b) => b.y - a.y);
 
-  // Sort items within each line ascending by x (left to right)
+  // Sort items within each line ascending by x (left to right) and assemble both existing whitespace joins.
+  const lines: string[] = [];
+  const lineFontSizes: number[] = [];
+  let outlineLines: [number, string][] | undefined;
   for (const line of lineBuckets) {
     line.items.sort((a, b) => a.x - b.x);
+    let lineText = "";
+    let maybeDiffers = false;
+    for (const { str: s } of line.items) {
+      if (!s) { maybeDiffers = true; continue; }
+      if (lineText.length === 0) lineText = s;
+      else if (lineText.endsWith(" ") || s.startsWith(" ")) { lineText += s; maybeDiffers = true; }
+      else lineText += " " + s;
+    }
+    const text = lineText.trim();
+    if (text.length === 0) continue;
+    const idx = lines.length;
+    lines.push(text);
+    lineFontSizes.push(line.fontSize);
+    if (maybeDiffers) {
+      const outlineText = line.items.map(item => item.str).join(" ").trim();
+      if (outlineText !== text) (outlineLines ??= []).push([idx, outlineText]);
+    }
   }
 
-  result.pages.push(lineBuckets);
-  result.pageChars.push(chars);
-  result.pageMath.push(isMathDense(mathItems));
+  pages.push(outlineLines ? { lines, fontSizes: lineFontSizes, outlineLines } : { lines, fontSizes: lineFontSizes });
+  pageChars.push(chars);
+  pageMath.push(isMathDense(mathItems));
   page.cleanup();
 }
+
+const fontSizes = new Float64Array(fontSizeCounts.size);
+const fontCounts = new Uint32Array(fontSizeCounts.size);
+let fi = 0;
+for (const [size, freq] of fontSizeCounts) {
+  fontSizes[fi] = size;
+  fontCounts[fi] = freq;
+  fi++;
+}
+result.fontSizes = fontSizes;
+result.fontCounts = fontCounts;
 
 return result;
 } finally {
@@ -190,5 +230,9 @@ return result;
 }
 }
 
-parentPort!.postMessage(await extract());
+const extracted = await extract();
+const transfer: ArrayBuffer[] = [];
+if (extracted.fontSizes.byteLength > 0) transfer.push(extracted.fontSizes.buffer as ArrayBuffer);
+if (extracted.fontCounts.byteLength > 0) transfer.push(extracted.fontCounts.buffer as ArrayBuffer);
+parentPort!.postMessage(extracted, transfer);
 parentPort!.close();
