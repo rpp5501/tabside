@@ -10,6 +10,7 @@ import { describeOutgoing, fileKinds, readingLabel } from "../outgoing.js";
 import { createVoiceController } from "../voice.js";
 import { hostFromUrl, readSiteNotes, matchingSiteNotesForTabs, formatSiteNotesPromptPrefix } from "../site-notes.js";
 import { isMemoryEnabled, readMemory, addRecentTask, formatMemoryBlock } from "../memory.js";
+import { createExternalReadNotice } from "../external-notice.js";
 await mathReady;
 
 const source = (await readFile(new URL("../panel.js", import.meta.url), "utf8")).replace(/^import .*$/gm, "");
@@ -46,7 +47,7 @@ async function harness({ saved = {}, sync, get, set, render = renderMarkdown, po
     },
   };
   const api = await vm.runInNewContext(`(async () => { ${source}\nreturn { state, onMessage, appendDelta, renderDirty, turnDone, newChat, openChat, prewarm, flushQueued, handleDocumentReady, importChats, saveConfigs, getSavedConfigs, setRunning, transcript, chatMarkdown, submit, flushConfig: () => configQueue, watchPdf, setSharingScreenActive, setLocalVideo: (v) => { localVideo = v; }, frameGate: () => lastFrameThumb, refreshSiteNotes, renderChips }; })()`, {
-    chrome, document, console, renderMarkdown: render, safeUrl, mathReady, createVoiceController, tabShowsVisualMedia: async () => false, URLSearchParams, Blob,
+    chrome, document, console, renderMarkdown: render, safeUrl, mathReady, createVoiceController, createExternalReadNotice, tabShowsVisualMedia: async () => false, URLSearchParams, Blob,
     frameDiff, FRAME_DIFF_THRESHOLD, FRAME_THUMB_WIDTH, FRAME_THUMB_HEIGHT, describeOutgoing, fileKinds, readingLabel,
     hostFromUrl,
     readSiteNotes: () => readSiteNotes(chrome.storage.sync),
@@ -848,4 +849,31 @@ test("memory prepends on the first prompt of a new chat only and records recent 
   await h.submit();
   assert.equal(h.sent.at(-1).text, "Follow up in same chat");
   assert.deepEqual(saved.memory.recent, ["Previous task", "First chat task"]);
+});
+
+test("external_read shows a notice during the call and hides it 5 seconds after completion", async () => {
+  const h = await harness();
+  const bar = h.document.getElementById("external-read");
+  const textEl = h.document.getElementById("external-read-text");
+
+  h.onMessage({ type: "external_read", tool: "get_page_text", phase: "start" });
+  assert.equal(bar.hidden, false);
+  assert.equal(textEl.textContent, "A coding agent read this tab (get_page_text)");
+
+  h.onMessage({ type: "external_read", tool: "get_page_text", phase: "end" });
+  assert.equal(bar.hidden, false);
+  const hideTimer = [...h.timers.values()].find(t => t.ms === 5000);
+  assert.ok(hideTimer, "expected 5-second hide timer");
+
+  // A new external call before the 5s window expires cancels the hide and updates the tool name.
+  h.onMessage({ type: "external_read", tool: "screenshot", phase: "start" });
+  assert.equal([...h.timers.values()].filter(t => t.ms === 5000).length, 0);
+  assert.equal(bar.hidden, false);
+  assert.equal(textEl.textContent, "A coding agent read this tab (screenshot)");
+
+  h.onMessage({ type: "external_read", tool: "screenshot", phase: "end" });
+  const nextTimer = [...h.timers.values()].find(t => t.ms === 5000);
+  assert.ok(nextTimer);
+  nextTimer.fn();
+  assert.equal(bar.hidden, true);
 });

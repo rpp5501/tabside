@@ -2,6 +2,7 @@
 import { readSkills, saveCustomSkill, deleteCustomSkill, setBuiltinHidden } from "./skills.js";
 import { VOICE_DEFAULTS, sortVoices, formatVoiceLabel } from "./voice.js";
 import { initSiteNotesOptions, initMemoryOptions } from "./options-site-memory.js";
+import { initExternalMcpOptions } from "./external-mcp-options.js";
 
 export const DEFAULT_SETTINGS = {
   pcAccess: false,
@@ -10,6 +11,7 @@ export const DEFAULT_SETTINGS = {
   watchInterval: 60, // seconds between checks of a watched tab (watch.js clamps it to 30 s - 30 min)
   ...VOICE_DEFAULTS,
   memoryEnabled: false,
+  externalMcp: false,
 };
 
 let saveTimer = null;
@@ -75,6 +77,7 @@ export async function loadSettings() {
   const sendAfterSpeakingEl = document.getElementById("sendAfterSpeaking");
   const cloudSpeechConsentEl = document.getElementById("cloudSpeechConsent");
   const memoryEnabledEl = document.getElementById("memoryEnabled");
+  const externalMcpEl = document.getElementById("externalMcp");
 
   if (watchIntervalEl) watchIntervalEl.value = String(settings.watchInterval ?? DEFAULT_SETTINGS.watchInterval);
   if (pcAccessEl) {
@@ -106,6 +109,9 @@ export async function loadSettings() {
   if (memoryEnabledEl) {
     memoryEnabledEl.checked = Boolean(settings.memoryEnabled);
   }
+  if (externalMcpEl) {
+    externalMcpEl.checked = Boolean(settings.externalMcp);
+  }
 
   return settings;
 }
@@ -123,6 +129,7 @@ export async function saveSettings() {
 
   if (voiceURIEl) selectedVoiceURI = voiceURIEl.value;
   const memoryEnabledEl = document.getElementById("memoryEnabled");
+  const externalMcpEl = document.getElementById("externalMcp");
 
   const settings = {
     pcAccess: pcAccessEl ? pcAccessEl.checked : DEFAULT_SETTINGS.pcAccess,
@@ -137,6 +144,7 @@ export async function saveSettings() {
     sendAfterSpeaking: sendAfterSpeakingEl ? sendAfterSpeakingEl.checked : DEFAULT_SETTINGS.sendAfterSpeaking,
     cloudSpeechConsent: cloudSpeechConsentEl ? cloudSpeechConsentEl.checked : DEFAULT_SETTINGS.cloudSpeechConsent,
     memoryEnabled: memoryEnabledEl ? memoryEnabledEl.checked : DEFAULT_SETTINGS.memoryEnabled,
+    externalMcp: externalMcpEl ? externalMcpEl.checked : DEFAULT_SETTINGS.externalMcp,
   };
 
   if (typeof chrome !== "undefined" && chrome?.storage?.sync) {
@@ -164,6 +172,7 @@ function init() {
   initSkills();
   initSiteNotesOptions();
   initMemoryOptions();
+  void initExternalMcpOptions();
 }
 
 // ---- Skills (saved prompts) ----
