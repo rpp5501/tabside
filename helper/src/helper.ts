@@ -106,6 +106,7 @@ export const READ_ONLY_AISP_TOOLS = [
   "doc_search",
   "doc_read",
   "screenshot",
+  "highlight_elements", // draws on the page only; never clicks or types
 ] as const;
 
 export const ALL_AISP_TOOLS = [

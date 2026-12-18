@@ -92,7 +92,8 @@ export type BrowserToolName =
   | "type"
   | "scroll"
   | "screenshot"
-  | "fetch_document";
+  | "fetch_document"
+  | "highlight_elements";
 
 const tabId = { type: "integer", description: "Chrome tab id; omit for the active tab" };
 
@@ -118,6 +119,11 @@ export const BROWSER_TOOLS: ToolSpec[] = [
   // Offered only to models that take images (the helper's MCP server returns it as an image block).
   { name: "screenshot", phase: 1, mutating: false, description: "Image of the visible part of a tab, as the user sees it. Use it for what the page text leaves out: charts, diagrams, canvas drawings, equations shown as images. Only the tab showing in its window can be captured.",
     inputSchema: { type: "object", properties: { tabId } } },
+  // Guide mode: points, never acts, so it needs no Phase 2 permission (the helper auto-allows it with the reading tools).
+  { name: "highlight_elements", phase: 1, mutating: false, description: "Show the user where something is on the page: draws a box around each element, numbered in order when there are several, with an optional short label, and scrolls the first into view. Use it when the user asks where something is or how to do something on the page, together with your answer in words. Take refs from get_accessibility_tree. It only draws: it never clicks or types. The user can press Esc to clear it; an empty refs list clears it too.",
+    inputSchema: { type: "object", properties: { tabId,
+      refs: { type: "array", items: { type: "string" }, description: "Element refs from get_accessibility_tree, in the order the user should use them; at most 10" },
+      labels: { type: "array", items: { type: "string" }, description: "Optional short label for each ref, in the same order, e.g. \"Click Settings\"" } }, required: ["refs"] } },
   // Used by the helper (not offered to agents): get a tab's document, e.g. a PDF open in Chrome's viewer.
   // Result: { url, title, contentType, filePath? } for file:// (the helper reads the file itself) or { ..., data: base64 } for http(s),
   // HTTP results include a validator; cached: true skips data when HEAD matches the helper's cachedValidators entry.

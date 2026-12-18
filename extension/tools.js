@@ -16,6 +16,7 @@ export const BROWSER_TOOL_NAMES = [
   "scroll",
   "screenshot",
   "fetch_document",
+  "highlight_elements",
 ];
 
 /**
@@ -487,6 +488,11 @@ export async function getPageText(args = {}) {
  */
 function extractSelectionInContent() {
   const activeEl = document.activeElement;
+  // Secret fields are never read; keep in step with isSecretField in extractAccessibilityTreeInContent and selection.js.
+  const secret = el => el?.type === "password" || /password|one-time-code|cc-number|cc-csc|cc-exp/i.test(el?.getAttribute?.("autocomplete") || "") ||
+    /cvv|cvc|card.?num|cc.?num|security.?code|one.?time.?code|social.?security|(^|[^a-z])(csc|ssn|otp|pin)([^a-z]|$)/i.test(
+      [el?.name, el?.id, el?.getAttribute?.("aria-label"), el?.placeholder].filter(Boolean).join(" "));
+  if (secret(activeEl)) return "";
   if (
     activeEl &&
     (activeEl.tagName === "TEXTAREA" ||
@@ -691,6 +697,14 @@ function extractAccessibilityTreeInContent(maxElements = 500) {
     }
   }
 
+  // Passwords, card numbers and codes, one-time codes, PINs and SSNs: the value is never sent, only whether it is filled.
+  // Keep in step with extractSelectionInContent and selection.js (each runs in the page, so none can share code).
+  function isSecretField(el) {
+    return el.type === "password" || /password|one-time-code|cc-number|cc-csc|cc-exp/i.test(el.getAttribute("autocomplete") || "") ||
+      /cvv|cvc|card.?num|cc.?num|security.?code|one.?time.?code|social.?security|(^|[^a-z])(csc|ssn|otp|pin)([^a-z]|$)/i.test(
+        [el.name, el.id, el.getAttribute("aria-label"), el.placeholder].filter(Boolean).join(" "));
+  }
+
   function getValueAndState(el, role) {
     const state = {};
     let value = undefined;
@@ -751,7 +765,7 @@ function extractAccessibilityTreeInContent(maxElements = 500) {
       el.tagName === "TEXTAREA" ||
       el.tagName === "SELECT"
     ) {
-      if (el.type === "password") {
+      if (isSecretField(el)) {
         value = el.value ? "••••••••" : "";
       } else {
         value = el.value ?? "";
@@ -812,6 +826,98 @@ export async function getAccessibilityTree(args = {}) {
   const tab = await resolveTargetTab(args?.tabId);
   const tree = await executeScriptOnTab(tab, extractAccessibilityTreeInContent, [500]);
   return Array.isArray(tree) ? tree : [];
+}
+
+/**
+ * Content script function for highlight_elements (Guide mode, after Freefall's): boxes, numbered when there are
+ * several, over elements found by their data-aisp-ref. Draws only, never clicks or types. The boxes ignore the pointer,
+ * follow scrolling, and go away on Esc, on the next call, or on an empty list. Runs in the extension's isolated world,
+ * so the clear function kept on globalThis is not visible to the page.
+ */
+function highlightInContent(refs, labels) {
+  globalThis.__aispGuideClear?.();
+  const found = [], missing = [];
+  refs.forEach((ref, i) => {
+    const el = document.querySelector(`[data-aisp-ref="${CSS.escape(ref)}"]`);
+    if (el) found.push({ el, ref, text: [refs.length > 1 ? `${i + 1}` : "", labels[i] || ""].filter(Boolean).join(". ") });
+    else missing.push(ref);
+  });
+  if (!found.length) return { shown: [], missing };
+
+  const host = document.createElement("div");
+  host.setAttribute("aria-hidden", "true"); // the panel's answer says it in words; the boxes are for sighted users
+  host.setAttribute("popover", "manual"); // the top layer: above the page's own modal dialogs
+  host.style.cssText = "all:initial;position:fixed;inset:0;width:auto;height:auto;margin:0;padding:0;border:0;background:transparent;overflow:visible;pointer-events:none;z-index:2147483647";
+  const root = host.attachShadow({ mode: "closed" });
+  const style = document.createElement("style");
+  style.textContent = `.box{position:fixed;box-sizing:border-box;border:3px solid #f59e0b;border-radius:6px;background:#f59e0b1f;box-shadow:0 0 0 4px #f59e0b55}
+    .tag{position:absolute;left:-3px;bottom:100%;margin-bottom:4px;max-width:320px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+      font:600 12px/1.4 system-ui,sans-serif;color:#1c1917;background:#f59e0b;padding:2px 7px;border-radius:4px}
+    .below .tag{bottom:auto;top:100%;margin:4px 0 0}`;
+  root.append(style);
+  const boxes = found.map(({ text }) => {
+    const box = document.createElement("div");
+    box.className = "box";
+    if (text) {
+      const tag = document.createElement("span");
+      tag.className = "tag";
+      tag.textContent = text;
+      box.append(tag);
+    }
+    root.append(box);
+    return box;
+  });
+  const place = () => found.forEach(({ el }, i) => {
+    const r = el.getBoundingClientRect();
+    boxes[i].style.display = el.isConnected && (r.width || r.height) ? "" : "none";
+    Object.assign(boxes[i].style, { left: `${r.left - 4}px`, top: `${r.top - 4}px`, width: `${r.width + 8}px`, height: `${r.height + 8}px` });
+    boxes[i].classList.toggle("below", r.top < 28);
+  });
+  let frame = 0;
+  const schedule = () => { frame ||= requestAnimationFrame(() => { frame = 0; place(); }); };
+  const onKey = e => { if (e.key === "Escape") clear(); };
+  const clear = () => {
+    removeEventListener("scroll", schedule, true);
+    removeEventListener("resize", schedule);
+    removeEventListener("keydown", onKey, true);
+    cancelAnimationFrame(frame);
+    host.remove();
+    globalThis.__aispGuideClear = undefined;
+  };
+  addEventListener("scroll", schedule, true);
+  addEventListener("resize", schedule);
+  addEventListener("keydown", onKey, true);
+  globalThis.__aispGuideClear = clear;
+  document.documentElement.append(host);
+  try { host.showPopover(); } catch {} // still drawn as a fixed overlay where the top layer is unavailable
+  place();
+  const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  found[0].el.scrollIntoView({ block: "center", inline: "nearest", behavior: reduce ? "auto" : "smooth" });
+  return { shown: found.map(f => f.ref), missing };
+}
+
+/**
+ * Tool: highlight_elements { tabId?, refs, labels? }
+ * Returns: { tabId, shown, missing } (refs drawn, refs no longer on the page). An empty refs list clears the page.
+ */
+export async function highlightElements(args = {}) {
+  if (!args || typeof args !== "object") {
+    throw new Error("Invalid arguments: expected an object");
+  }
+  const strings = v => Array.isArray(v) && v.every(s => typeof s === "string");
+  if (!strings(args.refs) || args.refs.length > 10) {
+    throw new Error("Invalid argument: refs must be a list of at most 10 element refs");
+  }
+  if (args.labels !== undefined && !strings(args.labels)) {
+    throw new Error("Invalid argument: labels must be a list of strings");
+  }
+  const tab = await resolveTargetTab(args.tabId);
+  const labels = (args.labels ?? []).map(l => l.slice(0, 120));
+  const result = await executeScriptOnTab(tab, highlightInContent, [args.refs, labels]);
+  if (args.refs.length && !result?.shown?.length) {
+    throw new Error("None of these refs are on the page now (it may have changed or reloaded). Call get_accessibility_tree again for current refs.");
+  }
+  return { tabId: tab.id, ...result };
 }
 
 /**
@@ -1096,6 +1202,8 @@ export async function executeTool(tool, args = {}) {
       return await fetchDocument(args);
     case "screenshot":
       return await screenshot(args);
+    case "highlight_elements":
+      return await highlightElements(args);
     default:
       throw new Error(`Unknown tool: "${tool}".`);
   }
