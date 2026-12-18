@@ -51,7 +51,7 @@ function actInContent(spec) {
   if (spec.tool !== "scroll" || spec.ref !== undefined) {
     if (!globalThis.__aispDescribe) return fail("Read the page with get_accessibility_tree first; refs come from it (and are lost when the page reloads).");
     const ref = String(spec.ref);
-    el = document.querySelector(`[data-aisp-ref="${CSS.escape(ref)}"]`);
+    el = globalThis.__aispRefEl(ref);
     if (!el || !el.isConnected) return fail(`Element ${ref} is no longer on the page, so nothing was done. The page changed: call get_accessibility_tree again for current refs.`);
     now = globalThis.__aispDescribe(el);
     const seen = spec.expect ?? globalThis.__aispSeen?.[ref];
