@@ -357,3 +357,32 @@ test("a panel's close_session still reaches the helper when the panel disconnect
   panel.disconnect(); await flush();
   assert.deepEqual(h.requests("close_session").map(m => m.sessionId), ["chat"], "closed exactly once, not dropped by both paths");
 });
+
+test("external tool_call requires externalMcp enabled, and external_read broadcasts to panels", async () => {
+  const h = harness({ settings: { externalMcp: false } });
+  const panel = h.connect(); await flush();
+  const native = h.natives[0];
+  assert.equal(native.messages[1].externalMcp, false);
+
+  native.onMessage.emit({ type: "tool_call", callId: "ext1", tool: "list_tabs", args: {} });
+  await flush();
+  const denied = h.requests("tool_result").at(-1);
+  assert.equal(denied.callId, "ext1");
+  assert.equal(denied.ok, false);
+  assert.match(denied.error, /External MCP access is disabled/);
+
+  h.settings.externalMcp = true;
+  h.onChanged.emit({ externalMcp: { newValue: true } }, "sync");
+  await flush();
+  assert.equal(h.requests("settings").at(-1).externalMcp, true);
+
+  native.onMessage.emit({ type: "tool_call", callId: "ext2", tool: "list_tabs", args: {} });
+  await flush();
+  const allowed = h.requests("tool_result").at(-1);
+  assert.equal(allowed.callId, "ext2");
+  assert.equal(allowed.ok, true);
+
+  native.onMessage.emit({ type: "external_read", tool: "get_page_text", phase: "start" });
+  await flush();
+  assert.deepEqual(panel.messages.at(-1), { type: "external_read", tool: "get_page_text", phase: "start" });
+});

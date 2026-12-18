@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ContentBlock, McpServer, NewSessionRequest, RequestPermissionRequest, RequestPermissionResponse, ResumeSessionResponse, LoadSessionResponse, SessionConfigOption, SessionNotification } from "@agentclientprotocol/sdk";
-import { PROTOCOL_VERSION, type ConfigOption, type PanelToHelper, type HelperToPanel, type ProviderId, type SignInState, type Attachment } from "../../shared/protocol.js";
+import { ACTION_TOOLS, AGENT_MODES, PROTOCOL_VERSION, type AgentMode, type ConfigOption, type PanelToHelper, type HelperToPanel, type ProviderId, type SignInState, type Attachment } from "../../shared/protocol.js";
 import type { Adapter } from "./acp.js";
 import type { BrowserBridge } from "./browser-mcp.js";
 import { contextBudget, loadConfig, PROVIDER_IDS, providerStatuses, type Config } from "./providers.js";
@@ -136,6 +136,18 @@ export function isAispBrowserToolCall(toolCall: ToolCallInfo): boolean {
   return namesAispTool(toolCall, ALL_AISP_TOOLS);
 }
 
+// Which action tool (click, type, scroll, navigate) the adapter says is being called, by its own name for it.
+export function aispActionToolOf(toolCall: ToolCallInfo): (typeof ACTION_TOOLS)[number] | undefined {
+  return ACTION_TOOLS.find(tool => namesAispTool(toolCall, [tool]));
+}
+
+// The adapter's rawInput, cut to the arguments the action tools take (what the Allow card is about).
+function actionArgs(raw: unknown): Record<string, unknown> {
+  const kinds: Record<string, string> = { ref: "string", text: "string", submit: "boolean", direction: "string", url: "string", tabId: "number", expect: "object" };
+  const input = raw && typeof raw === "object" && !Array.isArray(raw) ? raw as Record<string, unknown> : {};
+  return Object.fromEntries(Object.entries(input).filter(([k, v]) => k in kinds && typeof v === kinds[k] && (k !== "expect" || (v !== null && !Array.isArray(v)))));
+}
+
 export function isReadOnlyAispBrowserToolCall(toolCall: ToolCallInfo): boolean {
   return namesAispTool(toolCall, READ_ONLY_AISP_TOOLS);
 }
@@ -150,7 +162,7 @@ function validateMessage(value: unknown): asserts value is PanelToHelper {
     case "list_providers": valid = true; break;
     case "sign_in": case "new_session": valid = PROVIDER_IDS.includes(m.provider as ProviderId); break;
     case "resume_session": valid = PROVIDER_IDS.includes(m.provider as ProviderId) && string("remoteSessionId"); break;
-    case "settings": valid = typeof m.pcAccess === "boolean" && typeof m.autoAllowReadTools === "boolean"; break;
+    case "settings": valid = typeof m.pcAccess === "boolean" && typeof m.autoAllowReadTools === "boolean" && (m.externalMcp === undefined || typeof m.externalMcp === "boolean") && (m.agentMode === undefined || AGENT_MODES.includes(m.agentMode as AgentMode)); break;
     case "prompt": valid = string("sessionId") && typeof m.text === "string" && (m.contextTabIds === undefined || (Array.isArray(m.contextTabIds) && m.contextTabIds.every(Number.isSafeInteger))) &&
       (m.instructions === undefined || (typeof m.instructions === "string" && m.instructions.length <= 20_000)); break;
     case "set_config": valid = string("sessionId") && string("optionId") && typeof m.value === "string"; break;
@@ -184,6 +196,9 @@ export class Helper {
   private stopping = new Set<Adapter>();
   private runtimePcAccess?: boolean;
   private autoAllowReadTools = true;
+  private externalMcp = false;
+  private externalMcpQueue = Promise.resolve();
+  private agentMode: AgentMode = "guide";
   private removals = new Set<Promise<unknown>>();
   private resumingRemotes = new Set<string>();
   // What a closed chat had already sent, by provider:remoteId: reopening it (switching back to its tab) resumes an agent
@@ -225,12 +240,27 @@ export class Helper {
       const { BrowserBridge } = await import("./browser-mcp.js");
       this.lifetime.signal.throwIfAborted();
       const bridge = this.bridge = new BrowserBridge(this.send, id => this.sessions.has(id));
+      bridge.mode = this.agentMode;
       try {
         await bridge.start();
         this.lifetime.signal.throwIfAborted();
         return bridge;
-      } catch (error) { bridge.close(); throw error; }
+      } catch (error) { void bridge.close(); throw error; }
     })();
+  }
+
+  private syncExternalMcp(): Promise<void> {
+    const next = this.externalMcpQueue.then(async () => {
+      if (this.externalMcp && !this.closing) {
+        const bridge = await this.browserBridge();
+        await bridge.setExternalEnabled(this.externalMcp && !this.closing);
+      } else if (this.bridgeReady) {
+        const bridge = await this.bridgeReady.catch(() => undefined);
+        await bridge?.setExternalEnabled(false);
+      }
+    });
+    this.externalMcpQueue = next.catch(() => {});
+    return next;
   }
 
   async handle(value: unknown): Promise<void> {
@@ -258,11 +288,15 @@ export class Helper {
         target ? this.sessions.get(target)?.adapter.provider : value.type === "prewarm" ? value.provider : undefined;
       if (provider) this.active.set(provider, (this.active.get(provider) ?? 0) + 1);
       switch (value.type) {
-        case "hello": this.send({ type: "hello_ack", version: PROTOCOL_VERSION }); timing(`helper ready ${Math.round(process.uptime() * 1000)}ms after process start`); break;
+        case "hello": this.send({ type: "hello_ack", version: PROTOCOL_VERSION, helperPath: fileURLToPath(new URL("./index.js", import.meta.url)) }); timing(`helper ready ${Math.round(process.uptime() * 1000)}ms after process start`); break;
         case "list_providers": await this.providers(); break;
         case "settings": {
           this.runtimePcAccess = value.pcAccess;
           this.autoAllowReadTools = value.autoAllowReadTools;
+          this.agentMode = value.agentMode ?? "guide";
+          if (this.bridge) this.bridge.mode = this.agentMode;
+          this.externalMcp = value.externalMcp ?? false;
+          await this.syncExternalMcp();
           break;
         }
         case "new_session": await this.newSession(value.provider, correlation); break;
@@ -853,14 +887,34 @@ export class Helper {
       const allow = params.options.find(o => o.kind === "allow_once") ?? params.options.find(o => o.kind === "allow_always");
       if (allow) return { outcome: { outcome: "selected", optionId: allow.optionId } };
     }
+    // Acting on pages. Dry run changes nothing, so it needs no Allow; act asks every time, never "always".
+    const action = aispActionToolOf(toolCall);
+    let card: { title: string; detail?: string; risk?: "low" | "irreversible" } = { title: toolCall.title ?? "Allow agent tool?" };
+    let granted: Record<string, unknown> | undefined;
+    if (action && (this.agentMode === "dryrun" || (this.agentMode === "act" && action === "scroll"))) {
+      const allow = params.options.find(o => o.kind === "allow_once");
+      if (allow) return { outcome: { outcome: "selected", optionId: allow.optionId } };
+    } else if (action && this.agentMode === "act") {
+      const args = actionArgs(toolCall.rawInput);
+      const known = action === "navigate" ? "url" in args : "ref" in args;
+      if (known) {
+        const info = await (await this.browserBridge()).describeAction(sessionId, action, args);
+        const reject = params.options.find(o => o.kind === "reject_once") ?? params.options.find(o => o.kind === "reject_always");
+        // The extension would refuse this action whatever the user says (secret field, browser page, stale ref): don't ask.
+        if (info.refusal) return reject ? { outcome: { outcome: "selected", optionId: reject.optionId } } : { outcome: { outcome: "cancelled" } };
+        card = { title: info.summary, risk: info.risk, ...(info.reason ? { detail: info.reason } : {}) };
+        granted = args;
+      } else card = { title: `Allow the AI to ${action} on a page?`, detail: "This adapter did not say what it wants to act on, so it cannot be shown. Treat it as an action that can't be undone.", risk: "irreversible" };
+    }
     const requestId = randomUUID();
     return new Promise(resolve => {
       this.permissions.set(requestId, { sessionId, finish: allow => {
         this.permissions.delete(requestId);
         const option = params.options.find(o => o.kind === "allow_once") ?? params.options.find(o => o.kind === "allow_always");
+        if (allow && option && action) this.bridge?.grant(sessionId, action, granted);
         resolve({ outcome: allow && option ? { outcome: "selected", optionId: option.optionId } : { outcome: "cancelled" } });
       } });
-      this.send({ type: "permission_request", sessionId, requestId, title: toolCall.title ?? "Allow agent tool?" });
+      this.send({ type: "permission_request", sessionId, requestId, ...card });
     });
   }
 
@@ -881,8 +935,9 @@ export class Helper {
     for (const timer of this.idleTimers.values()) clearTimeout(timer);
     this.idleTimers.clear();
     this.lifetime.abort();
+    await this.externalMcpQueue;
     await this.bridgeReady?.catch(() => {});
-    this.bridge?.close();
+    await this.bridge?.close();
     for (const permission of this.permissions.values()) permission.finish(false);
     await Promise.all(adapters.map(async adapter => {
       try { const a = await adapter; a.close(); await a.stopped; } catch { /* failed launch already stops its child */ }

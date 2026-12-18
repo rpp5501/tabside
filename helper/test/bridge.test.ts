@@ -56,3 +56,68 @@ test("bridge tool timeout is 60 seconds", async t => {
   t.mock.timers.tick(60_000);
   assert.match(JSON.parse((await reply).body).error, /timed out after 60 seconds/);
 });
+
+test("the mode decides which browser tools are listed and callable", async () => {
+  const { browserToolsForMode } = await import("../../shared/protocol.js");
+  const names = (mode: "read" | "guide" | "dryrun" | "act") => browserToolsForMode(mode).map(t => t.name as string);
+  const reads = ["list_tabs", "get_page_text", "get_selection", "get_accessibility_tree", "search_history", "screenshot"];
+  const actions = ["navigate", "click", "type", "scroll"];
+  assert.deepEqual(names("read"), reads);
+  assert.deepEqual(names("guide"), [...reads, "highlight_elements"]);
+  for (const mode of ["dryrun", "act"] as const) assert.deepEqual(names(mode).filter(n => actions.includes(n)).sort(), [...actions].sort());
+  for (const mode of ["read", "guide", "dryrun", "act"] as const) for (const hidden of ["fetch_document", "describe_action"]) assert.ok(!names(mode).includes(hidden));
+  assert.ok(!names("guide").some(n => actions.includes(n)));
+  assert.ok(!names("read").includes("highlight_elements"));
+});
+
+test("a tool the mode does not allow is rejected before it reaches the browser", async t => {
+  const sent: HelperToPanel[] = [];
+  const bridge = new BrowserBridge(msg => sent.push(msg), id => id === "session");
+  await bridge.start(); t.after(() => bridge.close());
+  const env = Object.fromEntries(bridge.env("session").map(e => [e.name, e.value]));
+  const click = { sessionId: "session", tool: "click", args: { ref: "1", tabId: 5 } };
+  for (const mode of ["read", "guide"] as const) {
+    bridge.mode = mode;
+    assert.equal((await post(env, click)).status, 400, mode); // HTTP bridge
+    await assert.rejects((bridge as any).call("session", "click", click.args), /not available/, mode); // MCP path
+  }
+  bridge.mode = "read";
+  assert.equal((await post(env, { sessionId: "session", tool: "highlight_elements", args: { refs: [] } })).status, 400);
+  assert.equal(sent.length, 0);
+});
+
+test("act mode needs an Allow for each mutating call; dry run needs none and never asks the page to act", async () => {
+  const calls: Record<string, unknown>[] = [];
+  const bridge: BrowserBridge = new BrowserBridge(msg => { if (msg.type === "tool_call") { calls.push({ tool: msg.tool, ...msg.args }); queueMicrotask(() => bridge.result(msg.callId, true, { ok: 1 })); } }, () => true);
+  const call = (tool: string, args: object) => (bridge as any).call("s", tool, args);
+  bridge.attachTabs("s", [7]);
+  bridge.mode = "act";
+  await assert.rejects(call("click", { ref: "3", tabId: 7 }), /not approved/);
+  bridge.grant("s", "click", { ref: "3", tabId: 7 });
+  await assert.rejects(call("click", { ref: "4", tabId: 7 }), /not approved/); // an Allow covers the call the card showed
+  assert.deepEqual(await call("click", { ref: "3", tabId: 7 }), { ok: 1 });
+  await assert.rejects(call("click", { ref: "3", tabId: 7 }), /not approved/); // used up: no "always"
+  bridge.grant("s", "type"); // an adapter that did not say what it asks about
+  assert.deepEqual(await call("type", { ref: "1", text: "x", tabId: 7 }), { ok: 1 });
+  await assert.rejects(call("click", { ref: "3", tabId: 9 }), /not attached/);
+  assert.deepEqual(await call("scroll", { direction: "down", tabId: 7 }), { ok: 1 }); // not mutating
+  bridge.cancelSession("s"); bridge.grant("s", "click");
+  bridge.cancelSession("s"); // a stopped turn forgets its Allows
+  await assert.rejects(call("click", { ref: "3", tabId: 7 }), /not approved/);
+
+  bridge.mode = "dryrun"; calls.length = 0;
+  await call("click", { ref: "3", tabId: 7 });
+  assert.equal(calls.length, 1); assert.equal(calls[0].dryRun, true);
+});
+
+test("a tab the agent opens is attached to the chat", async () => {
+  const bridge: BrowserBridge = new BrowserBridge(msg => { if (msg.type === "tool_call") queueMicrotask(() => bridge.result(msg.callId, true, msg.tool === "navigate" ? { tabId: 41 } : { text: "ok" })); }, () => true);
+  const call = (tool: string, args: object) => (bridge as any).call("s", tool, args);
+  bridge.mode = "act";
+  await assert.rejects(call("get_page_text", { tabId: 41 }), /not attached/);
+  bridge.grant("s", "navigate");
+  assert.deepEqual(await call("navigate", { url: "https://a.test/" }), { tabId: 41 }); // no tabId: opens a new tab
+  assert.deepEqual(await call("get_page_text", { tabId: 41 }), { text: "ok" });
+  bridge.grant("s", "navigate");
+  await assert.rejects(call("navigate", { url: "https://a.test/", tabId: 99 }), /not attached/); // loading into a tab needs it attached
+});

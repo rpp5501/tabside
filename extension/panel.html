@@ -44,6 +44,11 @@
     <button id="banner-close" type="button" aria-label="Dismiss error">&times;</button>
   </div>
 
+  <div id="external-read" class="bar notice-bar" role="status" aria-live="polite" hidden>
+    <span id="external-read-text"></span>
+    <button id="external-read-settings" class="notice-link" type="button" hidden>Settings</button>
+  </div>
+
   <div class="messages-wrap">
     <main id="messages" role="log" aria-live="polite" aria-label="Conversation" tabindex="0"></main>
     <button id="jump-latest" class="jump-latest" type="button" aria-label="Jump to latest" hidden>Jump to latest</button>
@@ -68,12 +73,51 @@
     <button id="stop-share-btn" type="button" class="sharing-stop-btn">Stop</button>
   </div>
 
+  <form id="watch-form" class="watch-form" hidden aria-label="Watch this tab" autocomplete="off">
+    <label for="watch-condition">Tell me when…</label>
+    <input id="watch-condition" type="text" maxlength="300" placeholder="the grade posts, the build goes green" required>
+    <label class="watch-reload"><input type="checkbox" id="watch-reload"> Reload the page before each check</label>
+    <div class="row"><button type="submit" class="primary">Start watching</button><button type="button" id="watch-cancel">Cancel</button></div>
+  </form>
+  <div id="watch-bar" class="watch-bar" hidden>
+    <span id="watch-text"></span>
+    <button id="watch-stop" type="button" aria-label="Stop watching">Stop</button>
+  </div>
+  <div id="voice-consent" class="voice-consent" role="alertdialog" aria-labelledby="voice-consent-text" hidden>
+    <span id="voice-consent-text">Voice dictation uses Chrome's speech service and sends audio to Google.</span>
+    <div class="voice-consent-actions">
+      <button id="voice-consent-allow" type="button" class="primary">Allow</button>
+      <button id="voice-consent-cancel" type="button">Not now</button>
+    </div>
+  </div>
+
   <form id="composer" autocomplete="off">
+    <p id="outgoing" class="outgoing" hidden aria-live="polite"></p>
+    <div id="site-note-editor" class="site-note-editor" role="region" aria-label="Site note editor" hidden>
+      <div class="site-note-editor-head">
+        <label id="site-note-editor-label" for="site-note-editor-input">Note for this site</label>
+        <span id="site-note-editor-hint" class="site-note-editor-hint" hidden></span>
+      </div>
+      <textarea id="site-note-editor-input" rows="2" maxlength="1000" placeholder="Standing instructions for this site (e.g., list due dates first)…"></textarea>
+      <p id="site-note-editor-error" class="site-note-error" role="alert" hidden></p>
+      <div class="site-note-editor-actions">
+        <button id="site-note-editor-save" type="button" class="primary">Save note</button>
+        <button id="site-note-editor-delete" type="button" hidden>Delete</button>
+        <button id="site-note-editor-cancel" type="button">Cancel</button>
+      </div>
+    </div>
     <ul id="chips" aria-label="Tabs included as context"></ul>
+    <ul id="site-notes" aria-label="Site notes included with your next message"></ul>
     <ul id="styles" aria-label="Answer styles on for this chat"></ul>
     <ul id="selection" aria-label="Selected text included with your next question"></ul>
     <p id="tab-note" class="tab-note" role="status"></p>
     <ul id="attachment-chips" class="attachment-chips" aria-label="Attached files" hidden></ul>
+    <div id="voice-status" class="voice-status" hidden>
+      <span class="voice-dot" aria-hidden="true"></span>
+      <span class="voice-label">Listening…</span>
+      <span id="voice-interim" class="voice-interim"></span>
+    </div>
+    <span id="voice-announce" class="sr" aria-live="polite"></span>
     <div class="field">
       <ul id="mentions" role="listbox" aria-label="Open tabs" hidden></ul>
       <textarea id="input" rows="1" aria-label="Message" placeholder="Ask about this page. Type @ to add tabs, / for skills."
@@ -93,11 +137,30 @@
           <line x1="12" y1="17" x2="12" y2="21"></line>
         </svg>
       </button>
+      <button id="watch-btn" type="button" aria-label="Watch this tab" title="Watch this tab">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle>
+        </svg>
+      </button>
       <button id="select-area-btn" type="button" aria-label="Select an area of the page" title="Select an area of the page (no screen sharing needed)">
         <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M3 7V3h4M17 3h4v4M21 17v4h-4M7 21H3v-4"></path>
         </svg>
       </button>
+      <button id="mic-btn" type="button" aria-label="Hold to speak (Alt+Space)" title="Hold to speak (Alt+Space)" aria-pressed="false" hidden>
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"></path>
+          <path d="M19 10v2a7 7 0 0 1-14 0v-2"></path>
+          <line x1="12" y1="19" x2="12" y2="22"></line>
+        </svg>
+      </button>
+      <button id="site-note-btn" type="button" aria-label="Note for this site" title="Note for this site" aria-expanded="false" aria-controls="site-note-editor">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12 20h9"></path>
+          <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4Z"></path>
+        </svg>
+      </button>
+      <span id="agent-mode" class="mode-badge" data-mode="guide" role="status" tabindex="0">Guide</span>
       <span class="hint">Enter to send, Shift+Enter for a new line</span>
       <button id="send" type="submit">Send</button>
       <button id="stop" type="button" hidden>Stop</button>

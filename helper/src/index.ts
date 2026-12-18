@@ -6,6 +6,9 @@ if (process.argv.includes("--prepare-gemini")) {
 } else if (process.argv.includes("--mcp")) {
   const { runMcp } = await import("./browser-mcp.js");
   await runMcp();
+} else if (process.argv.includes("--external-mcp")) {
+  const { runExternalMcp } = await import("./external-mcp.js");
+  await runExternalMcp();
 } else {
   const [{ onMessage, send }, { Helper }] = await Promise.all([import("./nm.js"), import("./helper.js")]);
   const helper = new Helper(send);

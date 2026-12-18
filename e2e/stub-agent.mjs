@@ -92,6 +92,7 @@ async function prompt(sessionId, blocks) {
   }
   let m;
   if (body.includes("#die")) process.exit(3);
+  if (body.includes("[Watch check]")) { text(sessionId, /Grade: \d+/.test(body) ? "MET: the grade is posted" : "NOT MET"); return "end_turn"; } // watch-tab: met once the page shows a numeric grade
   if (body.includes("#slow")) {
     update(sessionId, { sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "pondering" } });
     return (await stream(sessionId, Array.from({ length: 50 }, (_, i) => `tick${i} `), 100)) ? "end_turn" : "cancelled";
@@ -104,7 +105,17 @@ async function prompt(sessionId, blocks) {
       b.type === "resource" ? { type: "resource", mime: b.resource.mimeType, uri: b.resource.uri, text: b.resource.text?.slice(0, 200), bytes: b.resource.blob ? Buffer.from(b.resource.blob, "base64").length : undefined } : { type: b.type })));
     return "end_turn";
   }
-  if ((m = /#mcp:(\w+):(\{.*\})/.exec(body))) {
+  // #act:<tool>:{json}: like #mcp, but asks permission first (with the call's arguments, as a real adapter does) and acts only if allowed.
+  if ((m = /#(mcp|act):(\w+):(\{.*\})/.exec(body))) {
+    m.splice(1, 1);
+    if (/#act:/.test(body)) {
+      const reply = await call("session/request_permission", { sessionId, toolCall: { toolCallId: "tc1", title: `mcp__aisp_browser__${m[1]}`, rawInput: JSON.parse(m[2]) }, options: [
+        { optionId: "allow", kind: "allow_once", name: "Allow" }, { optionId: "deny", kind: "reject_once", name: "Reject" }] });
+      if (!(reply.outcome.outcome === "selected" && reply.outcome.optionId === "allow")) {
+        text(sessionId, "perm-outcome: " + (reply.outcome.outcome === "selected" ? reply.outcome.optionId : reply.outcome.outcome));
+        return "end_turn";
+      }
+    }
     update(sessionId, { sessionUpdate: "tool_call", toolCallId: "tc1", title: `aisp_browser: ${m[1]}`, status: "in_progress" });
     let out;
     try {

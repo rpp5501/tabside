@@ -1,13 +1,49 @@
 // AI Side Panel - Settings Controller
 import { readSkills, saveCustomSkill, deleteCustomSkill, setBuiltinHidden } from "./skills.js";
+import { VOICE_DEFAULTS, sortVoices, formatVoiceLabel } from "./voice.js";
+import { initSiteNotesOptions, initMemoryOptions } from "./options-site-memory.js";
+import { initExternalMcpOptions } from "./external-mcp-options.js";
 
 export const DEFAULT_SETTINGS = {
   pcAccess: false,
   autoAllowReadTools: true,
   keepReady: "1m",
+  watchInterval: 60, // seconds between checks of a watched tab (watch.js clamps it to 30 s - 30 min)
+  ...VOICE_DEFAULTS,
+  memoryEnabled: false,
+  externalMcp: false,
+  agentMode: "guide",
 };
 
 let saveTimer = null;
+let selectedVoiceURI = "";
+
+function populateVoices(preferredURI = selectedVoiceURI) {
+  const voiceEl = document.getElementById("voiceURI");
+  if (!voiceEl) return;
+  const voices = sortVoices(globalThis.speechSynthesis?.getVoices?.() || [], navigator?.language || "");
+  const autoOpt = document.createElement("option");
+  autoOpt.value = "";
+  autoOpt.textContent = "Automatic (prefer local)";
+  const options = [autoOpt];
+  let found = !preferredURI;
+  for (const v of voices) {
+    if (!v?.voiceURI) continue;
+    const opt = document.createElement("option");
+    opt.value = v.voiceURI;
+    opt.textContent = formatVoiceLabel(v);
+    if (v.voiceURI === preferredURI) found = true;
+    options.push(opt);
+  }
+  if (preferredURI && !found) {
+    const kept = document.createElement("option");
+    kept.value = preferredURI;
+    kept.textContent = preferredURI;
+    options.push(kept);
+  }
+  voiceEl.replaceChildren(...options);
+  voiceEl.value = preferredURI || "";
+}
 
 function showSaved() {
   const statusEl = document.getElementById("status");
@@ -35,7 +71,18 @@ export async function loadSettings() {
   const pcAccessEl = document.getElementById("pcAccess");
   const autoAllowReadToolsEl = document.getElementById("autoAllowReadTools");
   const keepReadyEl = document.getElementById("keepReady");
+  const watchIntervalEl = document.getElementById("watchInterval");
+  const readAloudEl = document.getElementById("readAloud");
+  const voiceURIEl = document.getElementById("voiceURI");
+  const voiceRateEl = document.getElementById("voiceRate");
+  const sendAfterSpeakingEl = document.getElementById("sendAfterSpeaking");
+  const cloudSpeechConsentEl = document.getElementById("cloudSpeechConsent");
+  const memoryEnabledEl = document.getElementById("memoryEnabled");
+  const externalMcpEl = document.getElementById("externalMcp");
 
+  if (watchIntervalEl) watchIntervalEl.value = String(settings.watchInterval ?? DEFAULT_SETTINGS.watchInterval);
+  const mode = document.querySelector(`input[name="agentMode"][value="${settings.agentMode}"]`) || document.querySelector(`input[name="agentMode"][value="${DEFAULT_SETTINGS.agentMode}"]`);
+  if (mode) mode.checked = true;
   if (pcAccessEl) {
     pcAccessEl.checked = Boolean(settings.pcAccess);
   }
@@ -45,6 +92,29 @@ export async function loadSettings() {
   if (keepReadyEl) {
     keepReadyEl.value = settings.keepReady || DEFAULT_SETTINGS.keepReady;
   }
+  selectedVoiceURI = settings.voiceURI || "";
+  populateVoices(selectedVoiceURI);
+  if (readAloudEl) {
+    readAloudEl.checked = Boolean(settings.readAloud);
+  }
+  if (voiceURIEl) {
+    voiceURIEl.value = selectedVoiceURI;
+  }
+  if (voiceRateEl) {
+    voiceRateEl.value = String(settings.voiceRate || DEFAULT_SETTINGS.voiceRate);
+  }
+  if (sendAfterSpeakingEl) {
+    sendAfterSpeakingEl.checked = Boolean(settings.sendAfterSpeaking);
+  }
+  if (cloudSpeechConsentEl) {
+    cloudSpeechConsentEl.checked = Boolean(settings.cloudSpeechConsent);
+  }
+  if (memoryEnabledEl) {
+    memoryEnabledEl.checked = Boolean(settings.memoryEnabled);
+  }
+  if (externalMcpEl) {
+    externalMcpEl.checked = Boolean(settings.externalMcp);
+  }
 
   return settings;
 }
@@ -53,6 +123,16 @@ export async function saveSettings() {
   const pcAccessEl = document.getElementById("pcAccess");
   const autoAllowReadToolsEl = document.getElementById("autoAllowReadTools");
   const keepReadyEl = document.getElementById("keepReady");
+  const watchIntervalEl = document.getElementById("watchInterval");
+  const readAloudEl = document.getElementById("readAloud");
+  const voiceURIEl = document.getElementById("voiceURI");
+  const voiceRateEl = document.getElementById("voiceRate");
+  const sendAfterSpeakingEl = document.getElementById("sendAfterSpeaking");
+  const cloudSpeechConsentEl = document.getElementById("cloudSpeechConsent");
+
+  if (voiceURIEl) selectedVoiceURI = voiceURIEl.value;
+  const memoryEnabledEl = document.getElementById("memoryEnabled");
+  const externalMcpEl = document.getElementById("externalMcp");
 
   const settings = {
     pcAccess: pcAccessEl ? pcAccessEl.checked : DEFAULT_SETTINGS.pcAccess,
@@ -60,6 +140,15 @@ export async function saveSettings() {
       ? autoAllowReadToolsEl.checked
       : DEFAULT_SETTINGS.autoAllowReadTools,
     keepReady: keepReadyEl ? keepReadyEl.value : DEFAULT_SETTINGS.keepReady,
+    watchInterval: watchIntervalEl ? Number(watchIntervalEl.value) : DEFAULT_SETTINGS.watchInterval,
+    readAloud: readAloudEl ? readAloudEl.checked : DEFAULT_SETTINGS.readAloud,
+    voiceURI: voiceURIEl ? voiceURIEl.value : DEFAULT_SETTINGS.voiceURI,
+    voiceRate: voiceRateEl ? Number(voiceRateEl.value) || DEFAULT_SETTINGS.voiceRate : DEFAULT_SETTINGS.voiceRate,
+    sendAfterSpeaking: sendAfterSpeakingEl ? sendAfterSpeakingEl.checked : DEFAULT_SETTINGS.sendAfterSpeaking,
+    cloudSpeechConsent: cloudSpeechConsentEl ? cloudSpeechConsentEl.checked : DEFAULT_SETTINGS.cloudSpeechConsent,
+    memoryEnabled: memoryEnabledEl ? memoryEnabledEl.checked : DEFAULT_SETTINGS.memoryEnabled,
+    externalMcp: externalMcpEl ? externalMcpEl.checked : DEFAULT_SETTINGS.externalMcp,
+    agentMode: document.querySelector('input[name="agentMode"]:checked')?.value || DEFAULT_SETTINGS.agentMode,
   };
 
   if (typeof chrome !== "undefined" && chrome?.storage?.sync) {
@@ -83,7 +172,11 @@ function init() {
   }
 
   loadSettings();
+  globalThis.speechSynthesis?.addEventListener?.("voiceschanged", () => populateVoices(selectedVoiceURI));
   initSkills();
+  initSiteNotesOptions();
+  initMemoryOptions();
+  void initExternalMcpOptions();
 }
 
 // ---- Skills (saved prompts) ----
