@@ -5,6 +5,8 @@ import vm from "node:vm";
 import { createHash } from "node:crypto";
 import { createDocument, serialize } from "./dom-harness.js";
 import { renderMarkdown, safeUrl, mathReady } from "../markdown.js";
+import { frameDiff, FRAME_DIFF_THRESHOLD, FRAME_THUMB_WIDTH, FRAME_THUMB_HEIGHT } from "../frame-gate.js";
+import { describeOutgoing, fileKinds, readingLabel } from "../outgoing.js";
 await mathReady;
 
 const source = (await readFile(new URL("../panel.js", import.meta.url), "utf8")).replace(/^import .*$/gm, "");
@@ -28,8 +30,9 @@ async function harness({ saved = {}, get, set, render = renderMarkdown, post, qu
       set: async values => { writes.push(values); if (set) await set(values); Object.assign(saved, values); },
     } },
   };
-  const api = await vm.runInNewContext(`(async () => { ${source}\nreturn { state, onMessage, appendDelta, renderDirty, turnDone, newChat, openChat, prewarm, flushQueued, handleDocumentReady, importChats, saveConfigs, getSavedConfigs, setRunning, transcript, chatMarkdown, submit, flushConfig: () => configQueue, watchPdf }; })()`, {
+  const api = await vm.runInNewContext(`(async () => { ${source}\nreturn { state, onMessage, appendDelta, renderDirty, turnDone, newChat, openChat, prewarm, flushQueued, handleDocumentReady, importChats, saveConfigs, getSavedConfigs, setRunning, transcript, chatMarkdown, submit, flushConfig: () => configQueue, watchPdf, setSharingScreenActive, setLocalVideo: (v) => { localVideo = v; }, frameGate: () => lastFrameThumb }; })()`, {
     chrome, document, console, renderMarkdown: render, safeUrl, mathReady, tabShowsVisualMedia: async () => false, URLSearchParams, Blob,
+    frameDiff, FRAME_DIFF_THRESHOLD, FRAME_THUMB_WIDTH, FRAME_THUMB_HEIGHT, describeOutgoing, fileKinds, readingLabel,
     addEventListener: (type, fn) => { if (type === "message") listeners.add(fn); }, removeEventListener: (_type, fn) => listeners.delete(fn),
     getSelection: () => ({ anchorNode: null, focusNode: null, toString: () => "" }),
     location: { search: "", protocol }, window: { addEventListener() {} },
@@ -669,4 +672,100 @@ test("a chat with messages but no agent session hands them to its new session", 
   await h.openChat({ id: "c1", provider: "claude", remoteSessionId: null, messages: [{ role: "user", text: "earlier" }, { role: "assistant", text: "reply" }] });
   assert.equal(h.sent.at(-1).type, "new_session");
   assert.match(h.state.currentChat.carry, /User: earlier/);
+});
+
+test("the outgoing line names the provider and the page, adds what a browser tool read, and hides when the turn ends", async () => {
+  const h = await liveChat();
+  const line = h.document.getElementById("outgoing");
+  assert.equal(line.hidden, true);
+  h.state.chips.set(7, { id: 7, title: "Example Domain", url: "https://example.test/" });
+  h.document.getElementById("input").value = "summarize";
+  await h.submit();
+  assert.equal(line.hidden, false);
+  assert.equal(line.textContent, 'Sending to Anthropic (Claude): your message, page text of "Example Domain"');
+  h.onMessage({ type: "tool_status", sessionId: "s1", callId: "tc1", title: "aisp_browser: get_page_text", status: "running" });
+  assert.equal(line.textContent, 'Sending to Anthropic (Claude): your message, page text of "Example Domain" + page text');
+  h.onMessage({ type: "tool_status", sessionId: "s1", callId: "tc1", title: "aisp_browser: get_page_text", status: "done" });
+  assert.equal(line.textContent, 'Sending to Anthropic (Claude): your message, page text of "Example Domain" + page text'); // once per call
+  h.turnDone({ stopReason: "end_turn" });
+  assert.equal(line.hidden, true);
+});
+
+// A fake 2D canvas for the screen-frame path: every getImageData call yields one flat RGBA colour.
+function fakeCanvas(color) {
+  return {
+    width: 0, height: 0,
+    getContext: () => ({
+      drawImage() {},
+      getImageData: (_x, _y, w, h) => {
+        const data = new Uint8ClampedArray(w * h * 4);
+        for (let i = 0; i < w * h; i++) data.set([...color(), 255], i * 4);
+        return { data };
+      },
+    }),
+    toDataURL: () => "data:image/jpeg;base64,AAAA",
+  };
+}
+
+test("a screen frame goes only when the shared screen changed, with a note when it did not, and after a reset it goes again", async () => {
+  const h = await liveChat();
+  const input = h.document.getElementById("input");
+  const line = h.document.getElementById("outgoing");
+  let color = [10, 10, 10];
+  const create = h.document.createElement;
+  h.document.createElement = (tag) => (tag === "canvas" ? fakeCanvas(() => color) : create(tag));
+  h.setLocalVideo({ videoWidth: 640, videoHeight: 360 });
+  h.setSharingScreenActive(true);
+
+  input.value = "what is on my screen?";
+  await h.submit();
+  assert.equal(h.sent.at(-1).attachments.length, 1);
+  assert.equal(h.sent.at(-1).attachments[0].name, "screen.jpg");
+  assert.equal(line.textContent, "Sending to Anthropic (Claude): your message, 1 screen image");
+  assert.equal(h.frameGate().length, 576);
+  h.turnDone({ stopReason: "end_turn" });
+
+  // Same screen: no image, a note in the prompt instead.
+  input.value = "and now?";
+  await h.submit();
+  assert.equal(h.sent.at(-1).attachments, undefined);
+  assert.equal(h.sent.at(-1).text, "and now?\n\n(Shared screen unchanged since the last image.)");
+  assert.equal(line.textContent, "Sending to Anthropic (Claude): your message, screen unchanged");
+  h.turnDone({ stopReason: "end_turn" });
+
+  // The screen changed: attached again.
+  color = [200, 200, 200];
+  input.value = "and now?";
+  await h.submit();
+  assert.equal(h.sent.at(-1).attachments.length, 1);
+  assert.equal(h.sent.at(-1).text, "and now?");
+  h.turnDone({ stopReason: "end_turn" });
+
+  // Switching provider forgets the last frame.
+  pill(h, "ChatGPT").onclick();
+  h.onMessage(started("s2", "codex"));
+  input.value = "same screen, new provider";
+  await h.submit();
+  assert.equal(h.sent.at(-1).attachments.length, 1);
+  h.turnDone({ stopReason: "end_turn" });
+
+  // A new chat forgets it too.
+  h.newChat();
+  h.onMessage(started("s3", "codex"));
+  input.value = "same screen, new chat";
+  await h.submit();
+  assert.equal(h.sent.at(-1).attachments.length, 1);
+  h.turnDone({ stopReason: "end_turn" });
+
+  // Stopping and starting the share does as well.
+  input.value = "screen before restart";
+  await h.submit();
+  assert.equal(h.sent.at(-1).attachments, undefined);
+  h.turnDone({ stopReason: "end_turn" });
+  h.setSharingScreenActive(false);
+  h.setSharingScreenActive(true);
+  input.value = "screen after restart";
+  await h.submit();
+  assert.equal(h.sent.at(-1).attachments.length, 1);
+  h.turnDone({ stopReason: "end_turn" });
 });

@@ -4,6 +4,8 @@ import { readFile } from "node:fs/promises";
 import vm from "node:vm";
 import { createDocument, serialize } from "./dom-harness.js";
 import { renderMarkdown, safeUrl, mathReady } from "../markdown.js";
+import { frameDiff, FRAME_DIFF_THRESHOLD, FRAME_THUMB_WIDTH, FRAME_THUMB_HEIGHT } from "../frame-gate.js";
+import { describeOutgoing, fileKinds, readingLabel } from "../outgoing.js";
 await mathReady;
 
 const source = (await readFile(new URL("../panel.js", import.meta.url), "utf8")).replace(/^import .*$/gm, "");
@@ -26,6 +28,7 @@ async function panel(extra = {}) {
       storage: { local: { get: async () => saved, set: async values => Object.assign(saved, values) } },
     },
     document, console, renderMarkdown, safeUrl, mathReady, tabShowsVisualMedia: async () => false, URLSearchParams, Blob,
+    frameDiff, FRAME_DIFF_THRESHOLD, FRAME_THUMB_WIDTH, FRAME_THUMB_HEIGHT, describeOutgoing, fileKinds, readingLabel,
     addEventListener() {}, location: { search: "" }, window: { addEventListener() {} },
     setTimeout: (fn, ms) => { timers.set(++timer, { fn, ms }); return timer; },
     clearTimeout: id => timers.delete(id),

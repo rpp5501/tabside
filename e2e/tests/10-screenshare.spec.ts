@@ -8,7 +8,7 @@ const frames = (answer: string): { type: string; mime: string; bytes: number }[]
 test.describe("with the picker auto-answered", () => {
   test.use({ setup: { flags: {}, config: {}, sync: {}, noHost: false, args: FLAGS } });
 
-  test("the share button starts sharing, a frame goes with every prompt as an image, Stop ends it", async ({ ext }) => {
+  test("the share button starts sharing, a frame goes with a prompt as an image, Stop ends it", async ({ ext }) => {
     const panel = await ext.openPanel();
     await panel.ready();
     await expect(panel.share).toBeEnabled();
@@ -28,10 +28,10 @@ test.describe("with the picker auto-answered", () => {
     expect(first[0].bytes).toBeGreaterThan(500);
     await expect(panel.user.last().locator("img.msg-thumb")).toHaveAttribute("alt", "screen.jpg");
 
-    // Still sharing: the next prompt gets a fresh frame without asking again.
+    // Still sharing: the next prompt gets a fresh frame only if the screen changed since the last one (see 54-share-frames).
     await panel.input.fill("and now? #attach");
     await panel.input.press("Enter");
-    expect(frames(await panel.answer())).toHaveLength(1);
+    if (!frames(await panel.answer()).length) expect(ext.prompts().at(-1)!.text).toContain("Shared screen unchanged since the last image.");
 
     await panel.stopShare();
     await expect(panel.page.locator("#sharing-bar")).toBeHidden();
