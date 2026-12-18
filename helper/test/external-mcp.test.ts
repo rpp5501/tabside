@@ -15,6 +15,7 @@ import {
   EXTERNAL_UNAVAILABLE_ERROR,
   createExternalMcpServer,
   externalMcpDiscoveryPath,
+  formatMcpToolResult,
   forwardExternal,
   readDiscoveryFile,
 } from "../src/external-mcp.js";
@@ -289,4 +290,31 @@ test("missing, stale-pid, and connection-refused discovery errors read clearly",
   await new Promise<void>(resolve => server.close(() => resolve()));
   await writeFile(path, JSON.stringify({ port: closedPort, token: "abc", pid: process.pid }), "utf8");
   await assert.rejects(forwardExternal("get_current_tab", {}), err => (err as Error).message === EXTERNAL_UNAVAILABLE_ERROR);
+});
+
+test("the accessibility tree reaches the model as one line per element; empty non-controls are left out", () => {
+  const tree = [
+    { ref: "1", role: "heading", name: "Checkout", state: { level: 1 } },
+    { ref: "2", role: "textbox", name: "Email", value: "sam@example.test", state: { required: true } },
+    { ref: "3", role: "textbox", name: "Card number", value: "\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022" },
+    { ref: "4", role: "checkbox", name: "Keep me \"signed\" in", value: "on", state: { checked: false, disabled: true } },
+    { ref: "5", role: "button", name: "", state: { expanded: false } },
+    { ref: "6", role: "img", name: "" },
+    { ref: "7", role: "main", name: "" },
+    { ref: "8", role: "navigation", name: "Site" },
+  ];
+  const result = formatMcpToolResult("get_accessibility_tree", tree);
+  assert.equal(result.content.length, 1);
+  const [header, ...lines] = (result.content[0] as { text: string }).text.split("\n");
+  assert.match(header, /ref/);
+  assert.deepEqual(lines, [
+    '1 heading(1) "Checkout"',
+    '2 textbox "Email" value="sam@example.test" required',
+    '3 textbox "Card number" value="\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022"',
+    '4 checkbox "Keep me \\"signed\\" in" value="on" unchecked disabled',
+    "5 button collapsed",
+    '8 navigation "Site"',
+  ]);
+  // Other tools keep their JSON.
+  assert.deepEqual(JSON.parse((formatMcpToolResult("get_page_text", { text: "x" }).content[0] as { text: string }).text), { text: "x" });
 });
