@@ -89,6 +89,216 @@ const send = (msg) => {
   // act.js (background): a new message ends "the user took over this tab"; Stop clears what the AI drew on pages.
   if (msg.type === "prompt" || msg.type === "cancel") globalThis.chrome?.runtime?.sendMessage?.({ type: msg.type === "prompt" ? "aisp_new_prompt" : "aisp_stop_marks" })?.catch?.(() => {});
 };
+
+// ---- opt-in per-turn tracing (browser local clock only; no page data, URLs, text, credentials, or session ids) ----
+const TURN_TRACE_KEY = "aispTurnTrace";
+const TURN_TRACE_MAX = 20;
+const TURN_TRACE_FRAME_TIMEOUT_MS = 1000;
+const turnTraceIds = [];
+const pendingFrameTraces = new Set();
+let activeTurnTrace = null;
+
+function isTurnTraceEnabled() {
+  try {
+    const v = globalThis.localStorage?.getItem?.(TURN_TRACE_KEY);
+    return v === "1" || v === "true";
+  } catch {
+    return false;
+  }
+}
+
+function newTraceId() {
+  if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID();
+  const bytes = new Uint8Array(16);
+  if (globalThis.crypto?.getRandomValues) globalThis.crypto.getRandomValues(bytes);
+  else for (let i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256);
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+const traceNow = () => (typeof globalThis.performance?.now === "function" ? globalThis.performance.now() : Date.now());
+
+function clearTraceEntries(traceId) {
+  const perf = globalThis.performance;
+  if (!perf) return;
+  const prefix = `aisp:turn:${traceId}:`;
+  try {
+    for (const phase of ["send", "queued", "dispatched", "cancel_requested", "first_visible_answer", "done"]) {
+      perf.clearMarks?.(prefix + phase);
+    }
+    for (const name of ["queue_wait", "ttfa", "total"]) {
+      perf.clearMeasures?.(prefix + name);
+    }
+  } catch {}
+}
+
+function trackTraceId(traceId) {
+  turnTraceIds.push(traceId);
+  while (turnTraceIds.length > TURN_TRACE_MAX) {
+    clearTraceEntries(turnTraceIds.shift());
+  }
+}
+
+function traceMark(traceId, phase, time, detail) {
+  try {
+    globalThis.performance?.mark?.(`aisp:turn:${traceId}:${phase}`, { startTime: time, detail });
+  } catch {}
+}
+
+function traceMeasure(traceId, name, start, end, detail) {
+  if (typeof start !== "number" || typeof end !== "number" || end < start) return;
+  try {
+    globalThis.performance?.measure?.(`aisp:turn:${traceId}:${name}`, { start, end, detail });
+  } catch {}
+}
+
+function cancelTraceFrame(trace) {
+  const caf = globalThis.cancelAnimationFrame;
+  if (trace.rafId !== null && typeof caf === "function") {
+    try { caf(trace.rafId); } catch {}
+  }
+  trace.rafId = null;
+  if (trace.frameTimer !== null) {
+    clearTimeout(trace.frameTimer);
+    trace.frameTimer = null;
+  }
+  pendingFrameTraces.delete(trace);
+}
+
+function emitTurnTrace(trace) {
+  if (trace.emitted) return;
+  trace.emitted = true;
+  cancelTraceFrame(trace);
+  if (activeTurnTrace === trace) activeTurnTrace = null;
+  const round = (v) => (typeof v === "number" && Number.isFinite(v) ? Math.round(v) : null);
+  const elapsed = (a, b) => (typeof a === "number" && typeof b === "number" && b >= a ? Math.round(b - a) : null);
+  const summary = {
+    traceId: trace.traceId,
+    clock: "browser",
+    provider: trace.provider,
+    outcome: trace.outcome ?? "unknown",
+    queued: trace.queued,
+    sawAnswer: trace.firstVisibleAt !== null,
+    ...(trace.cancelRequested ? { cancelRequested: true } : {}),
+    ...(trace.frameTimedOut ? { frameTimedOut: true } : {}),
+    ...(trace.sawDomAnswer && trace.firstVisibleAt === null ? { sawDomAnswer: true } : {}),
+    queueWaitMs: elapsed(trace.queuedAt, trace.dispatchedAt),
+    ttfaMs: elapsed(trace.sendAt, trace.firstVisibleAt),
+    totalMs: elapsed(trace.sendAt, trace.doneAt),
+    sendMs: round(trace.sendAt),
+    dispatchedMs: round(trace.dispatchedAt),
+    firstVisibleMs: round(trace.firstVisibleAt),
+    doneMs: round(trace.doneAt),
+  };
+  try { console.info("[aisp:turn_trace]", JSON.stringify(summary)); } catch {}
+}
+
+function startTurnTrace(provider) {
+  if (activeTurnTrace) finalizeTurnTrace("superseded");
+  if (!isTurnTraceEnabled()) return null;
+  const traceId = newTraceId();
+  const sendAt = traceNow();
+  const trace = {
+    traceId,
+    provider,
+    sendAt,
+    queued: false,
+    queuedAt: null,
+    dispatchedAt: null,
+    cancelRequested: false,
+    sawDomAnswer: false,
+    answerFrameStarted: false,
+    firstVisibleAt: null,
+    doneAt: null,
+    outcome: null,
+    rafId: null,
+    frameTimer: null,
+    frameTimedOut: false,
+    emitted: false,
+    answerEl: null,
+  };
+  activeTurnTrace = trace;
+  trackTraceId(traceId);
+  traceMark(traceId, "send", sendAt, { traceId, clock: "browser", phase: "send", provider });
+  return trace;
+}
+
+function markTurnQueued(trace) {
+  if (!trace || activeTurnTrace !== trace || trace.queued || trace.dispatchedAt !== null || trace.emitted) return;
+  trace.queued = true;
+  trace.queuedAt = traceNow();
+  traceMark(trace.traceId, "queued", trace.queuedAt, { traceId: trace.traceId, clock: "browser", phase: "queued", provider: trace.provider });
+}
+
+function markTurnDispatched(traceId) {
+  const trace = activeTurnTrace;
+  if (!trace || trace.traceId !== traceId || trace.dispatchedAt !== null || trace.emitted) return;
+  trace.dispatchedAt = traceNow();
+  traceMark(traceId, "dispatched", trace.dispatchedAt, { traceId, clock: "browser", phase: "dispatched", provider: trace.provider, queued: trace.queued });
+  if (trace.queuedAt !== null) {
+    traceMeasure(traceId, "queue_wait", trace.queuedAt, trace.dispatchedAt, { traceId, clock: "browser", phase: "queue_wait", provider: trace.provider });
+  }
+}
+
+function markTurnCancelRequested() {
+  const trace = activeTurnTrace;
+  if (!trace || trace.cancelRequested || trace.emitted) return;
+  trace.cancelRequested = true;
+  traceMark(trace.traceId, "cancel_requested", traceNow(), { traceId: trace.traceId, clock: "browser", phase: "cancel_requested", provider: trace.provider });
+}
+
+function scheduleTurnFirstVisible(answerEl) {
+  const trace = activeTurnTrace;
+  if (!trace || trace.answerFrameStarted || trace.emitted) return;
+  trace.answerFrameStarted = true;
+  trace.sawDomAnswer = true;
+  trace.answerEl = answerEl;
+  const raf = globalThis.requestAnimationFrame;
+  if (typeof raf !== "function") return;
+  pendingFrameTraces.add(trace);
+  trace.frameTimer = setTimeout(() => {
+    trace.frameTimer = null;
+    trace.frameTimedOut = true;
+    cancelTraceFrame(trace);
+    if (trace.doneAt !== null) emitTurnTrace(trace);
+  }, TURN_TRACE_FRAME_TIMEOUT_MS);
+  const onFrame2 = () => {
+    trace.rafId = null;
+    if (trace.emitted) return;
+    cancelTraceFrame(trace);
+    if (trace.answerEl && (trace.answerEl.isConnected === false || trace.answerEl.hidden)) {
+      if (trace.doneAt !== null) emitTurnTrace(trace);
+      return;
+    }
+    trace.firstVisibleAt = traceNow();
+    traceMark(trace.traceId, "first_visible_answer", trace.firstVisibleAt, { traceId: trace.traceId, clock: "browser", phase: "first_visible_answer", provider: trace.provider });
+    traceMeasure(trace.traceId, "ttfa", trace.sendAt, trace.firstVisibleAt, { traceId: trace.traceId, clock: "browser", phase: "ttfa", provider: trace.provider });
+    if (trace.doneAt !== null) emitTurnTrace(trace);
+  };
+  trace.rafId = raf(() => {
+    if (trace.emitted) return;
+    trace.rafId = raf(onFrame2);
+  });
+}
+
+function finalizeTurnTrace(outcome, { waitForFrame = false, expectedTraceId } = {}) {
+  const trace = activeTurnTrace;
+  if (!trace || trace.emitted) return;
+  if (expectedTraceId !== undefined && expectedTraceId !== trace.traceId) return;
+  trace.doneAt = traceNow();
+  trace.outcome = outcome;
+  activeTurnTrace = null;
+  traceMark(trace.traceId, "done", trace.doneAt, { traceId: trace.traceId, clock: "browser", phase: "done", provider: trace.provider, outcome, sawAnswer: trace.firstVisibleAt !== null });
+  traceMeasure(trace.traceId, "total", trace.sendAt, trace.doneAt, { traceId: trace.traceId, clock: "browser", phase: "total", provider: trace.provider, outcome });
+  if (waitForFrame && pendingFrameTraces.has(trace)) return;
+  emitTurnTrace(trace);
+}
+
+function flushPendingTraceFrames() {
+  for (const trace of [...pendingFrameTraces]) {
+    emitTurnTrace(trace);
+  }
+}
+// ---- end opt-in per-turn tracing ----
 const voice = createVoiceController({
   input,
   micBtn: $("mic-btn"),
@@ -597,6 +807,8 @@ function forkChat(upTo, draft) { // messages [0, upTo) go into the branch; draft
 // id can be the current provider: a retry after a failed start or a sign-in.
 function switchProvider(id) {
   voice.stopSpeaking();
+  finalizeTurnTrace("provider_switch");
+  flushPendingTraceFrames();
   const chat = state.currentChat, left = state.provider;
   closeHistory();
   $("banner").hidden = true;
@@ -683,6 +895,7 @@ function renderDirty() {
   renderTimer = 0;
   const cur = state.cur;
   if (!cur) return;
+  let sawVisibleText = false;
   stickyScroll(() => {
     for (const seg of cur.dirty) {
       if (seg.kind === "text") {
@@ -692,6 +905,19 @@ function renderDirty() {
         seg.el.append(fragment);
         seg.stableLength += progress.stableLength;
         seg.stableNodes += progress.stableNodes;
+        if (
+          activeTurnTrace &&
+          !activeTurnTrace.answerFrameStarted &&
+          !sawVisibleText &&
+          !state.watchTurn &&
+          cur.el.isConnected !== false &&
+          !cur.el.hidden &&
+          !seg.el.hidden &&
+          typeof seg.el.textContent === "string" &&
+          seg.el.textContent.trim().length > 0
+        ) {
+          sawVisibleText = true;
+        }
       } else {
         seg.textNode.appendData(seg.raw.slice(seg.renderedLength));
         seg.renderedLength = seg.raw.length;
@@ -699,6 +925,7 @@ function renderDirty() {
     }
     cur.dirty.clear();
   });
+  if (sawVisibleText) scheduleTurnFirstVisible(cur.el);
 }
 
 function refreshCurrentMarkdown() {
@@ -827,6 +1054,11 @@ function turnDone(m) {
   });
   state.cur = null;
   setRunning(false);
+  const outcome = typeof m.stopReason === "string" && m.stopReason ? m.stopReason : "unknown";
+  finalizeTurnTrace(outcome, {
+    waitForFrame: outcome !== "cancelled" && outcome !== "error",
+    expectedTraceId: m.traceId,
+  });
   if (cur?.allRawText && m.stopReason !== "cancelled" && m.stopReason !== "error") {
     void voice.onReplyFinished(cur.el, cur.allRawText);
   }
@@ -957,8 +1189,11 @@ async function openOrFocusTab(targetUrl) {
 // Stop and Escape share this: cancel the running turn (or drop a still-queued prompt).
 function stopTurn() {
   voice.stopSpeaking();
-  if (state.queued) return dropQueued();
-  if (state.sessionId) send({ type: "cancel", sessionId: state.sessionId });
+  if (state.queued) return dropQueued("cancelled");
+  if (state.sessionId) {
+    markTurnCancelRequested();
+    send({ type: "cancel", sessionId: state.sessionId });
+  }
 }
 $("stop").onclick = stopTurn;
 // Esc twice within a second stops the AI from anywhere in the panel (the composer already stops on one Esc), as it does in a tab the AI is driving.
@@ -1164,6 +1399,8 @@ async function openChat(chat) {
   voice.stopSpeaking();
   clearTimeout(renderTimer);
   renderTimer = 0;
+  finalizeTurnTrace("chat_switched");
+  flushPendingTraceFrames();
   closeHistory();
   if (state.sessionId) send({ type: "close_session", sessionId: state.sessionId });
   state.queued = null;
@@ -1261,6 +1498,8 @@ function newChat() {
   clearTimeout(renderTimer);
   renderTimer = 0;
   const early = !state.currentChat && state.queued; // sent while the panel still said "Connecting…"
+  if (!early) finalizeTurnTrace("chat_reset");
+  flushPendingTraceFrames();
   closeHistory();
   $("banner").hidden = true;
   if (state.sessionId) send({ type: "close_session", sessionId: state.sessionId });
@@ -1361,7 +1600,7 @@ function onMessage(m) {
         } else {
           showError("No providers found. Install Claude, Codex or Gemini and check the helper setup.");
           state.sessionPending = false;
-          dropQueued();
+          dropQueued("no_providers");
           setEmpty("");
         }
       }
@@ -1374,7 +1613,7 @@ function onMessage(m) {
     case "sign_in_required":
       if (m.provider !== state.provider) break;
       if (!state.sessionId) state.sessionPending = false;
-      dropQueued();
+      dropQueued("sign_in_required");
       updateSendEnabled();
       if (m.url && safeUrl(m.url)) {
         openUrl(safeUrl(m.url));
@@ -1462,7 +1701,7 @@ function onMessage(m) {
         break;
       }
       showError(m.message);
-      if (!state.sessionId) { state.sessionPending = false; dropQueued(); updateSendEnabled(); }
+      if (!state.sessionId) { state.sessionPending = false; dropQueued("session_error"); updateSendEnabled(); }
       // The turn cannot finish (session or helper gone): give the composer back instead of a stuck Stop button.
       else if (state.running && (!m.sessionId || /disconnect|Session not found|start a new|prompt failed/i.test(m.message))) turnDone({ stopReason: "error" });
       if (state.resuming) {
@@ -1473,7 +1712,7 @@ function onMessage(m) {
       if (state.pendingConfig.size > 0) {
         state.pendingConfig.clear();
         renderSettings();
-        dropQueued(); // the prompt was waiting on this setting: return it to the composer to retry
+        dropQueued("config_error"); // the prompt was waiting on this setting: return it to the composer to retry
       }
       break;
     // tool_call is handled by the background and never reaches the panel.
@@ -1483,6 +1722,8 @@ port.onMessage.addListener(onMessage);
 const RECONNECT_KEY = "reconnects", DRAFT_KEY = "draft";
 port.onDisconnect.addListener(async () => {
   void globalThis.chrome?.runtime?.lastError;
+  finalizeTurnTrace("disconnected");
+  flushPendingTraceFrames();
   turnDone({ stopReason: "error" }); // expire permission cards and clear aria-busy, not just the Stop button
   externalReadNotice?.reset();
   state.disconnected = true; // the port is dead: keep further prompts in the composer
@@ -2500,6 +2741,7 @@ async function submit() {
   if ((!text && !hasAtts && !isSharingScreen) || state.running || (!state.sessionId && !state.sessionPending)) return;
 
   const rawAtts = [...state.attachments];
+  const trace = startTurnTrace(state.provider);
   continueBtn?.remove(); continueBtn = null;
   input.value = "";
   autosize();
@@ -2511,6 +2753,7 @@ async function submit() {
     try {
       processed = await processAttachments(rawAtts);
     } catch (e) {
+      if (trace && activeTurnTrace === trace) finalizeTurnTrace("attachment_error");
       showError(`Failed to process attachment: ${e?.message || e}`);
       return;
     }
@@ -2584,6 +2827,7 @@ async function submit() {
   setRunning(true);
 
   const msg = { type: "prompt", text: view?.attachment ? `${text}\n\n(${view.note})` : text };
+  if (trace && activeTurnTrace === trace) msg.traceId = trace.traceId;
   if (state.selection) { // used once, then cleared
     const tab = state.chips.get(state.selection.tabId);
     msg.typed = text; // what goes back into the composer if the prompt cannot be sent
@@ -2615,6 +2859,7 @@ async function submit() {
   if (state.currentChat?.styles) msg.instructions = chatStyles().map((id) => STYLE_TEXT.get(id).instructions).join("\n\n");
   state.queued = msg;
   flushQueued();
+  if (trace && state.queued === msg) markTurnQueued(trace);
 }
 
 // Typing can start before the session (and the saved model choice) is ready; the prompt waits here until it is.
@@ -2628,7 +2873,9 @@ function flushQueued() {
     if (!state.queued.attachments.length) delete state.queued.attachments;
     if (lost.length) imagesLeftOut(lost);
   }
-  send({ ...state.queued, sessionId: state.sessionId });
+  const outgoingMsg = { ...state.queued, sessionId: state.sessionId };
+  if (outgoingMsg.traceId) markTurnDispatched(outgoingMsg.traceId);
+  send(outgoingMsg);
   state.queued = null;
 }
 
@@ -2641,10 +2888,11 @@ function dropPendingImages() {
   if (images.length) imagesLeftOut(images.map((a) => a.file.name));
 }
 
-function dropQueued() {
+function dropQueued(reason = "dropped") {
   if (!state.queued) return;
   if (!input.value) { input.value = state.queued.typed ?? state.queued.text; autosize(); }
   state.queued = null;
+  finalizeTurnTrace(reason);
   setRunning(false);
 }
 
@@ -2856,7 +3104,7 @@ if (!isMock && chrome.storage?.session) {
 
 // Closing the side panel ends its chat's agent session (the chat stays in History and can be reopened);
 // otherwise every reopen would leave the previous session's process running.
-addEventListener("pagehide", () => { voice.dispose(); if (state.sessionId) send({ type: "close_session", sessionId: state.sessionId }); });
+addEventListener("pagehide", () => { finalizeTurnTrace("pagehide"); flushPendingTraceFrames(); voice.dispose(); if (state.sessionId) send({ type: "close_session", sessionId: state.sessionId }); });
 
 // ---- start ----
 renderProviders();

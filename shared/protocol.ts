@@ -49,7 +49,7 @@ export type PanelToHelper =
   | { type: "new_session"; provider: ProviderId; requestId?: string }
   | { type: "resume_session"; provider: ProviderId; remoteSessionId: string; requestId?: string } // reopen a saved chat (ACP session/resume or session/load)
   | { type: "settings"; pcAccess: boolean; autoAllowReadTools: boolean; externalMcp?: boolean; agentMode?: AgentMode } // from the Options page; sent after hello and on change
-  | { type: "prompt"; sessionId: string; text: string; contextTabIds?: number[]; attachments?: Attachment[]; instructions?: string } // instructions: answer styles on for this chat ("" = turned off)
+  | { type: "prompt"; sessionId: string; text: string; contextTabIds?: number[]; attachments?: Attachment[]; instructions?: string; traceId?: string } // instructions: answer styles on for this chat ("" = turned off); traceId: optional opaque per-turn trace ID when panel tracing is opted in
   | { type: "upload_part"; uploadId: string; index: number; total: number; data: string } // base64 piece of a large attachment, sent before its prompt
   | { type: "set_config"; sessionId: string; optionId: string; value: string } // change model / effort / mode
   | { type: "cancel"; sessionId: string } // Stop button: abort the current turn
@@ -76,7 +76,7 @@ export type HelperToPanel =
   | { type: "permission_request"; requestId: string; sessionId: string; title: string; detail?: string; risk?: "low" | "irreversible" } // risk: set for action tools; irreversible shows "Can't be undone"
   | { type: "tool_call"; sessionId?: string; callId: string; tool: BrowserToolName; args: Record<string, unknown> } // extension must answer with tool_result
   | { type: "external_read"; tool: ExternalToolName; phase: "start" | "end" } // an external MCP client started or finished reading the active tab
-  | { type: "turn_done"; sessionId: string; stopReason: "end_turn" | "cancelled" | "error" | "max_tokens" } // max_tokens: cut off at the length limit
+  | { type: "turn_done"; sessionId: string; stopReason: "end_turn" | "cancelled" | "error" | "max_tokens"; traceId?: string } // max_tokens: cut off at the length limit; traceId echoed only if prompt sent one
   | { type: "error"; sessionId?: string; requestId?: string; message: string };
 
 // ---- browser tools (MCP server "browser" in the helper; executed by the extension) ----

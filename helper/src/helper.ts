@@ -9,7 +9,7 @@ import type { Adapter } from "./acp.js";
 import type { BrowserBridge } from "./browser-mcp.js";
 import { contextBudget, loadConfig, PROVIDER_IDS, providerStatuses, type Config } from "./providers.js";
 import { buildDocumentContext, buildPageImageBlocks, buildWholeDocument, MAX_PAGE_IMAGES } from "./docs/context.js";
-import { since, timing } from "./timing.js";
+import { isValidTraceId, since, timing, traceTiming } from "./timing.js";
 import { GeminiPreparation } from "./prepare-gemini.js";
 import { GUIDE } from "./guide.js";
 
@@ -22,6 +22,14 @@ const systemPrompt = (adapter: Adapter, guide: GuideMode) => guide !== "off" && 
 const guided = (adapter: Adapter, guide: GuideMode) => guide === "off" || adapter.provider === "codex" || !!adapter.capabilities.sessionCapabilities?.systemPrompt;
 // Replacing drops Claude Code's tool guidance, so only without PC access, where it has no tools to guide.
 const guideMode = (config: Config, pcAccess: boolean): GuideMode => config.assistantPrompt === "replace" && pcAccess ? "append" : config.assistantPrompt;
+
+interface TurnTrace {
+  id: string;
+  provider: ProviderId | "unknown";
+  receivedAt: number;
+  firstWordsLogged: boolean;
+  done: boolean;
+}
 
 interface Session {
   adapter: Adapter;
@@ -39,6 +47,7 @@ interface Session {
   pcAccess: boolean;
   guide: GuideMode; // fixed for the session: Claude fingerprints its system prompt on resume
   promptStarted?: number; // set until the first reply text, for the timing log
+  turnTrace?: TurnTrace; // set only when the current prompt opted into tracing
   saved?: boolean; // a turn finished, so the agent has stored the chat (Codex keeps nothing before that)
   messageId?: string; // of the last reply text in this turn
 }
@@ -177,6 +186,9 @@ function validateMessage(value: unknown): asserts value is PanelToHelper {
   }
   if (!valid) throw new Error("Invalid panel message; check its type and required fields.");
   if (m.requestId !== undefined && !string("requestId")) throw new Error("Invalid requestId; expected a nonempty string.");
+  if (m.type === "prompt" && m.traceId !== undefined && !isValidTraceId(m.traceId)) {
+    throw new Error("Invalid traceId; expected 1-64 characters matching [A-Za-z0-9_-].");
+  }
 }
 
 export class Helper {
@@ -269,6 +281,7 @@ export class Helper {
     let sessionId: string | undefined;
     let provider: ProviderId | undefined;
     let isPrompt = false;
+    let turnTrace: TurnTrace | undefined;
     let operation: "new_session" | "resume_session" | "sign_in" | "prewarm" | "close_session" | undefined;
     let operationProvider: ProviderId | undefined;
     let operationSessionId: string | undefined;
@@ -287,6 +300,16 @@ export class Helper {
       provider = value.type === "new_session" || value.type === "sign_in" || value.type === "resume_session" ? value.provider :
         target ? this.sessions.get(target)?.adapter.provider : value.type === "prewarm" ? value.provider : undefined;
       if (provider) this.active.set(provider, (this.active.get(provider) ?? 0) + 1);
+      if (value.type === "prompt" && value.traceId !== undefined) {
+        turnTrace = {
+          id: value.traceId,
+          provider: provider ?? "unknown",
+          receivedAt: performance.now(),
+          firstWordsLogged: false,
+          done: false,
+        };
+        traceTiming(turnTrace.id, "receive", { provider: turnTrace.provider, dtMs: 0 });
+      }
       switch (value.type) {
         case "hello": this.send({ type: "hello_ack", version: PROTOCOL_VERSION, helperPath: fileURLToPath(new URL("./index.js", import.meta.url)) }); timing(`helper ready ${Math.round(process.uptime() * 1000)}ms after process start`); break;
         case "list_providers": await this.providers(); break;
@@ -312,7 +335,7 @@ export class Helper {
           else if (this.states.get("claude") === "signed_out") this.send({ type: "error", ...correlation, message: "Sign in with the installed Claude Code CLI, then start a new session." });
           await this.providers(); break;
         }
-        case "prompt": await this.prompt(value); break;
+        case "prompt": await this.prompt(value, turnTrace); break;
         case "upload_part": this.storeUploadPart(value); break;
         case "set_config": await this.setConfig(value); break;
         case "cancel": {
@@ -333,7 +356,13 @@ export class Helper {
       }
     } catch (error) {
       this.send({ type: "error", ...correlation, ...(sessionId ? { sessionId } : {}), message: (error as Error).message || "Adapter failed; start a new session." });
-      if (isPrompt && sessionId && !this.sessions.has(sessionId)) this.send({ type: "turn_done", sessionId, stopReason: "error" });
+      if (turnTrace && !turnTrace.done) {
+        const existing = sessionId ? this.sessions.get(sessionId) : undefined;
+        this.finishTurnTrace(turnTrace, existing?.busy && !existing.closing ? "busy" : "error", turnTrace.provider);
+      }
+      if (isPrompt && sessionId && !this.sessions.has(sessionId)) {
+        this.send({ type: "turn_done", sessionId, stopReason: "error", ...(turnTrace ? { traceId: turnTrace.id } : {}) });
+      }
     }
     finally {
       if (--this.foreground === 0) this.preparation.resume();
@@ -629,7 +658,11 @@ export class Helper {
       await session.adapter.connection.agent.request("session/close", { sessionId: session.remoteId }).catch(() => {});
     }
     if (draining) return; // prompt() sends turn_done and cleans up
-    if (session.busy) this.send({ type: "turn_done", sessionId: id, stopReason: "cancelled" });
+    if (session.busy) {
+      const stopTrace = session.turnTrace;
+      this.finishTurnTrace(stopTrace, "cancelled", session.adapter.provider);
+      this.send({ type: "turn_done", sessionId: id, stopReason: "cancelled", ...(stopTrace ? { traceId: stopTrace.id } : {}) });
+    }
     await rm(session.cwd, { recursive: true, force: true }).catch(() => {});
   }
 
@@ -661,11 +694,22 @@ export class Helper {
     return (await this.browserBridge()).getDocEngine().getOrConvert(bytes, title);
   }
 
-  private async prompt(msg: Extract<PanelToHelper, { type: "prompt" }>): Promise<void> {
+  private finishTurnTrace(trace: TurnTrace | undefined, stopReason: string, provider?: ProviderId | "unknown"): void {
+    if (!trace || trace.done) return;
+    trace.done = true;
+    traceTiming(trace.id, "done", {
+      provider: provider ?? trace.provider,
+      dtMs: performance.now() - trace.receivedAt,
+      stopReason,
+    });
+  }
+
+  private async prompt(msg: Extract<PanelToHelper, { type: "prompt" }>, turnTrace?: TurnTrace): Promise<void> {
     const session = this.session(msg.sessionId);
     if (session.busy) throw new Error("A turn is already running; wait or press Stop.");
     const started = performance.now();
-    session.busy = true; session.cancelled = false; session.promptStarted = started; session.messageId = undefined;
+    const traceField = turnTrace ? { traceId: turnTrace.id } : {};
+    session.busy = true; session.cancelled = false; session.promptStarted = started; session.messageId = undefined; session.turnTrace = turnTrace;
 
     let prompt: ContentBlock[] | undefined;
     try {
@@ -745,7 +789,11 @@ export class Helper {
         }
       });
       const [documents, tabDocuments] = await Promise.all([Promise.all(pendingDocuments), Promise.all(pendingTabs), this.resume(msg.sessionId, session)]);
-      if (session.cancelled) { this.send({ type: "turn_done", sessionId: msg.sessionId, stopReason: "cancelled" }); return; }
+      if (session.cancelled) {
+        this.finishTurnTrace(turnTrace, "cancelled", session.adapter.provider);
+        this.send({ type: "turn_done", sessionId: msg.sessionId, stopReason: "cancelled", ...traceField });
+        return;
+      }
       // One shared character budget per provider; what was already sent in this chat is replaced by a one-line note.
       const sent = session.sentContext ??= new Map<string, string>(), newlySent: [string, string][] = [];
       const hash = (text: string) => createHash("sha1").update(text).digest("hex");
@@ -817,8 +865,16 @@ export class Helper {
       prompt = large ? [...guide, { type: "text", text: citationInstruction + context }, ...pageBlocks, ...pdfBlocks, ...otherBlocks, { type: "text", text: msg.text }]
         : [...guide, { type: "text", text: citationInstruction + context + msg.text }, ...otherBlocks];
       // A Stop during the awaits above reached the agent before this prompt existed, so the agent would ignore it.
-      if (session.cancelled) { this.send({ type: "turn_done", sessionId: msg.sessionId, stopReason: "cancelled" }); return; }
+      if (session.cancelled) {
+        this.finishTurnTrace(turnTrace, "cancelled", session.adapter.provider);
+        this.send({ type: "turn_done", sessionId: msg.sessionId, stopReason: "cancelled", ...traceField });
+        return;
+      }
       timing(`${session.adapter.provider} prompt prepared ${since(started)}`);
+      if (turnTrace) {
+        traceTiming(turnTrace.id, "context_prepared", { provider: session.adapter.provider, dtMs: performance.now() - turnTrace.receivedAt });
+        traceTiming(turnTrace.id, "provider_request", { provider: session.adapter.provider, dtMs: performance.now() - turnTrace.receivedAt });
+      }
       const result = await session.adapter.connection.agent.request("session/prompt", { sessionId: session.remoteId, prompt });
       if (result.stopReason !== "cancelled") session.saved = true;
       for (const [key, value] of newlySent) sent.set(key, value);
@@ -826,12 +882,17 @@ export class Helper {
       if ((result as { _meta?: unknown })._meta) {
         process.stderr.write(`[prompt_meta] ${JSON.stringify((result as { _meta?: unknown })._meta)}\n`);
       }
-      this.send({ type: "turn_done", sessionId: msg.sessionId, stopReason: result.stopReason === "cancelled" || session.closing ? "cancelled" : result.stopReason === "max_tokens" ? "max_tokens" : "end_turn" });
+      const stopReason = result.stopReason === "cancelled" || session.closing ? "cancelled" : result.stopReason === "max_tokens" ? "max_tokens" : "end_turn";
+      this.finishTurnTrace(turnTrace, stopReason, session.adapter.provider);
+      this.send({ type: "turn_done", sessionId: msg.sessionId, stopReason, ...traceField });
     } catch (error) {
       this.send({ type: "error", sessionId: msg.sessionId, message: prompt ? `${session.adapter.provider} prompt failed: ${(error as Error).message}. Start a new session if the adapter disconnected.` : (error as Error).message });
-      this.send({ type: "turn_done", sessionId: msg.sessionId, stopReason: "error" });
+      this.finishTurnTrace(turnTrace, "error", session.adapter.provider);
+      this.send({ type: "turn_done", sessionId: msg.sessionId, stopReason: "error", ...traceField });
     } finally {
-      session.busy = false; session.promptStarted = undefined; this.cancelPending(msg.sessionId);
+      session.busy = false; session.promptStarted = undefined;
+      if (session.turnTrace === turnTrace) session.turnTrace = undefined;
+      this.cancelPending(msg.sessionId);
       if (session.closing) { this.sessions.delete(msg.sessionId); await rm(session.cwd, { recursive: true, force: true }).catch(() => {}); }
     }
   }
@@ -853,6 +914,10 @@ export class Helper {
     if ((u.sessionUpdate === "agent_message_chunk" || u.sessionUpdate === "agent_thought_chunk") && u.content.type === "text") {
       if (session.promptStarted !== undefined && u.sessionUpdate === "agent_message_chunk") {
         timing(`${provider} first words ${since(session.promptStarted)}`); session.promptStarted = undefined;
+      }
+      if (session.turnTrace && !session.turnTrace.firstWordsLogged && !session.turnTrace.done && u.sessionUpdate === "agent_message_chunk" && u.content.text.trim().length > 0) {
+        session.turnTrace.firstWordsLogged = true;
+        traceTiming(session.turnTrace.id, "first_words", { provider, dtMs: performance.now() - session.turnTrace.receivedAt });
       }
       let text = u.content.text;
       if (u.sessionUpdate === "agent_message_chunk" && u.messageId) {
