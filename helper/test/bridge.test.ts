@@ -39,6 +39,7 @@ test("agent tab reads are limited to tabs attached to the chat", async () => {
   await assert.rejects(call("get_selection", { tabId: 3 }), /Tab 3 is not attached/);
   await assert.rejects(call("doc_outline", { tabId: 3 }), /Tab 3 is not attached/);
   await assert.rejects(call("screenshot", { tabId: 3 }), /Tab 3 is not attached/);
+  await assert.rejects(call("highlight_elements", { tabId: 3, refs: ["1"] }), /Tab 3 is not attached/); // drawing is gated like reading
   assert.deepEqual(await call("list_tabs", {}), [{ id: 1, focused: true }, { id: 2 }]);
   await assert.rejects(call("get_page_text", { tabId: 2 }, "other"), /not attached/); // attachments are per chat
 });

@@ -32,7 +32,7 @@ test("read-only flows (page, follow-up, 3 tabs, history) raise zero permission c
   await panel.input.fill("@beta");
   await panel.press(panel.page.locator("#mentions li").first());
   await panel.askTimed("Compare these tabs.");
-  for (const t of ["list_tabs", "get_page_text", "search_history", "get_selection", "doc_read"])
+  for (const t of ["list_tabs", "get_page_text", "search_history", "get_selection", "doc_read", "highlight_elements"])
     expect((await panel.askTimed(`#perm:${t}:aisp`)).text).toContain("perm-outcome: allow");
   expect(prompts(ext)).toHaveLength(0);
   await expect(panel.page.locator(".perm")).toHaveCount(0);

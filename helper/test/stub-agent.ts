@@ -216,7 +216,7 @@ async function handle(m: any): Promise<void> {
           else throw new Error("Unexpected SSE transport");
           const listing = await client.listTools();
           assert.deepEqual(listing.tools.map(t => t.name), ["list_tabs", "get_page_text", "get_selection", "get_accessibility_tree", "search_history",
-            ...(mode === "no-image" ? [] : ["screenshot"]), "doc_outline", "doc_search", "doc_read"]);
+            ...(mode === "no-image" ? [] : ["screenshot"]), "highlight_elements", "doc_outline", "doc_search", "doc_read"]);
           const name = text === "mcp-invalid" ? "navigate" : text === "mcp-screenshot" ? "screenshot" : "get_page_text";
           const reply = await client.callTool({ name, arguments: { tabId: 42 } });
           update(sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: JSON.stringify(reply) } });
