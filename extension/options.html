@@ -49,6 +49,25 @@
           </select>
         </div>
       </section>
+
+      <section class="settings-section">
+        <h2 class="section-title">Watch this tab</h2>
+
+        <div class="setting-item setting-select">
+          <div class="setting-content">
+            <label for="watchInterval" class="setting-label">How often to check a watched tab</label>
+            <p class="setting-hint">Only checks while the panel is open, and the AI is asked only when the page has changed.</p>
+          </div>
+          <select id="watchInterval" name="watchInterval" class="select-input">
+            <option value="30">30 seconds</option>
+            <option value="60">1 minute (default)</option>
+            <option value="120">2 minutes</option>
+            <option value="300">5 minutes</option>
+            <option value="600">10 minutes</option>
+            <option value="1800">30 minutes</option>
+          </select>
+        </div>
+      </section>
     </form>
 
     <section class="settings-section skills" aria-labelledby="skills-title">
