@@ -51,7 +51,7 @@ import { hostFromUrl, readSiteNotes, matchingSiteNotesForTabs, formatSiteNotesPr
 import { isMemoryEnabled, readMemory, addRecentTask, formatMemoryBlock } from "./memory.js";
 import { createSiteNoteEditor, openRememberForm } from "./panel-site-memory.js";
 import { createExternalReadNotice } from "./external-notice.js";
-import "./act-ui.js";
+import { actChip } from "./act-ui.js";
 
 // ---- state ----
 const state = {
@@ -84,10 +84,12 @@ const state = {
   skippedSiteNotes: new Set(),
   memoryEnabled: false,
 };
+const actRefresh = actChip(state);
 const send = (msg) => {
   if (!state.disconnected) port.postMessage(msg); // a dead port throws on postMessage
   // act.js (background): a new message ends "the user took over this tab"; Stop clears what the AI drew on pages.
   if (msg.type === "prompt" || msg.type === "cancel") globalThis.chrome?.runtime?.sendMessage?.({ type: msg.type === "prompt" ? "aisp_new_prompt" : "aisp_stop_marks" })?.catch?.(() => {});
+  if (msg.type === "prompt") actRefresh(true);
 };
 const voice = createVoiceController({
   input,
@@ -755,6 +757,7 @@ function toolStatus(m) {
   line.children[0].textContent = TOOL_ICON[m.status];
   line.children[1].textContent = m.title;
   line.children[2].textContent = ` (${m.status})`;
+  actRefresh();
 }
 
 function permissionRequest(m) {
@@ -762,6 +765,7 @@ function permissionRequest(m) {
     send({ type: "permission_response", requestId: m.requestId, allow });
     settle(allow ? "Allowed" : "Denied");
   };
+  const clearMarks = () => globalThis.chrome?.runtime?.sendMessage?.({ type: "aisp_stop_marks" })?.catch?.(() => {}); // the box drawn for this card
   const allowBtn = el("button", "primary", "Allow");
   const denyBtn = el("button", "", "Deny");
   allowBtn.type = denyBtn.type = "button";
@@ -781,8 +785,11 @@ function permissionRequest(m) {
     allowBtn.disabled = denyBtn.disabled = true;
     result.textContent = text;
     state.perms.delete(m.requestId);
+    if (text !== "Allowed") clearMarks();
+    actRefresh();
   }
   state.perms.set(m.requestId, settle);
+  actRefresh();
   addPart(card);
 }
 
@@ -834,6 +841,7 @@ function turnDone(m) {
 
 function setRunning(r) {
   state.running = r;
+  actRefresh();
   if (!r) hideOutgoing();
   $("send").hidden = r;
   $("stop").hidden = !r;

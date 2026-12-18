@@ -59,6 +59,7 @@ async function harness({ saved = {}, sync, get, set, render = renderMarkdown, po
     formatMemoryBlock,
     createSiteNoteEditor: () => ({ open() {}, close() {} }),
     openRememberForm: () => {},
+    actChip: () => () => {},
     addEventListener: (type, fn) => { if (type === "message") listeners.add(fn); }, removeEventListener: (_type, fn) => listeners.delete(fn),
     getSelection: () => ({ anchorNode: null, focusNode: null, toString: () => "" }),
     location: { search: "", protocol }, window: { addEventListener() {} },

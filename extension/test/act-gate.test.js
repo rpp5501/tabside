@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { classifyAction, refusalReason, describeAction, dryRunLabel, normalizeMode, internalPageReason } from "../act-gate.js";
+import { parseSiteList, siteReason, classifyAction, refusalReason, describeAction, dryRunLabel, normalizeMode, internalPageReason } from "../act-gate.js";
 
 const risk = (o) => classifyAction({ tool: "click", url: "https://shop.example.com/cart", ...o }).risk;
 
@@ -59,4 +59,30 @@ test("dry-run wording", () => {
 test("unknown modes fall back to guide", () => {
   assert.equal(normalizeMode("act"), "act");
   for (const bad of [undefined, "", "ACT", "root", 3]) assert.equal(normalizeMode(bad), "guide");
+});
+
+test("site lists: a line matches that host and its subdomains, nothing that merely looks like it", () => {
+  const deny = (url, list) => siteReason(url, { deny: list });
+  for (const u of ["https://example.com/a", "https://www.example.com/", "http://a.b.example.com:8080/x", "https://EXAMPLE.com./"]) assert.ok(deny(u, "example.com"), u);
+  for (const u of ["https://evil-example.com/", "https://example.com.evil.io/", "https://notexample.com/"]) assert.equal(deny(u, "example.com"), null, u);
+  assert.equal(deny("https://example.com/", "www.example.com"), null);
+  assert.ok(deny("https://www.example.com/", "www.example.com"));
+  assert.match(deny("https://example.com/", "example.com"), /doesn't allow the AI to act on example\.com/);
+});
+
+test("site lists: URLs, wildcards, ports, comments, blanks, case and IDN hosts all reduce to hosts", () => {
+  assert.deepEqual(parseSiteList("# note\n\n*.Foo.com\nhttps://bar.org:8443/path?x=1#y\nbaz.net. # trailing\n  \r\nbücher.example"), ["foo.com", "bar.org", "baz.net", "xn--bcher-kva.example"]);
+  assert.ok(siteReason("https://xn--bcher-kva.example/", { deny: "bücher.example" }));
+  assert.ok(siteReason("https://bücher.example/", { deny: "xn--bcher-kva.example" }));
+});
+
+test("site lists: an Only list refuses everything else; Never wins; empty lists change nothing", () => {
+  const only = { allow: "example.com\n# work", deny: "private.example.com" };
+  assert.equal(siteReason("https://www.example.com/", only), null);
+  assert.ok(siteReason("https://other.org/", only));
+  assert.ok(siteReason("https://private.example.com/", only));
+  assert.equal(siteReason("https://anything.org/", { allow: "", deny: "  \n# only a note" }), null);
+  assert.equal(siteReason("https://anything.org/", undefined), null);
+  assert.ok(refusalReason({ tool: "click", url: "https://other.org/", sites: only }));
+  assert.equal(refusalReason({ tool: "click", url: "https://example.com/", sites: only }), null);
 });

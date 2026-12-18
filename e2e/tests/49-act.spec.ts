@@ -1,7 +1,7 @@
 // Acting in tabs (after Freefall): modes from look-only to act, a safety gate, Esc twice, and "your input wins".
 import { test, expect, type Ext, type Panel } from "../fixtures";
 
-const setup = (agentMode: string) => ({ setup: { flags: {}, config: {}, sync: { agentMode }, noHost: false, args: [] } });
+const setup = (agentMode: string, lists: object = {}) => ({ setup: { flags: {}, config: {}, sync: { agentMode, ...lists }, noHost: false, args: [] } });
 const lastResult = (ext: Ext, tool: string) => {
   const call = ext.nm("tool_call", "out").filter(r => r.msg.tool === tool).at(-1)!;
   return ext.nm("tool_result", "in").find(r => r.msg.callId === call.msg.callId)!.msg;
@@ -178,6 +178,69 @@ test.describe("act mode", () => {
     // Their next message ends the pause.
     expect(await act(panel, "click", { ref: ref("Next") }, "Allow")).toContain("mcp-result:");
     expect((await counts(page))[0]).toBe("2");
+  });
+});
+
+test.describe("site lists", () => {
+  test.describe("a Never list", () => {
+    test.use(setup("dryrun", { siteDeny: "# my bank\n127.0.0.1" }));
+    test("refuses on that site, in a dry run too", async ({ ext }) => {
+      const { page, panel, ref } = await setUp(ext);
+      expect((await panel.askTimed(`#mcp:click:{"ref":"${ref("Send")}"}`)).text).toContain("mcp-error: The user doesn't allow the AI to act on 127.0.0.1");
+      await expect(page.locator("html > div[popover]")).toHaveCount(0);
+    });
+  });
+  test.describe("an Only list", () => {
+    test.use(setup("act", { siteAllow: "example.org" }));
+    test("refuses other sites without a card and does nothing", async ({ ext }) => {
+      const { page, panel, ref } = await setUp(ext);
+      expect(await act2(panel, "click", { ref: ref("Next") })).toContain("perm-outcome: deny");
+      await expect(panel.page.locator(".perm")).toHaveCount(0);
+      expect(await act2(panel, "navigate", { url: "https://example.com/" })).toContain("perm-outcome: deny"); // the destination counts too
+      expect((await counts(page))[0]).toBe("0");
+    });
+  });
+});
+
+test.describe("what you are approving", () => {
+  test.use(setup("act"));
+  const overlay = (page: import("@playwright/test").Page) => page.locator("html > div[popover]");
+
+  test("the Allow card marks the target; Deny clears it; Allow flashes it then clears it", async ({ ext }) => {
+    const { page, panel, ref } = await setUp(ext);
+    const chip = panel.page.locator("#act-state");
+    await expect(chip).toBeHidden();
+    await panel.ask(`#act:click:${JSON.stringify({ ref: ref("Next") })}`);
+    await expect(overlay(page)).toHaveCount(1); // labelled "Waiting for your Allow" (the label is in a closed shadow root)
+    await expect(chip).toHaveText("Waiting for your Allow");
+    await panel.press(panel.page.locator(".perm button:not([disabled])", { hasText: "Deny" }));
+    await panel.answer();
+    await expect(overlay(page)).toHaveCount(0);
+    await expect(chip).toBeHidden();
+
+    await act(panel, "click", { ref: ref("Next") }, "Allow");
+    expect((await counts(page))[0]).toBe("1");
+    await expect(overlay(page)).toHaveCount(0); // flashed for about a second, then gone
+  });
+
+  test("a refused password field is pointed at", async ({ ext }) => {
+    const { page, panel, ref } = await setUp(ext);
+    expect(await act2(panel, "type", { ref: ref("Password"), text: "hunter2" })).toContain("perm-outcome: deny");
+    await expect(overlay(page)).toHaveCount(1); // boxed, labelled "Fill this in yourself" (the label is in a closed shadow root)
+  });
+
+  test("the chip says when you took over and when Esc twice stopped it, until your next message", async ({ ext }) => {
+    const { page, panel, ref } = await setUp(ext);
+    const chip = panel.page.locator("#act-state");
+    await act(panel, "click", { ref: ref("Next") }, "Allow");
+    await page.click("#subject"); // trusted input
+    await expect(chip).toHaveText("Paused: you took over");
+    await panel.ask("look #mcp:get_accessibility_tree:{}");
+    await expect(chip).toBeHidden();
+    await panel.ask("#slow");
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Escape");
+    await expect(chip).toHaveText("Stopped");
   });
 });
 
