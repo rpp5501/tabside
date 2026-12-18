@@ -68,12 +68,26 @@
     <button id="stop-share-btn" type="button" class="sharing-stop-btn">Stop</button>
   </div>
 
+  <div id="voice-consent" class="voice-consent" role="alertdialog" aria-labelledby="voice-consent-text" hidden>
+    <span id="voice-consent-text">Voice dictation uses Chrome's speech service and sends audio to Google.</span>
+    <div class="voice-consent-actions">
+      <button id="voice-consent-allow" type="button" class="primary">Allow</button>
+      <button id="voice-consent-cancel" type="button">Not now</button>
+    </div>
+  </div>
+
   <form id="composer" autocomplete="off">
     <ul id="chips" aria-label="Tabs included as context"></ul>
     <ul id="styles" aria-label="Answer styles on for this chat"></ul>
     <ul id="selection" aria-label="Selected text included with your next question"></ul>
     <p id="tab-note" class="tab-note" role="status"></p>
     <ul id="attachment-chips" class="attachment-chips" aria-label="Attached files" hidden></ul>
+    <div id="voice-status" class="voice-status" hidden>
+      <span class="voice-dot" aria-hidden="true"></span>
+      <span class="voice-label">Listening…</span>
+      <span id="voice-interim" class="voice-interim"></span>
+    </div>
+    <span id="voice-announce" class="sr" aria-live="polite"></span>
     <div class="field">
       <ul id="mentions" role="listbox" aria-label="Open tabs" hidden></ul>
       <textarea id="input" rows="1" aria-label="Message" placeholder="Ask about this page. Type @ to add tabs, / for skills."
@@ -96,6 +110,13 @@
       <button id="select-area-btn" type="button" aria-label="Select an area of the page" title="Select an area of the page (no screen sharing needed)">
         <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M3 7V3h4M17 3h4v4M21 17v4h-4M7 21H3v-4"></path>
+        </svg>
+      </button>
+      <button id="mic-btn" type="button" aria-label="Hold to speak (Alt+Space)" title="Hold to speak (Alt+Space)" aria-pressed="false" hidden>
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"></path>
+          <path d="M19 10v2a7 7 0 0 1-14 0v-2"></path>
+          <line x1="12" y1="19" x2="12" y2="22"></line>
         </svg>
       </button>
       <span class="hint">Enter to send, Shift+Enter for a new line</span>

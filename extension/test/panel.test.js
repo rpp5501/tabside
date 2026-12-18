@@ -5,6 +5,7 @@ import vm from "node:vm";
 import { createHash } from "node:crypto";
 import { createDocument, serialize } from "./dom-harness.js";
 import { renderMarkdown, safeUrl, mathReady } from "../markdown.js";
+import { createVoiceController } from "../voice.js";
 await mathReady;
 
 const source = (await readFile(new URL("../panel.js", import.meta.url), "utf8")).replace(/^import .*$/gm, "");
@@ -29,7 +30,7 @@ async function harness({ saved = {}, get, set, render = renderMarkdown, post, qu
     } },
   };
   const api = await vm.runInNewContext(`(async () => { ${source}\nreturn { state, onMessage, appendDelta, renderDirty, turnDone, newChat, openChat, prewarm, flushQueued, handleDocumentReady, importChats, saveConfigs, getSavedConfigs, setRunning, transcript, chatMarkdown, submit, flushConfig: () => configQueue, watchPdf }; })()`, {
-    chrome, document, console, renderMarkdown: render, safeUrl, mathReady, tabShowsVisualMedia: async () => false, URLSearchParams, Blob,
+    chrome, document, console, renderMarkdown: render, safeUrl, mathReady, createVoiceController, tabShowsVisualMedia: async () => false, URLSearchParams, Blob,
     addEventListener: (type, fn) => { if (type === "message") listeners.add(fn); }, removeEventListener: (_type, fn) => listeners.delete(fn),
     getSelection: () => ({ anchorNode: null, focusNode: null, toString: () => "" }),
     location: { search: "", protocol }, window: { addEventListener() {} },

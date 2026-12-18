@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Microphone Access - AI Side Panel</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #ffffff;
+      --fg: #1f2328;
+      --border: #d4d8dd;
+      --accent: #2f5fd0;
+      --accent-fg: #ffffff;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #17191c;
+        --fg: #e6e8eb;
+        --border: #3a3f46;
+        --accent: #7aa2ff;
+        --accent-fg: #0d1117;
+      }
+    }
+    body {
+      margin: 0;
+      padding: 20px;
+      font: 13px/1.4 system-ui, -apple-system, sans-serif;
+      background: var(--bg);
+      color: var(--fg);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 12px;
+      text-align: center;
+    }
+    button {
+      font: inherit;
+      padding: 6px 14px;
+      border-radius: 6px;
+      border: 1px solid var(--accent);
+      background: var(--accent);
+      color: var(--accent-fg);
+      cursor: pointer;
+    }
+    .status {
+      font-size: 12px;
+    }
+  </style>
+</head>
+<body>
+  <h2>Microphone Access</h2>
+  <p>Allow microphone access so you can dictate prompts in the AI Side Panel.</p>
+  <button id="grant-btn" type="button" hidden>Allow Microphone</button>
+  <div id="status" class="status" role="status">Requesting microphone permission…</div>
+  <script type="module" src="mic.js"></script>
+</body>
+</html>

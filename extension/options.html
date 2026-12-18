@@ -49,6 +49,61 @@
           </select>
         </div>
       </section>
+
+      <section class="settings-section">
+        <h2 class="section-title">Voice</h2>
+
+        <div class="setting-item setting-checkbox">
+          <input type="checkbox" id="readAloud" name="readAloud" class="checkbox-input">
+          <div class="setting-content">
+            <label for="readAloud" class="setting-label">Read replies aloud</label>
+            <p class="setting-hint">Automatically read finished assistant replies using your browser's speech synthesis.</p>
+          </div>
+        </div>
+
+        <div class="setting-item setting-select">
+          <div class="setting-content">
+            <label for="voiceURI" class="setting-label">Voice</label>
+            <p class="setting-hint">Local voices run on your device.</p>
+          </div>
+          <select id="voiceURI" name="voiceURI" class="select-input">
+            <option value="">Automatic (prefer local)</option>
+          </select>
+        </div>
+
+        <div class="setting-item setting-select">
+          <div class="setting-content">
+            <label for="voiceRate" class="setting-label">Speaking rate</label>
+            <p class="setting-hint">Playback speed for spoken replies.</p>
+          </div>
+          <select id="voiceRate" name="voiceRate" class="select-input">
+            <option value="0.75">0.75×</option>
+            <option value="0.9">0.9×</option>
+            <option value="1">1× (default)</option>
+            <option value="1.1">1.1×</option>
+            <option value="1.25">1.25×</option>
+            <option value="1.5">1.5×</option>
+            <option value="1.75">1.75×</option>
+            <option value="2">2×</option>
+          </select>
+        </div>
+
+        <div class="setting-item setting-checkbox">
+          <input type="checkbox" id="sendAfterSpeaking" name="sendAfterSpeaking" class="checkbox-input">
+          <div class="setting-content">
+            <label for="sendAfterSpeaking" class="setting-label">Send after speaking</label>
+            <p class="setting-hint">Automatically send your message when push-to-talk finishes. Off by default so you can review it first.</p>
+          </div>
+        </div>
+
+        <div class="setting-item setting-checkbox">
+          <input type="checkbox" id="cloudSpeechConsent" name="cloudSpeechConsent" class="checkbox-input">
+          <div class="setting-content">
+            <label for="cloudSpeechConsent" class="setting-label">Allow cloud speech recognition</label>
+            <p class="setting-hint">When on-device dictation isn't available, Chrome sends audio to Google's speech service.</p>
+          </div>
+        </div>
+      </section>
     </form>
 
     <section class="settings-section skills" aria-labelledby="skills-title">

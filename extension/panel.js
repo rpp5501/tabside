@@ -44,6 +44,7 @@ const jumpBtn = $("jump-latest");
 // ---- safe markdown -> DOM ----
 import { renderMarkdown, safeUrl, mathReady } from "./markdown.js";
 import { tabShowsVisualMedia } from "./tools.js";
+import { createVoiceController } from "./voice.js";
 
 // ---- state ----
 const state = {
@@ -73,6 +74,24 @@ const state = {
   toldLocalPdf: false, // the note about selecting in a local PDF shows once per panel
 };
 const send = (msg) => { if (!state.disconnected) port.postMessage(msg); }; // a dead port throws on postMessage
+const voice = createVoiceController({
+  input,
+  micBtn: $("mic-btn"),
+  statusEl: $("voice-status"),
+  interimEl: $("voice-interim"),
+  announceEl: $("voice-announce"),
+  consentBar: $("voice-consent"),
+  consentAllowBtn: $("voice-consent-allow"),
+  consentCancelBtn: $("voice-consent-cancel"),
+  onInputChanged: () => { autosize(); updateSendEnabled(); },
+  onSubmit: () => submit(),
+  onError: (msg) => showError(msg),
+  canInteract: () => !state.isReadOnly && !state.disconnected,
+  canAutoSend: () => !state.isReadOnly && !state.disconnected && !state.running,
+  win: typeof window !== "undefined" ? window : globalThis,
+  doc: document,
+  chromeApi: typeof chrome !== "undefined" ? chrome : undefined,
+});
 
 // ---- chat history storage ----
 const CHATS_STORAGE_KEY = "chats";
@@ -526,6 +545,7 @@ function forkChat(upTo, draft) { // messages [0, upTo) go into the branch; draft
 // Another provider takes over the open chat: the view and its History entry stay, a new session gets the messages once.
 // id can be the current provider: a retry after a failed start or a sign-in.
 function switchProvider(id) {
+  voice.stopSpeaking();
   const chat = state.currentChat, left = state.provider;
   closeHistory();
   $("banner").hidden = true;
@@ -730,6 +750,7 @@ function turnDone(m) {
   const cur = state.cur;
   if (cur?.allRawText) stickyScroll(() => { // the buttons must not push a followed transcript off the bottom
     addCopyAnswer(cur.el, cur.allRawText);
+    voice.addReadAloud(cur.el, cur.allRawText);
     addReply(cur.el, cur.allRawText);
     if (state.currentChat) {
       const i = state.currentChat.messages.length - 1;
@@ -740,6 +761,9 @@ function turnDone(m) {
   });
   state.cur = null;
   setRunning(false);
+  if (cur?.allRawText && m.stopReason !== "cancelled" && m.stopReason !== "error") {
+    void voice.onReplyFinished(cur.el, cur.allRawText);
+  }
 }
 
 function setRunning(r) {
@@ -768,6 +792,7 @@ function updateSendEnabled() {
 function setReadOnly(ro) {
   state.isReadOnly = ro;
   input.disabled = ro;
+  voice.setDisabled(ro);
   if (ro) {
     input.placeholder = "Couldn't reopen with the AI — start a new chat to continue";
     $("send").disabled = true;
@@ -840,6 +865,7 @@ async function openOrFocusTab(targetUrl) {
 
 // Stop and Escape share this: cancel the running turn (or drop a still-queued prompt).
 function stopTurn() {
+  voice.stopSpeaking();
   if (state.queued) return dropQueued();
   if (state.sessionId) send({ type: "cancel", sessionId: state.sessionId });
 }
@@ -1037,6 +1063,7 @@ $("history-import").onclick = () => $("history-file").click();
 $("history-file").onchange = (e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void importChats(f); };
 
 async function openChat(chat) {
+  voice.stopSpeaking();
   clearTimeout(renderTimer);
   renderTimer = 0;
   closeHistory();
@@ -1107,7 +1134,7 @@ function renderMessages(messages) {
       const mdDiv = el("div", "md");
       mdDiv.append(renderMarkdown(msg.text, { docUrl: state.docUrl }));
       bubble.append(mdDiv);
-      if (msg.text) { addCopyAnswer(bubble, msg.text); addReply(bubble, msg.text); }
+      if (msg.text) { addCopyAnswer(bubble, msg.text); voice.addReadAloud(bubble, msg.text); addReply(bubble, msg.text); }
       addMsgAction(bubble, "Fork", "Continue from here in a new branch", () => forkChat(i + 1));
       messagesEl.append(bubble);
     }
@@ -1125,6 +1152,7 @@ async function restoreOrNew() {
 }
 
 function newChat() {
+  voice.stopSpeaking();
   state.autoRestore = false;
   try { localStorage.removeItem(OPEN_CHAT_KEY); } catch {}
   clearTimeout(renderTimer);
@@ -1345,6 +1373,7 @@ port.onDisconnect.addListener(async () => {
   void globalThis.chrome?.runtime?.lastError;
   turnDone({ stopReason: "error" }); // expire permission cards and clear aria-busy, not just the Stop button
   state.disconnected = true; // the port is dead: keep further prompts in the composer
+  voice.setDisabled(true);
   updateSendEnabled();
   // The background worker went away (Chrome stops idle MV3 workers; the extension was reloaded). Reload the panel:
   // restore-on-reopen brings the chat back and the draft is kept. Twice within 10 s means it is not coming back.
@@ -2263,6 +2292,7 @@ $("composer").addEventListener("submit", (e) => {
 
 async function submit() {
   if (state.isReadOnly || state.disconnected) return;
+  voice.stopSpeaking();
   const text = input.value.trim();
   const hasAtts = state.attachments.length > 0;
   if ((!text && !hasAtts && !isSharingScreen) || state.running || (!state.sessionId && !state.sessionPending)) return;
@@ -2582,7 +2612,7 @@ if (!isMock && chrome.storage?.session) {
 
 // Closing the side panel ends its chat's agent session (the chat stays in History and can be reopened);
 // otherwise every reopen would leave the previous session's process running.
-addEventListener("pagehide", () => state.sessionId && send({ type: "close_session", sessionId: state.sessionId }));
+addEventListener("pagehide", () => { voice.dispose(); if (state.sessionId) send({ type: "close_session", sessionId: state.sessionId }); });
 
 // ---- start ----
 renderProviders();
