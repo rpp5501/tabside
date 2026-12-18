@@ -54,12 +54,15 @@ export async function enrichWithChromeAx(tab, tree) {
     const send = (method, params) => chrome.debugger.sendCommand(target, method, params);
     const { root } = await send("DOM.getDocument", { depth: 0 });
     const { nodeIds } = await send("DOM.querySelectorAll", { nodeId: root.nodeId, selector: "[data-aisp-tmp]" });
-    const backendByRef = {};
+    const backendByRef = {}, tagged = new Set();
     await Promise.all(nodeIds.map(async (nodeId) => {
       const { node } = await send("DOM.describeNode", { nodeId });
       const i = node.attributes?.indexOf("data-aisp-tmp");
       const v = i >= 0 ? node.attributes[i + 1] : "";
-      if (v.startsWith(nonce + ":")) backendByRef[v.slice(nonce.length + 1)] = node.backendNodeId;
+      if (!v.startsWith(nonce + ":")) return;
+      const ref = v.slice(nonce.length + 1);
+      if (tagged.has(ref)) backendByRef[ref] = undefined; // a page script copied our tag onto a decoy: keep the heuristic values
+      else { tagged.add(ref); backendByRef[ref] = node.backendNodeId; }
     }));
     const { nodes } = await send("Accessibility.getFullAXTree");
     return mergeChromeAx(tree, chromeAxByRef(nodes, backendByRef));
