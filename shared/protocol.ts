@@ -42,7 +42,7 @@ export type PanelToHelper =
   | { type: "sign_in"; provider: ProviderId; requestId?: string } // run the vendor's own sign-in flow (e.g. Gemini oauth-personal)
   | { type: "new_session"; provider: ProviderId; requestId?: string }
   | { type: "resume_session"; provider: ProviderId; remoteSessionId: string; requestId?: string } // reopen a saved chat (ACP session/resume or session/load)
-  | { type: "settings"; pcAccess: boolean; autoAllowReadTools: boolean } // from the Options page; sent after hello and on change
+  | { type: "settings"; pcAccess: boolean; autoAllowReadTools: boolean; externalMcp?: boolean } // from the Options page; sent after hello and on change
   | { type: "prompt"; sessionId: string; text: string; contextTabIds?: number[]; attachments?: Attachment[]; instructions?: string } // instructions: answer styles on for this chat ("" = turned off)
   | { type: "upload_part"; uploadId: string; index: number; total: number; data: string } // base64 piece of a large attachment, sent before its prompt
   | { type: "set_config"; sessionId: string; optionId: string; value: string } // change model / effort / mode
@@ -56,7 +56,7 @@ export type PanelToHelper =
 
 // ---- helper -> panel ----
 export type HelperToPanel =
-  | { type: "hello_ack"; version: number }
+  | { type: "hello_ack"; version: number; helperPath?: string }
   | { type: "providers"; providers: ProviderStatus[] }
   | { type: "operation_done"; requestId?: string; provider?: ProviderId; sessionId?: string; operation: "new_session" | "resume_session" | "sign_in" | "prewarm" | "close_session" }
   | { type: "sign_in_required"; provider: ProviderId; requestId?: string; url?: string } // url: vendor sign-in page the panel opens in a tab
@@ -68,7 +68,8 @@ export type HelperToPanel =
   | { type: "thought_delta"; sessionId: string; text: string }
   | { type: "tool_status"; sessionId: string; callId: string; title: string; status: "running" | "done" | "failed" }
   | { type: "permission_request"; requestId: string; sessionId: string; title: string; detail?: string }
-  | { type: "tool_call"; sessionId: string; callId: string; tool: BrowserToolName; args: Record<string, unknown> } // extension must answer with tool_result
+  | { type: "tool_call"; sessionId?: string; callId: string; tool: BrowserToolName; args: Record<string, unknown> } // extension must answer with tool_result
+  | { type: "external_read"; tool: ExternalToolName; phase: "start" | "end" } // an external MCP client started or finished reading the active tab
   | { type: "turn_done"; sessionId: string; stopReason: "end_turn" | "cancelled" | "error" | "max_tokens" } // max_tokens: cut off at the length limit
   | { type: "error"; sessionId?: string; requestId?: string; message: string };
 
@@ -143,4 +144,31 @@ export const DOC_TOOLS: { name: DocToolName; description: string; inputSchema: T
     inputSchema: { type: "object", properties: { ...source, query: { type: "string" }, limit: { type: "integer" } }, required: ["query"] } },
   { name: "doc_read", description: "Read a section (e.g. \"7.1\") or a page range of a document as Markdown with page markers.",
     inputSchema: { type: "object", properties: { ...source, section: { type: "string" }, fromPage: { type: "integer" }, toPage: { type: "integer" } } } },
+];
+
+// ---- external read-only tools (served via --external-mcp; current tab only) ----
+export type ExternalToolName =
+  | "get_current_tab"
+  | "get_page_text"
+  | "get_selection"
+  | "get_accessibility_tree"
+  | "screenshot"
+  | DocToolName;
+
+const externalBrowserNames = new Set<BrowserToolName>(["get_page_text", "get_selection", "get_accessibility_tree", "screenshot"]);
+
+export const EXTERNAL_TOOLS: { name: ExternalToolName; description: string; inputSchema: ToolSpec["inputSchema"] }[] = [
+  {
+    name: "get_current_tab",
+    description: "Get the active tab in the browser's last-focused window (tabId, title, url).",
+    inputSchema: { type: "object", properties: {} },
+  },
+  ...BROWSER_TOOLS
+    .filter((t): t is ToolSpec & { name: ExternalToolName } => externalBrowserNames.has(t.name))
+    .map(({ name, description, inputSchema }) => ({ name, description, inputSchema })),
+  ...DOC_TOOLS.map(({ name, description, inputSchema }) => {
+    const properties = { ...inputSchema.properties };
+    delete properties.docId;
+    return { name, description, inputSchema: { ...inputSchema, properties } };
+  }),
 ];

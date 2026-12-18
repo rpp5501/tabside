@@ -49,6 +49,35 @@
           </select>
         </div>
       </section>
+
+      <section class="settings-section" aria-labelledby="external-mcp-title">
+        <h2 class="section-title" id="external-mcp-title">External Coding Agents (MCP)</h2>
+
+        <div class="setting-item setting-checkbox">
+          <input type="checkbox" id="externalMcp" name="externalMcp" class="checkbox-input">
+          <div class="setting-content">
+            <label for="externalMcp" class="setting-label">Let coding agents on this computer read your current tab (MCP)</label>
+            <p class="setting-hint">Read-only access to the active tab. Works only while the side panel is open.</p>
+          </div>
+        </div>
+
+        <div class="mcp-setup" id="external-mcp-setup">
+          <div class="mcp-command-group">
+            <span class="mcp-command-label" id="claude-mcp-label">Claude Code</span>
+            <div class="mcp-command-row">
+              <code id="claude-mcp-cmd" class="mcp-command-code" aria-labelledby="claude-mcp-label"></code>
+              <button type="button" id="copy-claude-mcp" class="mcp-copy-btn" aria-label="Copy Claude Code MCP command">Copy</button>
+            </div>
+          </div>
+          <div class="mcp-command-group">
+            <span class="mcp-command-label" id="codex-mcp-label">Codex</span>
+            <div class="mcp-command-row">
+              <code id="codex-mcp-cmd" class="mcp-command-code" aria-labelledby="codex-mcp-label"></code>
+              <button type="button" id="copy-codex-mcp" class="mcp-copy-btn" aria-label="Copy Codex MCP command">Copy</button>
+            </div>
+          </div>
+        </div>
+      </section>
     </form>
 
     <section class="settings-section skills" aria-labelledby="skills-title">

@@ -212,3 +212,54 @@ body {
 .skill-error { color: #d1242f; }
 .skills button { font: inherit; padding: 3px 10px; border: 1px solid var(--border-color); border-radius: 6px; background: var(--card-bg); color: var(--text-color); cursor: pointer; }
 .skills button:focus-visible { outline: 2px solid var(--focus-ring); }
+
+.mcp-setup {
+  display: grid;
+  gap: 10px;
+  margin-top: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--section-border);
+}
+.mcp-command-group {
+  display: grid;
+  gap: 4px;
+}
+.mcp-command-label {
+  font-size: 0.85rem;
+  font-weight: 500;
+  color: var(--text-muted);
+}
+.mcp-command-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.mcp-command-code {
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+  white-space: nowrap;
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 0.82rem;
+  padding: 6px 10px;
+  background-color: var(--bg-color);
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  color: var(--text-color);
+  user-select: all;
+}
+.mcp-copy-btn {
+  flex-shrink: 0;
+  font: inherit;
+  font-size: 0.85rem;
+  padding: 5px 12px;
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  background: var(--card-bg);
+  color: var(--text-color);
+  cursor: pointer;
+}
+.mcp-copy-btn:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}

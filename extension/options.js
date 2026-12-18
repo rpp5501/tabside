@@ -1,10 +1,12 @@
 // AI Side Panel - Settings Controller
 import { readSkills, saveCustomSkill, deleteCustomSkill, setBuiltinHidden } from "./skills.js";
+import { initExternalMcpOptions } from "./external-mcp-options.js";
 
 export const DEFAULT_SETTINGS = {
   pcAccess: false,
   autoAllowReadTools: true,
   keepReady: "1m",
+  externalMcp: false,
 };
 
 let saveTimer = null;
@@ -35,6 +37,7 @@ export async function loadSettings() {
   const pcAccessEl = document.getElementById("pcAccess");
   const autoAllowReadToolsEl = document.getElementById("autoAllowReadTools");
   const keepReadyEl = document.getElementById("keepReady");
+  const externalMcpEl = document.getElementById("externalMcp");
 
   if (pcAccessEl) {
     pcAccessEl.checked = Boolean(settings.pcAccess);
@@ -45,6 +48,9 @@ export async function loadSettings() {
   if (keepReadyEl) {
     keepReadyEl.value = settings.keepReady || DEFAULT_SETTINGS.keepReady;
   }
+  if (externalMcpEl) {
+    externalMcpEl.checked = Boolean(settings.externalMcp);
+  }
 
   return settings;
 }
@@ -53,6 +59,7 @@ export async function saveSettings() {
   const pcAccessEl = document.getElementById("pcAccess");
   const autoAllowReadToolsEl = document.getElementById("autoAllowReadTools");
   const keepReadyEl = document.getElementById("keepReady");
+  const externalMcpEl = document.getElementById("externalMcp");
 
   const settings = {
     pcAccess: pcAccessEl ? pcAccessEl.checked : DEFAULT_SETTINGS.pcAccess,
@@ -60,6 +67,7 @@ export async function saveSettings() {
       ? autoAllowReadToolsEl.checked
       : DEFAULT_SETTINGS.autoAllowReadTools,
     keepReady: keepReadyEl ? keepReadyEl.value : DEFAULT_SETTINGS.keepReady,
+    externalMcp: externalMcpEl ? externalMcpEl.checked : DEFAULT_SETTINGS.externalMcp,
   };
 
   if (typeof chrome !== "undefined" && chrome?.storage?.sync) {
@@ -84,6 +92,7 @@ function init() {
 
   loadSettings();
   initSkills();
+  void initExternalMcpOptions();
 }
 
 // ---- Skills (saved prompts) ----

@@ -4,8 +4,9 @@ import { createServer, request, type IncomingMessage, type ServerResponse } from
 import type { AddressInfo } from "node:net";
 import { fileURLToPath } from "node:url";
 import type { Server } from "@modelcontextprotocol/sdk/server/index.js";
-import { BROWSER_TOOLS, DOC_TOOLS, type BrowserToolName, type HelperToPanel } from "../../shared/protocol.js";
+import { BROWSER_TOOLS, DOC_TOOLS, type BrowserToolName, type ExternalToolName, type HelperToPanel } from "../../shared/protocol.js";
 import { DocumentEngine } from "./docs/engine.js";
+import { EXTERNAL_UNAVAILABLE_ERROR, ExternalDiscovery, formatMcpToolResult, validateExternalTool, validateToolArgs } from "./external-mcp.js";
 
 // Loaded on first use: the MCP SDK costs ~150 ms of helper start-up and is needed only once an agent connects.
 let sdk: Promise<{
@@ -25,15 +26,27 @@ const agentTools = [...BROWSER_TOOLS.filter(t => t.phase === 1 && t.name !== "fe
 export function validateTool(name: string, args: unknown): asserts args is Record<string, unknown> {
   const tool = allTools.find(t => t.name === name);
   if (!tool) throw new Error(`Unknown Phase-1 browser tool: ${name}`);
-  if (!args || typeof args !== "object" || Array.isArray(args)) throw new Error("Tool arguments must be an object");
-  const values = args as Record<string, unknown>;
-  for (const key of tool.inputSchema.required ?? []) if (!(key in values)) throw new Error(`Missing tool argument: ${key}`);
-  for (const [key, value] of Object.entries(values)) {
-    const spec = tool.inputSchema.properties[key] as { type: string } | undefined;
-    const valid = spec?.type === "integer" ? Number.isSafeInteger(value) :
-      spec?.type === "array" ? Array.isArray(value) && value.every(v => typeof v === "string") : spec !== undefined && typeof value === spec.type;
-    if (!valid) throw new Error(`Invalid tool argument: ${key}`);
-  }
+  validateToolArgs(tool.inputSchema, args);
+}
+
+function readJsonBody(req: IncomingMessage, response: ServerResponse): Promise<string | undefined> {
+  return new Promise((resolve, reject) => {
+    let body = "";
+    req.setEncoding("utf8");
+    req.on("data", chunk => {
+      body += chunk;
+      if (Buffer.byteLength(body) > 800 * 1024) {
+        if (!response.writableEnded && !response.destroyed) response.writeHead(413).end();
+        req.destroy();
+        resolve(undefined);
+      }
+    });
+    req.on("error", err => {
+      response.destroy();
+      reject(err);
+    });
+    req.on("end", () => resolve(response.writableEnded || response.destroyed ? undefined : body));
+  });
 }
 
 // A PDF too large for Chrome's 64 MiB native-message limit, downloaded by the helper (without the browser's cookies).
@@ -49,13 +62,21 @@ async function downloadPdf(url: string, signal?: AbortSignal): Promise<Uint8Arra
 
 export class BrowserBridge {
   private token = randomBytes(32).toString("hex");
-  private pending = new Map<string, { sessionId: string; finish: (ok: boolean, value: unknown) => void }>();
+  private externalToken = randomBytes(32).toString("hex");
+  private externalEnabled = false;
+  private discovery = new ExternalDiscovery();
+  private startedPort?: number;
+  private pending = new Map<string, { sessionId?: string; finish: (ok: boolean, value: unknown) => void }>();
   private mcpRequests = new Set<Server>();
   private inFlightTabs = new Map<string, Promise<string>>();
   private docsByUrl = new Map<string, { docId: string; validator?: string }>(); // http URL or "path|mtime|size", most recent last
   private sentDocs = new Set<string>(); // `${sessionId}:${docId}` already announced with document_ready
   private attached = new Map<string, Set<number>>(); // sessionId -> tabs the agent may read
   private server = createServer((req, response) => {
+    if (req.url === "/external/call") {
+      void this.handleExternalCall(req, response);
+      return;
+    }
     const supplied = Buffer.from(req.headers.authorization ?? "");
     const expected = Buffer.from(`Bearer ${this.token}`);
     if (supplied.length !== expected.length || !timingSafeEqual(supplied, expected)) {
@@ -67,15 +88,8 @@ export class BrowserBridge {
       void this.handleMcp(sessionId, !!images, req, response); return;
     }
     if (req.method !== "POST" || req.url !== "/call") { response.writeHead(403).end(); req.resume(); return; }
-    let body = "";
-    req.setEncoding("utf8");
-    req.on("data", chunk => {
-      body += chunk;
-      if (Buffer.byteLength(body) > 800 * 1024) { response.writeHead(413).end(); req.destroy(); }
-    });
-    req.on("error", () => response.destroy());
-    req.on("end", () => {
-      if (response.writableEnded) return;
+    void readJsonBody(req, response).then(body => {
+      if (body === undefined || response.writableEnded || response.destroyed) return;
       try {
         const call = JSON.parse(body);
         if (typeof call.sessionId !== "string" || !this.hasSession(call.sessionId)) throw new Error("Browser session is no longer available");
@@ -84,9 +98,17 @@ export class BrowserBridge {
         response.once("close", () => abort.abort());
         void this.call(call.sessionId, call.tool, call.args, abort.signal).then(
           result => ({ ok: true, result }), error => ({ ok: false, error: (error as Error).message }),
-        ).then(reply => { response.setHeader("Content-Type", "application/json"); response.end(JSON.stringify(reply)); });
-      } catch (error) { response.writeHead(400).end(JSON.stringify({ ok: false, error: (error as Error).message })); }
-    });
+        ).then(reply => {
+          if (response.writableEnded || response.destroyed) return;
+          response.setHeader("Content-Type", "application/json");
+          response.end(JSON.stringify(reply));
+        });
+      } catch (error) {
+        if (!response.writableEnded && !response.destroyed) {
+          response.writeHead(400).end(JSON.stringify({ ok: false, error: (error as Error).message }));
+        }
+      }
+    }, () => {});
   });
 
   constructor(
@@ -125,8 +147,8 @@ export class BrowserBridge {
 
   // A tab's document, converted once per helper: http(s) PDFs by URL + validator (checked by the extension),
   // local files by path + modification time + size (no re-read or re-hash). document_ready goes once per session.
-  async tabDocId(sessionId: string, tabId: unknown, signal?: AbortSignal): Promise<string> {
-    const tabKey = `${sessionId}:${tabId !== undefined ? String(tabId) : "active"}`;
+  async tabDocId(sessionId: string | undefined, tabId: unknown, signal?: AbortSignal): Promise<string> {
+    const tabKey = `${sessionId ?? "__external__"}:${tabId !== undefined ? String(tabId) : "active"}`;
     let pending = this.inFlightTabs.get(tabKey);
     if (!pending) {
       pending = (async () => {
@@ -157,7 +179,7 @@ export class BrowserBridge {
           }
           if (key) { this.docsByUrl.delete(key); this.docsByUrl.set(key, { docId, validator: result.validator }); }
         }
-        if (!this.sentDocs.has(`${sessionId}:${docId}`)) {
+        if (sessionId !== undefined && !this.sentDocs.has(`${sessionId}:${docId}`)) {
           this.sentDocs.add(`${sessionId}:${docId}`);
           const { metadata } = await this.docEngine.get(docId);
           this.send({ type: "document_ready", sessionId, docId, title: metadata.title, pages: metadata.pages, source: result.url ?? result.filePath ?? "tab" });
@@ -186,7 +208,7 @@ export class BrowserBridge {
   }
 
   private async handleDocTool(
-    sessionId: string,
+    sessionId: string | undefined,
     tool: string,
     args: Record<string, unknown>,
     signal?: AbortSignal,
@@ -211,9 +233,9 @@ export class BrowserBridge {
     throw new Error(`Unhandled doc tool: ${tool}`);
   }
 
-  private callBrowserTool(sessionId: string, tool: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<unknown> {
+  private callBrowserTool(sessionId: string | undefined, tool: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<unknown> {
     validateTool(tool, args);
-    if (!this.hasSession(sessionId)) throw new Error("Browser session is no longer available");
+    if (sessionId !== undefined && !this.hasSession(sessionId)) throw new Error("Browser session is no longer available");
     signal?.throwIfAborted();
     return new Promise((resolve, reject) => {
       const callId = randomUUID();
@@ -224,8 +246,78 @@ export class BrowserBridge {
         if (ok) resolve(value); else reject(new Error(String(value)));
       } });
       signal?.addEventListener("abort", abort, { once: true });
-      this.send({ type: "tool_call", sessionId, callId, tool: tool as BrowserToolName, args });
+      this.send({ type: "tool_call", ...(sessionId !== undefined ? { sessionId } : {}), callId, tool: tool as BrowserToolName, args });
     });
+  }
+
+  async setExternalEnabled(enabled: boolean): Promise<void> {
+    this.externalEnabled = enabled;
+    if (enabled && this.startedPort !== undefined) {
+      await this.discovery.set(true, this.startedPort, this.externalToken);
+    } else {
+      await this.discovery.set(false, 0, "");
+    }
+  }
+
+  private async handleExternalCall(req: IncomingMessage, response: ServerResponse): Promise<void> {
+    const sendJson = (status: number, payload: unknown) => {
+      if (response.writableEnded || response.destroyed) return;
+      response.writeHead(status, { "Content-Type": "application/json" });
+      response.end(JSON.stringify(payload));
+    };
+    const supplied = Buffer.from(req.headers.authorization ?? "");
+    const expected = Buffer.from(`Bearer ${this.externalToken}`);
+    if (supplied.length !== expected.length || !timingSafeEqual(supplied, expected)) {
+      req.resume();
+      sendJson(403, { ok: false, error: "Unauthorized: invalid or missing external MCP token." });
+      return;
+    }
+    if (!this.externalEnabled) {
+      req.resume();
+      sendJson(403, { ok: false, error: EXTERNAL_UNAVAILABLE_ERROR });
+      return;
+    }
+    if (req.method !== "POST") {
+      req.resume();
+      sendJson(405, { ok: false, error: "Method not allowed" });
+      return;
+    }
+    try {
+      const body = await readJsonBody(req, response);
+      if (body === undefined) return;
+      const call = JSON.parse(body);
+      validateExternalTool(call.tool, call.args);
+      const abort = new AbortController();
+      response.once("close", () => abort.abort());
+      const result = await this.callExternal(call.tool, call.args, abort.signal);
+      sendJson(200, { ok: true, result });
+    } catch (error) {
+      sendJson(400, { ok: false, error: (error as Error).message });
+    }
+  }
+
+  async callExternal(tool: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<unknown> {
+    validateExternalTool(tool, args);
+    if (!this.externalEnabled) throw new Error(EXTERNAL_UNAVAILABLE_ERROR);
+    const tabs = (await this.callBrowserTool(undefined, "list_tabs", {}, signal)) as { id: number; title?: string; url?: string; focused?: boolean }[];
+    const active = tabs.find(t => t.focused);
+    if (!active) throw new Error("No active tab found in the last focused window.");
+    if (args.tabId !== undefined && args.tabId !== active.id) {
+      throw new Error(`Tab ${args.tabId} is not the active tab (current tab is ${active.id}). External tools can only read the active tab.`);
+    }
+    if (!this.externalEnabled) throw new Error(EXTERNAL_UNAVAILABLE_ERROR);
+    this.send({ type: "external_read", tool: tool as ExternalToolName, phase: "start" });
+    try {
+      if (tool === "get_current_tab") {
+        return { tabId: active.id, title: active.title ?? "", url: active.url ?? "" };
+      }
+      const tabArgs = { ...args, tabId: active.id };
+      return DOC_TOOLS.some(t => t.name === tool)
+        ? await this.handleDocTool(undefined, tool, tabArgs, signal)
+        : await this.callBrowserTool(undefined, tool, tabArgs, signal);
+    } finally {
+      this.send({ type: "external_read", tool: tool as ExternalToolName, phase: "end" });
+    }
   }
 
   private call(sessionId: string, tool: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<unknown> {
@@ -263,6 +355,8 @@ export class BrowserBridge {
       this.server.once("error", reject);
       this.server.listen(0, "127.0.0.1", () => { this.server.off("error", reject); resolve(); });
     });
+    this.startedPort = (this.server.address() as AddressInfo).port;
+    if (this.externalEnabled) await this.discovery.set(true, this.startedPort, this.externalToken);
   }
 
   // images: the adapter's model takes images, so the server offers screenshot.
@@ -294,13 +388,15 @@ export class BrowserBridge {
     if (ended) for (const key of this.sentDocs) if (key.startsWith(`${sessionId}:`)) this.sentDocs.delete(key);
   }
 
-  close(): void {
+  async close(): Promise<void> {
+    this.externalEnabled = false;
     for (const id of this.pending.keys()) this.result(id, false, "Helper disconnected");
     for (const server of this.mcpRequests) void server.close();
     this.mcpRequests.clear();
     this.inFlightTabs.clear();
     this.sentDocs.clear();
     this.server.close(); this.server.closeAllConnections();
+    await this.discovery.close();
   }
 }
 
@@ -340,16 +436,7 @@ async function browserServer(call: (tool: string, args: Record<string, unknown>,
       validateTool(req.params.name, args);
       if (req.params.name === "screenshot" && !images) throw new Error("screenshot is not available: this model does not take images.");
       const result = await call(req.params.name, args, extra.signal);
-      if (req.params.name === "screenshot") {
-        // Pixels go to the model as an MCP image block, not as base64 inside JSON text.
-        const shot = result as { tabId?: number; url?: string; width?: number; height?: number; mimeType?: string; data?: unknown };
-        if (typeof shot?.data !== "string" || !/^image\/(png|jpeg)$/.test(shot.mimeType ?? "")) throw new Error("The browser returned no screenshot.");
-        return { content: [
-          { type: "text", text: `Screenshot of tab ${shot.tabId} (${shot.url}), viewport ${shot.width}x${shot.height}.` },
-          { type: "image", data: shot.data, mimeType: shot.mimeType! },
-        ] };
-      }
-      return { content: [{ type: "text", text: typeof result === "string" ? result : (JSON.stringify(result) ?? "null") }] };
+      return formatMcpToolResult(req.params.name, result);
     } catch (error) { return { isError: true, content: [{ type: "text", text: (error as Error).message }] }; }
   });
   return server;

@@ -44,6 +44,7 @@ const jumpBtn = $("jump-latest");
 // ---- safe markdown -> DOM ----
 import { renderMarkdown, safeUrl, mathReady } from "./markdown.js";
 import { tabShowsVisualMedia } from "./tools.js";
+import { createExternalReadNotice } from "./external-notice.js";
 
 // ---- state ----
 const state = {
@@ -414,6 +415,16 @@ function showError(message) {
   $("banner").hidden = false;
 }
 $("banner-close").onclick = () => ($("banner").hidden = true);
+const externalReadNotice = typeof createExternalReadNotice === "function"
+  ? createExternalReadNotice({
+      bar: $("external-read"),
+      textEl: $("external-read-text"),
+      settingsBtn: $("external-read-settings"),
+      openSettings: !isMock && globalThis.chrome?.runtime?.openOptionsPage ? () => chrome.runtime.openOptionsPage() : null,
+      setTimeout: (fn, ms) => setTimeout(fn, ms),
+      clearTimeout: (id) => clearTimeout(id),
+    })
+  : null;
 
 // ---- transcript ----
 function stickyScroll(fn) {
@@ -1283,6 +1294,9 @@ function onMessage(m) {
     case "page_selection": // text highlighted on a tab (selection.js): one in this chat, or the one being viewed
       if (state.chips.has(m.tabId) || m.tabId === shownTabId) void showSelection(m.tabId, m.text);
       break;
+    case "external_read":
+      externalReadNotice?.handle(m);
+      break;
     case "context_trimmed": {
       const q = (l) => l.map((t) => `"${t}"`).join(", ");
       const parts = [m.cut.length && `Truncated: only part of ${q(m.cut)} fit`, m.omitted.length && `Omitted: ${q(m.omitted)} did not fit`].filter(Boolean);
@@ -1344,6 +1358,7 @@ const RECONNECT_KEY = "reconnects", DRAFT_KEY = "draft";
 port.onDisconnect.addListener(async () => {
   void globalThis.chrome?.runtime?.lastError;
   turnDone({ stopReason: "error" }); // expire permission cards and clear aria-busy, not just the Stop button
+  externalReadNotice?.reset();
   state.disconnected = true; // the port is dead: keep further prompts in the composer
   updateSendEnabled();
   // The background worker went away (Chrome stops idle MV3 workers; the extension was reloaded). Reload the panel:

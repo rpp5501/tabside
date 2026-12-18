@@ -45,6 +45,7 @@ export const DEFAULT_SETTINGS = {
   pcAccess: false,
   autoAllowReadTools: true,
   keepReady: "1m",
+  externalMcp: false,
 };
 
 export async function getSettings() {
@@ -56,6 +57,7 @@ export async function getSettings() {
         pcAccess: typeof stored?.pcAccess === "boolean" ? stored.pcAccess : DEFAULT_SETTINGS.pcAccess,
         autoAllowReadTools: typeof stored?.autoAllowReadTools === "boolean" ? stored.autoAllowReadTools : DEFAULT_SETTINGS.autoAllowReadTools,
         keepReady: typeof stored?.keepReady === "string" ? stored.keepReady : DEFAULT_SETTINGS.keepReady,
+        externalMcp: typeof stored?.externalMcp === "boolean" ? stored.externalMcp : DEFAULT_SETTINGS.externalMcp,
       };
     }
   } catch (err) {
@@ -88,6 +90,7 @@ async function sendSettingsToHelper() {
         type: "settings",
         pcAccess: Boolean(settings.pcAccess),
         autoAllowReadTools: Boolean(settings.autoAllowReadTools),
+        externalMcp: Boolean(settings.externalMcp),
       });
     } catch (err) {
       console.error("Failed to post settings to native helper:", err);
@@ -99,12 +102,17 @@ async function sendHelloAndSettings(port) {
   port.postMessage({ type: "hello", version: PROTOCOL_VERSION });
   const settings = await getSettings();
   if (nativePort !== port) throw new Error("Helper disconnected during initialization");
-  port.postMessage({ type: "settings", pcAccess: settings.pcAccess, autoAllowReadTools: settings.autoAllowReadTools });
+  port.postMessage({
+    type: "settings",
+    pcAccess: settings.pcAccess,
+    autoAllowReadTools: settings.autoAllowReadTools,
+    externalMcp: settings.externalMcp,
+  });
 }
 
 chrome.storage.onChanged.addListener((changes, areaName) => {
   if (areaName !== (chrome.storage.sync ? "sync" : "local")) return;
-  if ("pcAccess" in changes || "autoAllowReadTools" in changes) {
+  if ("pcAccess" in changes || "autoAllowReadTools" in changes || "externalMcp" in changes) {
     sendSettingsToHelper().catch(err => console.error("Could not update helper settings:", err));
   }
   if ("keepReady" in changes) scheduleIdle();
@@ -184,9 +192,19 @@ function broadcastToPanels(msg) {
 }
 
 // selection.js: text highlighted on a page. Panels keep it only for tabs that are in their chat.
-chrome.runtime.onMessage.addListener((msg, sender) => {
-  if (msg?.type !== "aisp_selection" || !sender.tab?.id || typeof msg.text !== "string") return;
-  broadcastToPanels({ type: "page_selection", tabId: sender.tab.id, text: msg.text.slice(0, 20_000) });
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  if (msg?.type === "aisp_selection" && sender.tab?.id && typeof msg.text === "string") {
+    broadcastToPanels({ type: "page_selection", tabId: sender.tab.id, text: msg.text.slice(0, 20_000) });
+    return;
+  }
+  if (msg?.type === "get_helper_path") {
+    if (helloAck?.helperPath) {
+      sendResponse({ helperPath: helloAck.helperPath });
+      return;
+    }
+    ensureNativeConnected();
+    sendResponse({ helperPath: null });
+  }
 });
 
 async function sendToHelper(msg, expectedPort, origin = null) {
@@ -235,7 +253,12 @@ async function sendToHelper(msg, expectedPort, origin = null) {
 
 async function handleHelperMessage(msg, sourcePort) {
   if (nativePort !== sourcePort || !msg || typeof msg !== "object") return;
-  if (msg.type === "hello_ack") helloAck = msg;
+  if (msg.type === "hello_ack") {
+    helloAck = msg;
+    if (typeof msg.helperPath === "string") {
+      chrome.storage?.local?.set?.({ helperPath: msg.helperPath })?.catch?.(() => {});
+    }
+  }
   if (msg.type === "turn_done") activeTurns.delete(msg.sessionId);
   if (msg.type === "operation_done") {
     const operation = pendingOperations.get(msg.requestId);
@@ -281,7 +304,13 @@ async function handleHelperMessage(msg, sourcePort) {
       return;
     }
     try {
-      if (!sessionOwners.has(msg.sessionId)) throw new Error("Session closed; browser tool cancelled.");
+      if (msg.sessionId !== undefined) {
+        if (!sessionOwners.has(msg.sessionId)) throw new Error("Session closed; browser tool cancelled.");
+      } else {
+        const { externalMcp } = await getSettings();
+        if (nativePort !== sourcePort) return;
+        if (!externalMcp) throw new Error("External MCP access is disabled.");
+      }
       const result = await executeTool(tool, args);
       await sendToHelper({ type: "tool_result", callId, ok: true, result }, sourcePort);
     } catch (err) {

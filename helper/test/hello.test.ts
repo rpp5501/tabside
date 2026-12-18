@@ -21,5 +21,9 @@ test("hello -> hello_ack", async () => {
     p.stdin.write(Buffer.concat([header, body]));
   });
   p.kill();
-  assert.deepEqual(JSON.parse(reply.subarray(4, 4 + reply.readUInt32LE(0)).toString()), { type: "hello_ack", version: 1 });
+  const ack = JSON.parse(reply.subarray(4, 4 + reply.readUInt32LE(0)).toString());
+  assert.equal(ack.type, "hello_ack");
+  assert.equal(ack.version, 1);
+  assert.equal(typeof ack.helperPath, "string");
+  assert.match(ack.helperPath, /index\.js$/);
 });

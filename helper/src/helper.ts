@@ -150,7 +150,7 @@ function validateMessage(value: unknown): asserts value is PanelToHelper {
     case "list_providers": valid = true; break;
     case "sign_in": case "new_session": valid = PROVIDER_IDS.includes(m.provider as ProviderId); break;
     case "resume_session": valid = PROVIDER_IDS.includes(m.provider as ProviderId) && string("remoteSessionId"); break;
-    case "settings": valid = typeof m.pcAccess === "boolean" && typeof m.autoAllowReadTools === "boolean"; break;
+    case "settings": valid = typeof m.pcAccess === "boolean" && typeof m.autoAllowReadTools === "boolean" && (m.externalMcp === undefined || typeof m.externalMcp === "boolean"); break;
     case "prompt": valid = string("sessionId") && typeof m.text === "string" && (m.contextTabIds === undefined || (Array.isArray(m.contextTabIds) && m.contextTabIds.every(Number.isSafeInteger))) &&
       (m.instructions === undefined || (typeof m.instructions === "string" && m.instructions.length <= 20_000)); break;
     case "set_config": valid = string("sessionId") && string("optionId") && typeof m.value === "string"; break;
@@ -184,6 +184,8 @@ export class Helper {
   private stopping = new Set<Adapter>();
   private runtimePcAccess?: boolean;
   private autoAllowReadTools = true;
+  private externalMcp = false;
+  private externalMcpQueue = Promise.resolve();
   private removals = new Set<Promise<unknown>>();
   private resumingRemotes = new Set<string>();
   // What a closed chat had already sent, by provider:remoteId: reopening it (switching back to its tab) resumes an agent
@@ -229,8 +231,22 @@ export class Helper {
         await bridge.start();
         this.lifetime.signal.throwIfAborted();
         return bridge;
-      } catch (error) { bridge.close(); throw error; }
+      } catch (error) { void bridge.close(); throw error; }
     })();
+  }
+
+  private syncExternalMcp(): Promise<void> {
+    const next = this.externalMcpQueue.then(async () => {
+      if (this.externalMcp && !this.closing) {
+        const bridge = await this.browserBridge();
+        await bridge.setExternalEnabled(this.externalMcp && !this.closing);
+      } else if (this.bridgeReady) {
+        const bridge = await this.bridgeReady.catch(() => undefined);
+        await bridge?.setExternalEnabled(false);
+      }
+    });
+    this.externalMcpQueue = next.catch(() => {});
+    return next;
   }
 
   async handle(value: unknown): Promise<void> {
@@ -258,11 +274,13 @@ export class Helper {
         target ? this.sessions.get(target)?.adapter.provider : value.type === "prewarm" ? value.provider : undefined;
       if (provider) this.active.set(provider, (this.active.get(provider) ?? 0) + 1);
       switch (value.type) {
-        case "hello": this.send({ type: "hello_ack", version: PROTOCOL_VERSION }); timing(`helper ready ${Math.round(process.uptime() * 1000)}ms after process start`); break;
+        case "hello": this.send({ type: "hello_ack", version: PROTOCOL_VERSION, helperPath: fileURLToPath(new URL("./index.js", import.meta.url)) }); timing(`helper ready ${Math.round(process.uptime() * 1000)}ms after process start`); break;
         case "list_providers": await this.providers(); break;
         case "settings": {
           this.runtimePcAccess = value.pcAccess;
           this.autoAllowReadTools = value.autoAllowReadTools;
+          this.externalMcp = value.externalMcp ?? false;
+          await this.syncExternalMcp();
           break;
         }
         case "new_session": await this.newSession(value.provider, correlation); break;
@@ -881,8 +899,9 @@ export class Helper {
     for (const timer of this.idleTimers.values()) clearTimeout(timer);
     this.idleTimers.clear();
     this.lifetime.abort();
+    await this.externalMcpQueue;
     await this.bridgeReady?.catch(() => {});
-    this.bridge?.close();
+    await this.bridge?.close();
     for (const permission of this.permissions.values()) permission.finish(false);
     await Promise.all(adapters.map(async adapter => {
       try { const a = await adapter; a.close(); await a.stopped; } catch { /* failed launch already stops its child */ }
