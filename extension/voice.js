@@ -583,6 +583,7 @@ export function createVoiceController({
       return;
     }
     stopMode = mode;
+    const rec = activeRec;
     try {
       if (mode === "cancel" && typeof activeRec.abort === "function") activeRec.abort();
       else activeRec.stop?.();
@@ -594,7 +595,8 @@ export function createVoiceController({
       finishRecognition("cancel");
     } else {
       clearTimeout(commitTimer);
-      commitTimer = setTimeout(() => finishRecognition("commit"), 250);
+      // Only this recognition: stop() may already have ended it, and a new hold may have started by then.
+      commitTimer = setTimeout(() => { if (activeRec === rec) finishRecognition("commit"); }, 250);
     }
   }
 

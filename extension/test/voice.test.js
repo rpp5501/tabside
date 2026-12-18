@@ -279,4 +279,15 @@ test("createVoiceController handles read aloud, Esc stop, and push-to-talk conse
   micBtn.listeners.get("pointerup")({});
   assert.equal(input.value, "hello world");
   assert.equal(submitted, 0);
+
+  // Holding again right after releasing: the last release's fallback timer must not end the new hold.
+  const firstRec = lastRec;
+  micBtn.listeners.get("pointerdown")({ button: 0, preventDefault() {} });
+  await new Promise((r) => setTimeout(r, 0));
+  assert.notEqual(lastRec, firstRec);
+  await new Promise((r) => setTimeout(r, 300));
+  lastRec.onresult({ results: [[{ transcript: "again" }]] });
+  assert.equal(interimEl.textContent, "again");
+  micBtn.listeners.get("pointerup")({});
+  assert.equal(input.value, "hello world again");
 });
