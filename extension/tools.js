@@ -2,6 +2,7 @@
 // Browser tools executed by the extension on behalf of the helper MCP server.
 
 import { actionTool, describeActionTool } from "./act.js";
+import { enrichWithChromeAx } from "./ax-chrome.js";
 
 export const HOST_NAME = "com.aisidepanel.helper";
 export const PROTOCOL_VERSION = 1;
@@ -823,7 +824,7 @@ export async function getAccessibilityTree(args = {}) {
   }
   const tab = await resolveTargetTab(args?.tabId);
   const tree = await executeScriptOnTab(tab, extractAccessibilityTreeInContent, [500]);
-  return Array.isArray(tree) ? tree : [];
+  return Array.isArray(tree) ? await enrichWithChromeAx(tab, tree) : [];
 }
 
 /**
