@@ -5,31 +5,55 @@ import vm from "node:vm";
 import { createHash } from "node:crypto";
 import { createDocument, serialize } from "./dom-harness.js";
 import { renderMarkdown, safeUrl, mathReady } from "../markdown.js";
+import { hostFromUrl, readSiteNotes, matchingSiteNotesForTabs, formatSiteNotesPromptPrefix } from "../site-notes.js";
+import { isMemoryEnabled, readMemory, addRecentTask, formatMemoryBlock } from "../memory.js";
 await mathReady;
 
 const source = (await readFile(new URL("../panel.js", import.meta.url), "utf8")).replace(/^import .*$/gm, "");
-async function harness({ saved = {}, get, set, render = renderMarkdown, post, query, tabs = [], scripting, dom, protocol = "https:" } = {}) {
+async function harness({ saved = {}, sync, get, set, render = renderMarkdown, post, query, tabs = [], scripting, dom, protocol = "https:" } = {}) {
   const document = createDocument();
   globalThis.document = document;
   const sent = [], reads = [], writes = [], timers = new Map(), listeners = new Set();
   let timerId = 0;
   const port = { postMessage: msg => { post?.(msg); sent.push(msg); }, onMessage: { addListener() {} }, onDisconnect: { addListener() {} } };
+  const syncStorage = sync ? {
+    get: async keys => {
+      if (keys === null || keys === undefined) return { ...sync };
+      if (Array.isArray(keys)) { const out = {}; for (const k of keys) if (k in sync) out[k] = sync[k]; return out; }
+      const out = { ...keys }; for (const k of Object.keys(keys)) if (k in sync) out[k] = sync[k]; return out;
+    },
+    set: async values => { Object.assign(sync, values); },
+    remove: async key => { delete sync[key]; },
+  } : undefined;
   const chrome = {
     runtime: { connect: () => port },
     scripting, dom,
     tabs: { query: async q => { query?.(q); return tabs; } },
-    storage: { local: {
-      get: async keys => {
-        if (keys[0] === "lastProvider") return { lastProvider: saved.lastProvider }; // panel startup; not a settings read
-        if (keys[0] === "controlsCollapsed") return {}; // panel startup (collapsed header); not a settings read
-        if (keys[0] === "panelZoom") return {}; // panel startup (saved zoom); not a settings read
-        reads.push(keys); return get ? get(keys) : saved;
+    storage: {
+      ...(syncStorage ? { sync: syncStorage } : {}),
+      local: {
+        get: async keys => {
+          if (keys[0] === "lastProvider") return { lastProvider: saved.lastProvider }; // panel startup; not a settings read
+          if (keys[0] === "controlsCollapsed") return {}; // panel startup (collapsed header); not a settings read
+          if (keys[0] === "panelZoom") return {}; // panel startup (saved zoom); not a settings read
+          reads.push(keys); return get ? get(keys) : saved;
+        },
+        set: async values => { writes.push(values); if (set) await set(values); Object.assign(saved, values); },
       },
-      set: async values => { writes.push(values); if (set) await set(values); Object.assign(saved, values); },
-    } },
+    },
   };
-  const api = await vm.runInNewContext(`(async () => { ${source}\nreturn { state, onMessage, appendDelta, renderDirty, turnDone, newChat, openChat, prewarm, flushQueued, handleDocumentReady, importChats, saveConfigs, getSavedConfigs, setRunning, transcript, chatMarkdown, submit, flushConfig: () => configQueue, watchPdf }; })()`, {
+  const api = await vm.runInNewContext(`(async () => { ${source}\nreturn { state, onMessage, appendDelta, renderDirty, turnDone, newChat, openChat, prewarm, flushQueued, handleDocumentReady, importChats, saveConfigs, getSavedConfigs, setRunning, transcript, chatMarkdown, submit, flushConfig: () => configQueue, watchPdf, refreshSiteNotes, renderChips }; })()`, {
     chrome, document, console, renderMarkdown: render, safeUrl, mathReady, tabShowsVisualMedia: async () => false, URLSearchParams, Blob,
+    hostFromUrl,
+    readSiteNotes: () => readSiteNotes(chrome.storage.sync),
+    matchingSiteNotesForTabs,
+    formatSiteNotesPromptPrefix,
+    isMemoryEnabled: () => isMemoryEnabled(chrome.storage.sync),
+    readMemory: () => readMemory(chrome.storage.local),
+    addRecentTask: (text, opts) => addRecentTask(text, { ...opts, local: chrome.storage.local, sync: chrome.storage.sync }),
+    formatMemoryBlock,
+    createSiteNoteEditor: () => ({ open() {}, close() {} }),
+    openRememberForm: () => {},
     addEventListener: (type, fn) => { if (type === "message") listeners.add(fn); }, removeEventListener: (_type, fn) => listeners.delete(fn),
     getSelection: () => ({ anchorNode: null, focusNode: null, toString: () => "" }),
     location: { search: "", protocol }, window: { addEventListener() {} },
@@ -669,4 +693,59 @@ test("a chat with messages but no agent session hands them to its new session", 
   await h.openChat({ id: "c1", provider: "claude", remoteSessionId: null, messages: [{ role: "user", text: "earlier" }, { role: "assistant", text: "reply" }] });
   assert.equal(h.sent.at(-1).type, "new_session");
   assert.match(h.state.currentChat.carry, /User: earlier/);
+});
+
+test("site notes show a chip, inject once per matching host, and can be skipped for one message", async () => {
+  const h = await harness({
+    sync: { "sitenote:example.edu": { host: "example.edu", note: "list due dates first" } },
+  });
+  h.newChat();
+  h.state.sessionId = "s1";
+  h.state.chips.set(1, { id: 1, title: "Canvas", url: "https://canvas.example.edu/courses" });
+  h.state.chips.set(2, { id: 2, title: "Portal", url: "https://portal.example.edu/" });
+  await h.refreshSiteNotes();
+  h.renderChips();
+  const chipsEl = h.document.getElementById("site-notes");
+  assert.equal(chipsEl.children.length, 1);
+  assert.match(chipsEl.children[0].textContent, /Site note: example\.edu/);
+
+  const input = h.document.getElementById("input");
+  input.value = "check my schedule";
+  await h.submit();
+  const first = h.sent.at(-1);
+  assert.equal(first.text, "Notes from the user for example.edu:\nlist due dates first\n\ncheck my schedule");
+  assert.equal(h.state.currentChat.messages[0].text, "check my schedule");
+  h.turnDone({ stopReason: "end_turn" });
+
+  // Dismiss for this message only
+  chipsEl.children[0].children[1].onclick();
+  assert.equal(chipsEl.children.length, 0);
+  input.value = "second question";
+  await h.submit();
+  assert.equal(h.sent.at(-1).text, "second question");
+  // Reappears for subsequent messages after the skipped one was sent
+  assert.equal(chipsEl.children.length, 1);
+});
+
+test("memory prepends on the first prompt of a new chat only and records recent tasks when enabled", async () => {
+  const saved = { memory: { preferences: ["Answer concisely"], recent: ["Previous task"] } };
+  const h = await harness({ saved, sync: { memoryEnabled: true } });
+  h.newChat();
+  h.state.sessionId = "s1";
+  const input = h.document.getElementById("input");
+  input.value = "First chat task";
+  await h.submit();
+  const first = h.sent.at(-1);
+  assert.equal(
+    first.text,
+    "What the user asked me to remember:\n- Answer concisely\n\nRecent tasks:\n- Previous task\n\nFirst chat task",
+  );
+  assert.equal(h.state.currentChat.messages[0].text, "First chat task");
+  assert.deepEqual(saved.memory.recent, ["Previous task", "First chat task"]);
+  h.turnDone({ stopReason: "end_turn" });
+
+  input.value = "Follow up in same chat";
+  await h.submit();
+  assert.equal(h.sent.at(-1).text, "Follow up in same chat");
+  assert.deepEqual(saved.memory.recent, ["Previous task", "First chat task"]);
 });
