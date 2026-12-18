@@ -14,6 +14,8 @@ export const DEFAULT_SETTINGS = {
   externalMcp: false,
   agentMode: "guide",
   chromeAx: false,
+  siteAllow: "", // acting site lists, one site per line (act-gate.js parseSiteList)
+  siteDeny: "",
 };
 
 let saveTimer = null;
@@ -84,6 +86,7 @@ export async function loadSettings() {
   if (watchIntervalEl) watchIntervalEl.value = String(settings.watchInterval ?? DEFAULT_SETTINGS.watchInterval);
   const mode = document.querySelector(`input[name="agentMode"][value="${settings.agentMode}"]`) || document.querySelector(`input[name="agentMode"][value="${DEFAULT_SETTINGS.agentMode}"]`);
   if (mode) mode.checked = true;
+  for (const id of ["siteAllow", "siteDeny"]) document.getElementById(id).value = settings[id] ?? "";
   if (pcAccessEl) {
     pcAccessEl.checked = Boolean(settings.pcAccess);
   }
@@ -153,6 +156,8 @@ export async function saveSettings() {
     externalMcp: externalMcpEl ? externalMcpEl.checked : DEFAULT_SETTINGS.externalMcp,
     agentMode: document.querySelector('input[name="agentMode"]:checked')?.value || DEFAULT_SETTINGS.agentMode,
     chromeAx: document.getElementById("chromeAx")?.checked ?? DEFAULT_SETTINGS.chromeAx,
+    siteAllow: document.getElementById("siteAllow")?.value ?? "",
+    siteDeny: document.getElementById("siteDeny")?.value ?? "",
   };
 
   if (typeof chrome !== "undefined" && chrome?.storage?.sync) {

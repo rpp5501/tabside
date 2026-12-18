@@ -17,6 +17,12 @@ async function writeState({ driven, taken }) {
   await chrome.storage.session.set({ [STATE_KEY]: { driven: [...driven], taken: [...taken] } });
 }
 
+// The user's site lists (Options); an empty "only" list means any site.
+async function gate(args) {
+  const sites = await (chrome.storage?.sync || chrome.storage?.local)?.get({ siteAllow: "", siteDeny: "" });
+  return refusalReason({ ...args, sites: { allow: sites?.siteAllow, deny: sites?.siteDeny } });
+}
+
 async function currentMode() {
   const storage = chrome.storage?.sync || chrome.storage?.local;
   return normalizeMode((await storage?.get({ agentMode: "guide" }))?.agentMode);
@@ -141,12 +147,28 @@ function waitForLoad(tabId, ms = 15_000) {
 
 // What the target is, for the gate. Throws (with a message for the agent) when the element fails the checks.
 async function inspect(tab, tool, args) {
-  const refusal = refusalReason({ tool, url: tab.url || tab.pendingUrl, secret: false });
+  const refusal = await gate({ tool, url: tab.url || tab.pendingUrl, secret: false });
   if (refusal) throw new Error(refusal);
   const spec = { tool, ref: args.ref, expect: args.expect, text: args.text, submit: args.submit === true, direction: args.direction, perform: false };
   const res = await executeScriptOnTab(tab, actInContent, [spec]);
   if (!res?.ok) throw new Error(res?.error || "The page did not answer.");
   return res.info;
+}
+
+// Draws a box on the target and remembers the tab, so Stop and Esc twice can clear it.
+async function mark(tab, ref, label) {
+  const state = await readState();
+  state.driven.add(tab.id);
+  await writeState(state);
+  return executeScriptOnTab(tab, highlightInContent, [[String(ref)], [label]]).catch(() => null);
+}
+
+// Refuses a target the gate forbids; for a password-like field it also points at the field.
+async function checkTarget(tab, tool, args, info) {
+  const refusal = await gate({ tool, url: info.url, secret: info.secret });
+  if (!refusal) return;
+  if (tool === "type" && info.secret && args.ref !== undefined) await mark(tab, args.ref, "Fill this in yourself");
+  throw new Error(refusal);
 }
 
 async function checkTakeover(tab) {
@@ -161,7 +183,7 @@ export async function describeActionTool(args) {
     if (tool === "navigate") {
       const url = parseUrl(args.url);
       const tab = args.tabId === undefined ? null : await resolveTargetTab(args.tabId);
-      const refusal = tab && refusalReason({ tool, url: tab.url || tab.pendingUrl });
+      const refusal = await gate({ tool, url: url.href }) || (tab && await gate({ tool, url: tab.url || tab.pendingUrl }));
       if (refusal) throw new Error(refusal);
       const { risk, reason } = classifyAction({ tool, url: url.href });
       return { summary: describeAction({ tool, url: tab?.url, destination: url.href, newTab: !tab }), risk, reason };
@@ -169,8 +191,8 @@ export async function describeActionTool(args) {
     const tab = await resolveTargetTab(args.tabId);
     await checkTakeover(tab);
     const info = await inspect(tab, tool, args);
-    const refusal = refusalReason({ tool, url: info.url, secret: info.secret });
-    if (refusal) throw new Error(refusal);
+    await checkTarget(tab, tool, args, info);
+    if (args.ref !== undefined) await mark(tab, args.ref, "Waiting for your Allow");
     const text = tool === "type" ? String(args.text) : "";
     const { risk, reason } = classifyAction({ tool, ...info, url: info.url, submit: args.submit === true });
     return { summary: describeAction({ tool, ...info, text, submit: args.submit === true, direction: args.direction }), risk, reason };
@@ -189,7 +211,7 @@ export async function actionTool(tool, args = {}) {
   if (tool === "navigate") {
     const url = parseUrl(args.url);
     const tab = args.tabId === undefined ? null : await resolveTargetTab(args.tabId);
-    const refusal = tab && refusalReason({ tool, url: tab.url || tab.pendingUrl });
+    const refusal = await gate({ tool, url: url.href }) || (tab && await gate({ tool, url: tab.url || tab.pendingUrl }));
     if (refusal) throw new Error(refusal);
     if (tab && !dry) await checkTakeover(tab);
     if (dry) return dryRunLabel({ tool, destination: url.href }).result;
@@ -205,20 +227,20 @@ export async function actionTool(tool, args = {}) {
   const tab = await resolveTargetTab(args.tabId);
   if (!dry) await checkTakeover(tab);
   const info = await inspect(tab, tool, args);
-  const refusal = refusalReason({ tool, url: info.url, secret: info.secret });
-  if (refusal) throw new Error(refusal);
-  const state = await readState();
-  state.driven.add(tab.id); // so Stop and Esc twice can clear what a dry run drew
-  await writeState(state);
+  await checkTarget(tab, tool, args, info);
   const spec = { tool, ref: args.ref, expect: args.expect, text: args.text, submit: args.submit === true, direction: args.direction };
 
   if (dry) {
     const { label, result } = dryRunLabel({ tool, ...info, text: args.text, submit: spec.submit, direction: args.direction });
-    if (args.ref !== undefined) await executeScriptOnTab(tab, highlightInContent, [[String(args.ref)], [label]]);
+    if (args.ref !== undefined) await mark(tab, args.ref, label);
     return result;
   }
   const res = await executeScriptOnTab(tab, actInContent, [{ ...spec, perform: true }]);
   if (!res?.ok) throw new Error(res?.error || "The page did not answer.");
+  if (args.ref !== undefined) { // flash the box where it happened, unless the page changed under it
+    if (tool === "scroll") await clearMarks([tab.id]);
+    else if ((await mark(tab, args.ref, tool === "click" ? "Clicked" : "Typed"))?.shown?.length) { await new Promise((r) => setTimeout(r, 1300)); await clearMarks([tab.id]); }
+  }
   const out = { done: describeAction({ tool, ...info, text: args.text, submit: spec.submit, direction: args.direction }) };
   if (res.scrollY !== undefined) Object.assign(out, { scrollY: res.scrollY, atBottom: res.atBottom });
   return out;

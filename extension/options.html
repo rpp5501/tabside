@@ -206,6 +206,12 @@
             <p class="setting-hint">Gives more exact names and roles for custom buttons and menus. Used only in Dry run and Act modes. Chrome shows a "started debugging this browser" bar while it reads.</p>
           </div>
         </div>
+        <label for="siteAllow" class="setting-label">Only act on these sites</label>
+        <p class="setting-hint">One per line. A site includes its subdomains. Leave empty to allow any site.</p>
+        <textarea id="siteAllow" class="select-input" rows="3" placeholder="example.com"></textarea>
+        <label for="siteDeny" class="setting-label">Never act on these sites</label>
+        <p class="setting-hint">One per line. This wins over the list above. Lines starting with # are notes.</p>
+        <textarea id="siteDeny" class="select-input" rows="3" placeholder="mybank.com"></textarea>
       </section>
     </form>
 

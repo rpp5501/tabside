@@ -29,10 +29,33 @@ export function internalPageReason(url) {
   return null;
 }
 
+// One host per non-blank line of the user's site list: URLs and "*." reduce to the host, "#" starts a comment, ports and trailing dots go.
+export function parseSiteList(text) {
+  const hosts = [];
+  for (const raw of String(text || "").split(/\r?\n/)) {
+    const line = raw.replace(/(^|\s)#.*/, "").trim().replace(/^\*\./, "");
+    if (!line) continue;
+    try { hosts.push(new URL(line.includes("://") ? line : `http://${line}`).hostname.replace(/\.$/, "").toLowerCase()); } catch { /* not a host */ }
+  }
+  return hosts;
+}
+const onList = (host, hosts) => hosts.some((h) => host === h || host.endsWith(`.${h}`));
+
+// Why the user's site lists forbid acting on this page, or null. sites: { allow, deny } as typed in Options (text); empty allow = any site.
+export function siteReason(url, { allow = "", deny = "" } = {}) {
+  let host;
+  try { host = new URL(url).hostname.replace(/\.$/, "").toLowerCase(); } catch { return null; }
+  const only = parseSiteList(allow);
+  if (onList(host, parseSiteList(deny)) || (only.length && !onList(host, only))) return `The user doesn't allow the AI to act on ${host}.`;
+  return null;
+}
+
 // Why an action is refused outright, or null. secret: the target is a password, card number or code field.
-export function refusalReason({ tool, url, secret }) {
+export function refusalReason({ tool, url, secret, sites }) {
   const internal = internalPageReason(url);
   if (internal) return internal;
+  const site = sites && siteReason(url, sites);
+  if (site) return site;
   if (tool === "type" && secret) return "That is a password, card or code field. The AI never types into those; ask the user to fill it in themselves.";
   return null;
 }
