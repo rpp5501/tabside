@@ -13,6 +13,7 @@ export const DEFAULT_SETTINGS = {
   memoryEnabled: false,
   externalMcp: false,
   agentMode: "guide",
+  chromeAx: false,
 };
 
 let saveTimer = null;
@@ -115,6 +116,8 @@ export async function loadSettings() {
   if (externalMcpEl) {
     externalMcpEl.checked = Boolean(settings.externalMcp);
   }
+  const chromeAxEl = document.getElementById("chromeAx");
+  if (chromeAxEl) chromeAxEl.checked = Boolean(settings.chromeAx);
 
   return settings;
 }
@@ -149,6 +152,7 @@ export async function saveSettings() {
     memoryEnabled: memoryEnabledEl ? memoryEnabledEl.checked : DEFAULT_SETTINGS.memoryEnabled,
     externalMcp: externalMcpEl ? externalMcpEl.checked : DEFAULT_SETTINGS.externalMcp,
     agentMode: document.querySelector('input[name="agentMode"]:checked')?.value || DEFAULT_SETTINGS.agentMode,
+    chromeAx: document.getElementById("chromeAx")?.checked ?? DEFAULT_SETTINGS.chromeAx,
   };
 
   if (typeof chrome !== "undefined" && chrome?.storage?.sync) {
@@ -170,6 +174,14 @@ function init() {
       saveSettings();
     });
   }
+
+  // Asked from the click itself: Chrome only shows the permission prompt for a user gesture.
+  document.getElementById("chromeAx")?.addEventListener("change", async (e) => {
+    if (!e.target.checked) return;
+    e.stopPropagation();
+    e.target.checked = await chrome.permissions.request({ permissions: ["debugger"] }).catch(() => false);
+    saveSettings();
+  });
 
   loadSettings();
   globalThis.speechSynthesis?.addEventListener?.("voiceschanged", () => populateVoices(selectedVoiceURI));
