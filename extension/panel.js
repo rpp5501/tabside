@@ -43,6 +43,7 @@ const jumpBtn = $("jump-latest");
 
 // ---- safe markdown -> DOM ----
 import { renderMarkdown, safeUrl, mathReady } from "./markdown.js";
+import { tableRows, toCsv, toIcs } from "./export.js";
 import { tabShowsVisualMedia, screenshot } from "./tools.js";
 import { frameDiff, FRAME_DIFF_THRESHOLD, FRAME_THUMB_WIDTH, FRAME_THUMB_HEIGHT } from "./frame-gate.js";
 import { describeOutgoing, fileKinds, readingLabel } from "./outgoing.js";
@@ -647,6 +648,26 @@ function addContinue(bubble) {
   actionRow(bubble).append(btn);
 }
 
+// Tables in a finished answer: get the data out as CSV, or the dated rows into a calendar.
+function addTableActions(root) {
+  root.querySelectorAll(".table-wrap").forEach((wrap, n) => {
+    const rows = tableRows(wrap.querySelector("table"));
+    const save = (text, type, ext) => {
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(new Blob([text], { type }));
+      a.download = `${(state.currentChat?.title || "chat").replace(/[\\/:*?"<>|\n]+/g, " ").trim().slice(0, 80) || "chat"} table ${n + 1}.${ext}`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
+    };
+    const row = el("div", "table-actions");
+    const add = (label, aria, onclick) => { const b = el("button", "msg-action", label); b.type = "button"; b.setAttribute("aria-label", aria); b.onclick = onclick; row.append(b); };
+    add("Download CSV", "Download this table as CSV", () => save(toCsv(rows), "text/csv;charset=utf-8", "csv"));
+    const ics = toIcs(rows);
+    if (ics) add(`Add to calendar (${ics.count})`, `Add ${ics.count} ${ics.count === 1 ? "event" : "events"} from this table to your calendar (.ics)`, () => save(ics.text, "text/calendar;charset=utf-8", "ics"));
+    wrap.after(row);
+  });
+}
+
 // Copy whole answer: same feedback as the code block's .code-copy, on the finished message.
 function addCopyAnswer(bubble, text) {
   const btn = el("button", "msg-copy", "Copy");
@@ -818,6 +839,7 @@ function turnDone(m) {
     addCopyAnswer(cur.el, cur.allRawText);
     voice.addReadAloud(cur.el, cur.allRawText);
     addReply(cur.el, cur.allRawText);
+    addTableActions(cur.el);
     if (state.currentChat) {
       const i = state.currentChat.messages.length - 1;
       addMsgAction(cur.el, "Fork", "Continue from here in a new branch", () => forkChat(i + 1));
@@ -1238,6 +1260,7 @@ function renderMessages(messages) {
       mdDiv.append(renderMarkdown(msg.text, { docUrl: state.docUrl }));
       bubble.append(mdDiv);
       if (msg.text) { addCopyAnswer(bubble, msg.text); voice.addReadAloud(bubble, msg.text); addReply(bubble, msg.text); }
+      addTableActions(bubble);
       addMsgAction(bubble, "Fork", "Continue from here in a new branch", () => forkChat(i + 1));
       messagesEl.append(bubble);
     }

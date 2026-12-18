@@ -8,6 +8,7 @@ import { renderMarkdown, safeUrl, mathReady } from "../markdown.js";
 import { frameDiff, FRAME_DIFF_THRESHOLD, FRAME_THUMB_WIDTH, FRAME_THUMB_HEIGHT } from "../frame-gate.js";
 import { describeOutgoing, fileKinds, readingLabel } from "../outgoing.js";
 import { createVoiceController } from "../voice.js";
+import { tableRows, toCsv, toIcs } from "../export.js";
 import { hostFromUrl, readSiteNotes, matchingSiteNotesForTabs, formatSiteNotesPromptPrefix } from "../site-notes.js";
 import { isMemoryEnabled, readMemory, addRecentTask, formatMemoryBlock } from "../memory.js";
 import { createExternalReadNotice } from "../external-notice.js";
@@ -47,7 +48,7 @@ async function harness({ saved = {}, sync, get, set, render = renderMarkdown, po
     },
   };
   const api = await vm.runInNewContext(`(async () => { ${source}\nreturn { state, onMessage, appendDelta, renderDirty, turnDone, newChat, openChat, prewarm, flushQueued, handleDocumentReady, importChats, saveConfigs, getSavedConfigs, setRunning, transcript, chatMarkdown, submit, flushConfig: () => configQueue, watchPdf, setSharingScreenActive, setLocalVideo: (v) => { localVideo = v; }, frameGate: () => lastFrameThumb, refreshSiteNotes, renderChips }; })()`, {
-    chrome, document, console, renderMarkdown: render, safeUrl, mathReady, createVoiceController, createExternalReadNotice, tabShowsVisualMedia: async () => false, URLSearchParams, Blob,
+    chrome, document, console, renderMarkdown: render, tableRows, toCsv, toIcs, safeUrl, mathReady, createVoiceController, createExternalReadNotice, tabShowsVisualMedia: async () => false, URLSearchParams, Blob,
     frameDiff, FRAME_DIFF_THRESHOLD, FRAME_THUMB_WIDTH, FRAME_THUMB_HEIGHT, describeOutgoing, fileKinds, readingLabel,
     hostFromUrl,
     readSiteNotes: () => readSiteNotes(chrome.storage.sync),

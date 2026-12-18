@@ -142,7 +142,7 @@ test("the guide's Skills section names every built-in panel skill, so the model 
   // Plain JS outside the TypeScript project, so it is imported by URL (from dist/helper/test).
   const { BUILTIN_SKILLS } = await import(new URL("../../../extension/skills.js", import.meta.url).href);
   // Covered by the guide's general rules instead of a method of their own; a new built-in must go in one list or the other.
-  const general = new Set(["summarize", "key-points", "explain-simply", "translate", "compare-tabs", "dates", "adhd"]);
+  const general = new Set(["summarize", "key-points", "explain-simply", "translate", "compare-tabs", "dates", "flashcards", "extract-table", "adhd"]);
   const skills = GUIDE.slice(GUIDE.indexOf("\nSkills\n"), GUIDE.indexOf("\nFurther reading\n"));
   assert.ok(skills.length > 100, "the guide has a Skills section before Further reading");
   for (const s of BUILTIN_SKILLS as { id: string; name: string }[])

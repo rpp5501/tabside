@@ -62,6 +62,9 @@ export function createDocument() {
       }
       return null;
     }
+    querySelectorAll(selector) { // class selectors only
+      return this.childNodes.flatMap(n => [...(selector.startsWith(".") && n.className?.split(" ").includes(selector.slice(1)) ? [n] : []), ...n.querySelectorAll(selector)]);
+    }
     focus() {}
     contains(node) { for (let n = node; n; n = n.parentNode) if (n === this) return true; return false; }
   }
