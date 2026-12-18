@@ -174,25 +174,62 @@ function assertScriptableTab(tab) {
   }
 }
 
+function looksLikePdfPath(pathname) {
+  let decoded = pathname;
+  try {
+    decoded = decodeURIComponent(pathname);
+  } catch {}
+  return pathname.toLowerCase().endsWith(".pdf") || decoded.toLowerCase().endsWith(".pdf");
+}
+
 /**
- * Checks if a tab is currently showing Chrome's PDF viewer.
+ * Inspects a tab's main document for PDF viewer markers or a confirmed complete ordinary HTML page.
  */
-async function isTabShowingPdfViewer(tab) {
-  if (!tab || typeof tab.id !== "number") return false;
+async function inspectTabDocument(tab) {
+  if (!tab || typeof tab.id !== "number") return { isPdf: false, isOrdinaryHtml: false, url: "" };
   try {
     const results = await chrome.scripting.executeScript({
       target: { tabId: tab.id },
       func: () => {
-        if (document.contentType === "application/pdf") return true;
-        if (document.querySelector('embed[type="application/pdf"]')) return true;
-        if (document.querySelector("pdf-viewer")) return true;
-        return false;
+        const contentType = (document.contentType || "").toLowerCase();
+        const hasEmbed = Boolean(document.querySelector("embed") || document.querySelector("object"));
+        let hasPdfEmbed = Boolean(document.querySelector('embed[type="application/pdf"]'));
+        if (!hasPdfEmbed && hasEmbed) {
+          try { hasPdfEmbed = Boolean(document.querySelector('embed[type="application/pdf" i]')); } catch {}
+        }
+        const isPdf =
+          contentType === "application/pdf" ||
+          hasPdfEmbed ||
+          Boolean(document.querySelector("pdf-viewer"));
+        const href = window.location?.href || "";
+        const docUrl = document.URL || href;
+        const isOrdinaryHtml =
+          !isPdf &&
+          !hasEmbed &&
+          contentType === "text/html" &&
+          document.readyState === "complete" &&
+          Boolean(href) &&
+          href === docUrl;
+        return { isPdf, isOrdinaryHtml, url: href };
       },
     });
-    return Boolean(results && results[0]?.result);
+    const result = results && results[0]?.result;
+    return {
+      isPdf: Boolean(result?.isPdf),
+      isOrdinaryHtml: Boolean(result?.isOrdinaryHtml),
+      url: typeof result?.url === "string" ? result.url : "",
+    };
   } catch {
-    return false;
+    return { isPdf: false, isOrdinaryHtml: false, url: "" };
   }
+}
+
+function isConfirmedHtmlDocument(tab, url, parsedUrl, docState) {
+  if (!tab || !url || !parsedUrl || !docState) return false;
+  if (tab.pendingUrl || tab.status !== "complete" || loadingTabs.has(tab.id)) return false;
+  if (parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:") return false;
+  if (looksLikePdfPath(parsedUrl.pathname)) return false;
+  return docState.isOrdinaryHtml === true && docState.url === url;
 }
 
 /**
@@ -225,9 +262,13 @@ export async function isPdfTab(tab) {
     return true;
   }
 
-  // 3. Tab showing PDF viewer in DOM
-  if (await isTabShowingPdfViewer(tab)) {
+  // 3. Inspect live DOM; skip HTTP probe only for a confirmed complete ordinary HTML document.
+  const docState = await inspectTabDocument(tab);
+  if (docState.isPdf) {
     return true;
+  }
+  if (isConfirmedHtmlDocument(tab, url, parsedUrl, docState)) {
+    return false;
   }
 
   // 4. For http/https, check Content-Type via HEAD request
@@ -407,15 +448,25 @@ function extractPageTextInContent(maxChars) {
 }
 
 const PAGE_TEXT_CHUNK = 200_000; // per call, keeps one tool result a sane size for the model; the rest pages via offset
+const PAGE_TEXT_MAX_CHARS = 1_000_000; // ceiling for internal helper page reads
+
+function resolvePageTextLimit(maxChars) {
+  if (maxChars === undefined || maxChars === null) return PAGE_TEXT_CHUNK;
+  if (typeof maxChars !== "number" || !Number.isSafeInteger(maxChars) || maxChars < 0) {
+    throw new Error("Invalid argument: maxChars must be a non-negative integer");
+  }
+  return Math.min(maxChars, PAGE_TEXT_MAX_CHARS);
+}
 
 /**
- * Tool: get_page_text { tabId?, offset? }
+ * Tool: get_page_text { tabId?, offset? } (helper may attach internal maxChars up to 1,000,000)
  * Returns: { title, url, text, truncated, totalChars, nextOffset? }
  */
 export async function getPageText(args = {}) {
   if (args && typeof args !== "object") {
     throw new Error("Invalid arguments: expected an object");
   }
+  const limit = resolvePageTextLimit(args?.maxChars);
   const tab = await resolveTargetTab(args?.tabId);
 
   // Check if tab URL ends with .pdf
@@ -435,7 +486,7 @@ export async function getPageText(args = {}) {
 
   try {
     const requestedOffset = Math.max(0, args?.offset ?? 0);
-    const frames = await executeScriptOnTab(tab, extractPageTextInContent, [requestedOffset + PAGE_TEXT_CHUNK], { allFrames: true });
+    const frames = await executeScriptOnTab(tab, extractPageTextInContent, [requestedOffset + limit], { allFrames: true });
     const data = frames.find((f) => f.frameId === 0)?.result;
     if (data?.isPdf) {
       throw new Error(
@@ -451,11 +502,12 @@ export async function getPageText(args = {}) {
     }
     const totalChars = parts.reduce((sum, part) => sum + part.totalChars, 0);
     const offset = Math.min(requestedOffset, totalChars);
+    const rangeEnd = offset + limit;
     let text = "", position = 0;
     // Advance by full lengths, not clipped prefixes, to keep paging across frames exact.
     for (const part of parts) {
-      if (position >= offset + PAGE_TEXT_CHUNK) break;
-      text += part.text.slice(Math.max(0, offset - position), Math.max(0, offset + PAGE_TEXT_CHUNK - position));
+      if (position >= rangeEnd) break;
+      text += part.text.slice(Math.max(0, offset - position), Math.max(0, rangeEnd - position));
       position += part.totalChars;
     }
     const end = offset + text.length;
@@ -965,8 +1017,17 @@ export async function searchHistory(args = {}) {
 // Length alone cannot detect same-size replacements. Scope that fallback to the current load;
 // a restarted service worker also gets a fresh token rather than trusting an old helper entry.
 const pdfLoads = new Map();
-globalThis.chrome?.tabs?.onUpdated?.addListener((_tabId, change, tab) => {
-  if (change.status === "loading" && tab.url) pdfLoads.delete(tab.url);
+const loadingTabs = new Set();
+globalThis.chrome?.tabs?.onUpdated?.addListener((tabId, change, tab) => {
+  if (change?.status === "loading") {
+    loadingTabs.add(tabId);
+    if (tab?.url) pdfLoads.delete(tab.url);
+  } else if (change?.status === "complete") {
+    loadingTabs.delete(tabId);
+  }
+});
+globalThis.chrome?.tabs?.onRemoved?.addListener?.((tabId) => {
+  loadingTabs.delete(tabId);
 });
 
 /**
@@ -1007,8 +1068,10 @@ export async function fetchDocument(args = {}) {
       parsedUrl.pathname.toLowerCase().includes("pdf"));
 
   let isViewer = isViewerUrl;
+  let docState = null;
   if (!isViewer && !isPdfExtension) {
-    isViewer = await isTabShowingPdfViewer(tab);
+    docState = await inspectTabDocument(tab);
+    isViewer = docState.isPdf;
   }
 
   // Handle file:// URL
@@ -1028,6 +1091,12 @@ export async function fetchDocument(args = {}) {
 
   // Handle http: and https: URLs
   if (parsedUrl.protocol === "http:" || parsedUrl.protocol === "https:") {
+    const hasCachedPdf =
+      (Array.isArray(args?.cachedUrls) && args.cachedUrls.includes(url)) ||
+      Boolean(args?.cachedValidators && Object.prototype.hasOwnProperty.call(args.cachedValidators, url));
+    if (!isViewer && !isPdfExtension && !hasCachedPdf && isConfirmedHtmlDocument(tab, url, parsedUrl, docState)) {
+      throw new Error("This tab is not a PDF");
+    }
     const validatorOf = response => {
       const values = ["etag", "last-modified", "content-length"].map(name => response.headers.get(name));
       if (!values.some(Boolean)) return undefined;

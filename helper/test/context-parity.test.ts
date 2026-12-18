@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { PDFDocument } from "pdf-lib";
-import { BrowserBridge } from "../src/browser-mcp.js";
+import { BrowserBridge, validateTool } from "../src/browser-mcp.js";
+import { validateExternalTool } from "../src/external-mcp.js";
 import { buildDocumentContext, parseDocumentReferences, resolveDocumentReference } from "../src/docs/context.js";
 import type { LoadedDoc } from "../src/docs/engine.js";
 import type { HelperToPanel } from "../../shared/protocol.js";
@@ -162,4 +163,116 @@ test("an image-only PDF marks its page as scanned (image, no text layer) when th
   const doc = await h.bridge.getDocEngine().get(docId);
   assert.match(excerpts(buildDocumentContext(doc, "Read page 1")).join("\n"), /Scanned page: image only, no text layer/);
   assert.deepEqual(h.messages.filter(m => m.type === "document_ready").map(m => m.pages), [1]);
+});
+
+test("pageText requests one bounded extraction with metadata, ceiling clamping, and zero budget", async t => {
+  const h = await bridgeHarness(t);
+  const replyNext = async (index: number, ok: boolean, result: unknown) => {
+    for (let i = 0; i < 20; i++) {
+      const calls = h.messages.filter(m => m.type === "tool_call");
+      if (calls.length > index) {
+        const call = calls[index];
+        assert.ok(call.type === "tool_call");
+        h.bridge.result(call.callId, ok, result);
+        return call;
+      }
+      await new Promise(resolve => setImmediate(resolve));
+    }
+    assert.fail(`expected tool_call #${index + 1}`);
+  };
+
+  for (const zero of [0, -5, Number.NaN]) {
+    assert.deepEqual(await h.bridge.pageText("chat", 11, undefined, zero), { text: "", truncated: false });
+  }
+  assert.equal(h.messages.filter(m => m.type === "tool_call").length, 0);
+
+  const bounded = h.bridge.pageText("chat", 11, undefined, 400_000);
+  const c0 = await replyNext(0, true, { title: "Large", url: "https://fixture.invalid/large", text: "x".repeat(400_000),
+    truncated: true, totalChars: 1_050_000, nextOffset: 400_000 });
+  assert.deepEqual(c0.args, { tabId: 11, maxChars: 400_000 });
+  assert.deepEqual(await bounded, { title: "Large", url: "https://fixture.invalid/large", text: "x".repeat(400_000),
+    truncated: true, totalChars: 1_050_000, nextOffset: 400_000 });
+
+  const custom = h.bridge.pageText("chat", 11, undefined, 100_000);
+  const c1 = await replyNext(1, true, { title: "Large", url: "https://fixture.invalid/large", text: "y".repeat(100_000),
+    truncated: true, totalChars: 1_050_000, nextOffset: 100_000 });
+  assert.deepEqual(c1.args, { tabId: 11, maxChars: 100_000 });
+  assert.equal((await custom).nextOffset, 100_000);
+
+  const clamped = h.bridge.pageText("chat", 11, undefined, 2_000_000);
+  const c2 = await replyNext(2, true, { title: "Large", url: "https://fixture.invalid/large", text: "z".repeat(1_000_000),
+    truncated: true, totalChars: 1_050_000, nextOffset: 1_000_000 });
+  assert.deepEqual(c2.args, { tabId: 11, maxChars: 1_000_000 });
+  assert.equal((await clamped).text?.length, 1_000_000);
+
+  const defaultRead = h.bridge.pageText("chat", 11);
+  const c3 = await replyNext(3, true, { title: "Small", url: "https://fixture.invalid/small", text: "ok", truncated: false, totalChars: 2 });
+  assert.deepEqual(c3.args, { tabId: 11, maxChars: 1_000_000 });
+  assert.deepEqual(await defaultRead, { title: "Small", url: "https://fixture.invalid/small", text: "ok", truncated: false, totalChars: 2 });
+});
+
+test("pageText pages older extensions only up to budget and stops on oversize, stuck offset, shrink, or navigation", async t => {
+  const h = await bridgeHarness(t);
+  let sent = 0;
+  const replyNext = async (ok: boolean, result: unknown) => {
+    const index = sent++;
+    for (let i = 0; i < 20; i++) {
+      const calls = h.messages.filter(m => m.type === "tool_call");
+      if (calls.length > index) {
+        const call = calls[index];
+        assert.ok(call.type === "tool_call");
+        h.bridge.result(call.callId, ok, result);
+        return call;
+      }
+      await new Promise(resolve => setImmediate(resolve));
+    }
+    assert.fail(`expected tool_call #${index + 1}`);
+  };
+
+  // Older extension ignores maxChars and returns 200k chunks: stops at 400k (2 calls).
+  const paged = h.bridge.pageText("chat", 12, undefined, 400_000);
+  assert.deepEqual((await replyNext(true, { title: "P", url: "https://a.test", text: "a".repeat(200_000),
+    truncated: true, totalChars: 1_050_000, nextOffset: 200_000 })).args, { tabId: 12, maxChars: 400_000 });
+  assert.deepEqual((await replyNext(true, { title: "P", url: "https://a.test", text: "b".repeat(200_000),
+    truncated: true, totalChars: 1_050_000, nextOffset: 400_000 })).args, { tabId: 12, offset: 200_000, maxChars: 200_000 });
+  assert.deepEqual(await paged, { title: "P", url: "https://a.test", text: "a".repeat(200_000) + "b".repeat(200_000),
+    truncated: true, totalChars: 1_050_000, nextOffset: 400_000 });
+
+  // Older extension returning 200k when budget is 100k is clipped in one call.
+  const clipped = h.bridge.pageText("chat", 12, undefined, 100_000);
+  await replyNext(true, { title: "P", url: "https://a.test", text: "q".repeat(200_000),
+    truncated: true, totalChars: 1_050_000, nextOffset: 200_000 });
+  assert.deepEqual(await clipped, { title: "P", url: "https://a.test", text: "q".repeat(100_000),
+    truncated: true, totalChars: 1_050_000, nextOffset: 100_000 });
+
+  // Missing progress (empty first chunk with nextOffset 0).
+  const stuckFirst = h.bridge.pageText("chat", 12, undefined, 100);
+  await replyNext(true, { title: "P", url: "https://a.test", text: "", truncated: true, nextOffset: 0 });
+  assert.deepEqual(await stuckFirst, { title: "P", url: "https://a.test", text: "", truncated: true });
+
+  // Missing progress (non-advancing nextOffset on second call).
+  const stuckNext = h.bridge.pageText("chat", 12, undefined, 100);
+  await replyNext(true, { title: "P", url: "https://a.test", text: "abc", truncated: true, nextOffset: 3 });
+  await replyNext(true, { title: "P", url: "https://a.test", text: "def", truncated: true, nextOffset: 3 });
+  assert.deepEqual(await stuckNext, { title: "P", url: "https://a.test", text: "abcdef", truncated: true });
+
+  // Navigation between paginated calls stops without mixing text.
+  const navigated = h.bridge.pageText("chat", 12, undefined, 100);
+  await replyNext(true, { title: "A", url: "https://a.test", text: "abc", truncated: true, totalChars: 500, nextOffset: 3 });
+  await replyNext(true, { title: "B", url: "https://b.test", text: "xyz", truncated: true, totalChars: 500, nextOffset: 6 });
+  assert.deepEqual(await navigated, { title: "A", url: "https://a.test", text: "abc", truncated: true, totalChars: 500 });
+
+  // Shrinking page between calls finishes cleanly.
+  const shrunk = h.bridge.pageText("chat", 12, undefined, 100);
+  await replyNext(true, { title: "A", url: "https://a.test", text: "abc", truncated: true, totalChars: 500, nextOffset: 3 });
+  await replyNext(true, { title: "A", url: "https://a.test", text: "", truncated: false, totalChars: 3 });
+  assert.deepEqual(await shrunk, { title: "A", url: "https://a.test", text: "abc", truncated: false, totalChars: 3 });
+  assert.equal(h.messages.filter(m => m.type === "tool_call").length, sent);
+});
+
+test("agent-facing get_page_text validation rejects internal maxChars arguments", () => {
+  assert.doesNotThrow(() => validateTool("get_page_text", { tabId: 1, offset: 200_000 }));
+  assert.throws(() => validateTool("get_page_text", { tabId: 1, maxChars: 500 }), /Invalid tool argument: maxChars/);
+  assert.throws(() => validateTool("get_page_text", { tabId: 1, offset: 0, maxChars: 500 }), /Invalid tool argument: maxChars/);
+  assert.throws(() => validateExternalTool("get_page_text", { tabId: 1, maxChars: 500 }), /Invalid tool argument: maxChars/);
 });
