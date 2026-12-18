@@ -47,6 +47,9 @@ import { tabShowsVisualMedia } from "./tools.js";
 import { frameDiff, FRAME_DIFF_THRESHOLD, FRAME_THUMB_WIDTH, FRAME_THUMB_HEIGHT } from "./frame-gate.js";
 import { describeOutgoing, fileKinds, readingLabel } from "./outgoing.js";
 import { createVoiceController } from "./voice.js";
+import { hostFromUrl, readSiteNotes, matchingSiteNotesForTabs, formatSiteNotesPromptPrefix } from "./site-notes.js";
+import { isMemoryEnabled, readMemory, addRecentTask, formatMemoryBlock } from "./memory.js";
+import { createSiteNoteEditor, openRememberForm } from "./panel-site-memory.js";
 
 // ---- state ----
 const state = {
@@ -74,6 +77,10 @@ const state = {
   resuming: false,
   checkedFileAccess: false, // chrome.extension.isAllowedFileSchemeAccess is asked at most once per panel
   toldLocalPdf: false, // the note about selecting in a local PDF shows once per panel
+  siteNotes: [],
+  siteNotesLoaded: false,
+  skippedSiteNotes: new Set(),
+  memoryEnabled: false,
 };
 const send = (msg) => { if (!state.disconnected) port.postMessage(msg); }; // a dead port throws on postMessage
 const voice = createVoiceController({
@@ -500,6 +507,7 @@ function addUser(text, attachments, quote, index) {
     }
     if (text) addReply(bubble, text);
     if (index !== undefined) addMsgAction(bubble, "Edit", "Edit this message in a new branch", () => forkChat(index, text));
+    if (text) addRemember(bubble, text);
     messagesEl.append(bubble);
   });
 }
@@ -541,6 +549,22 @@ function addReply(bubble, text) {
     renderSelection();
     input.focus();
   });
+}
+const rememberButtons = new Set();
+function updateRememberButtons() {
+  for (const b of rememberButtons) b.hidden = !state.memoryEnabled;
+}
+function addRemember(bubble, text) {
+  const btn = el("button", "msg-action msg-remember", "Remember…");
+  btn.type = "button";
+  btn.hidden = !state.memoryEnabled;
+  btn.setAttribute("aria-label", "Remember a preference from this message");
+  btn.onclick = () => openRememberForm(bubble, text, btn, () => {
+    btn.textContent = "Remembered";
+    setTimeout(() => { btn.textContent = "Remember…"; }, 1500);
+  });
+  rememberButtons.add(btn);
+  actionRow(bubble).append(btn);
 }
 function forkChat(upTo, draft) { // messages [0, upTo) go into the branch; draft, if any, into the composer
   if (state.running || !state.currentChat) return;
@@ -1135,6 +1159,9 @@ async function openChat(chat) {
   renderProviders();
   renderSettings();
   state.selection = null; // a quote belongs to the chat being left
+  state.skippedSiteNotes.clear();
+  rememberButtons.clear();
+  siteNoteEditor?.close();
   renderSelection();
   renderChips();
   state.tools.clear();
@@ -1225,6 +1252,9 @@ function newChat() {
   clearAttachments();
   renderSettings();
   state.selection = null; // a quote belongs to the chat being left
+  state.skippedSiteNotes.clear();
+  rememberButtons.clear();
+  siteNoteEditor?.close();
   renderSelection();
   renderChips();
   state.tools.clear();
@@ -1246,7 +1276,7 @@ function newChat() {
   };
   renderStyles();
   if (early) {
-    const text = stripViewNote(early.text);
+    const text = early.typed ?? stripViewNote(early.text);
     state.queued = early;
     state.currentChat.title = text.slice(0, 60) || "New chat";
     state.currentChat.messages.push({ role: "user", text, attachments: (early.attachments || []).map((a) => ({ name: a.name, kind: a.kind })), time: Date.now() });
@@ -1466,7 +1496,52 @@ function renderChips() {
       return el("li", "", name, x);
     }),
   );
+  renderSiteNotes();
 }
+
+function activeSiteNotes() {
+  return matchingSiteNotesForTabs([...state.chips.values()], state.siteNotes)
+    .filter((n) => !state.skippedSiteNotes.has(n.host));
+}
+function renderSiteNotes() {
+  const list = $("site-notes");
+  if (!list) return;
+  list.replaceChildren(...activeSiteNotes().map((n) => {
+    const x = el("button", "", "×");
+    x.type = "button";
+    x.setAttribute("aria-label", `Don't include site note for ${n.host}`);
+    x.title = "Don't include for this message";
+    x.onclick = () => { state.skippedSiteNotes.add(n.host); renderSiteNotes(); };
+    const label = el("span", "", `Site note: ${n.host}`);
+    label.title = n.note;
+    return el("li", "", label, x);
+  }));
+}
+async function refreshSiteNotes() {
+  state.siteNotes = await readSiteNotes();
+  state.siteNotesLoaded = true;
+  renderSiteNotes();
+}
+async function refreshMemoryEnabled() {
+  state.memoryEnabled = await isMemoryEnabled();
+  updateRememberButtons();
+}
+async function getCurrentTabHost() {
+  const chipUrl = state.autoTabId != null ? state.chips.get(state.autoTabId)?.url : null;
+  if (hostFromUrl(chipUrl)) return hostFromUrl(chipUrl);
+  if (!isMock && shownTabId != null && globalThis.chrome?.tabs?.get) {
+    const tab = await chrome.tabs.get(shownTabId).catch(() => null);
+    if (hostFromUrl(tab?.url)) return hostFromUrl(tab.url);
+  }
+  const [active] = await queryTabs({ active: true, lastFocusedWindow: true }).catch(() => []);
+  return hostFromUrl(active?.url);
+}
+const siteNoteEditor = createSiteNoteEditor({
+  getCurrentHost: getCurrentTabHost,
+  getNotes: () => state.siteNotes,
+  onChange: async (host) => { state.skippedSiteNotes.delete(host); await refreshSiteNotes(); },
+  showNote: (msg) => { const n = $("tab-note"); if (n) n.textContent = msg; },
+});
 
 function setAutoTab(tab) {
   if (state.autoDismissed) return;
@@ -2431,6 +2506,17 @@ async function submit() {
   const view = isSharingScreen ? null : await captureActiveView();
   if (view?.attachment) processed.push(view.attachment);
 
+  const isNewChatFirstTurn = !state.currentChat ? true : (!state.currentChat.messages.some((m) => m.role === "user") && !state.currentChat.carry);
+  if (!state.siteNotesLoaded) await refreshSiteNotes();
+  const notesToSend = activeSiteNotes();
+  state.skippedSiteNotes.clear();
+  renderSiteNotes();
+  let memoryBlock = "";
+  if (isNewChatFirstTurn && await isMemoryEnabled()) {
+    memoryBlock = formatMemoryBlock(await readMemory());
+    if (text) await addRecentTask(text, { enabled: true });
+  }
+
   const quote = state.selection?.text;
 
   // What this message takes with it, shown above the composer while the turn runs.
@@ -2471,6 +2557,14 @@ async function submit() {
     msg.text = `${from}:\n"""\n${state.selection.text}\n"""\n\n${msg.text}`;
     state.selection = null;
     renderSelection();
+  }
+  if (notesToSend.length) {
+    msg.typed ??= text;
+    msg.text = `${formatSiteNotesPromptPrefix(notesToSend)}\n\n${msg.text}`;
+  }
+  if (memoryBlock) {
+    msg.typed ??= text;
+    msg.text = `${memoryBlock}\n\n${msg.text}`;
   }
   if (state.currentChat?.carry) { // a branch: the model hasn't seen the earlier messages yet
     msg.typed ??= text;
@@ -2738,6 +2832,18 @@ renderAttachmentChips();
 setEmpty("Connecting…");
 updateSendEnabled();
 updateShareCapabilities();
+void refreshSiteNotes();
+void refreshMemoryEnabled();
+if (!isMock && globalThis.chrome?.storage?.onChanged) {
+  chrome.storage.onChanged.addListener((changes, areaName) => {
+    if (areaName !== "sync") return;
+    if (Object.keys(changes).some((k) => k.startsWith("sitenote:"))) void refreshSiteNotes();
+    if ("memoryEnabled" in changes) {
+      state.memoryEnabled = Boolean(changes.memoryEnabled.newValue);
+      updateRememberButtons();
+    }
+  });
+}
 void mathReady.then(refreshCurrentMarkdown).catch(err => console.error("Could not load math rendering:", err));
 if (isMock) send({ type: "hello", version: PROTOCOL_VERSION });
 // Reopen on the provider used last (a Gemini user otherwise waits for Claude's default, then for Gemini's slow cold start).

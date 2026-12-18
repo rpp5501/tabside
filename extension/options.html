@@ -123,6 +123,18 @@
           </div>
         </div>
       </section>
+
+      <section class="settings-section">
+        <h2 class="section-title">Memory</h2>
+
+        <div class="setting-item setting-checkbox">
+          <input type="checkbox" id="memoryEnabled" name="memoryEnabled" class="checkbox-input">
+          <div class="setting-content">
+            <label for="memoryEnabled" class="setting-label">Remember my preferences and recent tasks across chats</label>
+            <p class="setting-hint">Memory stays on this computer and is sent to the chosen AI with the first message of each new chat.</p>
+          </div>
+        </div>
+      </section>
     </form>
 
     <section class="settings-section skills" aria-labelledby="skills-title">
@@ -140,6 +152,44 @@
         </div>
         <p id="skill-error" class="skill-error" role="alert" hidden></p>
       </form>
+    </section>
+
+    <section class="settings-section site-notes" aria-labelledby="site-notes-title">
+      <h2 class="section-title" id="site-notes-title">Site notes</h2>
+      <p class="setting-hint">Standing instructions for one website, sent only while a matching tab is in the chat. Subdomains match parent hosts (for example, example.edu matches canvas.example.edu).</p>
+      <ul id="site-notes-list" class="skills-list"></ul>
+      <form id="site-note-form" class="skill-form" novalidate>
+        <label for="site-note-host" class="setting-label">Host</label>
+        <input id="site-note-host" class="select-input" maxlength="253" placeholder="canvas.example.edu" required>
+        <label for="site-note-text" class="setting-label">Note</label>
+        <textarea id="site-note-text" class="select-input" rows="3" maxlength="1000" required></textarea>
+        <div class="skill-actions">
+          <button type="submit" id="site-note-save">Add note</button>
+          <button type="button" id="site-note-cancel" hidden>Cancel</button>
+        </div>
+        <p id="site-note-error" class="skill-error" role="alert" hidden></p>
+      </form>
+    </section>
+
+    <section class="settings-section memory" aria-labelledby="memory-title">
+      <h2 class="section-title" id="memory-title">Saved memory</h2>
+      <p class="setting-hint">Memory stays on this computer and is sent to the chosen AI with the first message of each new chat. Up to 12 preferences and 12 recent tasks (200 characters each).</p>
+      <h3 class="memory-subtitle">Preferences</h3>
+      <ul id="memory-prefs-list" class="skills-list"></ul>
+      <form id="memory-pref-form" class="skill-form" novalidate>
+        <label for="memory-pref-input" class="setting-label">Add preference</label>
+        <div class="memory-pref-row">
+          <input id="memory-pref-input" class="select-input" maxlength="200" placeholder="For example: Always list due dates first" required>
+          <button type="submit" id="memory-pref-add">Add preference</button>
+        </div>
+        <p id="memory-error" class="skill-error" role="alert" hidden></p>
+      </form>
+      <h3 class="memory-subtitle">Recent tasks</h3>
+      <ul id="memory-recent-list" class="skills-list"></ul>
+      <div class="memory-clear-row">
+        <button type="button" id="memory-clear">Clear all</button>
+        <span id="memory-clear-confirm" class="memory-clear-confirm" hidden>Clear all preferences and recent tasks? <button type="button" id="memory-clear-confirm-btn" class="danger-btn">Confirm clear</button> <button type="button" id="memory-clear-cancel">Cancel</button></span>
+      </div>
     </section>
   </main>
   <script type="module" src="options.js"></script>

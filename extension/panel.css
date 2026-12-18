@@ -419,8 +419,11 @@ details.thinking div { white-space: pre-wrap; margin-top: 4px; padding-left: 8px
 .drop-zone-content .drop-icon { stroke: var(--accent); }
 
 #composer { border-top: 1px solid var(--border); padding: 8px; display: flex; flex-direction: column; gap: 6px; }
-#chips, #styles, #selection, .attachment-chips { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px; }
-#chips:empty, #styles:empty, #selection:empty, .attachment-chips:empty { display: none; }
+#chips, #site-notes, #styles, #selection, .attachment-chips { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px; }
+#chips:empty, #site-notes:empty, #styles:empty, #selection:empty, .attachment-chips:empty { display: none; }
+#site-notes li { display: inline-flex; align-items: center; max-width: 100%; background: var(--surface); border: 1px solid var(--border); border-left: 3px solid var(--accent); border-radius: 6px; padding: 0 2px 0 8px; font-size: 13px; }
+#site-notes li span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 240px; }
+#site-notes li button { border: 0; background: none; padding: 0 6px; min-height: 24px; min-width: 24px; }
 #selection li { display: inline-flex; align-items: center; max-width: 100%; background: var(--surface); border: 1px solid var(--border); border-left: 3px solid var(--accent); border-radius: 6px; padding: 0 2px 0 8px; font-size: 13.5px; }
 #selection li span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 260px; font-style: italic; }
 #selection li button { border: 0; background: none; padding: 0 6px; min-height: 24px; min-width: 24px; }
@@ -846,3 +849,37 @@ details.thinking div { white-space: pre-wrap; margin-top: 4px; padding-left: 8px
   color: var(--accent);
   border-color: var(--accent);
 }
+
+#site-note-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px 6px;
+  min-height: 28px;
+  min-width: 28px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  cursor: pointer;
+  color: var(--muted);
+}
+#site-note-btn svg { display: block; }
+#site-note-btn:hover:not(:disabled) { color: var(--fg); border-color: var(--accent); }
+.site-note-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.site-note-editor-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.site-note-editor-head label { font-size: 13px; font-weight: 600; }
+.site-note-editor-hint { font-size: 12px; color: var(--muted); }
+.site-note-editor textarea { width: 100%; resize: vertical; background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; font-size: 13.5px; }
+.site-note-editor-actions { display: flex; gap: 6px; }
+.site-note-error { margin: 0; font-size: 12px; color: var(--bad); }
+.remember-form { display: flex; gap: 4px; align-items: center; margin-top: 4px; flex-wrap: wrap; }
+.remember-input { flex: 1; min-width: 140px; font: inherit; font-size: 13px; padding: 3px 6px; border: 1px solid var(--border); border-radius: 4px; background: var(--bg); color: var(--fg); }
+.remember-form button { font-size: 12px; padding: 2px 8px; min-height: 24px; }

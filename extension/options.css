@@ -212,3 +212,18 @@ body {
 .skill-error { color: #d1242f; }
 .skills button { font: inherit; padding: 3px 10px; border: 1px solid var(--border-color); border-radius: 6px; background: var(--card-bg); color: var(--text-color); cursor: pointer; }
 .skills button:focus-visible { outline: 2px solid var(--focus-ring); }
+
+.site-notes, .memory { margin-top: 24px; }
+.site-notes button, .memory button { font: inherit; padding: 3px 10px; border: 1px solid var(--border-color); border-radius: 6px; background: var(--card-bg); color: var(--text-color); cursor: pointer; }
+.site-notes button:focus-visible, .memory button:focus-visible { outline: 2px solid var(--focus-ring); }
+.site-notes button:disabled, .memory button:disabled { opacity: 0.55; cursor: default; }
+.site-note-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.site-note-host { font-weight: 500; overflow-wrap: anywhere; }
+.site-note-preview { font-size: 0.85rem; color: var(--text-muted); overflow-wrap: anywhere; }
+.memory-subtitle { font-size: 0.92rem; font-weight: 600; margin-top: 14px; }
+.memory-pref-row { display: flex; gap: 8px; }
+.memory-pref-row input { flex: 1; min-width: 0; }
+.memory-empty { color: var(--text-muted); font-size: 0.9rem; }
+.memory-clear-row { margin-top: 12px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.memory-clear-confirm { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 0.9rem; }
+.memory button.danger-btn { color: #d1242f; border-color: #d1242f; }

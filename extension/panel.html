@@ -88,7 +88,21 @@
 
   <form id="composer" autocomplete="off">
     <p id="outgoing" class="outgoing" hidden aria-live="polite"></p>
+    <div id="site-note-editor" class="site-note-editor" role="region" aria-label="Site note editor" hidden>
+      <div class="site-note-editor-head">
+        <label id="site-note-editor-label" for="site-note-editor-input">Note for this site</label>
+        <span id="site-note-editor-hint" class="site-note-editor-hint" hidden></span>
+      </div>
+      <textarea id="site-note-editor-input" rows="2" maxlength="1000" placeholder="Standing instructions for this site (e.g., list due dates first)…"></textarea>
+      <p id="site-note-editor-error" class="site-note-error" role="alert" hidden></p>
+      <div class="site-note-editor-actions">
+        <button id="site-note-editor-save" type="button" class="primary">Save note</button>
+        <button id="site-note-editor-delete" type="button" hidden>Delete</button>
+        <button id="site-note-editor-cancel" type="button">Cancel</button>
+      </div>
+    </div>
     <ul id="chips" aria-label="Tabs included as context"></ul>
+    <ul id="site-notes" aria-label="Site notes included with your next message"></ul>
     <ul id="styles" aria-label="Answer styles on for this chat"></ul>
     <ul id="selection" aria-label="Selected text included with your next question"></ul>
     <p id="tab-note" class="tab-note" role="status"></p>
@@ -133,6 +147,12 @@
           <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"></path>
           <path d="M19 10v2a7 7 0 0 1-14 0v-2"></path>
           <line x1="12" y1="19" x2="12" y2="22"></line>
+        </svg>
+      </button>
+      <button id="site-note-btn" type="button" aria-label="Note for this site" title="Note for this site" aria-expanded="false" aria-controls="site-note-editor">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12 20h9"></path>
+          <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4Z"></path>
         </svg>
       </button>
       <span class="hint">Enter to send, Shift+Enter for a new line</span>

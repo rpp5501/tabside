@@ -1,6 +1,7 @@
 // AI Side Panel - Settings Controller
 import { readSkills, saveCustomSkill, deleteCustomSkill, setBuiltinHidden } from "./skills.js";
 import { VOICE_DEFAULTS, sortVoices, formatVoiceLabel } from "./voice.js";
+import { initSiteNotesOptions, initMemoryOptions } from "./options-site-memory.js";
 
 export const DEFAULT_SETTINGS = {
   pcAccess: false,
@@ -8,6 +9,7 @@ export const DEFAULT_SETTINGS = {
   keepReady: "1m",
   watchInterval: 60, // seconds between checks of a watched tab (watch.js clamps it to 30 s - 30 min)
   ...VOICE_DEFAULTS,
+  memoryEnabled: false,
 };
 
 let saveTimer = null;
@@ -72,6 +74,7 @@ export async function loadSettings() {
   const voiceRateEl = document.getElementById("voiceRate");
   const sendAfterSpeakingEl = document.getElementById("sendAfterSpeaking");
   const cloudSpeechConsentEl = document.getElementById("cloudSpeechConsent");
+  const memoryEnabledEl = document.getElementById("memoryEnabled");
 
   if (watchIntervalEl) watchIntervalEl.value = String(settings.watchInterval ?? DEFAULT_SETTINGS.watchInterval);
   if (pcAccessEl) {
@@ -100,6 +103,9 @@ export async function loadSettings() {
   if (cloudSpeechConsentEl) {
     cloudSpeechConsentEl.checked = Boolean(settings.cloudSpeechConsent);
   }
+  if (memoryEnabledEl) {
+    memoryEnabledEl.checked = Boolean(settings.memoryEnabled);
+  }
 
   return settings;
 }
@@ -116,6 +122,7 @@ export async function saveSettings() {
   const cloudSpeechConsentEl = document.getElementById("cloudSpeechConsent");
 
   if (voiceURIEl) selectedVoiceURI = voiceURIEl.value;
+  const memoryEnabledEl = document.getElementById("memoryEnabled");
 
   const settings = {
     pcAccess: pcAccessEl ? pcAccessEl.checked : DEFAULT_SETTINGS.pcAccess,
@@ -129,6 +136,7 @@ export async function saveSettings() {
     voiceRate: voiceRateEl ? Number(voiceRateEl.value) || DEFAULT_SETTINGS.voiceRate : DEFAULT_SETTINGS.voiceRate,
     sendAfterSpeaking: sendAfterSpeakingEl ? sendAfterSpeakingEl.checked : DEFAULT_SETTINGS.sendAfterSpeaking,
     cloudSpeechConsent: cloudSpeechConsentEl ? cloudSpeechConsentEl.checked : DEFAULT_SETTINGS.cloudSpeechConsent,
+    memoryEnabled: memoryEnabledEl ? memoryEnabledEl.checked : DEFAULT_SETTINGS.memoryEnabled,
   };
 
   if (typeof chrome !== "undefined" && chrome?.storage?.sync) {
@@ -154,6 +162,8 @@ function init() {
   loadSettings();
   globalThis.speechSynthesis?.addEventListener?.("voiceschanged", () => populateVoices(selectedVoiceURI));
   initSkills();
+  initSiteNotesOptions();
+  initMemoryOptions();
 }
 
 // ---- Skills (saved prompts) ----
