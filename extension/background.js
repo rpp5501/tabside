@@ -39,6 +39,7 @@ const sessionOwners = new Map(); // local session id -> { port, provider, remote
 const permissionSessions = new Map(); // permission request id -> local session id
 let nextOperationId = 0;
 const OPERATION_TYPES = new Set(["new_session", "resume_session", "sign_in", "prewarm", "close_session"]);
+const ROUTINE_TOOLS = new Set(["get_accessibility_tree", "navigate", "click", "type", "scroll"]); // results the panel records
 const isAcquisition = (msg) => msg.type === "new_session" || msg.type === "resume_session";
 
 export const DEFAULT_SETTINGS = {
@@ -317,6 +318,8 @@ async function handleHelperMessage(msg, sourcePort) {
       }
       const result = await executeTool(tool, args);
       await sendToHelper({ type: "tool_result", callId, ok: true, result }, sourcePort);
+      // The panel offers to save what the AI did as a routine (routines.js).
+      if (msg.sessionId !== undefined && ROUTINE_TOOLS.has(tool)) postToPanel(sessionOwners.get(msg.sessionId)?.port, { type: "tool_done", sessionId: msg.sessionId, tool, args, result });
     } catch (err) {
       if (nativePort !== sourcePort) return;
       await sendToHelper({

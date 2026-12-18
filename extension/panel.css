@@ -395,6 +395,9 @@ details.thinking div { white-space: pre-wrap; margin-top: 4px; padding-left: 8px
 .perm strong { display: block; overflow-wrap: anywhere; }
 .perm pre { margin: 4px 0 0; white-space: pre-wrap; font: inherit; color: var(--muted); }
 .perm .row { display: flex; gap: 6px; align-items: center; margin-top: 8px; flex-wrap: wrap; }
+.perm.lessons label { display: block; margin-top: 4px; }
+.routine-form { margin-top: 6px; padding: 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
+.routine-form ol { margin: 4px 0; padding-left: 20px; font-size: 13px; }
 
 .drop-overlay {
   position: fixed;
@@ -496,6 +499,7 @@ details.thinking div { white-space: pre-wrap; margin-top: 4px; padding-left: 8px
 #mentions li[aria-selected="true"] { background: var(--accent); color: var(--accent-fg); }
 #mentions li small { display: block; opacity: 0.75; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #mentions li.none { color: var(--muted); cursor: default; }
+#mentions li.group { color: var(--muted); cursor: default; font-size: 12px; font-weight: 600; }
 .actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; justify-content: flex-end; }
 #attach-btn {
   display: inline-flex;

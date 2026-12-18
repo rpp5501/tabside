@@ -44,15 +44,17 @@ const jumpBtn = $("jump-latest");
 // ---- safe markdown -> DOM ----
 import { renderMarkdown, safeUrl, mathReady } from "./markdown.js";
 import { tableRows, toCsv, toIcs } from "./export.js";
-import { tabShowsVisualMedia, screenshot } from "./tools.js";
+import { tabShowsVisualMedia, screenshot, executeTool } from "./tools.js";
 import { frameDiff, FRAME_DIFF_THRESHOLD, FRAME_THUMB_WIDTH, FRAME_THUMB_HEIGHT } from "./frame-gate.js";
 import { describeOutgoing, fileKinds, readingLabel } from "./outgoing.js";
 import { createVoiceController } from "./voice.js";
-import { hostFromUrl, readSiteNotes, matchingSiteNotesForTabs, formatSiteNotesPromptPrefix } from "./site-notes.js";
+import { hostFromUrl, readSiteNotes, matchingSiteNotesForTabs, formatSiteNotesPromptPrefix, splitSiteLessons } from "./site-notes.js";
 import { isMemoryEnabled, readMemory, addRecentTask, formatMemoryBlock } from "./memory.js";
 import { createSiteNoteEditor, openRememberForm } from "./panel-site-memory.js";
 import { createExternalReadNotice } from "./external-notice.js";
 import { actChip } from "./act-ui.js";
+import { createRoutinesUi } from "./panel-routines.js";
+import { endTakeover } from "./act.js";
 
 // ---- state ----
 const state = {
@@ -828,6 +830,7 @@ function turnDone(m) {
     state.cur = null;
     return setRunning(false);
   }
+  const lessons = takeSiteLessons(state.cur);
   if (m.stopReason === "cancelled") addPart(el("div", "note", "Stopped."));
   if (state.cur?.allRawText && state.currentChat) {
     state.currentChat.messages.push({
@@ -854,12 +857,35 @@ function turnDone(m) {
     // A reply that stopped early (Stop, an error, the length limit) can be picked up where it left off, as in the Claude app.
     if (m.stopReason !== "end_turn" && state.sessionId) addContinue(cur.el);
   });
+  if (cur) void routinesUi.afterTurn(cur.el, lessons);
   state.cur = null;
   setRunning(false);
   if (cur?.allRawText && m.stopReason !== "cancelled" && m.stopReason !== "error") {
     void voice.onReplyFinished(cur.el, cur.allRawText);
   }
 }
+
+// The agent's site-lessons block (guide.ts) is offered as site notes instead of being shown, saved or exported.
+function takeSiteLessons(cur) {
+  const { text, lessons } = splitSiteLessons(cur?.allRawText);
+  if (!lessons.length) return lessons;
+  cur.allRawText = text;
+  for (const seg of cur.segments) if (seg.kind === "text") seg.raw = splitSiteLessons(seg.raw).text;
+  refreshCurrentMarkdown();
+  return lessons;
+}
+
+const routinesUi = createRoutinesUi({
+  stickyScroll, messagesEl, actionRow, setBusy: setRunning, isBusy: () => state.running, runTool: executeTool, endTakeover,
+  ask: (text) => { // sent like a typed message; the user's draft comes back after
+    const draft = input.value;
+    input.value = text;
+    void submit();
+    input.value = draft;
+    autosize();
+  },
+  tab: async (tabId) => (tabId !== undefined ? chrome.tabs.get(tabId) : (await queryTabs({ active: true, lastFocusedWindow: true }))[0]),
+});
 
 function setRunning(r) {
   state.running = r;
@@ -987,6 +1013,7 @@ async function openOrFocusTab(targetUrl) {
 // Stop and Escape share this: cancel the running turn (or drop a still-queued prompt).
 function stopTurn() {
   voice.stopSpeaking();
+  if (routinesUi.playing) return routinesUi.stop();
   if (state.queued) return dropQueued();
   if (state.sessionId) send({ type: "cancel", sessionId: state.sessionId });
 }
@@ -1474,6 +1501,9 @@ function onMessage(m) {
     case "tool_status":
       toolStatus(m);
       break;
+    case "tool_done": // background.js: a finished browser tool call, kept to offer saving the steps as a routine
+      routinesUi.record(m);
+      break;
     case "permission_request":
       permissionRequest(m);
       break;
@@ -1726,19 +1756,26 @@ let skillsCache = null;
 
 function renderSkill() {
   const q = skill.q.toLowerCase();
-  skill.items = (skillsCache ?? []).filter((s) => s.name.toLowerCase().includes(q)).slice(0, 20);
+  const found = (skillsCache ?? []).filter((s) => s.name.toLowerCase().includes(q));
+  skill.items = [...found.filter((s) => !s.routine).slice(0, 20), ...found.filter((s) => s.routine).slice(0, 20)];
   skill.index = Math.min(skill.index, Math.max(skill.items.length - 1, 0));
   listEl.setAttribute("aria-label", "Skills");
   listEl.replaceChildren(
     ...(skill.items.length
-      ? skill.items.map((s, i) => {
+      ? skill.items.flatMap((s, i) => {
           const li = el("li", "", s.style ? `${s.name} — ${chatStyles().includes(s.id) ? "on (pick to turn off)" : "stays on for this chat"}` : s.name);
           li.id = `mention-${i}`;
           li.setAttribute("role", "option");
           li.setAttribute("aria-selected", String(i === skill.index));
           li.onmousedown = (e) => e.preventDefault(); // keep focus in the textarea
           li.onclick = () => pickSkill(s);
-          return li;
+          if (!s.routine) return [li];
+          li.append(el("small", "", `Routine · ${s.steps.length} step${s.steps.length === 1 ? "" : "s"}`));
+          if (skill.items[i - 1]?.routine) return [li];
+          const heading = el("li", "group", "Routines");
+          heading.setAttribute("role", "presentation");
+          heading.onmousedown = (e) => e.preventDefault();
+          return [heading, li];
         })
       : [el("li", "none", skillsCache ? "No matching skills" : "Loading skills…")]),
   );
@@ -1758,8 +1795,8 @@ function updateSkill() {
   if (fresh) skillsCache = null;
   renderSkill();
   if (fresh) {
-    import("./skills.js").then((s) => s.loadSkills()).catch(() => []).then((list) => {
-      skillsCache = list;
+    Promise.all([import("./skills.js").then((s) => s.loadSkills()).catch(() => []), routinesUi.list()]).then(([list, routines]) => {
+      skillsCache = [...list, ...routines];
       if (skill) renderSkill();
     });
   }
@@ -1882,14 +1919,14 @@ function toggleStyle(id) {
 }
 
 function pickSkill(s) {
-  if (s.style) { // a style is switched on (or off), not typed into the message
+  if (s.style || s.routine) { // a style is switched on (or off) and a routine runs: neither is typed into the message
     const pos = input.selectionStart;
     input.value = input.value.slice(0, skill.start) + input.value.slice(pos);
     input.setSelectionRange(skill.start, skill.start);
     closeMention();
     autosize();
     updateSendEnabled();
-    return toggleStyle(s.id);
+    return s.routine ? void routinesUi.play(s) : toggleStyle(s.id);
   }
   const pos = input.selectionStart;
   const before = input.value.slice(0, skill.start);
