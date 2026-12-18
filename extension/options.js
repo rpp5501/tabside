@@ -12,6 +12,7 @@ export const DEFAULT_SETTINGS = {
   ...VOICE_DEFAULTS,
   memoryEnabled: false,
   externalMcp: false,
+  agentMode: "guide",
 };
 
 let saveTimer = null;
@@ -80,6 +81,8 @@ export async function loadSettings() {
   const externalMcpEl = document.getElementById("externalMcp");
 
   if (watchIntervalEl) watchIntervalEl.value = String(settings.watchInterval ?? DEFAULT_SETTINGS.watchInterval);
+  const mode = document.querySelector(`input[name="agentMode"][value="${settings.agentMode}"]`) || document.querySelector(`input[name="agentMode"][value="${DEFAULT_SETTINGS.agentMode}"]`);
+  if (mode) mode.checked = true;
   if (pcAccessEl) {
     pcAccessEl.checked = Boolean(settings.pcAccess);
   }
@@ -145,6 +148,7 @@ export async function saveSettings() {
     cloudSpeechConsent: cloudSpeechConsentEl ? cloudSpeechConsentEl.checked : DEFAULT_SETTINGS.cloudSpeechConsent,
     memoryEnabled: memoryEnabledEl ? memoryEnabledEl.checked : DEFAULT_SETTINGS.memoryEnabled,
     externalMcp: externalMcpEl ? externalMcpEl.checked : DEFAULT_SETTINGS.externalMcp,
+    agentMode: document.querySelector('input[name="agentMode"]:checked')?.value || DEFAULT_SETTINGS.agentMode,
   };
 
   if (typeof chrome !== "undefined" && chrome?.storage?.sync) {

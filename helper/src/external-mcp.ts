@@ -24,12 +24,15 @@ export function validateToolArgs(inputSchema: ToolSpec["inputSchema"], args: unk
   const values = args as Record<string, unknown>;
   for (const key of inputSchema.required ?? []) if (!(key in values)) throw new Error(`Missing tool argument: ${key}`);
   for (const [key, value] of Object.entries(values)) {
+    if (key === "dryRun" && value === true) continue; // added by the helper in dry-run mode; a caller can only make a call safer with it
     const spec = inputSchema.properties[key] as { type: string } | undefined;
     const valid = spec?.type === "integer"
       ? Number.isSafeInteger(value)
       : spec?.type === "array"
         ? Array.isArray(value) && value.every(v => typeof v === "string")
-        : spec !== undefined && typeof value === spec.type;
+        : spec?.type === "object"
+          ? !!value && typeof value === "object" && !Array.isArray(value)
+          : spec !== undefined && typeof value === spec.type;
     if (!valid) throw new Error(`Invalid tool argument: ${key}`);
   }
 }

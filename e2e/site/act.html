@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Act Page</title>
+<style>body{font:16px/1.5 Arial,sans-serif;margin:0;padding:2rem}label{display:block;margin-top:1rem}input{display:block;width:320px;padding:.5rem}button{margin:1rem 1rem 0 0;padding:.5rem 1rem}</style></head>
+<body><h1>Compose</h1>
+<form id="f" action="#">
+<label for="subject">Subject</label><input id="subject">
+<label for="pw">Password</label><input id="pw" type="password">
+<button type="button" id="next">Next</button>
+<button id="send">Send</button>
+</form>
+<p>Clicks: <span id="clicks">0</span>. Inputs: <span id="inputs">0</span>. Sent: <span id="sent">0</span>.</p>
+<script>
+const bump = id => { const e = document.getElementById(id); e.textContent = String(+e.textContent + 1); };
+document.getElementById("next").addEventListener("click", () => bump("clicks"));
+document.getElementById("subject").addEventListener("input", () => bump("inputs"));
+document.getElementById("f").addEventListener("submit", e => { e.preventDefault(); bump("sent"); });
+</script></body></html>

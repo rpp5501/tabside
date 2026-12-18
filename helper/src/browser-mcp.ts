@@ -4,7 +4,7 @@ import { createServer, request, type IncomingMessage, type ServerResponse } from
 import type { AddressInfo } from "node:net";
 import { fileURLToPath } from "node:url";
 import type { Server } from "@modelcontextprotocol/sdk/server/index.js";
-import { BROWSER_TOOLS, DOC_TOOLS, type BrowserToolName, type ExternalToolName, type HelperToPanel } from "../../shared/protocol.js";
+import { BROWSER_TOOLS, DOC_TOOLS, browserToolsForMode, type AgentMode, type BrowserToolName, type ExternalToolName, type HelperToPanel } from "../../shared/protocol.js";
 import { DocumentEngine } from "./docs/engine.js";
 import { EXTERNAL_UNAVAILABLE_ERROR, ExternalDiscovery, formatMcpToolResult, validateExternalTool, validateToolArgs } from "./external-mcp.js";
 
@@ -20,12 +20,24 @@ const mcpSdk = () => sdk ??= Promise.all([
   import("@modelcontextprotocol/sdk/types.js"),
 ]).then(([server, http, types]) => ({ Server: server.Server, StreamableHTTPServerTransport: http.StreamableHTTPServerTransport, types }));
 
-const allTools = [...BROWSER_TOOLS.filter(t => t.phase === 1), ...DOC_TOOLS];
-const agentTools = [...BROWSER_TOOLS.filter(t => t.phase === 1 && t.name !== "fetch_document"), ...DOC_TOOLS];
+const allTools = [...BROWSER_TOOLS, ...DOC_TOOLS];
+const agentTools = (mode: AgentMode) => [...browserToolsForMode(mode), ...DOC_TOOLS];
+const browserSpec = (name: string) => BROWSER_TOOLS.find(t => t.name === name);
+const MODE_NAMES: Record<AgentMode, string> = { read: "Look only", guide: "Guide", dryrun: "Dry run", act: "Act" };
+
+// The mode decides which tools an agent may call. The same rule filters the tool list and rejects calls to a tool outside it.
+export function assertToolAllowed(mode: AgentMode, name: string): void {
+  if (agentTools(mode).some(t => t.name === name)) return;
+  if (!allTools.some(t => t.name === name)) throw new Error(`Unknown browser tool: ${name}`);
+  const action = browserSpec(name)?.phase === 2;
+  throw new Error(action
+    ? `The tool "${name}" is not available: the user's mode is ${MODE_NAMES[mode]}, and acting on pages needs Dry run or Act mode. Tell the user what you would do instead; don't try another way to do it.`
+    : `The tool "${name}" is not available in ${MODE_NAMES[mode]} mode.`);
+}
 
 export function validateTool(name: string, args: unknown): asserts args is Record<string, unknown> {
   const tool = allTools.find(t => t.name === name);
-  if (!tool) throw new Error(`Unknown Phase-1 browser tool: ${name}`);
+  if (!tool) throw new Error(`Unknown browser tool: ${name}`);
   validateToolArgs(tool.inputSchema, args);
 }
 
@@ -60,6 +72,9 @@ async function downloadPdf(url: string, signal?: AbortSignal): Promise<Uint8Arra
   return bytes;
 }
 
+const grantKey = (tool: string, args?: Record<string, unknown>) =>
+  `${tool}|${args ? JSON.stringify(Object.keys(args).filter(k => k !== "dryRun" && args[k] !== undefined).sort().map(k => [k, args[k]])) : "*"}`;
+
 export class BrowserBridge {
   private token = randomBytes(32).toString("hex");
   private externalToken = randomBytes(32).toString("hex");
@@ -72,6 +87,8 @@ export class BrowserBridge {
   private docsByUrl = new Map<string, { docId: string; validator?: string }>(); // http URL or "path|mtime|size", most recent last
   private sentDocs = new Set<string>(); // `${sessionId}:${docId}` already announced with document_ready
   private attached = new Map<string, Set<number>>(); // sessionId -> tabs the agent may read
+  private grants = new Map<string, Map<string, number>>(); // sessionId -> action tool -> Allows the user gave and the agent has not used yet
+  mode: AgentMode = "guide"; // the user's setting (Options); the helper sets it from the panel's settings message
   private server = createServer((req, response) => {
     if (req.url === "/external/call") {
       void this.handleExternalCall(req, response);
@@ -93,6 +110,7 @@ export class BrowserBridge {
       try {
         const call = JSON.parse(body);
         if (typeof call.sessionId !== "string" || !this.hasSession(call.sessionId)) throw new Error("Browser session is no longer available");
+        assertToolAllowed(this.mode, call.tool);
         validateTool(call.tool, call.args);
         const abort = new AbortController();
         response.once("close", () => abort.abort());
@@ -128,6 +146,30 @@ export class BrowserBridge {
     this.attached.set(sessionId, set);
   }
 
+  // The user pressed Allow on an action's card: the agent may make that one call. args: what the card showed (the adapter's rawInput);
+  // without them (an adapter that does not say) the Allow covers the next call of that tool.
+  grant(sessionId: string, tool: string, args?: Record<string, unknown>): void {
+    const tools = this.grants.get(sessionId) ?? new Map<string, number>();
+    const key = grantKey(tool, args);
+    tools.set(key, (tools.get(key) ?? 0) + 1);
+    this.grants.set(sessionId, tools);
+  }
+
+  private useGrant(sessionId: string, tool: string, args: Record<string, unknown>): boolean {
+    const tools = this.grants.get(sessionId);
+    for (const key of [grantKey(tool, args), grantKey(tool)]) {
+      const n = tools?.get(key) ?? 0;
+      if (n > 0) { tools!.set(key, n - 1); return true; }
+    }
+    return false;
+  }
+
+  // What an action would do, for its Allow card; undefined when the extension cannot say. Gated like the action itself.
+  async describeAction(sessionId: string, tool: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<{ summary: string; risk: "low" | "irreversible"; reason?: string; refusal?: string }> {
+    try { return await this.guarded(sessionId, "describe_action", { ...args, tool }, signal) as { summary: string; risk: "low" | "irreversible"; reason?: string; refusal?: string }; }
+    catch (error) { return { summary: tool, risk: "irreversible", refusal: (error as Error).message }; }
+  }
+
   getDocEngine(): DocumentEngine {
     return this.docEngine;
   }
@@ -136,7 +178,7 @@ export class BrowserBridge {
     // Stateless transports must be fresh for each request (including concurrent clients).
     try {
       const { StreamableHTTPServerTransport } = await mcpSdk();
-      const server = await browserServer((tool, args, signal) => this.call(sessionId, tool, args, signal), images);
+      const server = await browserServer((tool, args, signal) => this.call(sessionId, tool, args, signal), images, () => this.mode);
       const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
       this.mcpRequests.add(server);
       response.once("close", () => { this.mcpRequests.delete(server); void server.close(); });
@@ -320,7 +362,8 @@ export class BrowserBridge {
     }
   }
 
-  private call(sessionId: string, tool: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<unknown> {
+  private async call(sessionId: string, tool: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<unknown> {
+    assertToolAllowed(this.mode, tool);
     validateTool(tool, args);
     if (!this.hasSession(sessionId)) throw new Error("Browser session is no longer available");
     return this.guarded(sessionId, tool, args, signal);
@@ -330,13 +373,30 @@ export class BrowserBridge {
   // The helper's own reads (tabDocId, pageText) use callBrowserTool directly and are for attached tabs by construction.
   private async guarded(sessionId: string, tool: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<unknown> {
     const allowed = this.attached.get(sessionId) ?? new Set<number>();
+    const asked = args;
+    // Dry run never changes a page and needs no Allow; act needs an Allow card answered for each mutating call (see Helper.permission).
+    const gate = () => {
+      if (browserSpec(tool)?.phase !== 2) return;
+      if (this.mode === "dryrun") args = { ...args, dryRun: true };
+      else if (browserSpec(tool)?.mutating && !this.useGrant(sessionId, tool, asked)) {
+        throw new Error("The user has not approved this action. Each click, entry and page load needs their Allow; ask in words what you want to do, then wait for their answer.");
+      }
+    };
     const run = () => DOC_TOOLS.some(t => t.name === tool) ? this.handleDocTool(sessionId, tool, args, signal) : this.callBrowserTool(sessionId, tool, args, signal);
     if (tool === "list_tabs") {
       const tabs = (await run()) as { id: number }[];
       return tabs.filter(t => allowed.has(t.id));
     }
     const readsTab = typeof args.docId !== "string" && "tabId" in (allTools.find(t => t.name === tool)?.inputSchema.properties ?? {});
-    if (!readsTab) return run();
+    const opensNewTab = (tool === "navigate" || (tool === "describe_action" && args.tool === "navigate")) && args.tabId === undefined;
+    if (!readsTab || opensNewTab) {
+      gate();
+      const result = await run();
+      // A tab the agent opened is attached to the chat, so it can read and act in it from now on.
+      const opened = tool === "navigate" && (result as { tabId?: unknown } | null)?.tabId;
+      if (typeof opened === "number") this.attachTabs(sessionId, [opened]);
+      return result;
+    }
     let tabId = args.tabId;
     if (tabId === undefined) { // the active tab of the focused window, as the extension resolves it
       const tabs = (await this.callBrowserTool(sessionId, "list_tabs", {}, signal)) as { id: number; focused?: boolean }[];
@@ -345,6 +405,7 @@ export class BrowserBridge {
     if (typeof tabId !== "number" || !allowed.has(tabId)) {
       throw new Error(`${args.tabId === undefined ? "The active tab is" : `Tab ${tabId} is`} not attached to this chat, so it cannot be read. Ask the user to attach it by typing @ in the message box and choosing the tab, then try again.`);
     }
+    gate();
     args = { ...args, tabId };
     return run();
   }
@@ -362,6 +423,7 @@ export class BrowserBridge {
   // images: the adapter's model takes images, so the server offers screenshot.
   env(sessionId: string, images = false): { name: string; value: string }[] {
     return [
+      { name: "AI_SIDE_PANEL_MODE", value: this.mode },
       { name: "AI_SIDE_PANEL_PORT", value: String((this.server.address() as AddressInfo).port) },
       { name: "AI_SIDE_PANEL_TOKEN", value: this.token },
       { name: "AI_SIDE_PANEL_SESSION", value: sessionId },
@@ -384,6 +446,7 @@ export class BrowserBridge {
   cancelSession(sessionId: string, ended = false): void {
     for (const [id, pending] of this.pending) if (pending.sessionId === sessionId) this.result(id, false, "Session cancelled or adapter disconnected");
     for (const key of this.inFlightTabs.keys()) if (key.startsWith(`${sessionId}:`)) this.inFlightTabs.delete(key);
+    this.grants.delete(sessionId);
     if (ended) this.attached.delete(sessionId);
     if (ended) for (const key of this.sentDocs) if (key.startsWith(`${sessionId}:`)) this.sentDocs.delete(key);
   }
@@ -424,15 +487,16 @@ function forward(tool: string, args: Record<string, unknown>): Promise<unknown> 
   });
 }
 
-async function browserServer(call: (tool: string, args: Record<string, unknown>, signal: AbortSignal) => Promise<unknown>, images: boolean): Promise<Server> {
+async function browserServer(call: (tool: string, args: Record<string, unknown>, signal: AbortSignal) => Promise<unknown>, images: boolean, mode: () => AgentMode): Promise<Server> {
   const { Server, types: { CallToolRequestSchema, ListToolsRequestSchema } } = await mcpSdk();
   const server = new Server({ name: "aisp_browser", version: "1.0.0" }, { capabilities: { tools: {} } });
   server.setRequestHandler(ListToolsRequestSchema, async () => ({
-    tools: agentTools.filter(t => images || t.name !== "screenshot").map(({ name, description, inputSchema }) => ({ name, description, inputSchema })),
+    tools: agentTools(mode()).filter(t => images || t.name !== "screenshot").map(({ name, description, inputSchema }) => ({ name, description, inputSchema })),
   }));
   server.setRequestHandler(CallToolRequestSchema, async (req, extra) => {
     try {
       const args = req.params.arguments ?? {};
+      assertToolAllowed(mode(), req.params.name);
       validateTool(req.params.name, args);
       if (req.params.name === "screenshot" && !images) throw new Error("screenshot is not available: this model does not take images.");
       const result = await call(req.params.name, args, extra.signal);
@@ -443,7 +507,9 @@ async function browserServer(call: (tool: string, args: Record<string, unknown>,
 }
 
 export async function runMcp(): Promise<void> {
-  const server = await browserServer(forward, process.env.AI_SIDE_PANEL_IMAGES === "1");
+  // shortcut: the stdio fallback lists tools for the mode at launch; the helper still rejects calls the current mode does not allow.
+  const mode = (["read", "guide", "dryrun", "act"].includes(process.env.AI_SIDE_PANEL_MODE ?? "") ? process.env.AI_SIDE_PANEL_MODE : "guide") as AgentMode;
+  const server = await browserServer(forward, process.env.AI_SIDE_PANEL_IMAGES === "1", () => mode);
   const { StdioServerTransport } = await import("@modelcontextprotocol/sdk/server/stdio.js");
   await server.connect(new StdioServerTransport());
 }

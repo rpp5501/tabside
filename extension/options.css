@@ -278,3 +278,7 @@ body {
   outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
+
+.mode-group { border: 0; }
+.mode-group .setting-item input[type="radio"] { margin-top: 5px; width: 16px; height: 16px; accent-color: var(--accent-color); }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }

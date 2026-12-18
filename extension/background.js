@@ -46,6 +46,7 @@ export const DEFAULT_SETTINGS = {
   autoAllowReadTools: true,
   keepReady: "1m",
   externalMcp: false,
+  agentMode: "guide", // read | guide | dryrun | act (act-gate.js)
 };
 
 export async function getSettings() {
@@ -58,6 +59,7 @@ export async function getSettings() {
         autoAllowReadTools: typeof stored?.autoAllowReadTools === "boolean" ? stored.autoAllowReadTools : DEFAULT_SETTINGS.autoAllowReadTools,
         keepReady: typeof stored?.keepReady === "string" ? stored.keepReady : DEFAULT_SETTINGS.keepReady,
         externalMcp: typeof stored?.externalMcp === "boolean" ? stored.externalMcp : DEFAULT_SETTINGS.externalMcp,
+        agentMode: ["read", "guide", "dryrun", "act"].includes(stored?.agentMode) ? stored.agentMode : DEFAULT_SETTINGS.agentMode,
       };
     }
   } catch (err) {
@@ -91,6 +93,7 @@ async function sendSettingsToHelper() {
         pcAccess: Boolean(settings.pcAccess),
         autoAllowReadTools: Boolean(settings.autoAllowReadTools),
         externalMcp: Boolean(settings.externalMcp),
+        agentMode: settings.agentMode,
       });
     } catch (err) {
       console.error("Failed to post settings to native helper:", err);
@@ -107,12 +110,13 @@ async function sendHelloAndSettings(port) {
     pcAccess: settings.pcAccess,
     autoAllowReadTools: settings.autoAllowReadTools,
     externalMcp: settings.externalMcp,
+    agentMode: settings.agentMode,
   });
 }
 
 chrome.storage.onChanged.addListener((changes, areaName) => {
   if (areaName !== (chrome.storage.sync ? "sync" : "local")) return;
-  if ("pcAccess" in changes || "autoAllowReadTools" in changes || "externalMcp" in changes) {
+  if ("pcAccess" in changes || "autoAllowReadTools" in changes || "externalMcp" in changes || "agentMode" in changes) {
     sendSettingsToHelper().catch(err => console.error("Could not update helper settings:", err));
   }
   if ("keepReady" in changes) scheduleIdle();

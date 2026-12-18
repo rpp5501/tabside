@@ -6,6 +6,12 @@ export const PROTOCOL_VERSION = 1;
 
 export type ProviderId = "claude" | "codex" | "gemini" | "nvidia" | "openrouter";
 
+// How far the AI may go in the user's tabs (Options > "What the AI may do"). guide is the default.
+//   read: read tools only. guide: read tools and highlight_elements. dryrun: also the action tools, which only mark what they would do.
+//   act: the action tools really run, each behind an Allow card.
+export type AgentMode = "read" | "guide" | "dryrun" | "act";
+export const AGENT_MODES: AgentMode[] = ["read", "guide", "dryrun", "act"];
+
 export type SignInState = "signed_in" | "signed_out" | "unknown";
 
 export interface ProviderStatus {
@@ -42,7 +48,7 @@ export type PanelToHelper =
   | { type: "sign_in"; provider: ProviderId; requestId?: string } // run the vendor's own sign-in flow (e.g. Gemini oauth-personal)
   | { type: "new_session"; provider: ProviderId; requestId?: string }
   | { type: "resume_session"; provider: ProviderId; remoteSessionId: string; requestId?: string } // reopen a saved chat (ACP session/resume or session/load)
-  | { type: "settings"; pcAccess: boolean; autoAllowReadTools: boolean; externalMcp?: boolean } // from the Options page; sent after hello and on change
+  | { type: "settings"; pcAccess: boolean; autoAllowReadTools: boolean; externalMcp?: boolean; agentMode?: AgentMode } // from the Options page; sent after hello and on change
   | { type: "prompt"; sessionId: string; text: string; contextTabIds?: number[]; attachments?: Attachment[]; instructions?: string } // instructions: answer styles on for this chat ("" = turned off)
   | { type: "upload_part"; uploadId: string; index: number; total: number; data: string } // base64 piece of a large attachment, sent before its prompt
   | { type: "set_config"; sessionId: string; optionId: string; value: string } // change model / effort / mode
@@ -67,7 +73,7 @@ export type HelperToPanel =
   | { type: "text_delta"; sessionId: string; text: string }
   | { type: "thought_delta"; sessionId: string; text: string }
   | { type: "tool_status"; sessionId: string; callId: string; title: string; status: "running" | "done" | "failed" }
-  | { type: "permission_request"; requestId: string; sessionId: string; title: string; detail?: string }
+  | { type: "permission_request"; requestId: string; sessionId: string; title: string; detail?: string; risk?: "low" | "irreversible" } // risk: set for action tools; irreversible shows "Can't be undone"
   | { type: "tool_call"; sessionId?: string; callId: string; tool: BrowserToolName; args: Record<string, unknown> } // extension must answer with tool_result
   | { type: "external_read"; tool: ExternalToolName; phase: "start" | "end" } // an external MCP client started or finished reading the active tab
   | { type: "turn_done"; sessionId: string; stopReason: "end_turn" | "cancelled" | "error" | "max_tokens" } // max_tokens: cut off at the length limit
@@ -94,9 +100,12 @@ export type BrowserToolName =
   | "scroll"
   | "screenshot"
   | "fetch_document"
-  | "highlight_elements";
+  | "highlight_elements"
+  | "describe_action";
 
 const tabId = { type: "integer", description: "Chrome tab id; omit for the active tab" };
+const expectSchema = { type: "object", description: "Optional: the role and name you expect the element to have, e.g. {\"role\":\"button\",\"name\":\"Send\"}. Defaults to what get_accessibility_tree showed.",
+  properties: { role: { type: "string" }, name: { type: "string" } } };
 
 export const BROWSER_TOOLS: ToolSpec[] = [
   { name: "list_tabs", phase: 1, mutating: false, description: "List open tabs (id, title, url).",
@@ -109,14 +118,17 @@ export const BROWSER_TOOLS: ToolSpec[] = [
     inputSchema: { type: "object", properties: { tabId } } },
   { name: "search_history", phase: 1, mutating: false, description: "Search browser history.",
     inputSchema: { type: "object", properties: { query: { type: "string" }, maxResults: { type: "integer" } }, required: ["query"] } },
-  { name: "navigate", phase: 2, mutating: true, description: "Load a URL in the agent tab group.",
+  // Action tools (phase 2): offered to agents only in dry-run and act mode (agentTools below); the helper rejects them in any other mode.
+  // Refs come from get_accessibility_tree. Just before acting, the extension checks the element is still there, visible and enabled and
+  // still has the role and name the agent last saw (or `expect`); anything else is refused. Secret fields and browser pages are always refused.
+  { name: "navigate", phase: 2, mutating: true, description: "Open an http(s) page. With no tabId it opens a new background tab and attaches it to this chat; with a tabId it loads the page in that attached tab. Afterwards call get_accessibility_tree again: refs from the old page are gone.",
     inputSchema: { type: "object", properties: { url: { type: "string" }, tabId }, required: ["url"] } },
-  { name: "click", phase: 2, mutating: true, description: "Click an element by accessibility ref.",
-    inputSchema: { type: "object", properties: { ref: { type: "string" }, tabId }, required: ["ref"] } },
-  { name: "type", phase: 2, mutating: true, description: "Type text into an element by ref.",
-    inputSchema: { type: "object", properties: { ref: { type: "string" }, text: { type: "string" }, tabId }, required: ["ref", "text"] } },
-  { name: "scroll", phase: 2, mutating: false, description: "Scroll a tab.",
-    inputSchema: { type: "object", properties: { dy: { type: "integer" }, tabId }, required: ["dy"] } },
+  { name: "click", phase: 2, mutating: true, description: "Click an element by its ref from get_accessibility_tree. The user approves each click. Take one step at a time and read the tree again afterwards.",
+    inputSchema: { type: "object", properties: { ref: { type: "string" }, tabId, expect: expectSchema }, required: ["ref"] } },
+  { name: "type", phase: 2, mutating: true, description: "Set the text of a text box (or pick an option of a select) by ref. Replaces what is there. Never works on password, card or code fields. With submit: true it then submits the form (this cannot be undone).",
+    inputSchema: { type: "object", properties: { ref: { type: "string" }, text: { type: "string" }, submit: { type: "boolean" }, tabId, expect: expectSchema }, required: ["ref", "text"] } },
+  { name: "scroll", phase: 2, mutating: false, description: "Scroll a tab: direction up, down, top or bottom, or bring the element with this ref into view.",
+    inputSchema: { type: "object", properties: { direction: { type: "string", enum: ["up", "down", "top", "bottom"] }, ref: { type: "string" }, tabId } } },
   // Offered only to models that take images (the helper's MCP server returns it as an image block).
   { name: "screenshot", phase: 1, mutating: false, description: "Image of the visible part of a tab, as the user sees it. Use it for what the page text leaves out: charts, diagrams, canvas drawings, equations shown as images. Only the tab showing in its window can be captured.",
     inputSchema: { type: "object", properties: { tabId } } },
@@ -131,6 +143,22 @@ export const BROWSER_TOOLS: ToolSpec[] = [
   { name: "fetch_document", phase: 1, mutating: false, description: "Fetch the document shown in a tab (PDF).",
     inputSchema: { type: "object", properties: { tabId, cachedUrls: { type: "array" }, cachedValidators: { type: "object" } } } },
 ];
+
+// Used by the helper (not offered to agents): what an action would do, for its Allow card. Same arguments as the action, plus its name.
+// Result: { summary, risk: "low" | "irreversible", refusal?: string } (refusal: the action would be refused, so the helper does not ask).
+BROWSER_TOOLS.push({ name: "describe_action", phase: 1, mutating: false, description: "Describe a pending browser action.",
+  inputSchema: { type: "object", properties: { tool: { type: "string" }, ref: { type: "string" }, text: { type: "string" }, submit: { type: "boolean" },
+    direction: { type: "string" }, url: { type: "string" }, tabId, expect: { type: "object" } }, required: ["tool"] } });
+
+export const ACTION_TOOLS = ["navigate", "click", "type", "scroll"] as const;
+const INTERNAL_TOOLS = ["fetch_document", "describe_action"];
+
+// The browser tools an agent may be offered (and may call) in a mode. Document tools are always on.
+export function browserToolsForMode(mode: AgentMode): ToolSpec[] {
+  return BROWSER_TOOLS.filter(t => !INTERNAL_TOOLS.includes(t.name) && (
+    (ACTION_TOOLS as readonly string[]).includes(t.name) ? mode === "dryrun" || mode === "act" :
+    t.name === "highlight_elements" ? mode !== "read" : true));
+}
 
 // ---- document tools (served by the helper itself; offered to agents via the aisp_browser MCP server) ----
 // A source is either a docId (from document_ready) or a tabId showing a PDF. PDFs are converted once to Markdown

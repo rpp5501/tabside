@@ -1,6 +1,8 @@
 // Mirrored from shared/protocol.ts (source of truth).
 // Browser tools executed by the extension on behalf of the helper MCP server.
 
+import { actionTool, describeActionTool } from "./act.js";
+
 export const HOST_NAME = "com.aisidepanel.helper";
 export const PROTOCOL_VERSION = 1;
 
@@ -17,6 +19,7 @@ export const BROWSER_TOOL_NAMES = [
   "screenshot",
   "fetch_document",
   "highlight_elements",
+  "describe_action",
 ];
 
 /**
@@ -67,18 +70,14 @@ export function uint8ArrayToBase64(bytes) {
   return chunks.join("");
 }
 
-const PHASE_2_TOOLS = new Set([
-  "navigate",
-  "click",
-  "type",
-  "scroll",
-]);
+// Action tools: run by act.js, and only in Dry run or Act mode (the Options setting), behind the safety gate in act-gate.js.
+const ACTION_TOOLS = new Set(["navigate", "click", "type", "scroll"]);
 
 /**
  * Resolves the target tab.
  * If tabId is omitted / null / undefined, returns the active tab of the last focused window.
  */
-async function resolveTargetTab(tabId) {
+export async function resolveTargetTab(tabId) {
   if (tabId !== undefined && tabId !== null) {
     if (typeof tabId !== "number" || !Number.isInteger(tabId)) {
       throw new Error(`Invalid tabId: expected integer, got ${typeof tabId}`);
@@ -272,7 +271,7 @@ export async function tabShowsVisualMedia(tab) {
 /**
  * Injects and executes a function in the context of the given tab.
  */
-async function executeScriptOnTab(tab, func, args = [], { allFrames = false } = {}) {
+export async function executeScriptOnTab(tab, func, args = [], { allFrames = false } = {}) {
   assertScriptableTab(tab);
   try {
     const results = await chrome.scripting.executeScript({
@@ -779,6 +778,10 @@ function extractAccessibilityTreeInContent(maxElements = 500) {
     "a[href], button, input, select, textarea, [role], h1, h2, h3, h4, h5, h6, [tabindex], form, fieldset, summary"
   );
 
+  // For the action tools (act.js), which run in this same isolated world: how an element reads now, and what the agent last saw.
+  const seen = (globalThis.__aispSeen ??= {});
+  globalThis.__aispDescribe = (el) => ({ role: getRole(el), name: getAccessibleName(el), secret: isSecretField(el) });
+
   const results = [];
   for (const el of candidates) {
     if (results.length >= maxElements) break;
@@ -800,6 +803,7 @@ function extractAccessibilityTreeInContent(maxElements = 500) {
       role,
       name,
     };
+    seen[ref] = { role, name }; // what the agent was shown: the action tools refuse an element that no longer matches
 
     if (value !== undefined) {
       item.value = value;
@@ -834,7 +838,7 @@ export async function getAccessibilityTree(args = {}) {
  * follow scrolling, and go away on Esc, on the next call, or on an empty list. Runs in the extension's isolated world,
  * so the clear function kept on globalThis is not visible to the page.
  */
-function highlightInContent(refs, labels) {
+export function highlightInContent(refs, labels) {
   globalThis.__aispGuideClear?.();
   const found = [], missing = [];
   refs.forEach((ref, i) => {
@@ -1183,9 +1187,8 @@ export async function executeTool(tool, args = {}) {
     throw new Error("Invalid tool name: expected a string");
   }
 
-  if (PHASE_2_TOOLS.has(tool)) {
-    throw new Error(`Tool "${tool}" is not available until Phase 2.`);
-  }
+  if (ACTION_TOOLS.has(tool)) return await actionTool(tool, args);
+  if (tool === "describe_action") return await describeActionTool(args);
 
   switch (tool) {
     case "list_tabs":
