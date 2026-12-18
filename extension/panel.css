@@ -295,6 +295,7 @@ body.controls-collapsed :is(#providers, .settings-bar) { display: none !importan
 }
 .msg-actions { display: flex; flex-wrap: wrap; gap: 4px; align-self: flex-start; user-select: none; }
 .msg-copy, .msg-action { margin: 2px 0 0; }
+.table-actions { display: flex; flex-wrap: wrap; gap: 4px; margin: -6px 0 10px; user-select: none; }
 
 :is(.md, .msg.assistant) pre {
   margin: 0 0 8px;

@@ -18,3 +18,10 @@ test("Practice on new problems and Review this draft are offered next to the ski
   assert.ok(review.endsWith("\n\n{selection}"), "text typed before the slash is what gets reviewed");
   assert.match(BUILTIN_SKILLS.find((s) => s.id === "transfer").prompt, /Never state the general principle before I try it/);
 });
+
+test("table skills ask for the columns the CSV and calendar buttons need", () => {
+  const prompt = (id) => BUILTIN_SKILLS.find((s) => s.id === id).prompt;
+  assert.match(prompt("dates"), /Date \(YYYY-MM-DD\) \| Time \(HH:MM[^|]*\| Item \| Details/);
+  assert.match(prompt("flashcards"), /Front \| Back/);
+  assert.ok(prompt("extract-table").endsWith("\n\n{selection}"));
+});
