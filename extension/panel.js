@@ -142,6 +142,15 @@ async function saveCurrentChat() {
   try { localStorage.setItem(OPEN_CHAT_KEY, state.currentChat.id); } catch {}
 }
 
+// ---- watch this tab (watch.js, watch-panel.js): loaded when first needed ----
+let watchP = null;
+const watchUi = () => (watchP ??= import("./watch-panel.js").then((m) => m.setupWatch({
+  $, el, state, messagesEl, input, send, setRunning, saveCurrentChat, stickyScroll, showError, viewedTabId: () => shownTabId,
+})));
+const attachWatch = () => { state.watchTurn = null; if (state.currentChat?.watch || watchP) void watchUi().then((w) => w.attach(state.currentChat)).catch(() => {}); };
+if (!isMock) chrome.action?.setBadgeText({ text: "" }).catch?.(() => {}); // a "condition met" badge is for the panel that set it
+$("watch-btn")?.addEventListener("click", () => { void watchUi().then((w) => w.openForm()).catch(() => {}); });
+
 // ---- storage helpers for provider configs ----
 const savedConfigValues = new Map();
 let configWriteQueue = Promise.resolve();
@@ -714,6 +723,14 @@ function turnDone(m) {
     renderDirty();
   }
   for (const settle of [...state.perms.values()]) settle("Expired");
+  if (state.watchTurn) { // a Watch check's reply: the watch reads it, and it stays out of the chat
+    const done = state.watchTurn;
+    state.watchTurn = null;
+    done(m);
+    state.cur?.el.remove();
+    state.cur = null;
+    return setRunning(false);
+  }
   if (m.stopReason === "cancelled") addPart(el("div", "note", "Stopped."));
   if (state.cur?.allRawText && state.currentChat) {
     state.currentChat.messages.push({
@@ -1094,6 +1111,7 @@ async function openChat(chat) {
     messagesEl.querySelector(".empty")?.remove();
   }
   updateSendEnabled();
+  attachWatch();
 }
 
 function renderMessages(messages) {
@@ -1183,6 +1201,7 @@ function newChat() {
   send({ type: "new_session", provider: state.provider });
   state.sessionPending = true;
   updateSendEnabled();
+  attachWatch();
 }
 $("new-chat").onclick = newChat;
 
@@ -1441,6 +1460,7 @@ if (!isMock && chrome.tabs?.onActivated) {
     if (tabId === shownTabId && change.status === "complete") watchPdf(tabId); // it may have become a PDF
   });
   chrome.tabs.onRemoved?.addListener((tabId) => {
+    if (watchP) void watchUi().then((w) => w.tabClosed(tabId)).catch(() => {});
     if (!state.chips.delete(tabId)) return;
     if (tabId === state.autoTabId) state.autoTabId = null;
     renderChips();
@@ -2263,6 +2283,8 @@ $("composer").addEventListener("submit", (e) => {
 
 async function submit() {
   if (state.isReadOnly || state.disconnected) return;
+  const watching = /^\/watch\s+(\S[\s\S]*)$/i.exec(input.value.trim()); // "/watch <condition>" starts a watch instead of asking
+  if (watching) { input.value = ""; autosize(); closeMention(); return void watchUi().then((w) => w.start(watching[1])).catch(() => {}); }
   const text = input.value.trim();
   const hasAtts = state.attachments.length > 0;
   if ((!text && !hasAtts && !isSharingScreen) || state.running || (!state.sessionId && !state.sessionPending)) return;

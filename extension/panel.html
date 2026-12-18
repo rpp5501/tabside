@@ -68,6 +68,17 @@
     <button id="stop-share-btn" type="button" class="sharing-stop-btn">Stop</button>
   </div>
 
+  <form id="watch-form" class="watch-form" hidden aria-label="Watch this tab" autocomplete="off">
+    <label for="watch-condition">Tell me when…</label>
+    <input id="watch-condition" type="text" maxlength="300" placeholder="the grade posts, the build goes green" required>
+    <label class="watch-reload"><input type="checkbox" id="watch-reload"> Reload the page before each check</label>
+    <div class="row"><button type="submit" class="primary">Start watching</button><button type="button" id="watch-cancel">Cancel</button></div>
+  </form>
+  <div id="watch-bar" class="watch-bar" hidden>
+    <span id="watch-text"></span>
+    <button id="watch-stop" type="button" aria-label="Stop watching">Stop</button>
+  </div>
+
   <form id="composer" autocomplete="off">
     <ul id="chips" aria-label="Tabs included as context"></ul>
     <ul id="styles" aria-label="Answer styles on for this chat"></ul>
@@ -91,6 +102,11 @@
           <rect x="2" y="3" width="20" height="14" rx="2" ry="2"></rect>
           <line x1="8" y1="21" x2="16" y2="21"></line>
           <line x1="12" y1="17" x2="12" y2="21"></line>
+        </svg>
+      </button>
+      <button id="watch-btn" type="button" aria-label="Watch this tab" title="Watch this tab">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle>
         </svg>
       </button>
       <button id="select-area-btn" type="button" aria-label="Select an area of the page" title="Select an area of the page (no screen sharing needed)">

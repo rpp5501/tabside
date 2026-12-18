@@ -5,6 +5,7 @@ export const DEFAULT_SETTINGS = {
   pcAccess: false,
   autoAllowReadTools: true,
   keepReady: "1m",
+  watchInterval: 60, // seconds between checks of a watched tab (watch.js clamps it to 30 s - 30 min)
 };
 
 let saveTimer = null;
@@ -35,7 +36,9 @@ export async function loadSettings() {
   const pcAccessEl = document.getElementById("pcAccess");
   const autoAllowReadToolsEl = document.getElementById("autoAllowReadTools");
   const keepReadyEl = document.getElementById("keepReady");
+  const watchIntervalEl = document.getElementById("watchInterval");
 
+  if (watchIntervalEl) watchIntervalEl.value = String(settings.watchInterval ?? DEFAULT_SETTINGS.watchInterval);
   if (pcAccessEl) {
     pcAccessEl.checked = Boolean(settings.pcAccess);
   }
@@ -53,6 +56,7 @@ export async function saveSettings() {
   const pcAccessEl = document.getElementById("pcAccess");
   const autoAllowReadToolsEl = document.getElementById("autoAllowReadTools");
   const keepReadyEl = document.getElementById("keepReady");
+  const watchIntervalEl = document.getElementById("watchInterval");
 
   const settings = {
     pcAccess: pcAccessEl ? pcAccessEl.checked : DEFAULT_SETTINGS.pcAccess,
@@ -60,6 +64,7 @@ export async function saveSettings() {
       ? autoAllowReadToolsEl.checked
       : DEFAULT_SETTINGS.autoAllowReadTools,
     keepReady: keepReadyEl ? keepReadyEl.value : DEFAULT_SETTINGS.keepReady,
+    watchInterval: watchIntervalEl ? Number(watchIntervalEl.value) : DEFAULT_SETTINGS.watchInterval,
   };
 
   if (typeof chrome !== "undefined" && chrome?.storage?.sync) {

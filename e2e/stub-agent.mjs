@@ -92,6 +92,7 @@ async function prompt(sessionId, blocks) {
   }
   let m;
   if (body.includes("#die")) process.exit(3);
+  if (body.includes("[Watch check]")) { text(sessionId, /Grade: \d+/.test(body) ? "MET: the grade is posted" : "NOT MET"); return "end_turn"; } // watch-tab: met once the page shows a numeric grade
   if (body.includes("#slow")) {
     update(sessionId, { sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "pondering" } });
     return (await stream(sessionId, Array.from({ length: 50 }, (_, i) => `tick${i} `), 100)) ? "end_turn" : "cancelled";
