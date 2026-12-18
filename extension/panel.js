@@ -846,8 +846,10 @@ let outgoing = null; // { provider, parts, extra } from the message being sent u
 function renderOutgoing() {
   const line = $("outgoing");
   if (!line) return;
-  line.textContent = outgoing ? describeOutgoing(outgoing) : "";
-  line.hidden = !outgoing;
+  stickyScroll(() => { // the line taking height from the transcript must not push a followed transcript off the bottom
+    line.textContent = outgoing ? describeOutgoing(outgoing) : "";
+    line.hidden = !outgoing;
+  });
 }
 function showOutgoing(provider, parts) {
   outgoing = { provider, parts, extra: [] };
