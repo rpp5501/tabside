@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -8,6 +8,7 @@ import { BrowserBridge, validateTool } from "../src/browser-mcp.js";
 import { validateExternalTool } from "../src/external-mcp.js";
 import { buildDocumentContext, parseDocumentReferences, resolveDocumentReference } from "../src/docs/context.js";
 import type { LoadedDoc } from "../src/docs/engine.js";
+import { Helper } from "../src/helper.js";
 import type { HelperToPanel } from "../../shared/protocol.js";
 
 function document(pages: string[]): LoadedDoc {
@@ -275,4 +276,90 @@ test("agent-facing get_page_text validation rejects internal maxChars arguments"
   assert.throws(() => validateTool("get_page_text", { tabId: 1, maxChars: 500 }), /Invalid tool argument: maxChars/);
   assert.throws(() => validateTool("get_page_text", { tabId: 1, offset: 0, maxChars: 500 }), /Invalid tool argument: maxChars/);
   assert.throws(() => validateExternalTool("get_page_text", { tabId: 1, maxChars: 500 }), /Invalid tool argument: maxChars/);
+});
+
+test("Helper passes context budget to pageText and does not claim truncated prefixes cover the full tab", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "context-parity-helper-"));
+  const cwd = join(dir, "cwd");
+  const configDir = join(dir, "ai-side-panel");
+  await mkdir(cwd, { recursive: true });
+  await mkdir(configDir, { recursive: true });
+  await writeFile(join(configDir, "config.json"), JSON.stringify({ contextChars: { claude: 600 } }));
+  const previous = process.env.LOCALAPPDATA;
+  process.env.LOCALAPPDATA = dir;
+  const messages: HelperToPanel[] = [];
+  const helper = new Helper(msg => messages.push(msg));
+  t.after(async () => {
+    await helper.close();
+    if (previous === undefined) delete process.env.LOCALAPPDATA;
+    else process.env.LOCALAPPDATA = previous;
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  const pageTextCalls: { sessionId: string; tabId: number; hasSignal: boolean; maxChars: number | undefined }[] = [];
+  const prompts: string[] = [];
+  const bridge = {
+    attachTabs: () => {},
+    cancelSession: () => {},
+    close: async () => {},
+    getDocEngine: () => ({ get: async () => { throw new Error("not a PDF"); } }),
+    tabDocId: async () => { throw new Error("This tab is not a PDF"); },
+    pageText: async (sessionId: string, tabId: number, signal?: AbortSignal, maxChars?: number) => {
+      pageTextCalls.push({ sessionId, tabId, hasSignal: signal instanceof AbortSignal, maxChars });
+      return {
+        title: "Long page",
+        url: "https://fixture.invalid/long",
+        text: "a".repeat(600),
+        truncated: true,
+        totalChars: 1200,
+        nextOffset: 600,
+      };
+    },
+  };
+  const internals = helper as unknown as {
+    bridge: typeof bridge;
+    bridgeReady: Promise<typeof bridge>;
+    sessions: Map<string, unknown>;
+  };
+  internals.bridge = bridge;
+  internals.bridgeReady = Promise.resolve(bridge);
+  internals.sessions.set("s1", {
+    adapter: {
+      provider: "claude",
+      capabilities: { sessionCapabilities: { systemPrompt: true } },
+      promptCapabilities: { image: false, embeddedContext: false },
+      connection: {
+        signal: new AbortController().signal,
+        agent: {
+          request: async (_method: string, params: { prompt: { type: string; text?: string }[] }) => {
+            prompts.push(params.prompt.map(block => block.text ?? "").join("\n"));
+            return { stopReason: "end_turn" as const };
+          },
+        },
+      },
+      close: () => {},
+      stopped: Promise.resolve(),
+    },
+    remoteId: "r1",
+    cwd,
+    busy: false,
+    cancelled: false,
+    suspended: false,
+    titles: new Map<string, string>(),
+    options: [],
+    pcAccess: false,
+    guide: "append",
+  });
+
+  await helper.handle({ type: "prompt", sessionId: "s1", text: "First question", contextTabIds: [7] });
+  await helper.handle({ type: "prompt", sessionId: "s1", text: "Follow up", contextTabIds: [7] });
+
+  assert.deepEqual(pageTextCalls, [
+    { sessionId: "s1", tabId: 7, hasSignal: true, maxChars: 600 },
+    { sessionId: "s1", tabId: 7, hasSignal: true, maxChars: 600 },
+  ]);
+  assert.match(prompts[0], /Included the first 600 of 1200 characters; get_page_text has the rest\./);
+  assert.ok(messages.some(m => m.type === "context_trimmed" && m.sessionId === "s1" && m.cut.includes("Long page")));
+  assert.match(prompts[1], /Only the beginning of tab 7 \("Long page", https:\/\/fixture\.invalid\/long\) was sent earlier in this chat; that beginning has not changed, and the rest was not included \(get_page_text has the rest\)\./);
+  assert.doesNotMatch(prompts[1], /The text of tab 7 .* has not changed\./);
 });
