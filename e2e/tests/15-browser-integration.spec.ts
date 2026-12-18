@@ -15,10 +15,11 @@ test.describe("current PDF view", () => {
     const a = await panel.askTimed("summarize 7.1");
     const sent = ext.prompts().at(-1)!;
     expect(images(ext)).toHaveLength(1);
-    expect(images(ext)[0].mimeType).toBe("image/jpeg");
-    expect(Buffer.from(images(ext)[0].data, "base64").subarray(0, 2).toString("hex")).toBe("ffd8"); // a JPEG
+    // The screenshot tool's image: PNG or JPEG, whichever is smaller, and the bytes say the same as the mime type.
+    const magic = ({ "image/jpeg": "ffd8", "image/png": "8950" } as Record<string, string>)[images(ext)[0].mimeType];
+    expect(Buffer.from(images(ext)[0].data, "base64").subarray(0, 2).toString("hex")).toBe(magic);
     expect(sent.text).toContain(PDF_NOTE);
-    await expect(panel.user.last().locator("img.msg-thumb")).toHaveAttribute("alt", "current-pdf-view.jpg");
+    await expect(panel.user.last().locator("img.msg-thumb")).toHaveAttribute("alt", /^current-pdf-view\.(jpg|png)$/);
     metric("browser", "question on a PDF tab (screenshot + document): ask -> answer", a.done);
     // The document itself is still injected next to the screenshot.
     expect(sent.blocks.some((b: any) => b.type === "resource")).toBe(true);
@@ -31,7 +32,7 @@ test.describe("current PDF view", () => {
     await panel.askTimed("what is drawn on the slide?");
     expect(images(ext)).toHaveLength(1);
     expect(ext.prompts().at(-1)!.text).toContain("Attached: a screenshot of what the user currently sees on the page");
-    await expect(panel.user.last().locator("img.msg-thumb")).toHaveAttribute("alt", "current-view.jpg");
+    await expect(panel.user.last().locator("img.msg-thumb")).toHaveAttribute("alt", /^current-view\.(jpg|png)$/);
   });
 
   test("not attached for web pages, for a PDF that is not the active tab, or when the provider takes no images", async ({ ext }) => {

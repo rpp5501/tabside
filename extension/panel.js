@@ -2653,7 +2653,7 @@ function flushQueued() {
   if (!state.queued || !state.sessionId || state.pendingConfig.size > 0) return;
   // Queued before the session reported its capabilities: one image this provider can't take would fail the whole prompt.
   if (!state.promptCapabilities?.image && state.queued.attachments?.some((a) => a.kind === "image")) {
-    const lost = state.queued.attachments.filter((a) => a.kind === "image" && !VIEW_NAMES.has(a.name)).map((a) => a.name);
+    const lost = state.queued.attachments.filter((a) => a.kind === "image" && !isViewName(a.name)).map((a) => a.name);
     state.queued.attachments = state.queued.attachments.filter((a) => a.kind !== "image");
     state.queued.text = stripViewNote(state.queued.text);
     if (!state.queued.attachments.length) delete state.queued.attachments;
@@ -2682,11 +2682,11 @@ function dropQueued() {
 // Like Gemini in Chrome, see what the user sees without asking: attach what a PDF viewer shows (its toolbar shows the
 // page number), or the visible part of a page showing a video, canvas or large image, which the page text can't carry
 // (captureVisibleTab needs no prompt with the <all_urls> host permission).
-const PDF_VIEW_NAME = "current-pdf-view.jpg";
+const PDF_VIEW_NAME = "current-pdf-view";
 const PDF_VIEW_NOTE = "Attached: a screenshot of what the user currently sees in the PDF viewer; its toolbar shows the current page number.";
-const PAGE_VIEW_NAME = "current-view.jpg";
+const PAGE_VIEW_NAME = "current-view";
 const PAGE_VIEW_NOTE = "Attached: a screenshot of what the user currently sees on the page, including video frames, images and drawings that the page text does not contain.";
-const VIEW_NAMES = new Set([PDF_VIEW_NAME, PAGE_VIEW_NAME]);
+const isViewName = (name) => /^current-(pdf-)?view\.(jpg|png)$/.test(name);
 const stripViewNote = (text) => text.replace(`\n\n(${PDF_VIEW_NOTE})`, "").replace(`\n\n(${PAGE_VIEW_NOTE})`, "");
 // The viewer keeps the page in the tab URL as #page=N and rewrites it on a page jump.
 // shortcut: only #page=N is known; scroll position needs the viewer's page.
@@ -2715,7 +2715,7 @@ async function captureActiveView() {
     }
     if (state.promptCapabilities?.image === false) return { page };
     const shot = await screenshot({ tabId: tab.id }); // as the screenshot tool: without our boxes, secret fields painted over
-    return { page, note, attachment: { kind: "image", name, mimeType: shot.mimeType, data: shot.data } };
+    return { page, note, attachment: { kind: "image", name: `${name}.${shot.mimeType === "image/png" ? "png" : "jpg"}`, mimeType: shot.mimeType, data: shot.data } };
   } catch {
     return null; // e.g. file:// without "Allow access to file URLs"
   }

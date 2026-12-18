@@ -12,7 +12,11 @@ const prompts = (ext: any) => ext.nm("permission_request");
 test("manifest: no debugger/notifications, and every permission is used by code", () => {
   expect(manifest.permissions).not.toContain("debugger");
   expect(manifest.permissions).not.toContain("notifications");
-  expect(src).not.toMatch(/chrome\.(debugger|notifications)\b/);
+  // debugger only as an optional permission, asked for by the off-by-default Chrome-tree setting and used only in ax-chrome.js
+  expect(manifest.optional_permissions ?? []).toEqual(["debugger"]);
+  const outside = readdirSync(EXT).filter(f => f.endsWith(".js") && f !== "ax-chrome.js").map(f => readFileSync(join(EXT, f), "utf8")).join("\n");
+  expect(outside).not.toMatch(/chrome\.debugger\b/);
+  expect(src).not.toMatch(/chrome\.notifications\b/);
   const api: Record<string, RegExp> = {
     sidePanel: /chrome\.sidePanel/, nativeMessaging: /chrome\.runtime\.connectNative/, tabs: /chrome\.tabs\./,
     scripting: /chrome\.scripting\./, history: /chrome\.history\./, tabGroups: /chrome\.tabGroups/,
