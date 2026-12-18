@@ -96,6 +96,11 @@ test("external MCP reads the active tab, shows a panel notice, and refuses when 
     expect(nonActive.content[0].text).toMatch(/not the active tab/i);
     expect(nonActive.content[0].text).not.toContain("E2E-MARKER-BETA");
 
+    // The same one-line-per-element tree the chat's agents get.
+    const tree = await callTool(client, "get_accessibility_tree");
+    expect(tree.isError).toBeUndefined();
+    expect(tree.content[0].text).toMatch(/^Page elements, one per line.*\n\d+ heading\(1\) "Alpha"$/);
+
     // Open a PDF tab and search it through the external MCP server.
     const pdf = await ext.openPdf(ext.site.url + "/sample.pdf");
     await pdf.bringToFront();

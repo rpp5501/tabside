@@ -128,6 +128,26 @@ test.describe("act mode", () => {
     expect(panel.errors).toEqual([]);
   });
 
+  test("refs live only in the extension: a ref the page copies onto a decoy reaches neither a highlight nor a click", async ({ ext }) => {
+    const { page, panel, ref } = await setUp(ext);
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    expect(await page.evaluate(() => document.querySelectorAll("[data-aisp-ref]").length)).toBe(0); // the page can't see the refs
+    // A visible decoy with the same role and name, earlier in the page, wearing the ref as the old data-aisp-ref attribute.
+    const send = ref("Send");
+    await page.evaluate(r => {
+      const decoy = Object.assign(document.createElement("button"), { type: "button", id: "decoy", textContent: "Send" });
+      decoy.setAttribute("data-aisp-ref", r);
+      decoy.addEventListener("click", () => { (window as any).decoyClicks = ((window as any).decoyClicks ?? 0) + 1; });
+      document.body.prepend(decoy);
+    }, send);
+    await panel.askTimed(`#mcp:highlight_elements:{"refs":["${send}"]}`);
+    expect(await amberLeftOf(page, "#send")).toBe(true);
+    expect(await amberLeftOf(page, "#decoy")).toBe(false);
+    expect(await act(panel, "click", { ref: send }, "Allow")).toContain("mcp-result:");
+    expect((await counts(page))[2]).toBe("1");
+    expect(await page.evaluate(() => (window as any).decoyClicks ?? 0)).toBe(0);
+  });
+
   test("a call without an Allow is refused", async ({ ext }) => {
     const { page, panel, ref } = await setUp(ext);
     expect((await panel.askTimed(`#mcp:click:{"ref":"${ref("Next")}"}`)).text).toContain("The user has not approved this action");
@@ -185,4 +205,17 @@ test.describe("act mode", () => {
 async function act2(panel: Panel, tool: string, args: object) {
   await panel.ask(`#act:${tool}:${JSON.stringify(args)}`);
   return panel.answer();
+}
+
+/** Whether the guide's amber border is drawn just left of an element. */
+async function amberLeftOf(page: import("@playwright/test").Page, selector: string) {
+  const box = (await page.locator(selector).boundingBox())!;
+  const png = await page.screenshot({ clip: { x: box.x - 3, y: box.y + box.height / 2, width: 1, height: 1 } });
+  const [r, g, b] = await page.evaluate(async b64 => {
+    const bmp = await createImageBitmap(new Blob([Uint8Array.from(atob(b64), c => c.charCodeAt(0))], { type: "image/png" }));
+    const g = new OffscreenCanvas(bmp.width, bmp.height).getContext("2d")!;
+    g.drawImage(bmp, 0, 0);
+    return [...g.getImageData(0, 0, 1, 1).data].slice(0, 3);
+  }, png.toString("base64"));
+  return r > 200 && g > 120 && g < 190 && b < 80;
 }

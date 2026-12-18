@@ -43,7 +43,26 @@ export function validateExternalTool(name: string, args: unknown): asserts args 
   validateToolArgs(tool.inputSchema, args);
 }
 
+type TreeElement = { ref: string; role: string; name?: string; value?: string; state?: Record<string, boolean | number> };
+// Roles kept even without a name or value; any other role says nothing without one.
+const KEEP_ROLES = new Set(["button", "link", "textbox", "searchbox", "checkbox", "radio", "combobox", "listbox", "option", "slider", "spinbutton",
+  "switch", "tab", "menuitem", "menuitemcheckbox", "menuitemradio", "treeitem", "focusable", "heading"]);
+
+// One line per element instead of JSON (after browser-use): 12 button "Send", 15 textbox "Email" value="a@b.c" required, 3 heading(2) "Title".
+function treeText(elements: TreeElement[]): string {
+  const lines = elements.filter(e => KEEP_ROLES.has(e.role) || e.name || e.value).map(({ ref, role, name, value, state = {} }) => [
+    `${ref} ${role}${state.level ? `(${state.level})` : ""}`,
+    name ? JSON.stringify(name) : "",
+    value ? `value=${JSON.stringify(value)}` : "",
+    ...Object.entries(state).map(([k, v]) => v === true ? k.toLowerCase() : k === "checked" ? "unchecked" : k === "expanded" ? "collapsed" : ""),
+  ].filter(Boolean).join(" "));
+  return ["Page elements, one per line: ref role \"name\" value states. Pass the ref (the number at the start) to tools that take one.", ...lines].join("\n");
+}
+
 export function formatMcpToolResult(name: string, result: unknown) {
+  if (name === "get_accessibility_tree" && Array.isArray(result)) {
+    return { content: [{ type: "text" as const, text: treeText(result as TreeElement[]) }] };
+  }
   if (name === "screenshot") {
     // Pixels go to the model as an MCP image block, not as base64 inside JSON text.
     const shot = result as { tabId?: number; url?: string; width?: number; height?: number; mimeType?: string; data?: unknown };

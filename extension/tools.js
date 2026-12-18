@@ -524,25 +524,19 @@ export async function getSelection(args = {}) {
 /**
  * Content script function for get_accessibility_tree.
  * Returns a compact list of meaningful/interactive elements:
- * role, accessible name, value/state, and a stable ref (data-aisp-ref). Capped size.
+ * role, accessible name, value/state, and a ref that stays the same across reads of this document. Capped size.
  */
 function extractAccessibilityTreeInContent(maxElements = 500) {
-  // Find highest existing numeric ref to ensure stable, non-colliding new refs
-  let maxExistingRef = 0;
-  const existingElements = document.querySelectorAll("[data-aisp-ref]");
-  existingElements.forEach((el) => {
-    const val = parseInt(el.getAttribute("data-aisp-ref"), 10);
-    if (!Number.isNaN(val) && val > maxExistingRef) {
-      maxExistingRef = val;
-    }
-  });
-
-  let nextRef = maxExistingRef + 1;
+  // Refs live only in the extension's isolated world, never in the page's DOM: a page can neither read them nor put one on a decoy.
+  const refs = (globalThis.__aispRefs ??= new Map()); // ref -> WeakRef(element)
+  const refOf = (globalThis.__aispRefOf ??= new WeakMap()); // element -> ref
+  globalThis.__aispRefEl = (ref) => { const el = refs.get(String(ref))?.deref(); return el?.isConnected ? el : null; };
   function getOrAssignRef(el) {
-    let ref = el.getAttribute("data-aisp-ref");
+    let ref = refOf.get(el);
     if (!ref) {
-      ref = String(nextRef++);
-      el.setAttribute("data-aisp-ref", ref);
+      ref = String(refs.size + 1); // entries are never removed, so a ref is never reused for another element
+      refs.set(ref, new WeakRef(el));
+      refOf.set(el, ref);
     }
     return ref;
   }
@@ -697,7 +691,7 @@ function extractAccessibilityTreeInContent(maxElements = 500) {
   }
 
   // Passwords, card numbers and codes, one-time codes, PINs and SSNs: the value is never sent, only whether it is filled.
-  // Keep in step with extractSelectionInContent and selection.js (each runs in the page, so none can share code).
+  // Keep in step with extractSelectionInContent, screenshotPrepInContent and selection.js (each runs in the page, so none can share code).
   function isSecretField(el) {
     return el.type === "password" || /password|one-time-code|cc-number|cc-csc|cc-exp/i.test(el.getAttribute("autocomplete") || "") ||
       /cvv|cvc|card.?num|cc.?num|security.?code|one.?time.?code|social.?security|(^|[^a-z])(csc|ssn|otp|pin)([^a-z]|$)/i.test(
@@ -834,15 +828,15 @@ export async function getAccessibilityTree(args = {}) {
 
 /**
  * Content script function for highlight_elements (Guide mode, after Freefall's): boxes, numbered when there are
- * several, over elements found by their data-aisp-ref. Draws only, never clicks or types. The boxes ignore the pointer,
+ * several, over elements found by their ref. Draws only, never clicks or types. The boxes ignore the pointer,
  * follow scrolling, and go away on Esc, on the next call, or on an empty list. Runs in the extension's isolated world,
- * so the clear function kept on globalThis is not visible to the page.
+ * so the clear and hide functions kept on globalThis are not visible to the page.
  */
 export function highlightInContent(refs, labels) {
   globalThis.__aispGuideClear?.();
   const found = [], missing = [];
   refs.forEach((ref, i) => {
-    const el = document.querySelector(`[data-aisp-ref="${CSS.escape(ref)}"]`);
+    const el = globalThis.__aispRefEl?.(ref);
     if (el) found.push({ el, ref, text: [refs.length > 1 ? `${i + 1}` : "", labels[i] || ""].filter(Boolean).join(". ") });
     else missing.push(ref);
   });
@@ -886,12 +880,13 @@ export function highlightInContent(refs, labels) {
     removeEventListener("keydown", onKey, true);
     cancelAnimationFrame(frame);
     host.remove();
-    globalThis.__aispGuideClear = undefined;
+    globalThis.__aispGuideClear = globalThis.__aispGuideHide = undefined;
   };
   addEventListener("scroll", schedule, true);
   addEventListener("resize", schedule);
   addEventListener("keydown", onKey, true);
   globalThis.__aispGuideClear = clear;
+  globalThis.__aispGuideHide = (hidden) => { host.style.visibility = hidden ? "hidden" : "visible"; }; // the screenshot tool's capture leaves the boxes out
   document.documentElement.append(host);
   try { host.showPopover(); } catch {} // still drawn as a fixed overlay where the top layer is unavailable
   place();
@@ -1143,6 +1138,33 @@ export async function fetchDocument(args = {}) {
 const SCREENSHOT_MAX_EDGE = 2000; // as the panel's image attachments: small text stays legible at 2x device pixels
 
 /**
+ * Content script function for screenshot, run just before the capture: hides the guide's boxes (the model should see the
+ * page, not our overlay) and returns the viewport rects of secret fields, which are painted over in the image.
+ * shortcut: top frame only, so a card field inside a payment provider's frame is not painted over; upgrade by mapping frames to their iframe rects.
+ */
+function screenshotPrepInContent() {
+  const hide = globalThis.__aispGuideHide;
+  hide?.(true);
+  // The rule of isSecretField in extractAccessibilityTreeInContent; keep them in step.
+  const secret = (el) => el.type === "password" || /password|one-time-code|cc-number|cc-csc|cc-exp/i.test(el.getAttribute("autocomplete") || "") ||
+    /cvv|cvc|card.?num|cc.?num|security.?code|one.?time.?code|social.?security|(^|[^a-z])(csc|ssn|otp|pin)([^a-z]|$)/i.test(
+      [el.name, el.id, el.getAttribute("aria-label"), el.placeholder].filter(Boolean).join(" "));
+  const rects = [];
+  for (const el of document.querySelectorAll("input, select, textarea")) {
+    if (!secret(el)) continue;
+    const r = el.getBoundingClientRect(); // only the part inside the viewport
+    const x = Math.max(0, r.left), y = Math.max(0, r.top), w = Math.min(innerWidth, r.right) - x, h = Math.min(innerHeight, r.bottom) - y;
+    if (w > 0 && h > 0) rects.push({ x, y, w, h });
+  }
+  return new Promise((resolve) => {
+    const done = () => resolve({ vw: innerWidth, rects });
+    if (!hide) return done();
+    requestAnimationFrame(() => requestAnimationFrame(done)); // let the hidden boxes leave the screen first
+    setTimeout(done, 200); // no animation frames while the window is covered by another
+  });
+}
+
+/**
  * Tool: screenshot { tabId? }
  * Returns: { tabId, url, width, height, mimeType, data } (width x height: the viewport; data: base64)
  */
@@ -1156,13 +1178,24 @@ export async function screenshot(args = {}) {
   if (!tab.active || minimized) {
     throw new Error(`Tab ${tab.id} is not visible (${minimized ? "its window is minimized" : "another tab is showing in its window"}), so it cannot be captured. Ask the user to switch to it, then try again.`);
   }
-  const shot = await (await fetch(await chrome.tabs.captureVisibleTab(tab.windowId, { format: "png" }))).blob();
+  const page = await executeScriptOnTab(tab, screenshotPrepInContent).catch(() => null); // PDF viewer, chrome:// pages: captured as they are
+  let dataUrl;
+  try {
+    dataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, { format: "png" });
+  } finally {
+    if (page) await executeScriptOnTab(tab, () => globalThis.__aispGuideHide?.(false)).catch(() => {});
+  }
+  const shot = await (await fetch(dataUrl)).blob();
   const bmp = await createImageBitmap(shot);
   try {
     const k = Math.min(1, SCREENSHOT_MAX_EDGE / Math.max(bmp.width, bmp.height));
     const canvas = new OffscreenCanvas(Math.max(1, Math.round(bmp.width * k)), Math.max(1, Math.round(bmp.height * k)));
-    canvas.getContext("2d").drawImage(bmp, 0, 0, canvas.width, canvas.height);
-    const png = k === 1 ? shot : await canvas.convertToBlob({ type: "image/png" });
+    const g = canvas.getContext("2d");
+    g.drawImage(bmp, 0, 0, canvas.width, canvas.height);
+    const masks = page?.rects ?? [], s = (bmp.width / page?.vw) * k; // CSS px -> image px: one uniform factor, as panel.js cropRects
+    g.fillStyle = "#000";
+    for (const r of masks) g.fillRect(Math.floor(r.x * s), Math.floor(r.y * s), Math.ceil(r.w * s) + 1, Math.ceil(r.h * s) + 1);
+    const png = k === 1 && !masks.length ? shot : await canvas.convertToBlob({ type: "image/png" });
     const jpg = await canvas.convertToBlob({ type: "image/jpeg", quality: 0.85 });
     const best = png.size <= jpg.size ? png : jpg; // PNG keeps text and line art crisp; JPEG wins on photos
     return {
