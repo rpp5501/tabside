@@ -44,6 +44,8 @@ const jumpBtn = $("jump-latest");
 // ---- safe markdown -> DOM ----
 import { renderMarkdown, safeUrl, mathReady } from "./markdown.js";
 import { tabShowsVisualMedia } from "./tools.js";
+import { frameDiff, FRAME_DIFF_THRESHOLD, FRAME_THUMB_WIDTH, FRAME_THUMB_HEIGHT } from "./frame-gate.js";
+import { describeOutgoing, fileKinds, readingLabel } from "./outgoing.js";
 
 // ---- state ----
 const state = {
@@ -550,6 +552,7 @@ function switchProvider(id) {
   state.tools.clear();
   state.perms.clear();
   state.resuming = state.autoRestore = false; // a reopen still in flight must not fall back to the provider just left
+  resetFrameGate();
   setReadOnly(false);
   for (const m of chat.messages) if (m.role === "assistant") m.provider ??= left; // Save as .md names who gave each answer
   Object.assign(chat, { provider: id, remoteSessionId: null, carry: transcript(chat.messages), updatedAt: Date.now() });
@@ -685,6 +688,8 @@ function toolStatus(m) {
     line.firstChild.setAttribute("aria-hidden", "true");
     state.tools.set(m.callId, line);
     addPart(line);
+    const read = readingLabel(m.title);
+    if (read) addOutgoingReading(read);
   }
   line.className = `tool ${m.status}`;
   line.children[0].textContent = TOOL_ICON[m.status];
@@ -761,10 +766,33 @@ function turnDone(m) {
 
 function setRunning(r) {
   state.running = r;
+  if (!r) hideOutgoing();
   $("send").hidden = r;
   $("stop").hidden = !r;
   updateSendEnabled();
   renderProviders(); // the other providers lock while a reply is on its way
+}
+
+// ---- what leaves your computer: one line above the composer while the turn runs ----
+let outgoing = null; // { provider, parts, extra } from the message being sent until the turn ends
+function renderOutgoing() {
+  const line = $("outgoing");
+  if (!line) return;
+  line.textContent = outgoing ? describeOutgoing(outgoing) : "";
+  line.hidden = !outgoing;
+}
+function showOutgoing(provider, parts) {
+  outgoing = { provider, parts, extra: [] };
+  renderOutgoing();
+}
+function addOutgoingReading(label) {
+  if (!outgoing || outgoing.extra.includes(label)) return;
+  outgoing.extra.push(label);
+  renderOutgoing();
+}
+function hideOutgoing() {
+  outgoing = null;
+  renderOutgoing();
 }
 
 function updateSendEnabled() {
@@ -1074,6 +1102,7 @@ async function openChat(chat) {
   state.sessionConfigApplied = false;
   state.docUrl = chat.docUrl || null;
   state.resuming = true;
+  resetFrameGate();
   setReadOnly(false);
   clearAttachments();
   renderProviders();
@@ -1163,6 +1192,7 @@ function newChat() {
   state.sessionConfigApplied = false;
   state.docUrl = null;
   state.resuming = false;
+  resetFrameGate();
   setReadOnly(false);
   clearAttachments();
   renderSettings();
@@ -1274,6 +1304,7 @@ function onMessage(m) {
       if (m.provider !== state.provider || state.sessionId) { send({ type: "close_session", sessionId: m.sessionId }); break; }
       state.sessionId = m.sessionId;
       state.sessionPending = false;
+      resetFrameGate();
       state.promptCapabilities = m.promptCapabilities || { image: true, audio: false, embeddedContext: true };
       state.sessionConfigApplied = false;
       state.resuming = false; state.autoRestore = false;
@@ -2127,6 +2158,10 @@ if (attachBtn && fileInput) {
 let localScreenStream = null;
 let localVideo = null;
 let isSharingScreen = false;
+// Thumbnail of the last screen frame sent in this chat; null means the next frame is always attached.
+let lastFrameThumb = null;
+function resetFrameGate() { lastFrameThumb = null; }
+const SCREEN_UNCHANGED_NOTE = "Shared screen unchanged since the last image.";
 
 function updateShareCapabilities() {
   const shareBtn = $("share-screen-btn");
@@ -2156,6 +2191,7 @@ function updateShareCapabilities() {
 
 function setSharingScreenActive(active) {
   isSharingScreen = active;
+  resetFrameGate(); // the first message of every share starts with a frame
   const bar = $("sharing-bar");
   if (bar) bar.hidden = !active;
   updateShareCapabilities();
@@ -2224,6 +2260,35 @@ function stopScreenShare() {
   setSharingScreenActive(false);
 }
 
+// 32x18 grayscale thumbnail of whatever drawImage accepts (the video, a canvas, a decoded JPEG).
+function frameThumb(source) {
+  const canvas = document.createElement("canvas");
+  canvas.width = FRAME_THUMB_WIDTH;
+  canvas.height = FRAME_THUMB_HEIGHT;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return null;
+  ctx.drawImage(source, 0, 0, FRAME_THUMB_WIDTH, FRAME_THUMB_HEIGHT);
+  const { data } = ctx.getImageData(0, 0, FRAME_THUMB_WIDTH, FRAME_THUMB_HEIGHT);
+  const gray = new Uint8ClampedArray(FRAME_THUMB_WIDTH * FRAME_THUMB_HEIGHT);
+  for (let i = 0; i < gray.length; i++) {
+    const p = i * 4;
+    gray[i] = (data[p] * 299 + data[p + 1] * 587 + data[p + 2] * 114) / 1000;
+  }
+  return gray;
+}
+
+async function thumbOfJpeg(base64) {
+  try {
+    const bitmap = await createImageBitmap(await (await fetch(`data:image/jpeg;base64,${base64}`)).blob());
+    const thumb = frameThumb(bitmap);
+    bitmap.close?.();
+    return thumb;
+  } catch {
+    return null; // no thumbnail: the frame is sent every time
+  }
+}
+
+// Returns { attachment, thumb } or null: thumb is null when it could not be taken.
 async function captureScreenFrame() {
   if (localVideo && localVideo.videoWidth > 0) {
     const longest = Math.max(localVideo.videoWidth, localVideo.videoHeight);
@@ -2238,10 +2303,13 @@ async function captureScreenFrame() {
     const dataUrl = canvas.toDataURL("image/jpeg", 0.8);
     const comma = dataUrl.indexOf(",");
     return {
-      kind: "image",
-      name: "screen.jpg",
-      mimeType: "image/jpeg",
-      data: comma >= 0 ? dataUrl.slice(comma + 1) : dataUrl,
+      attachment: {
+        kind: "image",
+        name: "screen.jpg",
+        mimeType: "image/jpeg",
+        data: comma >= 0 ? dataUrl.slice(comma + 1) : dataUrl,
+      },
+      thumb: frameThumb(canvas),
     };
   }
   if (!isMock && globalThis.chrome?.runtime?.sendMessage) {
@@ -2249,10 +2317,13 @@ async function captureScreenFrame() {
       const resp = await chrome.runtime.sendMessage({ type: "capture_frame" });
       if (resp?.ok && resp.data) {
         return {
-          kind: "image",
-          name: "screen.jpg",
-          mimeType: "image/jpeg",
-          data: resp.data,
+          attachment: {
+            kind: "image",
+            name: "screen.jpg",
+            mimeType: "image/jpeg",
+            data: resp.data,
+          },
+          thumb: await thumbOfJpeg(resp.data),
         };
       }
     } catch {}
@@ -2305,12 +2376,22 @@ async function submit() {
       return;
     }
   }
+  const fileAtts = processed.slice(); // before the screen frame and the active view are added
 
+  let screenSent = false, screenUnchanged = false;
   if (isSharingScreen) {
     try {
-      const screenAtt = await captureScreenFrame();
-      if (screenAtt) {
-        processed.push(screenAtt);
+      const frame = await captureScreenFrame();
+      if (frame) {
+        // Only a frame whose screen differs from the last one sent in this chat is worth sending.
+        const diff = lastFrameThumb && frame.thumb ? frameDiff(frame.thumb, lastFrameThumb) : Infinity;
+        if (diff < FRAME_DIFF_THRESHOLD) {
+          screenUnchanged = true;
+        } else {
+          processed.push(frame.attachment);
+          screenSent = true;
+          lastFrameThumb = frame.thumb ?? null;
+        }
       }
     } catch (e) {
       console.warn("Failed to capture screen frame:", e);
@@ -2321,6 +2402,17 @@ async function submit() {
   if (view?.attachment) processed.push(view.attachment);
 
   const quote = state.selection?.text;
+
+  // What this message takes with it, shown above the composer while the turn runs.
+  const outgoingParts = [];
+  if (text) outgoingParts.push("your message");
+  for (const tab of [...state.chips.values()].slice(0, 3)) outgoingParts.push(`page text of ${JSON.stringify(tab.title ?? "")}`);
+  if (quote) outgoingParts.push("the quoted passage");
+  const files = fileKinds(fileAtts);
+  if (files) outgoingParts.push(files);
+  if (screenSent) outgoingParts.push("1 screen image");
+  else if (screenUnchanged) outgoingParts.push("screen unchanged");
+  if (view?.attachment) outgoingParts.push("a screenshot of the page you are viewing");
   if (state.currentChat) {
     const isFirstUserMsg = !state.currentChat.messages.some((m) => m.role === "user");
     if (isFirstUserMsg && text) {
@@ -2338,6 +2430,7 @@ async function submit() {
   }
 
   addUser(text, processed, quote, state.currentChat ? state.currentChat.messages.length - 1 : undefined);
+  showOutgoing(state.provider, outgoingParts);
   setRunning(true);
 
   const msg = { type: "prompt", text: view?.attachment ? `${text}\n\n(${view.note})` : text };
@@ -2359,6 +2452,7 @@ async function submit() {
     msg.tabs = [...state.chips.values()].map((t) => ({ id: t.id, title: t.title, url: t.url }));
   }
   if (processed.length > 0) msg.attachments = processed;
+  if (screenUnchanged) msg.text = `${msg.text}\n\n(${SCREEN_UNCHANGED_NOTE})`;
   // "" once a chat has had styles tells the helper they were turned off.
   if (state.currentChat?.styles) msg.instructions = chatStyles().map((id) => STYLE_TEXT.get(id).instructions).join("\n\n");
   state.queued = msg;

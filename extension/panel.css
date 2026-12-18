@@ -428,6 +428,8 @@ details.thinking div { white-space: pre-wrap; margin-top: 4px; padding-left: 8px
 #styles li button { border: 0; background: none; color: inherit; padding: 0 6px; min-height: 24px; min-width: 24px; }
 #tab-note { margin: 0; font-size: 13px; color: var(--muted); }
 #tab-note:empty { display: none; }
+#outgoing { margin: 0; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+#outgoing[hidden] { display: none; }
 .msg.notice { color: var(--muted); font-size: 13px; }
 #chips li { display: inline-flex; align-items: center; max-width: 100%; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 0 2px 0 8px; }
 #chips li span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 200px; }
