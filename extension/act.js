@@ -221,6 +221,7 @@ export async function actionTool(tool, args = {}) {
   if (!res?.ok) throw new Error(res?.error || "The page did not answer.");
   const out = { done: describeAction({ tool, ...info, text: args.text, submit: spec.submit, direction: args.direction }) };
   if (res.scrollY !== undefined) Object.assign(out, { scrollY: res.scrollY, atBottom: res.atBottom });
+  out.acted = { role: info.role, name: info.name, url: info.url }; // the panel saves steps as a routine by these (routines.js)
   return out;
 }
 
@@ -228,6 +229,14 @@ async function clearMarks(tabIds) {
   for (const id of tabIds) {
     try { await chrome.scripting.executeScript({ target: { tabId: id }, func: () => globalThis.__aispGuideClear?.() }); } catch { /* the tab is gone or not scriptable */ }
   }
+}
+
+/** Hands taken-over tabs back: the user's next message does this, and so does a routine they start (panel-routines.js). */
+export async function endTakeover() {
+  const s = await readState();
+  for (const id of s.taken) chrome.scripting.executeScript({ target: { tabId: id }, func: clearTakeover }).catch(() => {});
+  s.taken.clear();
+  await writeState(s);
 }
 
 // The user's next message ends a take-over; Stop and Esc twice clear the marks the AI drew.
@@ -239,11 +248,7 @@ if (globalThis.chrome?.runtime?.onMessage && typeof document === "undefined") { 
     } else if (msg?.type === "aisp_esc2") {
       chrome.runtime.sendMessage({ type: "act_stop" }).catch(() => {}); // the panel stops its turn
     } else if (msg?.type === "aisp_new_prompt") {
-      void readState().then(async (s) => {
-        for (const id of s.taken) chrome.scripting.executeScript({ target: { tabId: id }, func: clearTakeover }).catch(() => {});
-        s.taken.clear();
-        await writeState(s);
-      });
+      void endTakeover();
     } else if (msg?.type === "aisp_stop_marks") {
       void readState().then((s) => clearMarks(s.driven));
     }

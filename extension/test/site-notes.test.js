@@ -12,6 +12,8 @@ import {
   matchingSiteNotesForTabs,
   formatSiteNoteBlock,
   formatSiteNotesPromptPrefix,
+  splitSiteLessons,
+  addSiteLessons,
 } from "../site-notes.js";
 
 function memorySyncStorage(initial = {}) {
@@ -133,4 +135,28 @@ test("matchingSiteNotesForTabs deduplicates by matched host and formats prompt b
     formatSiteNotesPromptPrefix(matched),
     "Notes from the user for example.edu:\nBe concise\n\nNotes from the user for example.com:\nCite links",
   );
+});
+
+test("splitSiteLessons takes the site-lessons block out of an answer and keeps at most three lines", () => {
+  const answer = "Done: the form is filled in.\n\n```site-lessons\n- The Send button stays disabled until a subject is entered.\n\n2. Next opens a second page.\n* Search needs Enter.\nA fourth one.\n```\n";
+  assert.deepEqual(splitSiteLessons(answer), {
+    text: "Done: the form is filled in.",
+    lessons: ["The Send button stays disabled until a subject is entered.", "Next opens a second page.", "Search needs Enter."],
+  });
+  assert.deepEqual(splitSiteLessons("Before\n~~~~ site-lessons \nOne\n~~~~\nAfter"), { text: "Before\nAfter", lessons: ["One"] });
+  assert.deepEqual(splitSiteLessons("Cut short\n```site-lessons\nUnclosed lesson"), { text: "Cut short", lessons: ["Unclosed lesson"] }, "an unclosed block runs to the end");
+  const plain = "Code:\n```js\nsite-lessons()\n```\n";
+  assert.deepEqual(splitSiteLessons(plain), { text: plain, lessons: [] }, "other code blocks and text stay exactly as they were");
+  assert.deepEqual(splitSiteLessons(undefined), { text: "", lessons: [] });
+});
+
+test("addSiteLessons adds lines to the site's note, skips ones it has, and refuses to pass the length cap", async () => {
+  const storage = memorySyncStorage({ [`${SITE_NOTE_PREFIX}mail.example.com`]: { host: "mail.example.com", note: "Use the work account." } });
+  await addSiteLessons("Mail.Example.com", ["Next opens a second page.", "Use the work account."], storage);
+  assert.equal(storage.data[`${SITE_NOTE_PREFIX}mail.example.com`].note, "Use the work account.\nNext opens a second page.");
+  await addSiteLessons("new.example.com", ["Search needs Enter."], storage);
+  assert.equal(storage.data[`${SITE_NOTE_PREFIX}new.example.com`].note, "Search needs Enter.");
+  await assert.rejects(addSiteLessons("new.example.com", ["x".repeat(MAX_SITE_NOTE_CHARS)], storage), /would be longer than 1000 characters/);
+  assert.equal(storage.data[`${SITE_NOTE_PREFIX}new.example.com`].note, "Search needs Enter.", "nothing saved when it would not fit");
+  await assert.rejects(addSiteLessons("https://bad", ["x"], storage), /host name/);
 });

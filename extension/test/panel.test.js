@@ -8,13 +8,14 @@ import { renderMarkdown, safeUrl, mathReady } from "../markdown.js";
 import { frameDiff, FRAME_DIFF_THRESHOLD, FRAME_THUMB_WIDTH, FRAME_THUMB_HEIGHT } from "../frame-gate.js";
 import { describeOutgoing, fileKinds, readingLabel } from "../outgoing.js";
 import { createVoiceController } from "../voice.js";
-import { hostFromUrl, readSiteNotes, matchingSiteNotesForTabs, formatSiteNotesPromptPrefix } from "../site-notes.js";
+import { hostFromUrl, readSiteNotes, matchingSiteNotesForTabs, formatSiteNotesPromptPrefix, splitSiteLessons } from "../site-notes.js";
+import { createRoutinesUi } from "../panel-routines.js";
 import { isMemoryEnabled, readMemory, addRecentTask, formatMemoryBlock } from "../memory.js";
 import { createExternalReadNotice } from "../external-notice.js";
 await mathReady;
 
 const source = (await readFile(new URL("../panel.js", import.meta.url), "utf8")).replace(/^import .*$/gm, "");
-async function harness({ saved = {}, sync, get, set, render = renderMarkdown, post, query, tabs = [], scripting, dom, protocol = "https:" } = {}) {
+async function harness({ saved = {}, sync, get, set, render = renderMarkdown, post, query, tabs = [], scripting, dom, protocol = "https:", tools } = {}) {
   const document = createDocument();
   globalThis.document = document;
   const sent = [], reads = [], writes = [], timers = new Map(), listeners = new Set();
@@ -46,13 +47,14 @@ async function harness({ saved = {}, sync, get, set, render = renderMarkdown, po
       },
     },
   };
-  const api = await vm.runInNewContext(`(async () => { ${source}\nreturn { state, onMessage, appendDelta, renderDirty, turnDone, newChat, openChat, prewarm, flushQueued, handleDocumentReady, importChats, saveConfigs, getSavedConfigs, setRunning, transcript, chatMarkdown, submit, flushConfig: () => configQueue, watchPdf, setSharingScreenActive, setLocalVideo: (v) => { localVideo = v; }, frameGate: () => lastFrameThumb, refreshSiteNotes, renderChips }; })()`, {
+  const api = await vm.runInNewContext(`(async () => { ${source}\nreturn { state, onMessage, appendDelta, renderDirty, turnDone, newChat, openChat, prewarm, flushQueued, handleDocumentReady, importChats, saveConfigs, getSavedConfigs, setRunning, transcript, chatMarkdown, submit, flushConfig: () => configQueue, watchPdf, setSharingScreenActive, setLocalVideo: (v) => { localVideo = v; }, frameGate: () => lastFrameThumb, refreshSiteNotes, renderChips, routinesUi }; })()`, {
     chrome, document, console, renderMarkdown: render, safeUrl, mathReady, createVoiceController, createExternalReadNotice, tabShowsVisualMedia: async () => false, URLSearchParams, Blob,
     frameDiff, FRAME_DIFF_THRESHOLD, FRAME_THUMB_WIDTH, FRAME_THUMB_HEIGHT, describeOutgoing, fileKinds, readingLabel,
     hostFromUrl,
     readSiteNotes: () => readSiteNotes(chrome.storage.sync),
     matchingSiteNotesForTabs,
     formatSiteNotesPromptPrefix,
+    splitSiteLessons, createRoutinesUi, executeTool: async (tool, args) => tools(tool, args), endTakeover: async () => {},
     isMemoryEnabled: () => isMemoryEnabled(chrome.storage.sync),
     readMemory: () => readMemory(chrome.storage.local),
     addRecentTask: (text, opts) => addRecentTask(text, { ...opts, local: chrome.storage.local, sync: chrome.storage.sync }),
@@ -65,7 +67,7 @@ async function harness({ saved = {}, sync, get, set, render = renderMarkdown, po
     setTimeout: (fn, ms) => { timers.set(++timerId, { fn, ms }); return timerId; },
     clearTimeout: id => timers.delete(id),
   });
-  return { ...api, document, sent, reads, writes, timers, saved, listeners };
+  return { ...api, document, sent, reads, writes, timers, saved, listeners, chrome };
 }
 
 function config(sessionId, model = "default", effort = "medium", mode = "chat") {
@@ -876,4 +878,136 @@ test("external_read shows a notice during the call and hides it 5 seconds after 
   assert.ok(nextTimer);
   nextTimer.fn();
   assert.equal(bar.hidden, true);
+});
+
+// ---- routines and site lessons (panel-routines.js runs outside the panel's sandbox, so it sees chrome through globalThis) ----
+const findNode = (node, pred) => (pred(node) ? node : node.childNodes.map((c) => findNode(c, pred)).find(Boolean));
+const byText = (node, text) => findNode(node, (n) => n.onclick && n.textContent === text); // a button
+const PAGE = "https://mail.example.com/compose";
+const turnThatActed = (h, text) => {
+  h.newChat();
+  h.state.sessionId = "s1";
+  h.onMessage({ type: "tool_done", sessionId: "s1", tool: "get_accessibility_tree", args: {}, result: [{ ref: "1", role: "textbox", name: "Subject" }, { ref: "2", role: "button", name: "Send" }] });
+  h.onMessage({ type: "tool_done", sessionId: "s1", tool: "type", args: { ref: "1", text: "Hi" }, result: { done: "Type", acted: { role: "textbox", name: "Subject", url: PAGE } } });
+  h.onMessage({ type: "tool_done", sessionId: "s1", tool: "click", args: { ref: "2" }, result: { done: "Click", acted: { role: "button", name: "Send", url: PAGE } } });
+  h.onMessage({ type: "tool_done", sessionId: "old", tool: "click", args: { ref: "9" }, result: { done: "Click", acted: { role: "button", name: "Other", url: PAGE } } });
+  h.onMessage({ type: "text_delta", sessionId: "s1", text });
+  h.onMessage({ type: "turn_done", sessionId: "s1", stopReason: "end_turn" });
+};
+
+test("a turn in which the AI acted offers to save its steps as a routine, which the / picker lists under its own heading", async () => {
+  const h = await harness();
+  globalThis.chrome = h.chrome;
+  turnThatActed(h, "Sent.");
+  await settle();
+  const messages = h.document.getElementById("messages");
+  byText(messages, "Save these steps as a routine").onclick();
+  const form = messages.querySelector(".routine-form");
+  assert.match(form.textContent, /Type "Hi" into the textbox "Subject" on mail\.example\.com\/compose.*Click the button "Send" on mail\.example\.com\/compose/);
+  assert.doesNotMatch(form.textContent, /Other/, "a call from another chat's session is not recorded");
+  form.querySelector(".remember-input").value = "Say hi";
+  await byText(form, "Save").onclick();
+  assert.deepEqual(h.saved.routines.map((r) => [r.name, r.steps.map((s) => s.tool)]), [["Say hi", ["type", "click"]]]);
+  assert.match(messages.textContent, /Saved "Say hi"\. Type \/ to run it\./);
+
+  const input = h.document.getElementById("input");
+  input.setSelectionRange = () => {};
+  input.value = "/say";
+  input.selectionStart = 4;
+  input.listeners.get("input")();
+  await settle();
+  const list = h.document.getElementById("mentions");
+  assert.deepEqual(list.childNodes.map((li) => [li.textContent, li.attributes.get("role")]), [["Routines", "presentation"], ["Say hiRoutine · 2 steps", "option"]]);
+  list.childNodes[1].onclick(); // not in Act mode: it says how to turn it on and does nothing
+  await settle();
+  assert.equal(input.value, "");
+  assert.match(messages.textContent, /Routines run only in Act mode\. Turn on Act in the extension's options/);
+});
+
+test("a site-lessons block is kept out of the answer, its history and export, and offered as notes for the site", async () => {
+  const sync = {};
+  const h = await harness({ sync });
+  globalThis.chrome = h.chrome;
+  turnThatActed(h, "Sent.\n\n```site-lessons\nSend is under the Subject field.\nThe page reloads after sending.\n```\n");
+  await settle();
+  const messages = h.document.getElementById("messages");
+  assert.doesNotMatch(messages.querySelector(".md").textContent, /site-lessons|reloads/);
+  assert.equal(h.state.currentChat.messages.at(-1).text, "Sent.");
+  assert.doesNotMatch(h.chatMarkdown(h.state.currentChat), /site-lessons/);
+  const card = messages.querySelector(".lessons");
+  assert.equal(card.attributes.get("aria-label"), "Save as notes for mail.example.com?");
+  const boxes = [];
+  findNode(card, (n) => { if (n.type === "checkbox") boxes.push(n); return false; });
+  assert.deepEqual(boxes.map((b) => b.checked), [true, true]);
+  boxes[1].checked = false;
+  await byText(card, "Save").onclick();
+  assert.deepEqual(sync["sitenote:mail.example.com"], { host: "mail.example.com", note: "Send is under the Subject field." });
+  assert.match(card.textContent, /Saved as notes for mail\.example\.com\./);
+});
+
+test("replaying a routine runs each step through the gate; an irreversible one waits for a real click, and Stop ends it", async () => {
+  const calls = [];
+  const tools = async (tool, args) => {
+    calls.push([tool, args]);
+    if (tool === "get_accessibility_tree") return [{ ref: "7", role: "textbox", name: "Subject" }, { ref: "8", role: "button", name: "Send" }];
+    if (tool === "describe_action") return args.tool === "click" ? { summary: 'Click "Send" on mail.example.com', risk: "irreversible", reason: "It submits a form." } : { summary: "Type", risk: "low" };
+    return { done: tool };
+  };
+  const h = await harness({ sync: { agentMode: "act" }, tabs: [{ id: 5, url: `${PAGE}?x=1`, status: "complete" }], tools });
+  globalThis.chrome = h.chrome;
+  h.chrome.tabs.get = async (id) => ({ id, url: `${PAGE}?x=1`, status: "complete" });
+  const routine = { name: "Say hi", steps: [
+    { tool: "type", page: PAGE, target: { role: "textbox", name: "Subject" }, text: "Hi" },
+    { tool: "click", page: PAGE, target: { role: "button", name: "Send" } },
+  ] };
+  const messages = h.document.getElementById("messages");
+  let run = h.routinesUi.play(routine);
+  await new Promise((r) => setTimeout(r, 400));
+  await settle();
+  assert.deepEqual(calls.filter(([t]) => t === "type").map(([, a]) => a), [{ tabId: 5, ref: "7", expect: { role: "textbox", name: "Subject" }, text: "Hi", submit: false }]);
+  assert.equal(h.state.running, true, "Stop shows while a routine runs");
+  const card = findNode(messages, (n) => n.attributes?.get("aria-label") === "Permission request");
+  assert.match(card.textContent, /Click "Send" on mail\.example\.com.*Can't be undone/);
+  byText(card, "Allow").onclick({ isTrusted: false }); // a script's click does not allow
+  byText(card, "Allow").onclick();
+  await settle();
+  assert.equal(calls.filter(([t]) => t === "click").length, 0);
+  h.document.getElementById("stop").onclick();
+  await run;
+  assert.equal(calls.filter(([t]) => t === "click").length, 0);
+  assert.equal(h.state.running, false);
+  assert.match(messages.textContent, /Stopped\.$/);
+
+  calls.length = 0;
+  run = h.routinesUi.play(routine);
+  await new Promise((r) => setTimeout(r, 400));
+  await settle();
+  const cards = [];
+  findNode(messages, (n) => { if (n.attributes?.get("aria-label") === "Permission request") cards.push(n); return false; });
+  byText(cards.at(-1), "Allow").onclick({ isTrusted: true });
+  await run;
+  assert.deepEqual(calls.filter(([t]) => t === "click").map(([, a]) => a), [{ tabId: 5, ref: "8", expect: { role: "button", name: "Send" } }]);
+  assert.match(messages.textContent, /Step 2 of 2: Click the button "Send".*Done\.$/);
+});
+
+test("a step whose element is gone hands the rest of the routine to the AI as a chat message", async () => {
+  const tools = async (tool, args) => {
+    if (tool === "get_accessibility_tree") return [{ ref: "7", role: "textbox", name: "Subject" }];
+    if (tool === "describe_action") return { summary: args.tool, risk: "low" };
+    return { done: tool };
+  };
+  const h = await harness({ sync: { agentMode: "act" }, tabs: [{ id: 5, url: PAGE, status: "complete" }], tools });
+  globalThis.chrome = h.chrome;
+  h.chrome.tabs.get = async (id) => ({ id, url: PAGE, status: "complete" });
+  h.newChat();
+  h.state.sessionId = "s1";
+  h.state.sessionPending = false;
+  await h.routinesUi.play({ name: "Say hi", steps: [
+    { tool: "type", page: PAGE, target: { role: "textbox", name: "Subject" }, text: "Hi" },
+    { tool: "click", page: PAGE, target: { role: "button", name: "Send" } },
+  ] });
+  await settle();
+  const sent = h.sent.find((m) => m.type === "prompt")?.text ?? h.state.queued?.text;
+  assert.match(sent, /^Continue this routine from step 2 of 2 on https:\/\/mail\.example\.com\/compose:\n2\. Click the button "Send" on mail\.example\.com\/compose\nStep 2 stopped here: the button "Send" was not found\.$/m);
+  assert.match(h.document.getElementById("messages").textContent, /Step 2 could not be done: the button "Send" was not found\. The AI takes over from here\./);
 });

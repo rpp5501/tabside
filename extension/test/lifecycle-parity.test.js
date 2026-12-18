@@ -7,6 +7,8 @@ import { renderMarkdown, safeUrl, mathReady } from "../markdown.js";
 import { frameDiff, FRAME_DIFF_THRESHOLD, FRAME_THUMB_WIDTH, FRAME_THUMB_HEIGHT } from "../frame-gate.js";
 import { describeOutgoing, fileKinds, readingLabel } from "../outgoing.js";
 import { createVoiceController } from "../voice.js";
+import { splitSiteLessons } from "../site-notes.js";
+import { createRoutinesUi } from "../panel-routines.js";
 await mathReady;
 
 const source = (await readFile(new URL("../panel.js", import.meta.url), "utf8")).replace(/^import .*$/gm, "");
@@ -33,6 +35,7 @@ async function panel(extra = {}) {
     hostFromUrl: () => "", readSiteNotes: async () => [], matchingSiteNotesForTabs: () => [], formatSiteNotesPromptPrefix: () => "",
     isMemoryEnabled: async () => false, readMemory: async () => ({}), addRecentTask: async () => {}, formatMemoryBlock: () => "",
     createSiteNoteEditor: () => ({ open() {}, close() {} }), openRememberForm: () => {},
+    splitSiteLessons, createRoutinesUi, executeTool: async () => { throw new Error("no tools here"); }, endTakeover: async () => {},
     addEventListener() {}, location: { search: "" }, window: { addEventListener() {} },
     setTimeout: (fn, ms) => { timers.set(++timer, { fn, ms }); return timer; },
     clearTimeout: id => timers.delete(id),

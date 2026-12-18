@@ -1,5 +1,6 @@
 // AI Side Panel - Settings Controller
 import { readSkills, saveCustomSkill, deleteCustomSkill, setBuiltinHidden } from "./skills.js";
+import { readRoutines, deleteRoutine } from "./routines.js";
 import { VOICE_DEFAULTS, sortVoices, formatVoiceLabel } from "./voice.js";
 import { initSiteNotesOptions, initMemoryOptions } from "./options-site-memory.js";
 import { initExternalMcpOptions } from "./external-mcp-options.js";
@@ -243,6 +244,16 @@ async function initSkills() {
           button("Delete", `Delete ${s.name}`, () => { if (editing === s.id) reset(); run(() => deleteCustomSkill(s.id)); }),
         );
       }
+      return li;
+    }), ...(await readRoutines()).map((r) => { // saved from the panel after the AI acted; here they can only be deleted
+      const li = document.createElement("li");
+      const name = document.createElement("span");
+      name.className = "skill-name";
+      name.textContent = r.name;
+      const tag = document.createElement("span");
+      tag.className = "tag";
+      tag.textContent = `Routine · ${r.steps.length} step${r.steps.length === 1 ? "" : "s"}`;
+      li.append(name, tag, button("Delete", `Delete routine ${r.name}`, () => run(() => deleteRoutine(r.id))));
       return li;
     }));
   }

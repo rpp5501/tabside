@@ -147,3 +147,36 @@ export function formatSiteNoteBlock({ host, note }) {
 export function formatSiteNotesPromptPrefix(entries) {
   return (entries ?? []).map(formatSiteNoteBlock).join("\n\n");
 }
+
+// After acting on a site the agent may end its answer with a fenced "site-lessons" block (helper/src/guide.ts).
+// The panel takes it out of the answer and offers the lines as notes for that site; nothing is saved without a click.
+export const MAX_SITE_LESSONS = 3;
+const LESSON_CHARS = 300;
+const LESSONS_RE = /^[ \t]*(`{3,}|~{3,})[ \t]*site-lessons[ \t]*\r?\n([\s\S]*?)(?:^[ \t]*\1[ \t]*(?:\r?\n|$)|(?![\s\S]))/gm; // an unclosed block runs to the end
+
+/** Returns { text: the answer without its site-lessons block, lessons: at most three lines from it }. */
+export function splitSiteLessons(raw) {
+  const lessons = [];
+  let found = false;
+  const text = String(raw ?? "").replace(LESSONS_RE, (_, fence, body) => {
+    found = true;
+    for (const line of body.split("\n")) {
+      const lesson = line.replace(/^\s*(?:[-*•]|\d+[.)])\s+/, "").trim();
+      if (lesson && lessons.length < MAX_SITE_LESSONS) lessons.push(lesson.slice(0, LESSON_CHARS));
+    }
+    return "";
+  });
+  return { text: found ? text.trimEnd() : text, lessons };
+}
+
+/** Adds lessons to the site's note, one per line, skipping lines it already has. Throws rather than cut the note short. */
+export async function addSiteLessons(host, lessons, storage = syncStore()) {
+  const check = validateSiteHost(host);
+  if (!check.ok) throw new Error(check.error);
+  const key = SITE_NOTE_PREFIX + check.host;
+  const old = normalizeSiteNoteText((await storage.get([key]))?.[key]?.note);
+  const have = new Set(old.split("\n").map((l) => l.trim()));
+  const note = [old, ...lessons.map((l) => String(l).trim()).filter((l) => l && !have.has(l))].filter(Boolean).join("\n");
+  if (note.length > MAX_SITE_NOTE_CHARS) throw new Error(`Not saved: the note for ${check.host} would be longer than ${MAX_SITE_NOTE_CHARS} characters. Shorten it in Options first.`);
+  return saveSiteNote({ host: check.host, note }, storage);
+}
