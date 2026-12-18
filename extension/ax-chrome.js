@@ -34,8 +34,7 @@ export function chromeAxByRef(nodes, backendByRef) {
 function tagInPage(nonce, refs) {
   for (const el of document.querySelectorAll("[data-aisp-tmp]")) el.removeAttribute("data-aisp-tmp");
   for (const ref of refs ?? []) {
-    const el = globalThis.__aispRefEl?.(ref) ?? document.querySelector('[data-aisp-ref="' + CSS.escape(ref) + '"]');
-    el?.setAttribute("data-aisp-tmp", nonce + ":" + ref);
+    globalThis.__aispRefEl?.(ref)?.setAttribute("data-aisp-tmp", nonce + ":" + ref);
   }
 }
 

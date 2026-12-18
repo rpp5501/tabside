@@ -43,7 +43,7 @@ const jumpBtn = $("jump-latest");
 
 // ---- safe markdown -> DOM ----
 import { renderMarkdown, safeUrl, mathReady } from "./markdown.js";
-import { tabShowsVisualMedia } from "./tools.js";
+import { tabShowsVisualMedia, screenshot } from "./tools.js";
 import { frameDiff, FRAME_DIFF_THRESHOLD, FRAME_THUMB_WIDTH, FRAME_THUMB_HEIGHT } from "./frame-gate.js";
 import { describeOutgoing, fileKinds, readingLabel } from "./outgoing.js";
 import { createVoiceController } from "./voice.js";
@@ -2683,9 +2683,8 @@ async function captureActiveView() {
       }).catch(() => {});
     }
     if (state.promptCapabilities?.image === false) return { page };
-    const dataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, { format: "jpeg", quality: 70 });
-    const shot = await shrinkImage(new File([await (await fetch(dataUrl)).blob()], name, { type: "image/jpeg" }));
-    return { page, note, attachment: { kind: "image", name, mimeType: "image/jpeg", data: await readFileAsBase64(shot) } };
+    const shot = await screenshot({ tabId: tab.id }); // as the screenshot tool: without our boxes, secret fields painted over
+    return { page, note, attachment: { kind: "image", name, mimeType: shot.mimeType, data: shot.data } };
   } catch {
     return null; // e.g. file:// without "Allow access to file URLs"
   }
