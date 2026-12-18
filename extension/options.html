@@ -49,6 +49,42 @@
           </select>
         </div>
       </section>
+
+      <section class="settings-section" aria-labelledby="mode-title">
+        <h2 class="section-title" id="mode-title">What the AI may do in your tabs</h2>
+        <p class="setting-hint">Applies to tabs you share with the chat. Guide is the default. In Act mode you approve every step, and pressing Esc twice, or clicking in the page yourself, stops the AI.</p>
+        <fieldset class="mode-group">
+          <legend class="sr-only">AI mode</legend>
+          <div class="setting-item setting-checkbox">
+            <input type="radio" id="mode-read" name="agentMode" value="read">
+            <div class="setting-content">
+              <label for="mode-read" class="setting-label">Look only</label>
+              <p class="setting-hint">The AI can read the pages you share. It cannot point at anything or act.</p>
+            </div>
+          </div>
+          <div class="setting-item setting-checkbox">
+            <input type="radio" id="mode-guide" name="agentMode" value="guide">
+            <div class="setting-content">
+              <label for="mode-guide" class="setting-label">Guide (default)</label>
+              <p class="setting-hint">The AI can read the pages you share and point at things on them. It never clicks or types.</p>
+            </div>
+          </div>
+          <div class="setting-item setting-checkbox">
+            <input type="radio" id="mode-dryrun" name="agentMode" value="dryrun">
+            <div class="setting-content">
+              <label for="mode-dryrun" class="setting-label">Dry run</label>
+              <p class="setting-hint">The AI shows what it would click or type by marking it on the page, but nothing is done.</p>
+            </div>
+          </div>
+          <div class="setting-item setting-checkbox">
+            <input type="radio" id="mode-act" name="agentMode" value="act">
+            <div class="setting-content">
+              <label for="mode-act" class="setting-label">Act</label>
+              <p class="setting-hint">The AI can click, type and open pages in tabs you share. You approve every step. It never types into password, card or code fields, and never acts on browser pages.</p>
+            </div>
+          </div>
+        </fieldset>
+      </section>
     </form>
 
     <section class="settings-section skills" aria-labelledby="skills-title">

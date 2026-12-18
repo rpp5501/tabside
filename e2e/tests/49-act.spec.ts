@@ -1,0 +1,188 @@
+// Acting in tabs (after Freefall): modes from look-only to act, a safety gate, Esc twice, and "your input wins".
+import { test, expect, type Ext, type Panel } from "../fixtures";
+
+const setup = (agentMode: string) => ({ setup: { flags: {}, config: {}, sync: { agentMode }, noHost: false, args: [] } });
+const lastResult = (ext: Ext, tool: string) => {
+  const call = ext.nm("tool_call", "out").filter(r => r.msg.tool === tool).at(-1)!;
+  return ext.nm("tool_result", "in").find(r => r.msg.callId === call.msg.callId)!.msg;
+};
+const counts = (page: import("@playwright/test").Page) => page.evaluate(() =>
+  ["clicks", "inputs", "sent"].map(id => document.getElementById(id)!.textContent).concat((document.getElementById("subject") as HTMLInputElement).value, (document.getElementById("pw") as HTMLInputElement).value));
+
+async function setUp(ext: Ext) {
+  const page = await ext.openTab("/site/act.html");
+  const panel = await ext.openPanel({ over: page });
+  await panel.ready();
+  await panel.askTimed("look #mcp:get_accessibility_tree:{}");
+  const tree = lastResult(ext, "get_accessibility_tree").result as { ref: string; name: string; role: string }[];
+  const ref = (name: string) => tree.find(e => e.name === name)!.ref;
+  return { page, panel, ref };
+}
+/** Asks for an action the way a real agent does (permission first), answers the card, returns the reply. */
+async function act(panel: Panel, tool: string, args: object, decision: "Allow" | "Deny") {
+  await panel.ask(`#act:${tool}:${JSON.stringify(args)}`);
+  const button = panel.page.locator(".perm button:not([disabled])", { hasText: decision });
+  await expect(button).toHaveCount(1);
+  await panel.press(button);
+  return panel.answer();
+}
+
+test.describe("guide mode (the default)", () => {
+  test("action tools are not offered and are refused when called", async ({ ext }) => {
+    const { panel, ref } = await setUp(ext);
+    expect(ext.agent("mcp/tools").at(-1)!.tools).toContain("highlight_elements");
+    for (const t of ["navigate", "click", "type", "scroll"]) expect(ext.agent("mcp/tools").at(-1)!.tools).not.toContain(t);
+    expect((await panel.askTimed(`#mcp:click:{"ref":"${ref("Send")}"}`)).text).toMatch(/mcp-error: The tool "click" is not available/);
+    expect(ext.nm("tool_call", "out").filter(r => r.msg.tool === "click")).toHaveLength(0);
+    await expect(panel.page.locator("#agent-mode")).toHaveText("Guide");
+  });
+});
+
+test.describe("look-only mode", () => {
+  test.use(setup("read"));
+  test("read tools only, without highlight_elements", async ({ ext }) => {
+    const { panel } = await setUp(ext);
+    const tools = ext.agent("mcp/tools").at(-1)!.tools as string[];
+    expect(tools).toContain("get_accessibility_tree");
+    for (const t of ["highlight_elements", "click", "type", "scroll", "navigate"]) expect(tools).not.toContain(t);
+    expect((await panel.askTimed(`#mcp:highlight_elements:{"refs":[]}`)).text).toContain("not available");
+    await expect(panel.page.locator("#agent-mode")).toHaveText("Look only");
+  });
+});
+
+test.describe("dry-run mode", () => {
+  test.use(setup("dryrun"));
+  test("marks the target, says what it would do, changes nothing and asks nothing", async ({ ext }) => {
+    const { page, panel, ref } = await setUp(ext);
+    expect(ext.agent("mcp/tools").at(-1)!.tools).toEqual(expect.arrayContaining(["click", "type", "scroll", "navigate"]));
+    const before = await counts(page);
+    expect((await panel.askTimed(`#mcp:click:{"ref":"${ref("Send")}"}`)).text).toContain('mcp-result: Dry run: not performed (would click "Send")');
+    await expect(page.locator("html > div[popover]")).toHaveCount(1); // the guide overlay, labelled "Would click: Send"
+    expect((await panel.askTimed(`#mcp:type:{"ref":"${ref("Subject")}","text":"Hello"}`)).text).toContain('Dry run: not performed (would type "Hello" into "Subject")');
+    // The agent asks permission like a real one: dry run answers without a card.
+    expect((await panel.askTimed(`#act:click:{"ref":"${ref("Next")}"}`)).text).toContain("Dry run: not performed");
+    expect(ext.nm("permission_request")).toHaveLength(0);
+    expect(await counts(page)).toEqual(before);
+    // Refusals apply to a dry run too.
+    expect((await panel.askTimed(`#mcp:type:{"ref":"${ref("Password")}","text":"hunter2"}`)).text).toContain("mcp-error: That is a password, card or code field");
+    await expect(panel.page.locator("#agent-mode")).toHaveText("Dry run");
+  });
+
+  test("a changed page is refused by role and name, not clicked", async ({ ext }) => {
+    const { page, panel, ref } = await setUp(ext);
+    await page.evaluate(() => { document.getElementById("next")!.textContent = "Delete everything"; });
+    expect((await panel.askTimed(`#mcp:click:{"ref":"${ref("Next")}"}`)).text).toMatch(/mcp-error: Element \d+ changed: it was "Next", now it is "Delete everything"/);
+    await page.evaluate(() => { document.getElementById("next")!.remove(); });
+    expect((await panel.askTimed(`#mcp:click:{"ref":"${ref("Next")}"}`)).text).toMatch(/no longer on the page/);
+    await page.evaluate(() => { document.getElementById("send")!.style.display = "none"; });
+    expect((await panel.askTimed(`#mcp:click:{"ref":"${ref("Send")}"}`)).text).toContain("not visible");
+    await page.evaluate(() => { const b = document.getElementById("send") as HTMLButtonElement; b.style.display = ""; b.disabled = true; });
+    expect((await panel.askTimed(`#mcp:click:{"ref":"${ref("Send")}"}`)).text).toContain("disabled");
+    expect((await counts(page))[0]).toBe("0");
+  });
+
+  test("Esc twice in a tab the AI drives stops the turn and clears the marks", async ({ ext }) => {
+    const { page, panel, ref } = await setUp(ext);
+    await panel.askTimed(`#mcp:click:{"ref":"${ref("Send")}"}`);
+    const overlay = page.locator("html > div[popover]");
+    await expect(overlay).toHaveCount(1);
+    await panel.ask("#slow");
+    await expect(panel.stop).toBeVisible();
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Escape");
+    await expect(panel.stop).toBeHidden(); // the turn was cancelled, as by the Stop button
+    expect(ext.nm("cancel", "in")).toHaveLength(1);
+    await expect(overlay).toHaveCount(0);
+  });
+});
+
+test.describe("act mode", () => {
+  test.use(setup("act"));
+
+  test("every step asks; Allow types and clicks for real; Send warns that it can't be undone", async ({ ext }) => {
+    const { page, panel, ref } = await setUp(ext);
+    await expect(panel.page.locator("#agent-mode")).toHaveText("Act");
+    expect(ext.agent("mcp/tools").at(-1)!.tools).toEqual(expect.arrayContaining(["click", "type", "scroll", "navigate"]));
+
+    // Typing: a low-risk card, then the value is set and the page's input listener ran.
+    expect(await act(panel, "type", { ref: ref("Subject"), text: "Hello" }, "Allow")).toContain("mcp-result:");
+    const card = panel.page.locator(".perm", { hasText: 'Type "Hello" into "Subject"' });
+    await expect(card).toHaveCount(1);
+    await expect(card.locator(".warn")).toHaveCount(0);
+    expect(await counts(page)).toEqual(["0", "1", "0", "Hello", ""]);
+
+    expect(await act(panel, "click", { ref: ref("Next") }, "Allow")).toContain("mcp-result:");
+    expect((await counts(page))[0]).toBe("1");
+
+    // Send: the card says what and where, and warns. Deny leaves the page alone.
+    expect(await act(panel, "click", { ref: ref("Send") }, "Deny")).toContain("perm-outcome: cancelled");
+    const send = panel.page.locator(".perm", { hasText: 'Click "Send" on 127.0.0.1' }).last();
+    await expect(send.locator(".warn")).toHaveText("Can't be undone");
+    expect((await counts(page))[2]).toBe("0");
+    expect(await act(panel, "click", { ref: ref("Send") }, "Allow")).toContain("mcp-result:");
+    expect((await counts(page))[2]).toBe("1");
+    // No "always": the next Send asks again.
+    const asked = ext.nm("permission_request").length;
+    await act(panel, "click", { ref: ref("Send") }, "Deny");
+    expect(ext.nm("permission_request").length).toBe(asked + 1);
+    expect(panel.errors).toEqual([]);
+  });
+
+  test("a call without an Allow is refused", async ({ ext }) => {
+    const { page, panel, ref } = await setUp(ext);
+    expect((await panel.askTimed(`#mcp:click:{"ref":"${ref("Next")}"}`)).text).toContain("The user has not approved this action");
+    expect((await counts(page))[0]).toBe("0");
+  });
+
+  test("password fields are refused, and no card is shown", async ({ ext }) => {
+    const { page, panel, ref } = await setUp(ext);
+    expect(await act2(panel, "type", { ref: ref("Password"), text: "hunter2" })).toContain("perm-outcome: deny");
+    expect((await counts(page))[4]).toBe("");
+    await expect(panel.page.locator(".perm")).toHaveCount(0);
+  });
+
+  test("navigate opens a background tab that the AI can then read", async ({ ext }) => {
+    const { panel } = await setUp(ext);
+    const url = `${ext.site.url}/site/alpha.html`;
+    const tabs = () => ext.context.pages().length;
+    const before = tabs();
+    const reply = await act(panel, "navigate", { url }, "Allow");
+    expect(reply).toContain("mcp-result:");
+    await expect(panel.page.locator(".perm", { hasText: `Open ${url} in a new background tab` })).toHaveCount(1);
+    expect(tabs()).toBe(before + 1);
+    const tabId = Number(/"tabId":(\d+)/.exec(reply)![1]);
+    expect((await panel.askTimed(`#mcp:get_page_text:{"tabId":${tabId}}`)).text).toContain("E2E-MARKER-ALPHA"); // attached to the chat by opening it
+    expect(await act2(panel, "navigate", { url: "javascript:alert(1)" })).toContain("perm-outcome: deny"); // http(s) only
+  });
+
+  test("a stale ref is refused without a card", async ({ ext }) => {
+    const { page, panel, ref } = await setUp(ext);
+    await page.evaluate(() => { document.getElementById("next")!.textContent = "Delete everything"; });
+    expect(await act2(panel, "click", { ref: ref("Next") })).toContain("perm-outcome: deny");
+    await expect(panel.page.locator(".perm")).toHaveCount(0);
+    expect((await counts(page))[0]).toBe("0");
+  });
+
+  test("a real click by the user pauses acting until their next message", async ({ ext }) => {
+    const { page, panel, ref } = await setUp(ext);
+    expect(await act(panel, "click", { ref: ref("Next") }, "Allow")).toContain("mcp-result:");
+    expect((await counts(page))[0]).toBe("1");
+    // The user clicks in the page while the next card is open: pressing Allow no longer does anything.
+    await panel.ask(`#act:click:${JSON.stringify({ ref: ref("Next") })}`);
+    const allow = panel.page.locator(".perm button:not([disabled])", { hasText: "Allow" });
+    await expect(allow).toHaveCount(1);
+    await page.click("#subject"); // trusted: Playwright drives real input
+    await panel.press(allow);
+    expect(await panel.answer()).toContain("The user took over this tab; ask them before continuing.");
+    expect((await counts(page))[0]).toBe("1");
+    // Their next message ends the pause.
+    expect(await act(panel, "click", { ref: ref("Next") }, "Allow")).toContain("mcp-result:");
+    expect((await counts(page))[0]).toBe("2");
+  });
+});
+
+/** Like act(), for a request that is refused before any card (the agent just sees the denial). */
+async function act2(panel: Panel, tool: string, args: object) {
+  await panel.ask(`#act:${tool}:${JSON.stringify(args)}`);
+  return panel.answer();
+}

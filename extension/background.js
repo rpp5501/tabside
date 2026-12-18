@@ -45,6 +45,7 @@ export const DEFAULT_SETTINGS = {
   pcAccess: false,
   autoAllowReadTools: true,
   keepReady: "1m",
+  agentMode: "guide", // read | guide | dryrun | act (act-gate.js)
 };
 
 export async function getSettings() {
@@ -56,6 +57,7 @@ export async function getSettings() {
         pcAccess: typeof stored?.pcAccess === "boolean" ? stored.pcAccess : DEFAULT_SETTINGS.pcAccess,
         autoAllowReadTools: typeof stored?.autoAllowReadTools === "boolean" ? stored.autoAllowReadTools : DEFAULT_SETTINGS.autoAllowReadTools,
         keepReady: typeof stored?.keepReady === "string" ? stored.keepReady : DEFAULT_SETTINGS.keepReady,
+        agentMode: ["read", "guide", "dryrun", "act"].includes(stored?.agentMode) ? stored.agentMode : DEFAULT_SETTINGS.agentMode,
       };
     }
   } catch (err) {
@@ -88,6 +90,7 @@ async function sendSettingsToHelper() {
         type: "settings",
         pcAccess: Boolean(settings.pcAccess),
         autoAllowReadTools: Boolean(settings.autoAllowReadTools),
+        agentMode: settings.agentMode,
       });
     } catch (err) {
       console.error("Failed to post settings to native helper:", err);
@@ -99,12 +102,12 @@ async function sendHelloAndSettings(port) {
   port.postMessage({ type: "hello", version: PROTOCOL_VERSION });
   const settings = await getSettings();
   if (nativePort !== port) throw new Error("Helper disconnected during initialization");
-  port.postMessage({ type: "settings", pcAccess: settings.pcAccess, autoAllowReadTools: settings.autoAllowReadTools });
+  port.postMessage({ type: "settings", pcAccess: settings.pcAccess, autoAllowReadTools: settings.autoAllowReadTools, agentMode: settings.agentMode });
 }
 
 chrome.storage.onChanged.addListener((changes, areaName) => {
   if (areaName !== (chrome.storage.sync ? "sync" : "local")) return;
-  if ("pcAccess" in changes || "autoAllowReadTools" in changes) {
+  if ("pcAccess" in changes || "autoAllowReadTools" in changes || "agentMode" in changes) {
     sendSettingsToHelper().catch(err => console.error("Could not update helper settings:", err));
   }
   if ("keepReady" in changes) scheduleIdle();

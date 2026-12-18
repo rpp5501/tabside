@@ -44,6 +44,7 @@ const jumpBtn = $("jump-latest");
 // ---- safe markdown -> DOM ----
 import { renderMarkdown, safeUrl, mathReady } from "./markdown.js";
 import { tabShowsVisualMedia } from "./tools.js";
+import "./act-ui.js";
 
 // ---- state ----
 const state = {
@@ -72,7 +73,11 @@ const state = {
   checkedFileAccess: false, // chrome.extension.isAllowedFileSchemeAccess is asked at most once per panel
   toldLocalPdf: false, // the note about selecting in a local PDF shows once per panel
 };
-const send = (msg) => { if (!state.disconnected) port.postMessage(msg); }; // a dead port throws on postMessage
+const send = (msg) => {
+  if (!state.disconnected) port.postMessage(msg); // a dead port throws on postMessage
+  // act.js (background): a new message ends "the user took over this tab"; Stop clears what the AI drew on pages.
+  if (msg.type === "prompt" || msg.type === "cancel") globalThis.chrome?.runtime?.sendMessage?.({ type: msg.type === "prompt" ? "aisp_new_prompt" : "aisp_stop_marks" })?.catch?.(() => {});
+};
 
 // ---- chat history storage ----
 const CHATS_STORAGE_KEY = "chats";
@@ -695,6 +700,10 @@ function permissionRequest(m) {
   denyBtn.onclick = () => respond(false);
   const result = el("span", "note");
   const card = el("div", "perm", el("strong", "", m.title));
+  if (m.risk === "irreversible") { // an action that can't be taken back: say so before the buttons
+    card.classList.add("irreversible");
+    card.append(el("div", "warn", "Can't be undone"));
+  }
   if (m.detail) card.append(el("pre", "", m.detail));
   card.append(el("div", "row", allowBtn, denyBtn, result));
   card.setAttribute("role", "group");
@@ -844,6 +853,13 @@ function stopTurn() {
   if (state.sessionId) send({ type: "cancel", sessionId: state.sessionId });
 }
 $("stop").onclick = stopTurn;
+// Esc twice within a second stops the AI from anywhere in the panel (the composer already stops on one Esc), as it does in a tab the AI is driving.
+let lastEsc = 0;
+addEventListener("keydown", (e) => {
+  if (e.key !== "Escape" || e.repeat) return;
+  if (e.timeStamp - lastEsc < 1000 && state.running) stopTurn();
+  lastEsc = e.timeStamp;
+});
 
 // ---- history UI ----
 function formatDate(ts) {
@@ -2245,6 +2261,7 @@ if (globalThis.chrome?.runtime?.onMessage) {
     if (msg.type === "screen_share_status") {
       setSharingScreenActive(Boolean(msg.active));
     }
+    if (msg.type === "act_stop" && state.running) stopTurn(); // Esc twice in a tab the AI is driving
   });
 }
 

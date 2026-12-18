@@ -5,6 +5,7 @@ export const DEFAULT_SETTINGS = {
   pcAccess: false,
   autoAllowReadTools: true,
   keepReady: "1m",
+  agentMode: "guide",
 };
 
 let saveTimer = null;
@@ -36,6 +37,8 @@ export async function loadSettings() {
   const autoAllowReadToolsEl = document.getElementById("autoAllowReadTools");
   const keepReadyEl = document.getElementById("keepReady");
 
+  const mode = document.querySelector(`input[name="agentMode"][value="${settings.agentMode}"]`) || document.querySelector(`input[name="agentMode"][value="${DEFAULT_SETTINGS.agentMode}"]`);
+  if (mode) mode.checked = true;
   if (pcAccessEl) {
     pcAccessEl.checked = Boolean(settings.pcAccess);
   }
@@ -60,6 +63,7 @@ export async function saveSettings() {
       ? autoAllowReadToolsEl.checked
       : DEFAULT_SETTINGS.autoAllowReadTools,
     keepReady: keepReadyEl ? keepReadyEl.value : DEFAULT_SETTINGS.keepReady,
+    agentMode: document.querySelector('input[name="agentMode"]:checked')?.value || DEFAULT_SETTINGS.agentMode,
   };
 
   if (typeof chrome !== "undefined" && chrome?.storage?.sync) {

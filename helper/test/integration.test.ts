@@ -565,7 +565,7 @@ test("Phase-2 MCP tools are rejected", { timeout: 20_000 }, async t => {
   const h = await harness(t); const sessionId = await h.session();
   h.send({ type: "prompt", sessionId, text: "mcp-invalid" });
   const reply = JSON.parse((await h.next("text_delta")).text);
-  assert.equal(reply.isError, true); assert.match(reply.content[0].text, /Unknown Phase-1/);
+  assert.equal(reply.isError, true); assert.match(reply.content[0].text, /not available/);
   await h.next("turn_done"); assert.equal(h.messages.some(m => m.type === "tool_call"), false);
 });
 

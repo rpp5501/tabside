@@ -212,3 +212,7 @@ body {
 .skill-error { color: #d1242f; }
 .skills button { font: inherit; padding: 3px 10px; border: 1px solid var(--border-color); border-radius: 6px; background: var(--card-bg); color: var(--text-color); cursor: pointer; }
 .skills button:focus-visible { outline: 2px solid var(--focus-ring); }
+
+.mode-group { border: 0; }
+.mode-group .setting-item input[type="radio"] { margin-top: 5px; width: 16px; height: 16px; accent-color: var(--accent-color); }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }

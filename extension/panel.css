@@ -758,3 +758,9 @@ details.thinking div { white-space: pre-wrap; margin-top: 4px; padding-left: 8px
   font-size: 12px;
 }
 .msg-quote { font-size: 0.85em; opacity: 0.8; border-left: 3px solid var(--border); padding: 2px 8px; margin-bottom: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+
+.mode-badge { font-size: 11px; line-height: 1.6; padding: 0 7px; border-radius: 10px; border: 1px solid var(--border, currentColor); color: var(--muted); white-space: nowrap; }
+.mode-badge[data-mode="act"] { border-color: var(--warn); color: var(--warn); font-weight: 600; }
+.mode-badge[data-mode="dryrun"] { border-color: var(--warn); }
+.perm.irreversible { border-width: 2px; }
+.perm .warn { margin-top: 4px; font-weight: 600; color: var(--warn); }
