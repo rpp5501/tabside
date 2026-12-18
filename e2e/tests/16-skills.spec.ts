@@ -10,7 +10,7 @@ test("typing / opens the skills picker, filters, and inserts the prompt (keyboar
   await panel.input.fill("/");
   await expect(list).toBeVisible();
   await expect(list).toHaveAttribute("aria-label", "Skills");
-  await expect(options).toHaveText(["Summarize this page", "Key points", "Explain simply", "Translate to English", "Compare open tabs", "Find dates and deadlines", "Digest this paper", "Study guide from this lecture", "Exam prep from graded work", "Quick refresher", "Practice on new problems", "Quiz me on this page", "Make it sound human", "Review this draft", "ADHD-friendly answers — stays on for this chat", "Study mode — stays on for this chat"]);
+  await expect(options).toHaveText(["Summarize this page", "Key points", "Explain simply", "Translate to English", "Compare open tabs", "Find dates and deadlines", "Flashcards from this page", "Extract a table", "Digest this paper", "Study guide from this lecture", "Exam prep from graded work", "Quick refresher", "Practice on new problems", "Quiz me on this page", "Make it sound human", "Review this draft", "ADHD-friendly answers — stays on for this chat", "Study mode — stays on for this chat"]);
 
   // filter; Enter picks and replaces the "/query"
   await panel.input.fill("");
@@ -23,7 +23,7 @@ test("typing / opens the skills picker, filters, and inserts the prompt (keyboar
 
   // arrow keys wrap and move aria-activedescendant; Escape closes without changing the text
   await panel.input.fill("/");
-  await expect(options).toHaveCount(16);
+  await expect(options).toHaveCount(18);
   await panel.input.press("ArrowDown");
   await expect(options.nth(1)).toHaveAttribute("aria-selected", "true");
   await expect(panel.input).toHaveAttribute("aria-activedescendant", "mention-1");
@@ -81,7 +81,7 @@ test("a custom skill added on the Options page appears in the panel; hiding, edi
   await panel.ready();
   await panel.input.fill("/");
   const items = panel.page.locator("#mentions li[role=option]");
-  await expect(items).toHaveCount(16); // 15 remaining built-ins + custom
+  await expect(items).toHaveCount(18); // 17 remaining built-ins + custom
   await expect(items.last()).toHaveText("Haiku <b>it</b>");
   await expect(items.filter({ hasText: "Key points" })).toHaveCount(0);
   await panel.input.fill("cats /haiku");
@@ -100,7 +100,7 @@ test("a custom skill added on the Options page appears in the panel; hiding, edi
 
   await panel.input.fill("");
   await panel.input.fill("/");
-  await expect(items).toHaveCount(16);
+  await expect(items).toHaveCount(18);
   await expect(items.filter({ hasText: "Poem" })).toHaveCount(0);
   await expect(items.filter({ hasText: "Key points" })).toHaveCount(1);
 });
