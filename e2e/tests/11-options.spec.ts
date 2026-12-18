@@ -17,7 +17,7 @@ test("toggles on the Options page are stored, shown again after reload, and sent
   await ext.until("pcAccess frame", () => ext.nm("settings", "in").at(-1)!.msg.pcAccess === true);
   await options.locator("#autoAllowReadTools").uncheck();
   await ext.until("autoAllow frame", () => ext.nm("settings", "in").at(-1)!.msg.autoAllowReadTools === false);
-  expect(ext.nm("settings", "in").at(-1)!.msg).toEqual({ type: "settings", pcAccess: true, autoAllowReadTools: false, agentMode: "guide" });
+  expect(ext.nm("settings", "in").at(-1)!.msg).toEqual({ type: "settings", pcAccess: true, autoAllowReadTools: false, externalMcp: false, agentMode: "guide" });
   await options.locator("#keepReady").selectOption("always");
   expect(await ext.sw.evaluate(() => chrome.storage.sync.get(null))).toMatchObject({ pcAccess: true, autoAllowReadTools: false, keepReady: "always" });
 
@@ -31,7 +31,7 @@ test("with the panel closed, saved settings are sent when the helper next connec
   await ext.sw.evaluate(() => chrome.storage.sync.set({ pcAccess: true, autoAllowReadTools: false }));
   const panel = await ext.openPanel();
   await panel.ready();
-  expect(ext.nm("settings", "in")[0].msg).toEqual({ type: "settings", pcAccess: true, autoAllowReadTools: false, agentMode: "guide" });
+  expect(ext.nm("settings", "in")[0].msg).toEqual({ type: "settings", pcAccess: true, autoAllowReadTools: false, externalMcp: false, agentMode: "guide" });
 });
 
 test("keepReady 'always' keeps the helper after the panel closes", async ({ ext }) => {
