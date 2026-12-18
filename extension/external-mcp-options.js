@@ -65,13 +65,17 @@ export async function initExternalMcpOptions() {
       render(changes.helperPath.newValue);
     }
   });
+  const askHelper = () => chrome.runtime?.sendMessage?.({ type: "get_helper_path" })
+    .then((reply) => { if (reply?.helperPath) render(reply.helperPath); }, () => {});
   try {
     const stored = await chrome.storage?.local?.get(["helperPath"]);
     if (stored?.helperPath) {
       render(stored.helperPath);
-    } else if (chrome.runtime?.sendMessage) {
-      const reply = await chrome.runtime.sendMessage({ type: "get_helper_path" }).catch(() => null);
-      if (reply?.helperPath) render(reply.helperPath);
+      return;
     }
+    // Asking starts the helper, so only once the user has turned external access on.
+    const toggle = document.getElementById("externalMcp");
+    toggle?.addEventListener("change", () => { if (toggle.checked) askHelper(); });
+    if ((await chrome.storage?.sync?.get(["externalMcp"]))?.externalMcp) askHelper();
   } catch {}
 }
