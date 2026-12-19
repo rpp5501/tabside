@@ -258,3 +258,102 @@ test("openai-acp with OpenRouter reasoning: requests reasoning, streams it as th
   assert.equal(bodies.at(-1).reasoning.effort, "high");
   assert.match((await call("session/set_config_option", { sessionId, configId: "effort", value: "max" })).error.message, /Unknown setting/);
 });
+
+test("openai-acp keeps auto-image tags local only, prunes only when opted in, and loads legacy/rejects corrupt tagged history", async t => {
+  const bodies: string[] = [];
+  const server = createServer((req, res) => {
+    let raw = ""; req.on("data", c => (raw += c)); req.on("end", () => {
+      bodies.push(raw);
+      const parsed = JSON.parse(raw);
+      const last = parsed.messages.at(-1).content[0]?.text ?? "";
+      res.writeHead(200, { "Content-Type": "text/event-stream" });
+      res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: `ok:${last}` } }] })}\n\n`);
+      res.end("data: [DONE]\n\n");
+    });
+  });
+  await new Promise<void>(r => server.listen(0, "127.0.0.1", r));
+  const url = `http://127.0.0.1:${(server.address() as { port: number }).port}/v1/chat/completions`;
+  const dir = mkdtempSync(join(tmpdir(), "nim-prune-"));
+  const agents: ChildProcess[] = [];
+  t.after(() => { for (const a of agents) a.kill(); server.close(); rmSync(dir, { recursive: true, force: true, maxRetries: 5 }); });
+  const start = (pruneEvery?: string) => {
+    const env: NodeJS.ProcessEnv = { ...process.env, TEST_KEY: "k123", AISP_NIM_DIR: dir };
+    if (pruneEvery === undefined) delete env.AISP_PRUNE_AUTO_IMAGES_EVERY;
+    else env.AISP_PRUNE_AUTO_IMAGES_EVERY = pruneEvery;
+    const agent = spawn(process.execPath, [fileURLToPath(new URL("../src/openai-acp.js", import.meta.url)), url, "m", "TEST_KEY"], { env });
+    agents.push(agent);
+    const mine: any[] = [], waiters: (() => void)[] = [];
+    let id = 0;
+    createInterface({ input: agent.stdout! }).on("line", l => { mine.push(JSON.parse(l)); waiters.splice(0).forEach(w => w()); });
+    return async (method: string, params: unknown) => {
+      const my = ++id; agent.stdin!.write(JSON.stringify({ jsonrpc: "2.0", id: my, method, params }) + "\n");
+      for (;;) { const r = mine.find(l => l.id === my); if (r) return r; await new Promise<void>(w => waiters.push(w)); }
+    };
+  };
+
+  // Default (env unset): turn-1 auto image stays verbatim in turn-2 request and no _meta/aispAuto ever leaves the adapter.
+  const callOff = start(undefined);
+  await callOff("initialize", { protocolVersion: 1 });
+  const sOff = (await callOff("session/new", { cwd: ".", mcpServers: [] })).result.sessionId;
+  await callOff("session/prompt", { sessionId: sOff, prompt: [{ type: "text", text: "t1" }, { type: "image", mimeType: "image/png", data: "AUTO1", _meta: { aispAuto: "tab:1" } }] });
+  await callOff("session/prompt", { sessionId: sOff, prompt: [{ type: "text", text: "t2" }, { type: "image", mimeType: "image/png", data: "AUTO2", _meta: { aispAuto: "tab:1" } }] });
+  const offTurn2 = JSON.parse(bodies[1]);
+  assert.deepEqual(offTurn2.messages[0].content[1], { type: "image_url", image_url: { url: "data:image/png;base64,AUTO1" } });
+  for (const raw of bodies) {
+    assert.equal(raw.includes("_meta"), false);
+    assert.equal(raw.includes("aispAuto"), false);
+    assert.equal(raw.includes("tab:1"), false);
+  }
+
+  // Opt-in pruning every 2 completed turns: after turn 2, saved history replaces the superseded auto image and keeps untagged + newest.
+  const beforeOn = bodies.length;
+  const callOn = start("2");
+  await callOn("initialize", { protocolVersion: 1 });
+  const sOn = (await callOn("session/new", { cwd: ".", mcpServers: [] })).result.sessionId;
+  await callOn("session/prompt", { sessionId: sOn, prompt: [{ type: "text", text: "p1" }, { type: "image", mimeType: "image/png", data: "OLD_AUTO", _meta: { aispAuto: "tab:1" } }, { type: "image", mimeType: "image/png", data: "USER_UPLOAD" }] });
+  const savedAfter1 = JSON.parse(readFileSync(join(dir, `${sOn}.json`), "utf8"));
+  assert.deepEqual(savedAfter1.messages[0].content[1], { type: "image_url", image_url: { url: "data:image/png;base64,OLD_AUTO" } });
+  await callOn("session/prompt", { sessionId: sOn, prompt: [{ type: "text", text: "p2" }, { type: "image", mimeType: "image/png", data: "NEW_AUTO", _meta: { aispAuto: "tab:1" } }] });
+  const savedAfter2 = JSON.parse(readFileSync(join(dir, `${sOn}.json`), "utf8"));
+  assert.equal(savedAfter2.messages[0].content[1].type, "text");
+  assert.match(savedAfter2.messages[0].content[1].text, /earlier automatic screenshot/);
+  assert.deepEqual(savedAfter2.messages[0].content[2], { type: "image_url", image_url: { url: "data:image/png;base64,USER_UPLOAD" } });
+  assert.deepEqual(savedAfter2.messages[2].content[1], { type: "image_url", image_url: { url: "data:image/png;base64,NEW_AUTO" } });
+  assert.deepEqual(savedAfter2.tags, [null, null, [null, { auto: "tab:1" }], null]);
+  await callOn("session/prompt", { sessionId: sOn, prompt: [{ type: "text", text: "p3" }] });
+  const onTurn3 = JSON.parse(bodies.at(-1)!);
+  assert.equal(onTurn3.messages[0].content[1].type, "text");
+  assert.deepEqual(onTurn3.messages[0].content[2], { type: "image_url", image_url: { url: "data:image/png;base64,USER_UPLOAD" } });
+  for (const raw of bodies.slice(beforeOn)) {
+    assert.equal(raw.includes("_meta"), false);
+    assert.equal(raw.includes("aispAuto"), false);
+    assert.equal(raw.includes("tab:1"), false);
+  }
+
+  // Legacy history file without tags resumes fine; corrupt history file with tags is rejected.
+  writeFileSync(join(dir, "legacy.json"), JSON.stringify([
+    { role: "user", content: [{ type: "text", text: "old" }, { type: "image_url", image_url: { url: "data:image/png;base64,LEGACY" } }] },
+    { role: "assistant", content: "old reply" },
+  ]));
+  assert.deepEqual((await callOn("session/resume", { sessionId: "legacy", cwd: ".", mcpServers: [] })).result, {});
+  await callOn("session/prompt", { sessionId: "legacy", prompt: [{ type: "text", text: "after legacy" }] });
+  assert.deepEqual(JSON.parse(bodies.at(-1)!).messages[0].content[1], { type: "image_url", image_url: { url: "data:image/png;base64,LEGACY" } });
+
+  writeFileSync(join(dir, "bad-tags.json"), JSON.stringify({
+    messages: [{ role: "user", content: [{ type: "text", text: "x" }] }, { role: "assistant", content: "y" }],
+    tags: [[{ auto: 123 }], null],
+  }));
+  assert.deepEqual((await callOn("session/resume", { sessionId: "bad-tags", cwd: ".", mcpServers: [] })).result, { _meta: { historyLost: true, reason: "corrupt" } });
+
+  writeFileSync(join(dir, "bad-tags-len.json"), JSON.stringify({
+    messages: [{ role: "user", content: [{ type: "text", text: "x" }] }, { role: "assistant", content: "y" }],
+    tags: [null],
+  }));
+  assert.deepEqual((await callOn("session/resume", { sessionId: "bad-tags-len", cwd: ".", mcpServers: [] })).result, { _meta: { historyLost: true, reason: "corrupt" } });
+
+  writeFileSync(join(dir, "bad-tags-str.json"), JSON.stringify({
+    messages: [{ role: "user", content: "plain" }, { role: "assistant", content: "y" }],
+    tags: [[{ auto: "tab:1" }], null],
+  }));
+  assert.deepEqual((await callOn("session/resume", { sessionId: "bad-tags-str", cwd: ".", mcpServers: [] })).result, { _meta: { historyLost: true, reason: "corrupt" } });
+});
