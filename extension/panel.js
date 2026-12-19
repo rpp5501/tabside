@@ -1054,6 +1054,7 @@ function turnDone(m) {
   });
   state.cur = null;
   setRunning(false);
+  settlePendingFrame(m);
   const outcome = typeof m.stopReason === "string" && m.stopReason ? m.stopReason : "unknown";
   finalizeTurnTrace(outcome, {
     waitForFrame: outcome !== "cancelled" && outcome !== "error",
@@ -1190,6 +1191,7 @@ async function openOrFocusTab(targetUrl) {
 function stopTurn() {
   voice.stopSpeaking();
   if (state.queued) return dropQueued("cancelled");
+  clearPendingFrame();
   if (state.sessionId) {
     markTurnCancelRequested();
     send({ type: "cancel", sessionId: state.sessionId });
@@ -1722,6 +1724,7 @@ port.onMessage.addListener(onMessage);
 const RECONNECT_KEY = "reconnects", DRAFT_KEY = "draft";
 port.onDisconnect.addListener(async () => {
   void globalThis.chrome?.runtime?.lastError;
+  clearPendingFrame();
   finalizeTurnTrace("disconnected");
   flushPendingTraceFrames();
   turnDone({ stopReason: "error" }); // expire permission cards and clear aria-busy, not just the Stop button
@@ -2536,9 +2539,64 @@ if (attachBtn && fileInput) {
 let localScreenStream = null;
 let localVideo = null;
 let isSharingScreen = false;
-// Thumbnail of the last screen frame sent in this chat; null means the next frame is always attached.
+let shareStartGen = 0;
+let activeShareTabId = null;
+// ---- screen-frame delivery gate ----
+// Thumbnail of the last screen frame confirmed delivered on a retained end_turn in this chat/share; null sends the next frame.
 let lastFrameThumb = null;
-function resetFrameGate() { lastFrameThumb = null; }
+let frameGateGen = 0;
+let pendingFrame = null; // { gen, chat, sessionId, traceId, thumb, queuedMsg, dispatched }
+function clearPendingFrame() { pendingFrame = null; }
+function resetFrameGate() { frameGateGen++; lastFrameThumb = null; pendingFrame = null; }
+function stagePendingFrame(frame) {
+  if (!frame || frame.gen !== frameGateGen || frame.chat !== state.currentChat || !isSharingScreen) return false;
+  pendingFrame = {
+    gen: frame.gen,
+    chat: frame.chat,
+    sessionId: null,
+    traceId: frame.traceId ?? null,
+    thumb: frame.thumb ?? null,
+    queuedMsg: frame.queuedMsg,
+    dispatched: false,
+  };
+  return true;
+}
+function markPendingFrameDispatched(queuedMsg, sessionId, strippedImages) {
+  if (!pendingFrame || pendingFrame.queuedMsg !== queuedMsg) return;
+  if (strippedImages || pendingFrame.gen !== frameGateGen || pendingFrame.chat !== state.currentChat || !isSharingScreen) {
+    pendingFrame = null;
+    return;
+  }
+  pendingFrame.queuedMsg = null;
+  pendingFrame.sessionId = sessionId;
+  pendingFrame.dispatched = true;
+}
+function settlePendingFrame(m) {
+  const pf = pendingFrame;
+  if (!pf || !pf.dispatched) return false;
+  if (m.sessionId !== undefined && pf.sessionId !== m.sessionId) return false;
+  const isEndTurn = m.stopReason === "end_turn";
+  if (isEndTurn) {
+    if ((pf.traceId !== null || m.traceId !== undefined) && m.traceId !== pf.traceId) return false;
+  } else if (m.traceId !== undefined && m.traceId !== pf.traceId) {
+    return false;
+  }
+  pendingFrame = null;
+  if (
+    isEndTurn &&
+    !state.watchTurn &&
+    !state.disconnected &&
+    pf.gen === frameGateGen &&
+    pf.chat === state.currentChat &&
+    pf.sessionId === state.sessionId &&
+    isSharingScreen
+  ) {
+    lastFrameThumb = pf.thumb;
+    return true;
+  }
+  return false;
+}
+// ---- end screen-frame delivery gate ----
 const SCREEN_UNCHANGED_NOTE = "Shared screen unchanged since the last image.";
 
 function updateShareCapabilities() {
@@ -2569,6 +2627,7 @@ function updateShareCapabilities() {
 
 function setSharingScreenActive(active) {
   isSharingScreen = active;
+  if (!active) activeShareTabId = null;
   resetFrameGate(); // the first message of every share starts with a frame
   const bar = $("sharing-bar");
   if (bar) bar.hidden = !active;
@@ -2581,11 +2640,17 @@ async function startScreenShare() {
     stopScreenShare();
     return;
   }
+  const startGen = ++shareStartGen;
+  activeShareTabId = null;
   try {
     if (!navigator.mediaDevices?.getDisplayMedia) {
       throw new Error("getDisplayMedia not available in this context");
     }
     const stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
+    if (startGen !== shareStartGen) {
+      stream.getTracks().forEach((t) => t.stop());
+      return;
+    }
     localScreenStream = stream;
     if (!localVideo) {
       localVideo = document.createElement("video");
@@ -2594,12 +2659,19 @@ async function startScreenShare() {
     }
     localVideo.srcObject = stream;
     await localVideo.play().catch(() => {});
+    if (startGen !== shareStartGen || localScreenStream !== stream) {
+      stream.getTracks().forEach((t) => t.stop());
+      return;
+    }
     const track = stream.getVideoTracks()[0];
     if (track) {
-      track.addEventListener("ended", () => stopScreenShare());
+      track.addEventListener("ended", () => {
+        if (localScreenStream === stream) stopScreenShare();
+      });
     }
     setSharingScreenActive(true);
   } catch (err) {
+    if (startGen !== shareStartGen) return;
     // Dismissing Chrome's picker is a choice, not a failure: no fallback tab, no error.
     if (err?.name === "NotAllowedError" && /by user/i.test(err.message)) return setSharingScreenActive(false);
     console.warn("Direct getDisplayMedia failed, falling back to share.html:", err);
@@ -2607,13 +2679,19 @@ async function startScreenShare() {
       try {
         // Active only once share.html reports it (screen_share_status); closing that tab ends it.
         const shareTab = await chrome.tabs.create({ url: chrome.runtime.getURL("share.html") });
+        if (startGen !== shareStartGen) return;
+        activeShareTabId = shareTab.id;
         const closed = (tabId) => {
           if (tabId !== shareTab.id) return;
           chrome.tabs.onRemoved.removeListener(closed);
-          setSharingScreenActive(false);
+          if (activeShareTabId === shareTab.id) {
+            activeShareTabId = null;
+            setSharingScreenActive(false);
+          }
         };
         chrome.tabs.onRemoved.addListener(closed);
       } catch (fbErr) {
+        if (startGen !== shareStartGen) return;
         showError(`Failed to share screen: ${err.message || err}`);
         setSharingScreenActive(false);
       }
@@ -2625,6 +2703,8 @@ async function startScreenShare() {
 }
 
 function stopScreenShare() {
+  shareStartGen++;
+  activeShareTabId = null;
   if (localScreenStream) {
     localScreenStream.getTracks().forEach((t) => t.stop());
     localScreenStream = null;
@@ -2742,6 +2822,8 @@ async function submit() {
 
   const rawAtts = [...state.attachments];
   const trace = startTurnTrace(state.provider);
+  const captureGen = frameGateGen;
+  const captureChat = state.currentChat;
   continueBtn?.remove(); continueBtn = null;
   input.value = "";
   autosize();
@@ -2760,19 +2842,19 @@ async function submit() {
   }
   const fileAtts = processed.slice(); // before the screen frame and the active view are added
 
-  let screenSent = false, screenUnchanged = false;
-  if (isSharingScreen) {
+  let screenSent = false, screenUnchanged = false, stagedFrame = null;
+  if (isSharingScreen && captureGen === frameGateGen) {
     try {
       const frame = await captureScreenFrame();
-      if (frame) {
-        // Only a frame whose screen differs from the last one sent in this chat is worth sending.
+      if (frame && isSharingScreen && captureGen === frameGateGen) {
+        // Only a frame whose screen differs from the last confirmed frame in this chat is worth sending.
         const diff = lastFrameThumb && frame.thumb ? frameDiff(frame.thumb, lastFrameThumb) : Infinity;
         if (diff < FRAME_DIFF_THRESHOLD) {
           screenUnchanged = true;
         } else {
           processed.push(frame.attachment);
           screenSent = true;
-          lastFrameThumb = frame.thumb ?? null;
+          stagedFrame = { gen: captureGen, chat: captureChat, thumb: frame.thumb ?? null };
         }
       }
     } catch (e) {
@@ -2858,6 +2940,7 @@ async function submit() {
   // "" once a chat has had styles tells the helper they were turned off.
   if (state.currentChat?.styles) msg.instructions = chatStyles().map((id) => STYLE_TEXT.get(id).instructions).join("\n\n");
   state.queued = msg;
+  if (stagedFrame) stagePendingFrame({ ...stagedFrame, traceId: msg.traceId ?? null, queuedMsg: msg });
   flushQueued();
   if (trace && state.queued === msg) markTurnQueued(trace);
 }
@@ -2865,15 +2948,19 @@ async function submit() {
 // Typing can start before the session (and the saved model choice) is ready; the prompt waits here until it is.
 function flushQueued() {
   if (!state.queued || !state.sessionId || state.pendingConfig.size > 0) return;
+  const queued = state.queued;
+  let strippedImages = false;
   // Queued before the session reported its capabilities: one image this provider can't take would fail the whole prompt.
-  if (!state.promptCapabilities?.image && state.queued.attachments?.some((a) => a.kind === "image")) {
-    const lost = state.queued.attachments.filter((a) => a.kind === "image" && !VIEW_NAMES.has(a.name)).map((a) => a.name);
-    state.queued.attachments = state.queued.attachments.filter((a) => a.kind !== "image");
-    state.queued.text = stripViewNote(state.queued.text);
-    if (!state.queued.attachments.length) delete state.queued.attachments;
+  if (!state.promptCapabilities?.image && queued.attachments?.some((a) => a.kind === "image")) {
+    strippedImages = true;
+    const lost = queued.attachments.filter((a) => a.kind === "image" && !VIEW_NAMES.has(a.name)).map((a) => a.name);
+    queued.attachments = queued.attachments.filter((a) => a.kind !== "image");
+    queued.text = stripViewNote(queued.text);
+    if (!queued.attachments.length) delete queued.attachments;
     if (lost.length) imagesLeftOut(lost);
   }
-  const outgoingMsg = { ...state.queued, sessionId: state.sessionId };
+  markPendingFrameDispatched(queued, state.sessionId, strippedImages);
+  const outgoingMsg = { ...queued, sessionId: state.sessionId };
   if (outgoingMsg.traceId) markTurnDispatched(outgoingMsg.traceId);
   send(outgoingMsg);
   state.queued = null;
@@ -2890,8 +2977,10 @@ function dropPendingImages() {
 
 function dropQueued(reason = "dropped") {
   if (!state.queued) return;
-  if (!input.value) { input.value = state.queued.typed ?? state.queued.text; autosize(); }
+  const dropped = state.queued;
+  if (!input.value) { input.value = dropped.typed ?? dropped.text; autosize(); }
   state.queued = null;
+  if (pendingFrame?.queuedMsg === dropped) clearPendingFrame();
   finalizeTurnTrace(reason);
   setRunning(false);
 }
@@ -3104,7 +3193,7 @@ if (!isMock && chrome.storage?.session) {
 
 // Closing the side panel ends its chat's agent session (the chat stays in History and can be reopened);
 // otherwise every reopen would leave the previous session's process running.
-addEventListener("pagehide", () => { finalizeTurnTrace("pagehide"); flushPendingTraceFrames(); voice.dispose(); if (state.sessionId) send({ type: "close_session", sessionId: state.sessionId }); });
+addEventListener("pagehide", () => { clearPendingFrame(); finalizeTurnTrace("pagehide"); flushPendingTraceFrames(); voice.dispose(); if (state.sessionId) send({ type: "close_session", sessionId: state.sessionId }); });
 
 // ---- start ----
 renderProviders();
