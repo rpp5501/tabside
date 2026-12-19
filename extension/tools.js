@@ -10,6 +10,7 @@ export const PROTOCOL_VERSION = 1;
 export const BROWSER_TOOL_NAMES = [
   "list_tabs",
   "get_page_text",
+  "find_in_page",
   "get_selection",
   "get_accessibility_tree",
   "search_history",
@@ -698,9 +699,9 @@ function trimMatchToFit(result, match, maxBytes) {
 }
 
 /**
- * Internal bounded, read-only literal search across an explicitly specified HTML tab.
+ * Internal aisp_browser MCP bounded, read-only literal search across an explicitly specified HTML tab.
  * Reuses extractPageTextInContent normalization so full-page text is searched before slicing.
- * Not registered as a public tool; callers wire it through the guarded bridge.
+ * Never published externally; callers wire it through the guarded bridge.
  */
 export async function findInPage(args = {}) {
   if (!args || typeof args !== "object" || Array.isArray(args)) {
@@ -709,11 +710,15 @@ export async function findInPage(args = {}) {
   if (typeof args.tabId !== "number" || !Number.isSafeInteger(args.tabId) || args.tabId < 0) {
     throw new Error("Invalid argument: tabId must be an explicit integer");
   }
-  if (typeof args.query !== "string" || args.query.trim().length === 0) {
+  if (typeof args.query !== "string") {
     throw new Error("Invalid argument: query must be a non-empty string");
   }
   if (args.query.length > FIND_IN_PAGE_MAX_QUERY_CHARS) {
     throw new Error(`Invalid argument: query must be at most ${FIND_IN_PAGE_MAX_QUERY_CHARS} characters`);
+  }
+  const query = args.query.trim();
+  if (query.length === 0) {
+    throw new Error("Invalid argument: query must be a non-empty string");
   }
   if (args.caseSensitive !== undefined && typeof args.caseSensitive !== "boolean") {
     throw new Error("Invalid argument: caseSensitive must be a boolean");
@@ -722,7 +727,6 @@ export async function findInPage(args = {}) {
     throw new Error("Invalid argument: expectedUrl must be a string");
   }
 
-  const query = args.query;
   const caseSensitive = args.caseSensitive ?? false;
   const contextChars = resolveBoundedInt(
     args.contextChars,
@@ -1764,6 +1768,8 @@ export async function executeTool(tool, args = {}) {
       return await listTabs(args);
     case "get_page_text":
       return await getPageText(args);
+    case "find_in_page":
+      return await findInPage(args);
     case "get_selection":
       return await getSelection(args);
     case "get_accessibility_tree":

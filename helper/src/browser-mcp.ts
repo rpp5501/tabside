@@ -35,10 +35,68 @@ export function assertToolAllowed(mode: AgentMode, name: string): void {
     : `The tool "${name}" is not available in ${MODE_NAMES[mode]} mode.`);
 }
 
+const FIND_IN_PAGE_MAX_QUERY_CHARS = 512;
+const FIND_IN_PAGE_MAX_CONTEXT_CHARS = 400;
+const FIND_IN_PAGE_MAX_MATCHES = 25;
+const FIND_IN_PAGE_MAX_SCAN_CHARS = 2_000_000;
+const FIND_IN_PAGE_UNAVAILABLE_ERROR =
+  "find_in_page is not available in the loaded browser extension. Reload or update the extension, or use get_page_text on the attached tab instead.";
+
+function normalizeFindInPageArgs(args: Record<string, unknown>): Record<string, unknown> {
+  const tabId = args.tabId;
+  if (typeof tabId !== "number" || !Number.isSafeInteger(tabId) || tabId < 0) {
+    throw new Error("Invalid tool argument: tabId must be an explicit non-negative integer");
+  }
+  const rawQuery = args.query;
+  if (typeof rawQuery !== "string") {
+    throw new Error("Invalid tool argument: query must be a non-empty string");
+  }
+  if (rawQuery.length > FIND_IN_PAGE_MAX_QUERY_CHARS) {
+    throw new Error(`Invalid tool argument: query must be at most ${FIND_IN_PAGE_MAX_QUERY_CHARS} characters`);
+  }
+  const query = rawQuery.trim();
+  if (query.length === 0) {
+    throw new Error("Invalid tool argument: query must be a non-empty string");
+  }
+  const boundInt = (key: string, min: number, max: number): number | undefined => {
+    const value = args[key];
+    if (value === undefined) return undefined;
+    if (typeof value !== "number" || !Number.isSafeInteger(value) || value < min) {
+      throw new Error(`Invalid tool argument: ${key} must be an integer >= ${min}`);
+    }
+    return Math.min(value, max);
+  };
+  const contextChars = boundInt("contextChars", 0, FIND_IN_PAGE_MAX_CONTEXT_CHARS);
+  const maxMatches = boundInt("maxMatches", 1, FIND_IN_PAGE_MAX_MATCHES);
+  const maxScannedChars = boundInt("maxScannedChars", 0, FIND_IN_PAGE_MAX_SCAN_CHARS);
+  return {
+    tabId,
+    query,
+    ...(args.caseSensitive !== undefined ? { caseSensitive: args.caseSensitive } : {}),
+    ...(contextChars !== undefined ? { contextChars } : {}),
+    ...(maxMatches !== undefined ? { maxMatches } : {}),
+    ...(maxScannedChars !== undefined ? { maxScannedChars } : {}),
+  };
+}
+
+function isFindInPageResult(value: unknown): boolean {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const v = value as Record<string, unknown>;
+  return typeof v.tabId === "number" &&
+    Array.isArray(v.matches) &&
+    !!v.coverage && typeof v.coverage === "object" && !Array.isArray(v.coverage);
+}
+
+function isFindInPageUnavailableError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err);
+  return /unknown tool/i.test(msg) && /find_in_page/i.test(msg);
+}
+
 export function validateTool(name: string, args: unknown): asserts args is Record<string, unknown> {
   const tool = allTools.find(t => t.name === name);
   if (!tool) throw new Error(`Unknown browser tool: ${name}`);
   validateToolArgs(tool.inputSchema, args);
+  if (name === "find_in_page") normalizeFindInPageArgs(args);
 }
 
 function readJsonBody(req: IncomingMessage, response: ServerResponse): Promise<string | undefined> {
@@ -362,8 +420,9 @@ export class BrowserBridge {
     validateTool(tool, args);
     if (sessionId !== undefined && !this.hasSession(sessionId)) throw new Error("Browser session is no longer available");
     signal?.throwIfAborted();
-    const wireArgs = internalArgs ? { ...args, ...internalArgs } : args;
-    return new Promise((resolve, reject) => {
+    const normalizedArgs = tool === "find_in_page" ? normalizeFindInPageArgs(args) : args;
+    const wireArgs = internalArgs ? { ...normalizedArgs, ...internalArgs } : normalizedArgs;
+    const promise = new Promise((resolve, reject) => {
       const callId = randomUUID();
       const abort = () => this.result(callId, false, "Browser request disconnected");
       const timer = setTimeout(() => this.result(callId, false, "Browser tool timed out after 60 seconds; reconnect the panel."), 60_000);
@@ -374,6 +433,17 @@ export class BrowserBridge {
       signal?.addEventListener("abort", abort, { once: true });
       this.send({ type: "tool_call", ...(sessionId !== undefined ? { sessionId } : {}), callId, tool: tool as BrowserToolName, args: wireArgs });
     });
+    if (tool !== "find_in_page") return promise;
+    return promise.then(
+      value => {
+        if (!isFindInPageResult(value)) throw new Error(FIND_IN_PAGE_UNAVAILABLE_ERROR);
+        return value;
+      },
+      err => {
+        if (isFindInPageUnavailableError(err)) throw new Error(FIND_IN_PAGE_UNAVAILABLE_ERROR);
+        throw err;
+      },
+    );
   }
 
   async setExternalEnabled(enabled: boolean): Promise<void> {
@@ -480,6 +550,9 @@ export class BrowserBridge {
       const opened = tool === "navigate" && (result as { tabId?: unknown } | null)?.tabId;
       if (typeof opened === "number") this.attachTabs(sessionId, [opened]);
       return result;
+    }
+    if (tool === "find_in_page" && (typeof args.tabId !== "number" || !Number.isSafeInteger(args.tabId) || args.tabId < 0)) {
+      throw new Error("Invalid tool argument: tabId must be an explicit non-negative integer");
     }
     let tabId = args.tabId;
     if (tabId === undefined) { // the active tab of the focused window, as the extension resolves it

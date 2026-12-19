@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -9,7 +10,7 @@ import { validateExternalTool } from "../src/external-mcp.js";
 import { buildDocumentContext, parseDocumentReferences, resolveDocumentReference } from "../src/docs/context.js";
 import type { LoadedDoc } from "../src/docs/engine.js";
 import { Helper } from "../src/helper.js";
-import type { HelperToPanel } from "../../shared/protocol.js";
+import { AGENT_MODES, EXTERNAL_TOOLS, browserToolsForMode, type HelperToPanel } from "../../shared/protocol.js";
 
 function document(pages: string[]): LoadedDoc {
   let markdown = "";
@@ -362,4 +363,178 @@ test("Helper passes context budget to pageText and does not claim truncated pref
   assert.ok(messages.some(m => m.type === "context_trimmed" && m.sessionId === "s1" && m.cut.includes("Long page")));
   assert.match(prompts[1], /Only the beginning of tab 7 \("Long page", https:\/\/fixture\.invalid\/long\) was sent earlier in this chat; that beginning has not changed, and the rest was not included \(get_page_text has the rest\)\./);
   assert.doesNotMatch(prompts[1], /The text of tab 7 .* has not changed\./);
+});
+
+function postInternalCall(
+  port: number,
+  token: string,
+  body: unknown,
+): Promise<{ status: number; reply: { ok?: boolean; result?: unknown; error?: string } }> {
+  return new Promise((resolve, reject) => {
+    const req = request(
+      {
+        hostname: "127.0.0.1",
+        port,
+        path: "/call",
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      },
+      res => {
+        let raw = "";
+        res.setEncoding("utf8");
+        res.on("data", chunk => { raw += chunk; });
+        res.on("end", () => resolve({ status: res.statusCode ?? 0, reply: JSON.parse(raw) }));
+        res.on("error", reject);
+      },
+    );
+    req.on("error", reject);
+    req.end(JSON.stringify(body));
+  });
+}
+
+test("find_in_page is internal-only, requires an explicit attached tab, trims/caps args, and reports older extensions accurately", async t => {
+  for (const mode of AGENT_MODES) {
+    assert.ok(browserToolsForMode(mode).some(tool => tool.name === "find_in_page"));
+  }
+  assert.equal((EXTERNAL_TOOLS.map(tool => tool.name) as string[]).includes("find_in_page"), false);
+  assert.throws(() => validateExternalTool("find_in_page", { tabId: 7, query: "needle" }), /Unknown or disallowed external browser tool/);
+  const getPageTextExt = EXTERNAL_TOOLS.find(tool => tool.name === "get_page_text");
+  assert.equal("query" in (getPageTextExt?.inputSchema.properties ?? {}), false);
+
+  for (const badArgs of [
+    {},
+    { query: "needle" },
+    { tabId: -1, query: "needle" },
+    { tabId: 1.5, query: "needle" },
+    { tabId: 7 },
+    { tabId: 7, query: "   " },
+    { tabId: 7, query: "a".repeat(513) },
+    { tabId: 7, query: `${" ".repeat(512)}a` },
+    { tabId: 7, query: "needle", caseSensitive: "true" },
+    { tabId: 7, query: "needle", contextChars: -1 },
+    { tabId: 7, query: "needle", maxMatches: 0 },
+    { tabId: 7, query: "needle", maxScannedChars: -1 },
+    { tabId: 7, query: "needle", expectedUrl: "https://example.test" },
+  ]) {
+    assert.throws(() => validateTool("find_in_page", badArgs));
+  }
+
+  const h = await bridgeHarness(t);
+  await h.bridge.start();
+  h.bridge.attachTabs("chat", [7]);
+  const env = Object.fromEntries(h.bridge.env("chat").map(entry => [entry.name, entry.value]));
+  const port = Number(env.AI_SIDE_PANEL_PORT);
+  const token = env.AI_SIDE_PANEL_TOKEN;
+
+  const replyNext = async (index: number, ok: boolean, result: unknown) => {
+    for (let i = 0; i < 40; i++) {
+      const calls = h.messages.filter(m => m.type === "tool_call");
+      if (calls.length > index) {
+        const call = calls[index];
+        assert.ok(call.type === "tool_call");
+        h.bridge.result(call.callId, ok, result);
+        return call;
+      }
+      await new Promise(resolve => setImmediate(resolve));
+    }
+    assert.fail(`expected tool_call #${index + 1}`);
+  };
+
+  // Unattached tab and missing tabId are rejected before sending any tool_call.
+  const unattached = await postInternalCall(port, token, {
+    sessionId: "chat",
+    tool: "find_in_page",
+    args: { tabId: 99, query: "needle" },
+  });
+  assert.equal(unattached.status, 200);
+  assert.equal(unattached.reply.ok, false);
+  assert.match(unattached.reply.error ?? "", /Tab 99 is not attached to this chat/);
+
+  const noTab = await postInternalCall(port, token, {
+    sessionId: "chat",
+    tool: "find_in_page",
+    args: { query: "needle" },
+  });
+  assert.equal(noTab.status, 400);
+  assert.equal(noTab.reply.ok, false);
+  assert.match(noTab.reply.error ?? "", /Missing tool argument: tabId/);
+  assert.equal(h.messages.filter(m => m.type === "tool_call").length, 0);
+
+  // Valid internal call trims query, caps numeric bounds, and preserves result payload.
+  const expectedResult = {
+    tabId: 7,
+    title: "Guide",
+    url: "https://fixture.invalid/guide",
+    query: "needle",
+    caseSensitive: true,
+    matches: [{ frameId: 0, offset: 10, frameOffset: 10, length: 6, snippetOffset: 0, snippet: "find the needle here" }],
+    frames: [{ frameId: 0, url: "https://fixture.invalid/guide", totalChars: 20, scannedChars: 20, matchCount: 1, truncated: false }],
+    truncated: false,
+    coverage: {
+      status: "complete",
+      complete: true,
+      totalChars: 20,
+      scannedChars: 20,
+      totalFrames: 1,
+      searchedFrames: 1,
+      mergedSameOriginFrames: 0,
+      unreadableFrames: 0,
+      truncatedFrames: 0,
+      reasons: [],
+    },
+  };
+  const validReq = postInternalCall(port, token, {
+    sessionId: "chat",
+    tool: "find_in_page",
+    args: { tabId: 7, query: "  needle  ", caseSensitive: true, contextChars: 999, maxMatches: 99, maxScannedChars: 9_999_999 },
+  });
+  const call0 = await replyNext(0, true, expectedResult);
+  assert.equal(call0.tool, "find_in_page");
+  assert.deepEqual(call0.args, {
+    tabId: 7,
+    query: "needle",
+    caseSensitive: true,
+    contextChars: 400,
+    maxMatches: 25,
+    maxScannedChars: 2_000_000,
+  });
+  const valid = await validReq;
+  assert.equal(valid.status, 200);
+  assert.deepEqual(valid.reply, { ok: true, result: expectedResult });
+
+  // Older extension returning Unknown tool reports availability accurately.
+  const oldExtErrReq = postInternalCall(port, token, {
+    sessionId: "chat",
+    tool: "find_in_page",
+    args: { tabId: 7, query: "needle" },
+  });
+  await replyNext(1, false, 'Unknown tool: "find_in_page".');
+  const oldExtErr = await oldExtErrReq;
+  assert.equal(oldExtErr.status, 200);
+  assert.equal(oldExtErr.reply.ok, false);
+  assert.match(oldExtErr.reply.error ?? "", /find_in_page is not available in the loaded browser extension/);
+
+  // Unexpected reply shape from an older extension also reports unavailability accurately.
+  const oldExtShapeReq = postInternalCall(port, token, {
+    sessionId: "chat",
+    tool: "find_in_page",
+    args: { tabId: 7, query: "needle" },
+  });
+  await replyNext(2, true, { title: "Guide", url: "https://fixture.invalid/guide", text: "plain text", truncated: false });
+  const oldExtShape = await oldExtShapeReq;
+  assert.equal(oldExtShape.status, 200);
+  assert.equal(oldExtShape.reply.ok, false);
+  assert.match(oldExtShape.reply.error ?? "", /find_in_page is not available in the loaded browser extension/);
+
+  // Non-HTML/PDF errors pass through without being masked as unavailability.
+  const notHtmlReq = postInternalCall(port, token, {
+    sessionId: "chat",
+    tool: "find_in_page",
+    args: { tabId: 7, query: "needle" },
+  });
+  await replyNext(3, false, "Tab 7 is not an HTML document (application/json).");
+  const notHtml = await notHtmlReq;
+  assert.equal(notHtml.status, 200);
+  assert.equal(notHtml.reply.ok, false);
+  assert.match(notHtml.reply.error ?? "", /not an HTML document/);
 });

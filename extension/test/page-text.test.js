@@ -348,7 +348,7 @@ test("findInPage reports partial coverage for scan limits, unreadable/PDF frames
   assert.ok(capped.matches.length >= 1 && capped.matches.length < 25);
 });
 
-test("findInPage rejects stale navigation, invalid args, non-HTML/PDF tabs, and stays off public tool surface", async t => {
+test("findInPage rejects stale navigation, invalid args, non-HTML/PDF tabs, and dispatches through executeTool with validated args", async t => {
   const originalChrome = globalThis.chrome;
   t.after(() => { globalThis.chrome = originalChrome; });
 
@@ -400,6 +400,15 @@ test("findInPage rejects stale navigation, invalid args, non-HTML/PDF tabs, and 
   frameContext = page(element("BODY", text("pdf")), { url: "https://example.test/a", isPdf: true });
   await assert.rejects(() => findInPage({ tabId: 7, query: "pdf" }), /doc_outline, doc_search, or doc_read with tabId 7/);
 
-  assert.equal(BROWSER_TOOL_NAMES.includes("find_in_page"), false);
-  await assert.rejects(() => executeTool("find_in_page", { tabId: 7, query: "x" }), /Unknown tool/);
+  currentTab = { id: 7, url: "https://example.test/a", title: "A" };
+  tabSequence = [];
+  frameContext = page(element("BODY", text("EXCEPTION-42")), { url: "https://example.test/a" });
+
+  assert.equal(BROWSER_TOOL_NAMES.includes("find_in_page"), true);
+  const dispatched = await executeTool("find_in_page", { tabId: 7, query: "  EXCEPTION-42  " });
+  assert.equal(dispatched.tabId, 7);
+  assert.equal(dispatched.query, "EXCEPTION-42");
+  assert.equal(dispatched.matches.length, 1);
+  await assert.rejects(() => executeTool("find_in_page", { query: "EXCEPTION-42" }), /explicit integer/);
+  await assert.rejects(() => executeTool("find_in_page", { tabId: 7, query: "   " }), /non-empty string/);
 });

@@ -91,6 +91,7 @@ export interface ToolSpec {
 export type BrowserToolName =
   | "list_tabs"
   | "get_page_text"
+  | "find_in_page"
   | "get_selection"
   | "get_accessibility_tree"
   | "search_history"
@@ -112,6 +113,16 @@ export const BROWSER_TOOLS: ToolSpec[] = [
     inputSchema: { type: "object", properties: {} } },
   { name: "get_page_text", phase: 1, mutating: false, description: "Readable text of a tab, including frames and collapsed sections; up to 200,000 characters per call. When the result has nextOffset, call again with offset: nextOffset for the rest.",
     inputSchema: { type: "object", properties: { tabId, offset: { type: "integer", description: "Character offset to start from; default 0" } } } },
+  // Internal aisp_browser MCP only (excluded from EXTERNAL_TOOLS): bounded literal search in an explicitly attached HTML tab.
+  { name: "find_in_page", phase: 1, mutating: false, description: "Find literal text matches inside an explicitly attached HTML tab (read-only, bounded snippets and coverage metadata). Requires an explicit tabId; use doc_search for PDFs.",
+    inputSchema: { type: "object", properties: {
+      tabId: { type: "integer", description: "Explicit Chrome tab id of an attached HTML tab (required)." },
+      query: { type: "string", description: "Non-empty literal text to find (trimmed; max 512 chars)." },
+      caseSensitive: { type: "boolean", description: "Match exact letter case; default false." },
+      contextChars: { type: "integer", description: "Characters of context around each match (0-400; default 120)." },
+      maxMatches: { type: "integer", description: "Maximum matches to return (1-25; default 10)." },
+      maxScannedChars: { type: "integer", description: "Maximum characters to scan per frame (0-2000000; default 1500000)." },
+    }, required: ["tabId", "query"] } },
   { name: "get_selection", phase: 1, mutating: false, description: "Currently selected text in a tab.",
     inputSchema: { type: "object", properties: { tabId } } },
   { name: "get_accessibility_tree", phase: 1, mutating: false, description: "Accessibility tree of a tab, with element refs.",

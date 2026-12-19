@@ -312,6 +312,7 @@ async function handleHelperMessage(msg, sourcePort) {
       if (msg.sessionId !== undefined) {
         if (!sessionOwners.has(msg.sessionId)) throw new Error("Session closed; browser tool cancelled.");
       } else {
+        if (tool === "find_in_page") throw new Error("find_in_page is only available to internal chat sessions.");
         const { externalMcp } = await getSettings();
         if (nativePort !== sourcePort) return;
         if (!externalMcp) throw new Error("External MCP access is disabled.");
