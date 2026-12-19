@@ -1266,3 +1266,54 @@ test("cancelling one prompt wait during PDF conversion does not invalidate anoth
   assert.equal(converted.metadata.pages, 50);
   resolvePrompt?.({ stopReason: "end_turn" });
 });
+
+test("multi-PDF citation instruction lists aliases, titles and docIds, overrides bare cues, tracks delivery, and never downgrades", { timeout: 40_000 }, async (t) => {
+  const h = await docHarness(t);
+  const { sessionId } = await h.session("claude");
+  const pdfA = { kind: "file" as const, name: "alpha.pdf", mimeType: "application/pdf", data: Buffer.from(await createSamplePdf(true)).toString("base64") };
+  const docB = await PDFDocument.create();
+  docB.addPage().drawText("Second document unique payload multi-cite-2.", { x: 40, y: 500, size: 12 });
+  const pdfB = { kind: "file" as const, name: "beta.pdf", mimeType: "application/pdf", data: Buffer.from(await docB.save()).toString("base64") };
+
+  // Turn 1: single doc keeps the legacy single-source instruction.
+  h.send({ type: "prompt", sessionId, text: "inspect-content: single", attachments: [pdfA] });
+  const readyA = await h.next("document_ready");
+  const singlePayload = JSON.parse((await h.next("text_delta")).text) as any[];
+  assert.equal((await h.next("turn_done")).stopReason, "end_turn");
+  assert.match(singlePayload[0].text, /Cite as \[p\. N\] using the physical page number N from the markers/);
+
+  // Turn 2: adding pdfB upgrades to qualified alias instructions; cancel keeps it uncommitted.
+  h.send({ type: "prompt", sessionId, text: "inspect-cancel: multi", attachments: [pdfA, pdfB] });
+  const r1 = await h.next("document_ready");
+  const r2 = await h.next("document_ready");
+  const readyB = r1.docId === readyA.docId ? r2 : r1;
+  const aliasA = `d-${readyA.docId.slice(0, 12)}`;
+  const aliasB = `d-${readyB.docId.slice(0, 12)}`;
+  const cancelledMulti = JSON.parse((await h.next("text_delta")).text) as any[];
+  h.send({ type: "cancel", sessionId });
+  assert.equal((await h.next("turn_done")).stopReason, "cancelled");
+  assert.match(cancelledMulti[0].text, /Do not use bare \[p\. N\] citations/);
+  assert.match(cancelledMulti[0].text, /overrides any generic "\[p\. N\]" instruction/);
+  assert.ok(cancelledMulti[0].text.includes(`${aliasA}: "alpha.pdf" (docId=${readyA.docId})`));
+  assert.ok(cancelledMulti[0].text.includes(`${aliasB}: "beta.pdf" (docId=${readyB.docId})`));
+  assert.ok(cancelledMulti[0].text.includes(`[p. 2 | ${aliasA}]`));
+
+  // Turn 3: retry succeeds and commits the multi-PDF citation key.
+  h.send({ type: "prompt", sessionId, text: "inspect-content: multi retry", attachments: [pdfA, pdfB] });
+  const retriedMulti = JSON.parse((await h.next("text_delta")).text) as any[];
+  assert.equal((await h.next("turn_done")).stopReason, "end_turn");
+  assert.match(retriedMulti[0].text, /Do not use bare \[p\. N\] citations/);
+
+  // Turn 4: unchanged pair does not repeat the multi-PDF citation instruction.
+  h.send({ type: "prompt", sessionId, text: "inspect-content: multi unchanged", attachments: [pdfA, pdfB] });
+  const unchangedMulti = JSON.parse((await h.next("text_delta")).text) as any[];
+  assert.equal((await h.next("turn_done")).stopReason, "end_turn");
+  assert.doesNotMatch(unchangedMulti[0].text, /Do not use bare \[p\. N\] citations/);
+  assert.doesNotMatch(unchangedMulti[0].text, /Cite as \[p\. N\]/);
+
+  // Turn 5: single doc after multi-PDF must not downgrade back to bare [p. N].
+  h.send({ type: "prompt", sessionId, text: "inspect-content: back to single", attachments: [pdfA] });
+  const backToSingle = JSON.parse((await h.next("text_delta")).text) as any[];
+  assert.equal((await h.next("turn_done")).stopReason, "end_turn");
+  assert.doesNotMatch(backToSingle[0].text, /Cite as \[p\. N\]/);
+});

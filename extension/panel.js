@@ -80,6 +80,8 @@ const state = {
   currentChat: null,
   isReadOnly: false,
   docUrl: null,
+  docSources: {},
+  citationVersion: 0,
   resuming: false,
   checkedFileAccess: false, // chrome.extension.isAllowedFileSchemeAccess is asked at most once per panel
   toldLocalPdf: false, // the note about selecting in a local PDF shows once per panel
@@ -751,7 +753,7 @@ function assistant() {
     e.setAttribute("role", "article");
     e.setAttribute("aria-busy", "true"); // announce once the turn is done, not per delta
     stickyScroll(() => messagesEl.append(e));
-    state.cur = { el: e, seg: null, segments: [], dirty: new Set(), allRawText: "" };
+    state.cur = { el: e, seg: null, segments: [], dirty: new Set(), allRawText: "", citationVersion: state.citationVersion };
   }
   return state.cur;
 }
@@ -796,11 +798,29 @@ function addRemember(bubble, text) {
 }
 function forkChat(upTo, draft) { // messages [0, upTo) go into the branch; draft, if any, into the composer
   if (state.running || !state.currentChat) return;
-  const src = state.currentChat, kept = src.messages.slice(0, upTo).map((m) => ({ ...m }));
+  const src = state.currentChat;
+  const kept = src.messages.slice(0, upTo).map((m) => {
+    const copy = { ...m };
+    if (hasOwn(copy, "citationSources") && isPlainObject(copy.citationSources)) {
+      copy.citationSources = normalizeCitationSources(copy.citationSources);
+    }
+    return copy;
+  });
+  const forkedDocSources = cloneDocSources(src.docSources);
+  const forkedDocUrl = src.docUrl ?? null;
+  const forkedStyles = Array.isArray(src.styles) ? [...src.styles] : src.styles;
   newChat();
-  Object.assign(state.currentChat, { title: `${src.title || "Chat"} (branch)`, messages: kept, docUrl: src.docUrl ?? null, styles: src.styles });
+  Object.assign(state.currentChat, {
+    title: `${src.title || "Chat"} (branch)`,
+    messages: kept,
+    docUrl: forkedDocUrl,
+    ...(Object.keys(forkedDocSources).length ? { docSources: forkedDocSources } : {}),
+    styles: forkedStyles,
+  });
   if (kept.length) state.currentChat.carry = transcript(src.messages, { forkBoundary: kept.length });
   state.docUrl = state.currentChat.docUrl;
+  state.docSources = cloneDocSources(forkedDocSources);
+  state.citationVersion++;
   renderStyles();
   if (kept.length) { messagesEl.replaceChildren(); renderMessages(kept); void saveCurrentChat(); }
   if (draft !== undefined) { input.value = draft; autosize(); updateSendEnabled(); input.focus(); }
@@ -917,12 +937,21 @@ function renderDirty() {
   renderTimer = 0;
   const cur = state.cur;
   if (!cur) return;
+  if (cur.citationVersion !== state.citationVersion) {
+    cur.citationVersion = state.citationVersion;
+    for (const seg of cur.segments) {
+      if (seg.kind !== "text") continue;
+      seg.stableLength = seg.stableNodes = 0;
+      cur.dirty.add(seg);
+    }
+  }
+  const citationCtx = currentCitationContext();
   let sawVisibleText = false;
   stickyScroll(() => {
     for (const seg of cur.dirty) {
       if (seg.kind === "text") {
         const progress = {};
-        const fragment = renderMarkdown(seg.raw.slice(seg.stableLength), { docUrl: state.docUrl }, progress);
+        const fragment = renderMarkdown(seg.raw.slice(seg.stableLength), citationCtx, progress);
         while (seg.el.childNodes.length > seg.stableNodes) seg.el.childNodes[seg.stableNodes].remove();
         seg.el.append(fragment);
         seg.stableLength += progress.stableLength;
@@ -952,6 +981,7 @@ function renderDirty() {
 
 function refreshCurrentMarkdown() {
   if (!state.cur) return;
+  state.cur.citationVersion = state.citationVersion;
   for (const seg of state.cur.segments) {
     if (seg.kind !== "text") continue;
     seg.stableLength = seg.stableNodes = 0;
@@ -1041,7 +1071,7 @@ function permissionRequest(m) {
 }
 
 function turnDone(m) {
-  if (renderTimer) {
+  if (renderTimer || (state.cur && state.cur.citationVersion !== state.citationVersion)) {
     clearTimeout(renderTimer);
     renderDirty();
   }
@@ -1060,6 +1090,7 @@ function turnDone(m) {
     state.currentChat.messages.push({
       role: "assistant",
       text: state.cur.allRawText,
+      ...snapshotCitationMetadata(),
       time: Date.now(),
     });
     state.currentChat.updatedAt = Date.now();
@@ -1185,13 +1216,154 @@ function setReadOnly(ro) {
   }
 }
 
-function handleDocumentReady(m) {
-  if (m.source && (m.source.startsWith("http://") || m.source.startsWith("https://") || m.source.startsWith("file://"))) {
-    state.docUrl = m.source;
-    if (state.currentChat) {
-      state.currentChat.docUrl = m.source;
-      saveCurrentChat();
+const FULL_DOC_ID = /^[0-9a-f]{64}$/;
+const CITATION_ALIAS_KEY = /^d-[0-9a-f]{12}$/;
+const hasOwn = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key);
+const isPlainObject = (v) => Boolean(v) && typeof v === "object" && !Array.isArray(v);
+const docAliasOf = (docId) => `d-${docId.slice(0, 12)}`;
+
+function normalizeSourceTitle(title) {
+  return typeof title === "string" ? title.trim().slice(0, 500) : "";
+}
+
+function safeSourceUrl(raw) {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  try {
+    const u = new URL(trimmed);
+    if (u.protocol !== "http:" && u.protocol !== "https:" && u.protocol !== "file:") return null;
+    return u.href;
+  } catch {
+    return null;
+  }
+}
+
+function normalizeDocSources(raw) {
+  const out = {};
+  if (!isPlainObject(raw)) return out;
+  for (const key of Object.keys(raw)) {
+    if (!FULL_DOC_ID.test(key)) continue;
+    const entry = raw[key];
+    if (!isPlainObject(entry)) continue;
+    const url = safeSourceUrl(entry.url);
+    const title = normalizeSourceTitle(entry.title);
+    out[key] = { ...(url ? { url } : {}), ...(title ? { title } : {}) };
+  }
+  return out;
+}
+
+function normalizeCitationSources(raw) {
+  const out = {};
+  if (!isPlainObject(raw)) return out;
+  for (const key of Object.keys(raw)) {
+    if (!CITATION_ALIAS_KEY.test(key)) continue;
+    const entry = raw[key];
+    if (!isPlainObject(entry)) continue;
+    const url = safeSourceUrl(entry.url);
+    const title = normalizeSourceTitle(entry.title);
+    out[key] = { ...(url ? { url } : {}), ...(title ? { title } : {}) };
+  }
+  return out;
+}
+
+function cloneDocSources(raw) {
+  return normalizeDocSources(raw);
+}
+
+function buildCitationSources(docSources) {
+  const byAlias = new Map();
+  for (const docId of Object.keys(docSources || {})) {
+    if (!FULL_DOC_ID.test(docId)) continue;
+    const alias = docAliasOf(docId);
+    let list = byAlias.get(alias);
+    if (!list) byAlias.set(alias, list = []);
+    list.push(docSources[docId]);
+  }
+  const out = {};
+  for (const [alias, entries] of byAlias) {
+    // On prefix collision leave an empty entry so the alias stays unresolved and cannot
+    // shrink citationSources.size to 1 (which would let a bare [p. N] jump to another doc).
+    if (entries.length !== 1) {
+      out[alias] = {};
+      continue;
     }
+    const entry = entries[0];
+    const url = safeSourceUrl(entry.url);
+    const title = normalizeSourceTitle(entry.title);
+    out[alias] = { ...(url ? { url } : {}), ...(title ? { title } : {}) };
+  }
+  return out;
+}
+
+function currentCitationContext() {
+  const citationSources = buildCitationSources(state.docSources);
+  if (Object.keys(citationSources).length > 0) return { citationSources };
+  return { docUrl: state.docUrl };
+}
+
+function snapshotCitationMetadata() {
+  const citationSources = buildCitationSources(state.docSources);
+  if (Object.keys(citationSources).length > 0) return { citationSources };
+  return { docUrl: state.docUrl ?? null };
+}
+
+function messageCitationContext(msg) {
+  if (msg && hasOwn(msg, "citationSources") && isPlainObject(msg.citationSources)) {
+    return { citationSources: normalizeCitationSources(msg.citationSources) };
+  }
+  if (msg && hasOwn(msg, "docUrl")) {
+    return { docUrl: msg.docUrl === null ? null : safeSourceUrl(msg.docUrl) };
+  }
+  return { docUrl: state.docUrl };
+}
+
+function hasSourceUrl(docSources, targetUrl) {
+  const normalized = safeSourceUrl(targetUrl);
+  if (!normalized) return false;
+  const base = normalized.split("#")[0];
+  for (const docId of Object.keys(docSources || {})) {
+    const u = safeSourceUrl(docSources[docId]?.url);
+    if (u && (u === normalized || u.split("#")[0] === base)) return true;
+  }
+  return false;
+}
+
+function handleDocumentReady(m) {
+  const safeSrcUrl = safeSourceUrl(m.source);
+  const hasDocId = typeof m.docId === "string" && FULL_DOC_ID.test(m.docId);
+  const title = normalizeSourceTitle(m.title);
+  let changed = false;
+
+  if (hasDocId) {
+    const prev = hasOwn(state.docSources, m.docId) ? state.docSources[m.docId] : null;
+    const mergedUrl = prev?.url || safeSrcUrl || null;
+    const mergedTitle = prev?.title || title || "";
+    const next = { ...(mergedUrl ? { url: mergedUrl } : {}), ...(mergedTitle ? { title: mergedTitle } : {}) };
+    if (!prev || (prev.url ?? null) !== (next.url ?? null) || (prev.title ?? "") !== (next.title ?? "")) {
+      state.docSources[m.docId] = next;
+      if (state.currentChat) state.currentChat.docSources = cloneDocSources(state.docSources);
+      changed = true;
+    }
+    const hasLegacyAssistant = Boolean(state.currentChat?.messages?.some(
+      (msg) => msg.role === "assistant" && !hasOwn(msg, "citationSources") && !hasOwn(msg, "docUrl"),
+    ));
+    if (safeSrcUrl && !state.docUrl && !hasLegacyAssistant) {
+      state.docUrl = safeSrcUrl;
+      if (state.currentChat) state.currentChat.docUrl = safeSrcUrl;
+      changed = true;
+    }
+  } else if (safeSrcUrl && !Object.keys(state.docSources).length) {
+    if (state.docUrl !== safeSrcUrl) {
+      state.docUrl = safeSrcUrl;
+      if (state.currentChat) state.currentChat.docUrl = safeSrcUrl;
+      changed = true;
+    }
+  }
+
+  if (changed) {
+    state.citationVersion++;
+    if (state.currentChat) saveCurrentChat();
   }
   stickyScroll(() => {
     messagesEl.querySelector(".empty")?.remove();
@@ -1439,7 +1611,24 @@ async function importChats(file) {
     const chats = await loadAllChats(), have = new Set(chats.map((c) => c.id));
     const isMessage = (m) => (m?.role === "user" || m?.role === "assistant") && typeof m.text === "string";
     const fresh = parsed.filter((c) => typeof c?.id === "string" && !have.has(c.id) && PROVIDERS.some((p) => p.id === c.provider) && Array.isArray(c.messages) && c.messages.every(isMessage))
-      .map((c) => ({ ...c, remoteSessionId: null, docUrl: (c.docUrl && safeUrl(c.docUrl)) || null })); // no agent holds these sessions
+      .map((c) => {
+        const sanitized = { ...c, remoteSessionId: null, docUrl: (c.docUrl && safeUrl(c.docUrl)) || null }; // no agent holds these sessions
+        const docSources = normalizeDocSources(c.docSources);
+        if (Object.keys(docSources).length) sanitized.docSources = docSources;
+        else delete sanitized.docSources;
+        sanitized.messages = c.messages.map((m) => {
+          const msg = { ...m };
+          if (hasOwn(msg, "citationSources")) {
+            if (isPlainObject(msg.citationSources)) msg.citationSources = normalizeCitationSources(msg.citationSources);
+            else delete msg.citationSources;
+          }
+          if (hasOwn(msg, "docUrl")) {
+            msg.docUrl = msg.docUrl === null ? null : (safeSourceUrl(msg.docUrl) || null);
+          }
+          return msg;
+        });
+        return sanitized;
+      });
     await saveAllChats([...chats, ...fresh]);
     const kept = new Set((await loadAllChats()).map((c) => c.id)); // saving swallows a full store, and pruning can drop the oldest
     note.textContent = `Imported ${fresh.filter((c) => kept.has(c.id)).length} of ${parsed.length} chats.`;
@@ -1473,7 +1662,9 @@ async function openChat(chat) {
   state.configOptions = [];
   state.pendingConfig.clear();
   state.sessionConfigApplied = false;
-  state.docUrl = chat.docUrl || null;
+  state.docUrl = safeSourceUrl(chat.docUrl) || null;
+  state.docSources = normalizeDocSources(chat.docSources);
+  state.citationVersion++;
   state.resuming = true;
   resetFrameGate();
   setReadOnly(false);
@@ -1528,7 +1719,7 @@ function renderMessages(messages) {
       bubble.setAttribute("aria-label", "Assistant");
       bubble.setAttribute("role", "article");
       const mdDiv = el("div", "md");
-      mdDiv.append(renderMarkdown(msg.text, { docUrl: state.docUrl }));
+      mdDiv.append(renderMarkdown(msg.text, messageCitationContext(msg)));
       bubble.append(mdDiv);
       if (msg.text) { addCopyAnswer(bubble, msg.text); voice.addReadAloud(bubble, msg.text); addReply(bubble, msg.text); }
       addTableActions(bubble);
@@ -1571,6 +1762,8 @@ function newChat() {
   state.pendingConfig.clear();
   state.sessionConfigApplied = false;
   state.docUrl = null;
+  state.docSources = {};
+  state.citationVersion++;
   state.resuming = false;
   resetFrameGate();
   setReadOnly(false);
@@ -2928,10 +3121,12 @@ async function submit() {
   }
 
   const view = isSharingScreen ? null : await captureActiveView();
+  if (state.currentChat !== captureChat) return;
   if (view?.attachment) processed.push(view.attachment);
 
   const isNewChatFirstTurn = !state.currentChat ? true : (!state.currentChat.messages.some((m) => m.role === "user") && !state.currentChat.carry);
   if (!state.siteNotesLoaded) await refreshSiteNotes();
+  if (state.currentChat !== captureChat) return;
   const notesToSend = activeSiteNotes();
   state.skippedSiteNotes.clear();
   renderSiteNotes();
@@ -2940,6 +3135,7 @@ async function submit() {
     memoryBlock = formatMemoryBlock(await readMemory());
     if (text) await addRecentTask(text, { enabled: true });
   }
+  if (state.currentChat !== captureChat) return;
 
   const quote = state.selection?.text;
 
@@ -3073,7 +3269,7 @@ async function captureActiveView() {
     const tab = await chrome.tabs.get(chip.id);
     const url = new URL(tab.url);
     if (!tab.active) return null;
-    const isPdf = /\.pdf$/i.test(url.pathname) || tab.url === state.docUrl;
+    const isPdf = /\.pdf$/i.test(url.pathname) || tab.url === state.docUrl || hasSourceUrl(state.docSources, tab.url);
     if (!isPdf && (state.promptCapabilities?.image === false || !(await tabShowsVisualMedia(tab)))) return null;
     const page = isPdf ? pdfPageOf(tab.url) : null;
     const [name, note] = isPdf ? [PDF_VIEW_NAME, PDF_VIEW_NOTE] : [PAGE_VIEW_NAME, PAGE_VIEW_NOTE];

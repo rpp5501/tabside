@@ -49,8 +49,8 @@ async function harness({ saved = {}, sync, get, set, render = renderMarkdown, po
       },
     },
   };
-  const api = await vm.runInNewContext(`(async () => { ${source}\nreturn { state, onMessage, appendDelta, renderDirty, turnDone, newChat, openChat, prewarm, flushQueued, handleDocumentReady, importChats, saveConfigs, getSavedConfigs, setRunning, transcript, chatMarkdown, submit, flushConfig: () => configQueue, watchPdf, setSharingScreenActive, setLocalVideo: (v) => { localVideo = v; }, frameGate: () => lastFrameThumb, refreshSiteNotes, renderChips, routinesUi }; })()`, {
-    chrome, document, console, renderMarkdown: render, tableRows, toCsv, toIcs, safeUrl, mathReady, createVoiceController, createExternalReadNotice, tabShowsVisualMedia: async () => false, URLSearchParams, Blob,
+  const api = await vm.runInNewContext(`(async () => { ${source}\nreturn { state, onMessage, appendDelta, renderDirty, turnDone, newChat, openChat, forkChat, prewarm, flushQueued, handleDocumentReady, importChats, saveConfigs, getSavedConfigs, setRunning, transcript, chatMarkdown, submit, flushConfig: () => configQueue, watchPdf, setSharingScreenActive, setLocalVideo: (v) => { localVideo = v; }, frameGate: () => lastFrameThumb, refreshSiteNotes, renderChips, routinesUi }; })()`, {
+    chrome, document, console, renderMarkdown: render, tableRows, toCsv, toIcs, safeUrl, mathReady, createVoiceController, createExternalReadNotice, tabShowsVisualMedia: async () => false, URL, URLSearchParams, Blob,
     frameDiff, FRAME_DIFF_THRESHOLD, FRAME_THUMB_WIDTH, FRAME_THUMB_HEIGHT, describeOutgoing, fileKinds, readingLabel,
     hostFromUrl,
     readSiteNotes: () => readSiteNotes(chrome.storage.sync),
@@ -1015,4 +1015,148 @@ test("a step whose element is gone hands the rest of the routine to the AI as a 
   const sent = h.sent.find((m) => m.type === "prompt")?.text ?? h.state.queued?.text;
   assert.match(sent, /^Continue this routine from step 2 of 2 on https:\/\/mail\.example\.com\/compose:\n2\. Click the button "Send" on mail\.example\.com\/compose\nStep 2 stopped here: the button "Send" was not found\.$/m);
   assert.match(h.document.getElementById("messages").textContent, /Step 2 could not be done: the button "Send" was not found\. The AI takes over from here\./);
+});
+
+const DOC_A = "a1b2c3d4e5f6" + "0".repeat(52);
+const DOC_A_COLLIDE = "a1b2c3d4e5f6" + "1".repeat(52);
+const DOC_B = "001122334455" + "2".repeat(52);
+const DOC_C = "ffeeddccbbaa" + "3".repeat(52);
+const ALIAS_A = `d-${DOC_A.slice(0, 12)}`;
+const ALIAS_B = `d-${DOC_B.slice(0, 12)}`;
+const ALIAS_C = `d-${DOC_C.slice(0, 12)}`;
+
+test("multi-PDF citations snapshot per assistant message, keep attachments unlinked, and persist across reopen", async () => {
+  const h = await harness();
+  h.newChat();
+  h.state.sessionId = "s1";
+
+  // Turn 1: single PDF A (https) -> bare [p. 2] resolves to A.
+  h.onMessage({ type: "document_ready", sessionId: "s1", docId: DOC_A, title: "Alpha PDF", pages: 10, source: "https://example.com/alpha.pdf" });
+  h.onMessage({ type: "text_delta", sessionId: "s1", text: "First [p. 2]." });
+  h.onMessage({ type: "turn_done", sessionId: "s1", stopReason: "end_turn" });
+
+  // Turn 2: add PDF B (file://) and attachment C (filename must never link); refresh mid-stream.
+  h.onMessage({ type: "text_delta", sessionId: "s1", text: `Compare [p. 2 | ${ALIAS_A}], [p. 2 | ${ALIAS_B}], [p. 2 | ${ALIAS_C}], and [p. 2].` });
+  h.renderDirty();
+  h.onMessage({ type: "document_ready", sessionId: "s1", docId: DOC_B, title: "Beta PDF", pages: 8, source: "file:///C:/docs/beta.pdf" });
+  h.onMessage({ type: "document_ready", sessionId: "s1", docId: DOC_C, title: "Notes Attachment", pages: 4, source: "notes.pdf" });
+  // Same docId A arriving later as an attachment name keeps its trusted URL.
+  h.onMessage({ type: "document_ready", sessionId: "s1", docId: DOC_A, title: "alpha-copy.pdf", pages: 10, source: "alpha-copy.pdf" });
+  h.onMessage({ type: "turn_done", sessionId: "s1", stopReason: "end_turn" });
+
+  const chat = h.state.currentChat;
+  assert.equal(Object.keys(chat.docSources).length, 3);
+  assert.equal(chat.docSources[DOC_A].url, "https://example.com/alpha.pdf");
+  assert.equal(chat.docSources[DOC_C].url, undefined);
+
+  // Reopen the saved chat from a fresh harness copy.
+  const reopened = await harness();
+  await reopened.openChat(structuredClone(chat));
+  const articles = reopened.document.getElementById("messages").querySelectorAll(".assistant");
+  assert.equal(articles.length, 2);
+
+  // Earlier unqualified [p. 2] stays bound to Alpha PDF instead of jumping or turning ambiguous.
+  const t1Links = articles[0].querySelectorAll(".citation-link");
+  assert.equal(t1Links.length, 1);
+  assert.equal(t1Links[0].href, "https://example.com/alpha.pdf#page=2");
+
+  // Multi-PDF turn links Alpha and Beta, leaves attachment C and bare [p. 2] unlinked.
+  const t2Links = articles[1].querySelectorAll(".citation-link");
+  assert.deepEqual(t2Links.map((a) => a.href), ["https://example.com/alpha.pdf#page=2", "file:///C:/docs/beta.pdf#page=2"]);
+  const t2Badges = articles[1].querySelectorAll(".citation-badge");
+  assert.equal(t2Badges.length, 2);
+  assert.equal(t2Badges[0].dataset.source, ALIAS_C);
+  assert.equal(t2Badges[0].attributes.get("title"), "Notes Attachment");
+  assert.equal(t2Badges[1].attributes.get("title"), "Ambiguous citation");
+});
+
+test("12-hex docId prefix collision stays unresolved and prevents bare citations from hitting a third doc", async () => {
+  const h = await harness();
+  h.newChat();
+  h.state.sessionId = "s1";
+  h.onMessage({ type: "document_ready", sessionId: "s1", docId: DOC_A, title: "Alpha 1", pages: 5, source: "https://example.com/a1.pdf" });
+  h.onMessage({ type: "document_ready", sessionId: "s1", docId: DOC_A_COLLIDE, title: "Alpha 2", pages: 5, source: "https://example.com/a2.pdf" });
+  h.onMessage({ type: "document_ready", sessionId: "s1", docId: DOC_B, title: "Beta", pages: 5, source: "https://example.com/b.pdf" });
+  h.onMessage({ type: "text_delta", sessionId: "s1", text: `[p. 2 | ${ALIAS_A}] [p. 2 | ${ALIAS_B}] [p. 2]` });
+  h.onMessage({ type: "turn_done", sessionId: "s1", stopReason: "end_turn" });
+
+  const links = h.document.getElementById("messages").querySelectorAll(".citation-link");
+  assert.deepEqual(links.map((a) => a.href), ["https://example.com/b.pdf#page=2"]);
+  const badges = h.document.getElementById("messages").querySelectorAll(".citation-badge");
+  assert.equal(badges.length, 2);
+  assert.equal(badges[0].textContent, `[p. 2 | ${ALIAS_A}]`);
+  assert.equal(badges[0].attributes.get("title"), undefined);
+  assert.equal(badges[1].textContent, "[p. 2]");
+  assert.equal(badges[1].attributes.get("title"), "Ambiguous citation");
+});
+
+test("citations survive fork and provider switch, isolate chats, and drop late document_ready from old sessions", async () => {
+  const h = await harness();
+  h.newChat();
+  h.state.sessionId = "s1";
+  h.onMessage({ type: "document_ready", sessionId: "s1", docId: DOC_A, title: "Alpha", pages: 5, source: "https://example.com/a.pdf" });
+  h.onMessage({ type: "text_delta", sessionId: "s1", text: "Turn 1 [p. 2]." });
+  h.onMessage({ type: "turn_done", sessionId: "s1", stopReason: "end_turn" });
+  const parentChat = h.state.currentChat;
+
+  // Fork after Turn 1 and add Doc B only in the branch.
+  h.forkChat(1);
+  h.state.sessionId = "s2";
+  // Late document_ready from parent session s1 must be ignored.
+  h.onMessage({ type: "document_ready", sessionId: "s1", docId: DOC_C, title: "Stale", pages: 2, source: "https://example.com/stale.pdf" });
+  assert.equal(h.state.docSources[DOC_C], undefined);
+
+  h.onMessage({ type: "document_ready", sessionId: "s2", docId: DOC_B, title: "Beta", pages: 5, source: "https://example.com/b.pdf" });
+  assert.equal(parentChat.docSources[DOC_B], undefined);
+
+  // Switch provider inside the branch: sources and snapshots stay intact.
+  pill(h, "Gemini").onclick();
+  assert.ok(h.state.docSources[DOC_A] && h.state.docSources[DOC_B]);
+  assert.equal(h.state.currentChat.messages[0].citationSources[ALIAS_B], undefined);
+  assert.equal(h.state.currentChat.messages[0].citationSources[ALIAS_A].url, "https://example.com/a.pdf");
+
+  // Starting a brand-new chat clears sources completely.
+  h.newChat();
+  assert.equal(Object.keys(h.state.docSources).length, 0);
+  assert.equal(h.state.docUrl, null);
+});
+
+test("importChats sanitizes docSources, message citationSources, and message docUrl", async () => {
+  const saved = { chats: [] };
+  const h = await harness({ saved });
+  await h.importChats({ text: async () => JSON.stringify([{
+    id: "imp-1",
+    provider: "claude",
+    docUrl: "file:///C:/legacy.pdf",
+    docSources: {
+      [DOC_A]: { url: "https://example.com/a.pdf", title: " Alpha " },
+      [DOC_B]: { url: "javascript:alert(1)", title: "Bad" },
+      "short-key": { url: "https://evil.example/x.pdf", title: "Skip" },
+    },
+    messages: [
+      {
+        role: "assistant",
+        text: "See [p. 2].",
+        citationSources: {
+          [ALIAS_A]: { url: "file:///C:/a.pdf", title: "A" },
+          [ALIAS_B]: { url: "data:text/html,x", title: "B" },
+          "d-AABBCCDDEEFF": { url: "https://evil.example/upper.pdf", title: "Upper" },
+        },
+      },
+      { role: "assistant", text: "Empty [p. 2].", citationSources: {} },
+      { role: "assistant", text: "Legacy [p. 2].", docUrl: "javascript:alert(1)" },
+    ],
+  }]) });
+  const c = saved.chats[0];
+  assert.equal(c.docUrl, null); // legacy docUrl import keeps safeUrl (http/https only)
+  assert.deepEqual(plain(c.docSources), {
+    [DOC_A]: { url: "https://example.com/a.pdf", title: "Alpha" },
+    [DOC_B]: { title: "Bad" },
+  });
+  assert.deepEqual(plain(c.messages[0].citationSources), {
+    [ALIAS_A]: { url: "file:///C:/a.pdf", title: "A" },
+    [ALIAS_B]: { title: "B" },
+  });
+  assert.deepEqual(plain(c.messages[1].citationSources), {});
+  assert.equal(c.messages[2].docUrl, null);
 });

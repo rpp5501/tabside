@@ -919,10 +919,47 @@ export class Helper {
       pdfBlocks.push(...pageImageBlocks);
 
       const hasDoc = pdfBlocks.length > 0 || notes.length > 0;
+      const activeDocs = [...uniqueDocuments.values()];
       let citationInstruction = "";
-      if (hasDoc && !sent.has("citation")) {
-        newlySent.push(["citation", "sent"]);
-        citationInstruction = 'Cite as [p. N] using the physical page number N from the markers (you may add the printed page after, e.g. "[p. 153] (printed 131)").\n\n';
+      if (hasDoc) {
+        if (activeDocs.length === 1) {
+          if (!sent.has("citation")) {
+            newlySent.push(["citation", "sent"]);
+            citationInstruction = 'Cite as [p. N] using the physical page number N from the markers (you may add the printed page after, e.g. "[p. 153] (printed 131)").\n\n';
+          }
+        } else if (activeDocs.length > 1) {
+          const multiKey = `multi:${activeDocs.map(d => d.metadata.docId).sort().join(",")}`;
+          if (sent.get("citation") !== multiKey) {
+            newlySent.push(["citation", multiKey]);
+            const aliasCounts = new Map<string, number>();
+            for (const doc of activeDocs) {
+              const id = doc.metadata.docId;
+              if (/^[0-9a-f]{64}$/.test(id)) {
+                const alias = `d-${id.slice(0, 12)}`;
+                aliasCounts.set(alias, (aliasCounts.get(alias) ?? 0) + 1);
+              }
+            }
+            const lines = activeDocs.map(doc => {
+              const { docId, title } = doc.metadata;
+              if (!/^[0-9a-f]{64}$/.test(docId)) {
+                return `- (no citation alias available; name the document title): ${JSON.stringify(title)} (docId=${docId})`;
+              }
+              const alias = `d-${docId.slice(0, 12)}`;
+              if ((aliasCounts.get(alias) ?? 0) > 1) {
+                return `- (alias ${alias} collides; do not use it—name the document title): ${JSON.stringify(title)} (docId=${docId})`;
+              }
+              return `- ${alias}: ${JSON.stringify(title)} (docId=${docId})`;
+            });
+            const sampleAlias = [...aliasCounts.entries()].find(([, count]) => count === 1)?.[0];
+            const example = sampleAlias
+              ? `e.g. "[p. 2 | ${sampleAlias}]" (you may add the printed page after, e.g. "[p. 153 | ${sampleAlias}] (printed 131)")`
+              : "name the document title instead of using a colliding alias";
+            citationInstruction =
+              `Multiple PDFs are active in this chat. Do not use bare [p. N] citations (this overrides any generic "[p. N]" instruction in the guide or document blocks). ` +
+              `Cite each source using its alias and the physical page number N from the markers, ${example}:\n` +
+              `${lines.join("\n")}\n\n`;
+          }
+        }
       }
 
       const pageBlocks: ContentBlock[] = [], included: number[] = [], handled = new Set<number>();
