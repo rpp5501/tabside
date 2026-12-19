@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import vm from "node:vm";
-import { getPageText } from "../tools.js";
+import { getPageText, findInPage, BROWSER_TOOL_NAMES, executeTool } from "../tools.js";
 
 const text = data => ({ nodeType: 3, data });
 const element = (nodeName, ...childNodes) => ({ nodeType: 1, nodeName, childNodes });
@@ -208,4 +208,198 @@ test("internal maxChars preserves frame headers, UTF-16 offsets, and unreadable-
   await assert.rejects(() => getPageText({ tabId: 7, maxChars: 100_000 }), /Cannot access page/);
   globalThis.fetch = async () => new Response(null, { headers: { "content-type": "application/pdf" } });
   await assert.rejects(() => getPageText({ tabId: 7, maxChars: 100_000 }), /doc_outline, doc_search, or doc_read with tabId 7/);
+});
+
+test("findInPage locates far-tail EXCEPTION-42 at ~970k using get_page_text normalization", async t => {
+  const lead = element("ARTICLE", element("P", text("  intro   heading  ")));
+  const filler = "alpha beta gamma delta\n".repeat(42_173);
+  const body = element(
+    "BODY",
+    element("SCRIPT", text("EXCEPTION-42 ignored in script")),
+    lead,
+    element("P", text(filler)),
+    element("P", text("tail   marker  EXCEPTION-42  after")),
+  );
+  const h = harness(t, [{ frameId: 0, context: page(body, { lead }) }]);
+  const result = await findInPage({ tabId: 7, query: "EXCEPTION-42" });
+
+  assert.equal(result.tabId, 7);
+  assert.equal(result.matches.length, 1);
+  assert.equal(result.truncated, false);
+  assert.equal(result.coverage.status, "complete");
+  assert.equal(result.coverage.complete, true);
+  assert.equal(result.coverage.scannedChars, result.coverage.totalChars);
+  assert.deepEqual(result.coverage.reasons, []);
+  assert.ok(result.matches[0].offset > 969_000 && result.matches[0].offset < 971_000);
+  assert.equal(result.matches[0].frameId, 0);
+  assert.equal(result.matches[0].frameOffset, result.matches[0].offset);
+  assert.equal(result.matches[0].length, "EXCEPTION-42".length);
+  assert.ok(result.matches[0].snippet.includes("tail marker EXCEPTION-42 after"));
+  assert.ok(Buffer.byteLength(JSON.stringify(h.transfers[0]), "utf8") < 4096);
+  assert.ok(Buffer.byteLength(JSON.stringify(result), "utf8") <= 8192);
+
+  const pageSlice = await h.read(result.matches[0].offset, result.matches[0].length);
+  assert.equal(pageSlice.text, "EXCEPTION-42");
+  assert.equal(pageSlice.totalChars, result.coverage.totalChars);
+});
+
+test("findInPage handles duplicate hits, cross-origin offsets, no hits, literal queries, and match caps", async t => {
+  const main = "first EXCEPTION-42 middle exception-42 " + "z".repeat(200_000);
+  const child = "embed EXCEPTION-42 end";
+  const childUrl = "https://other.test/frame";
+  const full = main + `\n\n[Frame: ${childUrl}]\n` + child;
+  const h = harness(t, [
+    { frameId: 4, context: page(element("BODY", text(child)), { url: childUrl }) },
+    { frameId: 0, context: page(element("BODY", text(main))) },
+    { frameId: 5, context: page(element("BODY")) },
+    { frameId: 6, context: page(element("BODY", text("already included EXCEPTION-42")), { parentReadable: true }) },
+  ]);
+
+  const allHits = await findInPage({ tabId: 7, query: "EXCEPTION-42" });
+  assert.deepEqual(allHits.matches.map(m => [m.frameId, m.offset, m.frameOffset]), [
+    [0, 6, 6],
+    [0, 26, 26],
+    [4, 200_081, 6],
+  ]);
+  for (const hit of allHits.matches) {
+    assert.equal(full.slice(hit.offset, hit.offset + hit.length).toLowerCase(), "exception-42");
+  }
+  assert.equal(allHits.coverage.status, "complete");
+  assert.equal(allHits.coverage.searchedFrames, 2);
+  assert.equal(allHits.coverage.mergedSameOriginFrames, 1);
+
+  const exactHits = await findInPage({ tabId: 7, query: "EXCEPTION-42", caseSensitive: true });
+  assert.deepEqual(exactHits.matches.map(m => m.offset), [6, 200_081]);
+
+  const capped = await findInPage({ tabId: 7, query: "EXCEPTION-42", maxMatches: 2 });
+  assert.deepEqual(capped.matches.map(m => m.offset), [6, 26]);
+  assert.equal(capped.truncated, true);
+  assert.equal(capped.coverage.status, "partial");
+  assert.equal(capped.coverage.complete, false);
+  assert.ok(capped.coverage.reasons.includes("match_limit"));
+
+  const none = await findInPage({ tabId: 7, query: "NOT-PRESENT-999" });
+  assert.deepEqual(none.matches, []);
+  assert.equal(none.truncated, false);
+  assert.equal(none.coverage.status, "complete");
+  assert.equal(none.coverage.complete, true);
+  assert.deepEqual(none.coverage.reasons, []);
+
+  const literal = harness(t, [{ frameId: 0, context: page(element("BODY", text("price: cost [a+b]*(c)? today"))) }]);
+  const literalHit = await findInPage({ tabId: 7, query: "cost [a+b]*(c)?" });
+  assert.equal(literalHit.matches.length, 1);
+  assert.equal(literalHit.matches[0].offset, 7);
+  assert.equal((await literal.read(7, 15)).text, "cost [a+b]*(c)?");
+});
+
+test("findInPage reports partial coverage for scan limits, unreadable/PDF frames, and strict 8 KiB result cap", async t => {
+  const source = "EARLY-1 " + "x".repeat(500) + " LATE-2";
+  harness(t, [{ frameId: 0, context: page(element("BODY", text(source))) }]);
+
+  const missedByLimit = await findInPage({ tabId: 7, query: "LATE-2", maxScannedChars: 200 });
+  assert.deepEqual(missedByLimit.matches, []);
+  assert.equal(missedByLimit.truncated, true);
+  assert.equal(missedByLimit.coverage.status, "partial");
+  assert.equal(missedByLimit.coverage.complete, false);
+  assert.equal(missedByLimit.coverage.scannedChars, 200);
+  assert.equal(missedByLimit.coverage.totalChars, source.length);
+  assert.equal(missedByLimit.coverage.truncatedFrames, 1);
+  assert.ok(missedByLimit.coverage.reasons.includes("scan_limit"));
+
+  const hitBeforeLimit = await findInPage({ tabId: 7, query: "EARLY-1", maxScannedChars: 200 });
+  assert.equal(hitBeforeLimit.matches.length, 1);
+  assert.equal(hitBeforeLimit.matches[0].offset, 0);
+  assert.equal(hitBeforeLimit.coverage.status, "partial");
+  assert.ok(hitBeforeLimit.coverage.reasons.includes("scan_limit"));
+
+  const originalChrome = globalThis.chrome;
+  t.after(() => { globalThis.chrome = originalChrome; });
+  globalThis.chrome = {
+    tabs: { get: async () => ({ id: 7, url: "https://example.test/page", title: "Page" }) },
+    scripting: { executeScript: async ({ func, args }) => [
+      { frameId: 0, result: vm.runInNewContext(`(${func.toString()})(...args)`, { ...page(element("BODY", text("ok hit"))), args }) },
+      { frameId: 3, error: "Cannot access frame" },
+      { frameId: 4, result: { isPdf: true, url: "https://example.test/embed.pdf" } },
+    ] },
+  };
+  const partialFrames = await findInPage({ tabId: 7, query: "hit" });
+  assert.equal(partialFrames.matches.length, 1);
+  assert.equal(partialFrames.coverage.status, "partial");
+  assert.equal(partialFrames.coverage.complete, false);
+  assert.equal(partialFrames.coverage.unreadableFrames, 2);
+  assert.ok(partialFrames.coverage.reasons.includes("unreadable_frame"));
+  assert.ok(partialFrames.coverage.reasons.includes("pdf_frame"));
+
+  const longUrl = "https://example.test/" + "u".repeat(1_500);
+  const query = "HIT-" + "😀".repeat(60);
+  const repeated = (query + " " + "😀".repeat(150) + " ").repeat(25);
+  globalThis.chrome = {
+    tabs: { get: async () => ({ id: 7, url: longUrl, title: "T".repeat(1_000) }) },
+    scripting: { executeScript: async ({ func, args }) => [
+      { frameId: 0, result: vm.runInNewContext(`(${func.toString()})(...args)`, { ...page(element("BODY", text(repeated)), { url: longUrl, title: "T".repeat(1_000) }), args }) },
+    ] },
+  };
+  const capped = await findInPage({ tabId: 7, query, contextChars: 400, maxMatches: 25 });
+  assert.ok(Buffer.byteLength(JSON.stringify(capped), "utf8") <= 8192);
+  assert.equal(capped.truncated, true);
+  assert.equal(capped.coverage.status, "partial");
+  assert.equal(capped.coverage.complete, false);
+  assert.ok(capped.coverage.reasons.includes("result_cap"));
+  assert.ok(capped.matches.length >= 1 && capped.matches.length < 25);
+});
+
+test("findInPage rejects stale navigation, invalid args, non-HTML/PDF tabs, and stays off public tool surface", async t => {
+  const originalChrome = globalThis.chrome;
+  t.after(() => { globalThis.chrome = originalChrome; });
+
+  let scriptCalls = 0;
+  let currentTab = { id: 7, url: "https://example.test/a", title: "A" };
+  let tabSequence = [];
+  let frameContext = page(element("BODY", text("EXCEPTION-42")), { url: "https://example.test/a" });
+  globalThis.chrome = {
+    tabs: { get: async () => (tabSequence.length ? tabSequence.shift() : currentTab) },
+    scripting: { executeScript: async ({ func, args }) => {
+      scriptCalls += 1;
+      return [{ frameId: 0, result: vm.runInNewContext(`(${func.toString()})(...args)`, { ...frameContext, args }) }];
+    } },
+  };
+
+  for (const badTabId of [undefined, null, -1, 1.5, "7"]) {
+    await assert.rejects(() => findInPage({ tabId: badTabId, query: "x" }), /tabId/);
+  }
+  for (const badQuery of ["", "   ", "q".repeat(513), 42]) {
+    await assert.rejects(() => findInPage({ tabId: 7, query: badQuery }), /query/);
+  }
+
+  await assert.rejects(
+    () => findInPage({ tabId: 7, query: "EXCEPTION-42", expectedUrl: "https://example.test/old" }),
+    /Stale navigation/
+  );
+  assert.equal(scriptCalls, 0);
+
+  currentTab = { id: 7, url: "https://example.test/a", pendingUrl: "https://example.test/b", title: "A" };
+  await assert.rejects(() => findInPage({ tabId: 7, query: "EXCEPTION-42" }), /navigating/);
+  assert.equal(scriptCalls, 0);
+
+  currentTab = { id: 7, url: "https://example.test/a", title: "A" };
+  frameContext = page(element("BODY", text("EXCEPTION-42")), { url: "https://example.test/b" });
+  await assert.rejects(() => findInPage({ tabId: 7, query: "EXCEPTION-42" }), /Stale navigation/);
+
+  frameContext = page(element("BODY", text("EXCEPTION-42")), { url: "https://example.test/a" });
+  tabSequence = [
+    { id: 7, url: "https://example.test/a", title: "A" },
+    { id: 7, url: "https://example.test/c", title: "C" },
+  ];
+  await assert.rejects(() => findInPage({ tabId: 7, query: "EXCEPTION-42" }), /Stale navigation/);
+
+  frameContext = page(element("BODY", text("plain text")));
+  frameContext.document.contentType = "text/plain";
+  frameContext.window.location.href = "https://example.test/a";
+  await assert.rejects(() => findInPage({ tabId: 7, query: "plain" }), /not an HTML document/);
+
+  frameContext = page(element("BODY", text("pdf")), { url: "https://example.test/a", isPdf: true });
+  await assert.rejects(() => findInPage({ tabId: 7, query: "pdf" }), /doc_outline, doc_search, or doc_read with tabId 7/);
+
+  assert.equal(BROWSER_TOOL_NAMES.includes("find_in_page"), false);
+  await assert.rejects(() => executeTool("find_in_page", { tabId: 7, query: "x" }), /Unknown tool/);
 });
