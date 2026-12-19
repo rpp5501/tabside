@@ -58,7 +58,9 @@ async function assertEvidenceRow(panel: Panel, ext: Ext, unknownAlias: string) {
   await expect(betaCell.locator("a")).toHaveCount(1);
   await expect(betaCell.locator("a")).toHaveAttribute("href", `${ext.site.url}/site/beta.html#:~:text=five%20dozen%20liquor%20jugs`);
   await expect(unknownCell.locator("a")).toHaveCount(0);
-  await expect(unknownCell).toContainText(`[${unknownAlias}: phantom phrase]`);
+  await expect(unknownCell.locator(".web-citation")).toHaveText("Source unavailable");
+  await expect(unknownCell).toHaveText("Source unavailable");
+  await expect(unknownCell).not.toContainText(unknownAlias);
 }
 
 test("compare open tabs sends comparison sources, links text fragments per cell, leaves unknown unlinked, and persists after reload", async ({ ext }) => {

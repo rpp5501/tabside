@@ -56,7 +56,7 @@ const SPACE = /\s/;
 const DIGIT = /\d/;
 const ESCAPABLE = /[!-/:-@[-`{-~]/; // ASCII punctuation
 const WORD = /[*\w]/;
-const CITATION = /\[(pp?\.\s*\d+(?:\s*[\u2013\u2014\-]\s*\d+)?)(?:\s*\|\s*(d-[0-9a-fA-F]{12}))?\](?!\()/y;
+const CITATION = /\[(pp?\.\s*\d+(?:\s*[\u2013\u2014\-]\s*\d+)?)(?:\s*\\?\|\s*(d-[0-9a-fA-F]{12}))?\](?!\()/y;
 const CITATION_ALIAS_KEY = /^d-[0-9a-f]{12}$/;
 const MAX_CITATION_PAGE = 1_000_000;
 const WEB_CITATION = /\[(w-(?:0|[1-9]\d*)):\s*([^\[\]\r\n]{1,240})\](?!\()/y;
@@ -326,7 +326,7 @@ export function inline(parent, text, ctx) {
       CITATION.lastIndex = i;
       const cite = CITATION.exec(text);
       if (cite) {
-        const citText = cite[0];
+        const citText = cite[2] ? cite[0].replace("\\|", "|") : cite[0];
         if (!citationCtx) citationCtx = getCitationContext(ctx);
         const { pageNum, source, targetUrl, ambiguous } = resolveCitation(cite[1], cite[2], citationCtx);
         if (targetUrl) {
@@ -348,7 +348,7 @@ export function inline(parent, text, ctx) {
           badge.textContent = citText;
           append(badge);
         }
-        i = last = i + citText.length;
+        i = last = i + cite[0].length;
         handled = true;
       } else {
         WEB_CITATION.lastIndex = i;
@@ -375,14 +375,14 @@ export function inline(parent, text, ctx) {
               a.textContent = `[${sourceId}]`;
               append(a);
             } else {
-              const sourceLabel = source?.title || sourceId;
+              const sourceLabel = source?.title || "Source unavailable";
               const reason = !source ? "missing" : source.status === "unavailable" ? "unavailable" : source.status === null ? "unsupported" : "unlinked";
               const title = `${sourceLabel} (${reason}): "${webQuote}"`;
               const badge = el("span", "citation badge citation-badge web-citation");
               badge.dataset.source = sourceId;
               if (source?.status) badge.dataset.status = source.status;
               badge.setAttribute("title", title);
-              badge.textContent = `[${sourceId}]`;
+              badge.textContent = "Source unavailable";
               append(badge);
             }
             i = last = i + citText.length;
@@ -459,6 +459,15 @@ function splitTableRow(rowStr) {
     } else if (ch === "`") {
       inCode = !inCode;
       cur += ch;
+    } else if (ch === "[" && !inCode) {
+      CITATION.lastIndex = idx;
+      const cite = CITATION.exec(s);
+      if (cite) {
+        cur += cite[0];
+        idx += cite[0].length - 1;
+      } else {
+        cur += ch;
+      }
     } else if (ch === "|" && !inCode) {
       cells.push(cur.trim());
       cur = "";

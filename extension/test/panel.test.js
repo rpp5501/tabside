@@ -1174,7 +1174,7 @@ test("comparison_sources binds to active session only, refreshes stream, isolate
   assert.equal(h.state.webSources, null);
 
   // Stream blocks ahead of comparison_sources, then verify refresh re-renders retained blocks.
-  h.onMessage({ type: "text_delta", sessionId: "s1", text: "| Tab | Plan |\n|---|---|\n| A | $10 [w-42: ten-dollars] [w-43: nope] |\n\nSecond\n\nThird\n\nFourth" });
+  h.onMessage({ type: "text_delta", sessionId: "s1", text: "Acme $10 [w-42: ten-dollars] [w-43: nope]\n\nSecond\n\nThird\n\nFourth" });
   h.renderDirty();
   assert.equal(h.document.getElementById("messages").querySelectorAll(".web-citation").length, 0);
 

@@ -276,15 +276,51 @@ test("missing, unsafe, unsupported, unavailable, and invalid web sources stay un
   const badges = root.querySelectorAll(".web-citation");
   assert.equal(badges.length, 9);
   assert.equal(badges[0].dataset.status, "unavailable");
+  assert.equal(badges[0].textContent, "Source unavailable");
   assert.equal(badges[0].attributes.get("title"), 'Unavail (unavailable): "q1"');
   assert.equal(badges[7].dataset.status, undefined);
+  assert.equal(badges[7].textContent, "Source unavailable");
   assert.equal(badges[7].attributes.get("title"), 'BadStatus (unsupported): "q8"');
   assert.equal(badges[8].dataset.source, "w-99");
-  assert.equal(badges[8].attributes.get("title"), 'w-99 (missing): "q99"');
+  assert.equal(badges[8].textContent, "Source unavailable");
+  assert.equal(badges[8].attributes.get("title"), 'Source unavailable (missing): "q99"');
+  for (const badge of badges) {
+    assert.equal(badge.tagName, "span");
+    assert.equal(badge.textContent, "Source unavailable");
+  }
   const html = serialize(root);
   assert.equal(html.includes(":~:text="), false);
   assert.ok(html.includes("[w-09: q9]"));
   assert.ok(html.includes("[w-1:   ]"));
+});
+
+test("web citations safely handle surrogate data, unsafe keys, and control-char URLs", () => {
+  const ctx = {
+    webSources: {
+      "w-10": { title: "Valid", url: "https://ok.example/p", status: "included" },
+      "w-11": { title: "Ctrl", url: "https://ok.example/p\nnext", status: "included" },
+      "w-9007199254740992": { title: "Overflow", url: "https://ok.example/o", status: "included" },
+      "constructor": { title: "Proto", url: "https://ok.example/c", status: "included" },
+    },
+  };
+  const root = document.createElement("div");
+  root.append(renderMarkdown(
+    "[w-10: bad\uD800quote] [w-10: ok \u{1F680}] [w-11: q11] [w-9007199254740992: qover] [constructor: qp]",
+    ctx,
+  ));
+  const links = root.querySelectorAll(".citation-link");
+  assert.equal(links.length, 1);
+  assert.equal(links[0].href, "https://ok.example/p#:~:text=ok%20%F0%9F%9A%80");
+  const badges = root.querySelectorAll(".citation-badge");
+  assert.equal(badges.length, 3);
+  for (const badge of badges) {
+    assert.equal(badge.tagName, "span");
+    assert.equal(badge.textContent, "Source unavailable");
+  }
+  assert.equal(badges[0].attributes.get("title"), 'Valid (unlinked): "bad\uD800quote"');
+  assert.equal(badges[1].attributes.get("title"), 'Ctrl (unlinked): "q11"');
+  assert.equal(badges[2].attributes.get("title"), 'Source unavailable (missing): "qover"');
+  assert.ok(serialize(root).includes("[constructor: qp]"));
 });
 
 test("web citations preserve PDFs, ordinary markdown, code, streaming, and do not leak quotes into unrelated URLs", () => {
@@ -306,12 +342,99 @@ test("web citations preserve PDFs, ordinary markdown, code, streaming, and do no
     webSources: { "w-42": { url: "https://acme.example/plan", title: "Acme", status: "included" } },
   };
   const { target } = checkStream(
-    "| Tab | Info |\n|---|---|\n| Acme | Pro [w-42: pro-tier] |\n| Paper | [p. 2 | d-ab12cd34ef56] |\n\nAlso [link](https://other.example/).\n\nLast.",
+    "| Tab | Info |\n|---|---|\n| Acme | Pro [w-42: pro-tier] |\n| Paper | [p. 2] |\n\nAlso [p. 2 | d-ab12cd34ef56] and [link](https://other.example/).\n\nLast.",
     5,
     mixedCtx,
   );
+  const links = target.querySelectorAll(".citation-link");
+  assert.deepEqual(links.map((a) => a.href), [
+    "https://acme.example/plan#:~:text=pro%2Dtier",
+    "file:///C:/a.pdf#page=2",
+    "file:///C:/a.pdf#page=2",
+  ]);
+  assert.equal(links[2].textContent, "[p. 2 | d-ab12cd34ef56]");
   const out = serialize(target);
   assert.ok(out.includes("https://acme.example/plan#:~:text=pro%2Dtier"));
   assert.ok(out.includes("file:///C:/a.pdf#page=2"));
   assert.ok(out.includes("href=https://other.example/>link</a>"));
+});
+
+test("mixed web and qualified PDF citations stay intact in 2-column tables across streaming", () => {
+  const ctx = {
+    citationSources: {
+      "d-ab12cd34ef56": { url: "https://example.com/alpha.pdf?v=1#old", title: "Alpha PDF" },
+      "d-001122334455": { url: "file:///C:/docs/beta.pdf#zoom=80", title: "Beta PDF" },
+    },
+    webSources: {
+      "w-42": { url: "https://acme.example/plan", title: "Acme", status: "included" },
+      "w-7": { url: "http://beta.example/docs", title: "Beta", status: "included" },
+    },
+  };
+  const source = [
+    "| Web | PDF |",
+    "|---|---|",
+    "| Acme [w-42: alpha-quote] | [p. 2 | d-ab12cd34ef56] |",
+    String.raw`| Beta [w-7: beta-quote] | [p. 2 \| d-001122334455] |`,
+    String.raw`| Both | [p. 2 \| d-ab12cd34ef56] and [p. 2 | d-001122334455] |`,
+    String.raw`| Math | $[p. 2 \| d-ab12cd34ef56]$ |`,
+    "| a \\| b | `[p. 2 | d-ab12cd34ef56]` and `[p. 2 \\| d-001122334455]` |",
+    "",
+    "End.",
+    "",
+    "Last.",
+  ].join("\n");
+
+  const { target } = checkStream(source, 1, ctx);
+  const table = target.querySelector(".table-wrap").firstChild;
+  assert.equal(table.tagName, "table");
+  const [thead, tbody] = table.children;
+  assert.equal(thead.children.length, 1);
+  assert.equal(thead.children[0].children.length, 2);
+  assert.deepEqual(thead.children[0].children.map((c) => c.tagName), ["th", "th"]);
+
+  const rows = tbody.children;
+  assert.equal(rows.length, 5);
+  for (const row of rows) {
+    assert.equal(row.children.length, 2);
+    assert.deepEqual(row.children.map((c) => c.tagName), ["td", "td"]);
+  }
+
+  const alphaHref = "https://example.com/alpha.pdf?v=1#page=2";
+  const betaHref = "file:///C:/docs/beta.pdf#page=2";
+
+  const web0 = rows[0].children[0].querySelectorAll(".web-citation");
+  assert.equal(web0.length, 1);
+  assert.equal(web0[0].href, "https://acme.example/plan#:~:text=alpha%2Dquote");
+  const pdf0 = rows[0].children[1].querySelectorAll(".citation-link");
+  assert.equal(pdf0.length, 1);
+  assert.equal(pdf0[0].href, alphaHref);
+  assert.equal(pdf0[0].dataset.source, "d-ab12cd34ef56");
+  assert.equal(pdf0[0].dataset.page, "2");
+  assert.equal(pdf0[0].textContent, "[p. 2 | d-ab12cd34ef56]");
+
+  const web1 = rows[1].children[0].querySelectorAll(".web-citation");
+  assert.equal(web1.length, 1);
+  assert.equal(web1[0].href, "http://beta.example/docs#:~:text=beta%2Dquote");
+  const pdf1 = rows[1].children[1].querySelectorAll(".citation-link");
+  assert.equal(pdf1.length, 1);
+  assert.equal(pdf1[0].href, betaHref);
+  assert.equal(pdf1[0].dataset.source, "d-001122334455");
+  assert.equal(pdf1[0].dataset.page, "2");
+  assert.equal(pdf1[0].textContent, "[p. 2 | d-001122334455]");
+
+  const pdf2 = rows[2].children[1].querySelectorAll(".citation-link");
+  assert.deepEqual(pdf2.map((a) => a.href), [alphaHref, betaHref]);
+  assert.deepEqual(pdf2.map((a) => a.dataset.source), ["d-ab12cd34ef56", "d-001122334455"]);
+  assert.deepEqual(pdf2.map((a) => a.textContent), ["[p. 2 | d-ab12cd34ef56]", "[p. 2 | d-001122334455]"]);
+
+  const expectedMath = renderMarkdown(String.raw`$[p. 2 \| d-ab12cd34ef56]$`, ctx).firstChild.childNodes.map(serialize).join("");
+  assert.equal(rows[3].children[1].childNodes.map(serialize).join(""), expectedMath);
+  assert.equal(rows[3].children[1].querySelectorAll(".citation-link").length, 0);
+
+  assert.equal(rows[4].children[0].textContent, "a | b");
+  assert.equal(
+    rows[4].children[1].childNodes.map(serialize).join(""),
+    "<code>[p. 2 | d-ab12cd34ef56]</code> and <code>[p. 2 \\| d-001122334455]</code>",
+  );
+  assert.equal(rows[4].children[1].querySelectorAll(".citation-link").length, 0);
 });
