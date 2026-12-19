@@ -97,6 +97,8 @@ async function prompt(sessionId, blocks) {
     update(sessionId, { sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "pondering" } });
     return (await stream(sessionId, Array.from({ length: 50 }, (_, i) => `tick${i} `), 100)) ? "end_turn" : "cancelled";
   }
+  // #progress: a step of a multi-step task, ending with the task-progress note the guide asks for (task-state.js strips it).
+  if (body.includes("#progress")) { text(sessionId, "Read plan A.\n\n```task-progress\ndone: read plan A\nopen: plan B\nnext: read plan B pricing\n```"); return "end_turn"; }
   if (body.includes("#table")) { text(sessionId, "| Task | Due | Notes |\n|---|---|---|\n| Essay, part 1 | March 5, 2027 | 5%, \"final\" |\n| =Quiz | 2027-03-09 | $x^2$ |\n| Lab | 03/04/2027 | skipped |\n\nPlain:\n\n| Name | Score |\n|---|---|\n| Ana | 9 |"); return "end_turn"; }
   if (body.includes("#md")) return (await stream(sessionId, chunked(MARKDOWN, 11), 15)) ? "end_turn" : "cancelled";
   if (body.includes("#xss")) { text(sessionId, 'x <img src=x onerror="window.__pwn=1"> <script>window.__pwn=2</script> [bad](javascript:window.__pwn=3) $\\href{javascript:window.__pwn=4}{y}$ $\\includegraphics{http://127.0.0.1:1/x.png}$ end'); return "end_turn"; }

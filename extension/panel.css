@@ -396,6 +396,7 @@ details.thinking div { white-space: pre-wrap; margin-top: 4px; padding-left: 8px
 .perm pre { margin: 4px 0 0; white-space: pre-wrap; font: inherit; color: var(--muted); }
 .perm .row { display: flex; gap: 6px; align-items: center; margin-top: 8px; flex-wrap: wrap; }
 .perm.lessons label { display: block; margin-top: 4px; }
+.perm.resume-task textarea { display: block; width: 100%; box-sizing: border-box; margin-top: 6px; font: inherit; font-size: 12px; resize: vertical; }
 .routine-form { margin-top: 6px; padding: 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
 .routine-form ol { margin: 4px 0; padding-left: 20px; font-size: 13px; }
 

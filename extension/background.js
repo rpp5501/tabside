@@ -317,11 +317,24 @@ async function handleHelperMessage(msg, sourcePort) {
         if (nativePort !== sourcePort) return;
         if (!externalMcp) throw new Error("External MCP access is disabled.");
       }
+      // The panel keeps the chat's task state (task-state.js): an action that started but never reported back stays "uncertain".
+      if (msg.sessionId !== undefined) postToPanel(sessionOwners.get(msg.sessionId)?.port, { type: "tool_event", sessionId: msg.sessionId, callId, tool, args, phase: "start" });
       const result = await executeTool(tool, args);
       await sendToHelper({ type: "tool_result", callId, ok: true, result }, sourcePort);
-      // The panel offers to save what the AI did as a routine (routines.js).
-      if (msg.sessionId !== undefined && ROUTINE_TOOLS.has(tool)) postToPanel(sessionOwners.get(msg.sessionId)?.port, { type: "tool_done", sessionId: msg.sessionId, tool, args, result });
+      if (msg.sessionId !== undefined) {
+        const port = sessionOwners.get(msg.sessionId)?.port;
+        const effect = result?.effect;
+        postToPanel(port, {
+          type: "tool_event", sessionId: msg.sessionId, callId, tool, args, phase: "ok", acted: result?.acted,
+          // Only a change the page showed counts as done; a click with no visible effect may or may not have worked.
+          uncertain: effect?.uncertain === true || (effect?.verified === false && !effect?.navigating),
+          dry: typeof result === "string" && result.startsWith("Dry run:"), // act.js dry run: nothing was performed
+        });
+        // The panel offers to save what the AI did as a routine (routines.js).
+        if (ROUTINE_TOOLS.has(tool)) postToPanel(port, { type: "tool_done", sessionId: msg.sessionId, tool, args, result });
+      }
     } catch (err) {
+      if (msg.sessionId !== undefined) postToPanel(sessionOwners.get(msg.sessionId)?.port, { type: "tool_event", sessionId: msg.sessionId, callId, tool, args, phase: "error" });
       if (nativePort !== sourcePort) return;
       await sendToHelper({
         type: "tool_result",

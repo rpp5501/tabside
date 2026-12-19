@@ -1034,9 +1034,9 @@ export class Helper {
       // Opt-in: a narrow question about one part of the only PDF ("summarize 7.1") gets just that part. It has its own
       // coverage key, so the whole document still goes out in full when a later question needs it.
       let focus: { docId: string; title: string; range: FocusedRange; key: string } | undefined;
-      if (msg.focusSections === true && activeDocs.length === 1) {
+      if (typeof msg.focusQuestion === "string" && activeDocs.length === 1) {
         const { docId, title } = activeDocs[0].metadata;
-        const range = sent.get(`doc:${docId}`) === docId ? undefined : selectFocusedRange(activeDocs[0], msg.text);
+        const range = sent.get(`doc:${docId}`) === docId ? undefined : selectFocusedRange(activeDocs[0], msg.focusQuestion.slice(0, 2000));
         if (range) focus = { docId, title, range, key: focusCoverageKey(docId, range) };
       }
       const focusNote = (f: NonNullable<typeof focus>) =>

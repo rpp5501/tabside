@@ -15,6 +15,7 @@ export const DEFAULT_SETTINGS = {
   externalMcp: false,
   agentMode: "guide",
   chromeAx: false,
+  focusSections: false, // send only the section a narrow PDF question names (helper selectFocusedRange)
   siteAllow: "", // acting site lists, one site per line (act-gate.js parseSiteList)
   siteDeny: "",
 };
@@ -122,6 +123,8 @@ export async function loadSettings() {
   }
   const chromeAxEl = document.getElementById("chromeAx");
   if (chromeAxEl) chromeAxEl.checked = Boolean(settings.chromeAx);
+  const focusSectionsEl = document.getElementById("focusSections");
+  if (focusSectionsEl) focusSectionsEl.checked = Boolean(settings.focusSections);
 
   return settings;
 }
@@ -157,6 +160,7 @@ export async function saveSettings() {
     externalMcp: externalMcpEl ? externalMcpEl.checked : DEFAULT_SETTINGS.externalMcp,
     agentMode: document.querySelector('input[name="agentMode"]:checked')?.value || DEFAULT_SETTINGS.agentMode,
     chromeAx: document.getElementById("chromeAx")?.checked ?? DEFAULT_SETTINGS.chromeAx,
+    focusSections: document.getElementById("focusSections")?.checked ?? DEFAULT_SETTINGS.focusSections,
     siteAllow: document.getElementById("siteAllow")?.value ?? "",
     siteDeny: document.getElementById("siteDeny")?.value ?? "",
   };

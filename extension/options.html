@@ -48,6 +48,14 @@
             <option value="always">Always</option>
           </select>
         </div>
+
+        <div class="setting-item setting-checkbox">
+          <input type="checkbox" id="focusSections" name="focusSections" class="checkbox-input">
+          <div class="setting-content">
+            <label for="focusSections" class="setting-label">Send only the asked section of a PDF for narrow questions</label>
+            <p class="setting-hint">For questions like "summarize 7.1", only that section goes to the AI, which is faster and uses fewer tokens. The chat says what was sent and offers the whole document.</p>
+          </div>
+        </div>
       </section>
 
       <section class="settings-section">

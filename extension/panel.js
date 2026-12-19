@@ -56,6 +56,9 @@ import { actChip } from "./act-ui.js";
 import { createRoutinesUi } from "./panel-routines.js";
 import { endTakeover } from "./act.js";
 import { CARRY_CHARS, buildTaskHandoff } from "./task-handoff.js";
+import { isTaskLike, updateTaskFromMessages, recordToolCall, recordSource, markInterrupted, markCompleted, setProgress, splitTaskProgress, formatTaskBrief, buildResumePrompt, TASK_BRIEF_MAX_CHARS } from "./task-state.js";
+import { VIEW_REUSE_NOTE, imageDigest, createViewReuse } from "./view-reuse.js";
+import { isUiHelpQuestion } from "./ui-help.js";
 
 // ---- state ----
 const state = {
@@ -856,7 +859,7 @@ function switchProvider(id) {
   resetFrameGate();
   setReadOnly(false);
   for (const m of chat.messages) if (m.role === "assistant") m.provider ??= left; // Save as .md names who gave each answer
-  Object.assign(chat, { provider: id, remoteSessionId: null, carry: transcript(chat.messages), updatedAt: Date.now() });
+  Object.assign(chat, { provider: id, remoteSessionId: null, carry: transcript(chat.messages, { taskBrief: taskBriefOf(chat) }), updatedAt: Date.now() });
   void saveCurrentChat();
   renderProviders();
   renderSettings();
@@ -886,6 +889,98 @@ function addContinue(bubble) {
     autosize();
   };
   actionRow(bubble).append(btn);
+}
+
+// ---- task state (task-state.js): kept per chat so an interrupted multi-step task can be resumed ----
+const taskBriefOf = (chat) => (chat?.task ? formatTaskBrief(chat.task) : undefined);
+const taskMessages = (chat) => (chat?.messages ?? []).filter((m) => !m.resume); // the resume message repeats the brief
+const RESUME_TEXT = "Resume the task from where it stopped.";
+function sendAs(text) { // sent like a typed message; the user's draft comes back after
+  const draft = input.value;
+  input.value = text;
+  void submit();
+  input.value = draft;
+  autosize();
+}
+
+// A message that starts a task, or follows one: track it; inFlight marks a turn that has not finished (restart recovery).
+function trackTaskTurn(chat) {
+  const messages = taskMessages(chat);
+  if (!chat.task && !isTaskLike(messages)) return;
+  let task = updateTaskFromMessages(chat.task, messages);
+  for (const t of [...state.chips.values()].slice(0, 3)) task = recordSource(task, { kind: "tab", id: t.id, title: t.title, url: t.url });
+  chat.task = { ...task, inFlight: true };
+}
+
+// background.js tool_event: an action is "uncertain" from its start until the page reports back.
+function recordTaskTool(m) {
+  const chat = state.currentChat;
+  if (!chat || m.sessionId !== state.sessionId || state.watchTurn) return;
+  const mutating = m.tool === "click" || m.tool === "type" || m.tool === "navigate";
+  if (!chat.task) {
+    if (!mutating || m.phase !== "start") return;
+    chat.task = { ...updateTaskFromMessages(null, taskMessages(chat)), inFlight: true };
+  }
+  const args = m.acted ? { ...m.args, role: m.acted.role, name: m.acted.name } : m.args;
+  let task = recordToolCall(chat.task, { tool: m.tool, args, phase: m.phase, callId: m.callId, uncertain: m.uncertain === true, dry: m.dry === true });
+  if (m.phase === "ok" && m.args?.docId != null) task = recordSource(task, { kind: "doc", id: m.args.docId, pages: m.args.pages });
+  chat.task = task;
+  if (mutating) void saveCurrentChat(); // a panel closed mid-action still knows the action may have happened
+}
+
+// The turn ended: keep the model's progress note (an untrusted hint) and why it stopped.
+function settleTask(m, progress) {
+  const chat = state.currentChat;
+  if (!chat || (!chat.task?.inFlight && !progress)) return false;
+  let task = chat.task ?? updateTaskFromMessages(null, taskMessages(chat));
+  if (progress) task = setProgress(task, progress);
+  else if (m.stopReason === "end_turn") { task = { ...task }; delete task.progress; } // finished: an old "next step" must not come back in a later brief
+  task = m.stopReason === "end_turn" ? markCompleted(task) : markInterrupted(task, m.disconnected ? "disconnect" : m.stopReason);
+  delete task.inFlight;
+  chat.task = task;
+  return true;
+}
+const canResume = (task) => Boolean(task?.interruption && task.interruption.reason !== "length" && (task.steps.length || task.progress?.next || task.progress?.open?.length || task.interruption.reason === "restart"));
+
+// Resume Task, unlike Continue, starts from the saved task state, not from the cut-off text: the user checks the brief first.
+function addResumeTask(bubble) {
+  continueBtn?.remove();
+  const btn = continueBtn = el("button", "msg-action msg-continue msg-resume", "Resume task");
+  btn.type = "button";
+  btn.setAttribute("aria-label", "Resume the interrupted task from its saved state");
+  btn.onclick = () => openResumeCard(btn);
+  if (bubble) return void actionRow(bubble).append(btn);
+  const note = el("div", "msg notice", "This task was interrupted. ");
+  note.append(btn);
+  messagesEl.append(note);
+}
+
+function openResumeCard(btn) {
+  const chat = state.currentChat;
+  if (!chat?.task || state.running || document.querySelector(".resume-task")) return;
+  const area = el("textarea");
+  area.value = formatTaskBrief(chat.task);
+  area.maxLength = TASK_BRIEF_MAX_CHARS;
+  area.rows = 10;
+  area.setAttribute("aria-label", "Task brief to send");
+  const go = el("button", "primary", "Resume");
+  const cancel = el("button", "", "Cancel");
+  go.type = cancel.type = "button";
+  const card = el("div", "perm resume-task", el("strong", "", "Resume this task"),
+    el("div", "note", "The assistant gets this brief. Edit anything that is wrong. Actions whose outcome is unknown are checked first, never repeated, and every new action still needs your approval."),
+    area, el("div", "row", go, cancel));
+  card.setAttribute("role", "group");
+  card.setAttribute("aria-label", "Resume task");
+  cancel.onclick = () => { card.remove(); btn.focus(); };
+  go.onclick = () => {
+    if (state.running || state.currentChat !== chat) return;
+    state.resumeBrief = buildResumePrompt({ ...chat.task, brief: area.value.trim().slice(0, TASK_BRIEF_MAX_CHARS) }); // used once, never stored
+    card.remove();
+    sendAs(RESUME_TEXT);
+    state.resumeBrief = null; // submit takes it synchronously; one it refused must not ride on a later message
+  };
+  stickyScroll(() => messagesEl.append(card));
+  area.focus();
 }
 
 // Tables in a finished answer: get the data out as CSV, or the dated rows into a calendar.
@@ -1093,6 +1188,8 @@ function turnDone(m) {
     return setRunning(false);
   }
   const lessons = takeSiteLessons(state.cur);
+  const taskChanged = settleTask(m, takeTaskProgress(state.cur));
+  if (m.stopReason === "end_turn") viewReuse.confirm(); else viewReuse.drop(); // reuse only a screenshot the model surely got
   if (m.stopReason === "cancelled") addPart(el("div", "note", "Stopped."));
   if (state.cur?.allRawText && state.currentChat) {
     state.currentChat.messages.push({
@@ -1103,7 +1200,8 @@ function turnDone(m) {
     });
     state.currentChat.updatedAt = Date.now();
     saveCurrentChat();
-  }
+  } else if (taskChanged) void saveCurrentChat();
+  const resumeTask = m.stopReason !== "end_turn" && state.sessionId && canResume(state.currentChat?.task);
   state.cur?.el.removeAttribute("aria-busy");
   // The session has it now. A stopped turn may never have reached the model: repeating the messages beats losing them.
   if (m.stopReason !== "error" && m.stopReason !== "cancelled" && state.currentChat?.carry) { delete state.currentChat.carry; saveCurrentChat(); }
@@ -1118,8 +1216,9 @@ function turnDone(m) {
       addMsgAction(cur.el, "Fork", "Continue from here in a new branch", () => forkChat(i + 1));
     }
     // A reply that stopped early (Stop, an error, the length limit) can be picked up where it left off, as in the Claude app.
-    if (m.stopReason !== "end_turn" && state.sessionId) addContinue(cur.el);
+    if (m.stopReason !== "end_turn" && state.sessionId && !resumeTask) addContinue(cur.el);
   });
+  if (resumeTask) stickyScroll(() => addResumeTask(cur?.el));
   if (cur) void routinesUi.afterTurn(cur.el, lessons);
   state.cur = null;
   state.webSources = null;
@@ -1143,6 +1242,17 @@ function takeSiteLessons(cur) {
   for (const seg of cur.segments) if (seg.kind === "text") seg.raw = splitSiteLessons(seg.raw).text;
   refreshCurrentMarkdown();
   return lessons;
+}
+
+// The agent's task-progress block (guide.ts) goes into the chat's task state, not the answer.
+function takeTaskProgress(cur) {
+  if (!cur?.allRawText) return null;
+  const { text, progress } = splitTaskProgress(cur.allRawText);
+  if (text === cur.allRawText) return null;
+  cur.allRawText = text;
+  for (const seg of cur.segments) if (seg.kind === "text") seg.raw = splitTaskProgress(seg.raw).text;
+  refreshCurrentMarkdown();
+  return progress;
 }
 
 const routinesUi = createRoutinesUi({
@@ -1754,7 +1864,7 @@ async function openChat(chat) {
     if (chat.remoteSessionId) {
       send({ type: "resume_session", provider: chat.provider, remoteSessionId: chat.remoteSessionId });
     } else {
-      if (chat.messages?.length) chat.carry ??= transcript(chat.messages); // nothing to resume: the new session gets them once
+      if (chat.messages?.length) chat.carry ??= transcript(chat.messages, { taskBrief: taskBriefOf(chat) }); // nothing to resume: the new session gets them once
       send({ type: "new_session", provider: chat.provider });
     }
   } catch (error) {
@@ -1765,6 +1875,14 @@ async function openChat(chat) {
   // Re-render messages
   messagesEl.replaceChildren();
   renderMessages(chat.messages || []);
+  viewReuse.drop();
+  if (chat.task?.inFlight) { // the panel closed or reloaded mid-turn
+    const task = markInterrupted(chat.task, "restart");
+    delete task.inFlight;
+    chat.task = task;
+    void saveCurrentChat();
+  }
+  if (canResume(chat.task)) addResumeTask(chat.messages.at(-1)?.role === "assistant" ? [...messagesEl.querySelectorAll(".msg.assistant")].at(-1) : null);
   if (!chat.messages?.length) {
     setEmpty("No messages in this chat.");
   } else {
@@ -1981,6 +2099,7 @@ function onMessage(m) {
       externalReadNotice?.handle(m);
       break;
     case "context_trimmed": {
+      viewReuse.invalidate({ chatId: state.currentChat?.id }); // an earlier screenshot may be gone with the trimmed turns
       const q = (l) => l.map((t) => `"${t}"`).join(", ");
       const parts = [m.cut.length && `Truncated: only part of ${q(m.cut)} fit`, m.omitted.length && `Omitted: ${q(m.omitted)} did not fit`].filter(Boolean);
       const note = el("div", "msg notice", `${parts.join("; ")}; the assistant can read the rest on demand.`);
@@ -2000,6 +2119,29 @@ function onMessage(m) {
     case "tool_status":
       toolStatus(m);
       break;
+    case "tool_event": // background.js: a browser tool call started or finished
+      recordTaskTool(m);
+      break;
+    case "context_focus": { // helper.ts: only the asked section of a PDF went with this question (focusQuestion)
+      if (m.sessionId !== state.sessionId) break;
+      const pages = m.fromPage === m.toPage ? `page ${m.fromPage}` : `pages ${m.fromPage}–${m.toPage}`;
+      const note = el("div", "msg notice", `Sent only ${m.label} (${pages}) of "${m.title}". `);
+      const whole = el("button", "msg-action", "Use whole document");
+      whole.type = "button";
+      whole.setAttribute("aria-label", "Ask again with the whole document");
+      whole.onclick = () => {
+        const last = taskMessages(state.currentChat).filter((x) => x.role === "user").at(-1);
+        if (state.running || !last?.text) return;
+        whole.disabled = true;
+        state.wholeDocOnce = true;
+        sendAs(last.text);
+        state.wholeDocOnce = false;
+      };
+      note.append(whole);
+      note.setAttribute("role", "status");
+      stickyScroll(() => messagesEl.append(note));
+      break;
+    }
     case "tool_done": // background.js: a finished browser tool call, kept to offer saving the steps as a routine
       routinesUi.record(m);
       break;
@@ -2010,6 +2152,7 @@ function onMessage(m) {
       turnDone(m);
       break;
     case "error":
+      viewReuse.invalidate({ chatId: state.currentChat?.id }); // e.g. earlier history could not be read: no screenshot to point back to
       // The chat restored on reopen can still be live in another panel (OPEN_CHAT_KEY is shared): nobody asked for it
       // here, so start a fresh chat instead of leaving the panel stuck on "Starting session…".
       if (state.autoRestore && /another panel/i.test(m.message || "")) { newChat(); break; }
@@ -2017,7 +2160,7 @@ function onMessage(m) {
       // new session that gets the saved messages once, as a branch does.
       if (state.resuming && /could not reopen this chat/i.test(m.message || "") && state.currentChat?.messages?.length) { // helper.ts resumeSession
         state.resuming = false;
-        state.currentChat.carry ??= transcript(state.currentChat.messages);
+        state.currentChat.carry ??= transcript(state.currentChat.messages, { taskBrief: taskBriefOf(state.currentChat) });
         send({ type: "new_session", provider: state.currentChat.provider });
         break;
       }
@@ -2046,7 +2189,7 @@ port.onDisconnect.addListener(async () => {
   clearPendingFrame();
   finalizeTurnTrace("disconnected");
   flushPendingTraceFrames();
-  turnDone({ stopReason: "error" }); // expire permission cards and clear aria-busy, not just the Stop button
+  turnDone({ stopReason: "error", disconnected: true }); // expire permission cards and clear aria-busy, not just the Stop button
   externalReadNotice?.reset();
   state.disconnected = true; // the port is dead: keep further prompts in the composer
   voice.setDisabled(true);
@@ -3143,6 +3286,10 @@ async function submit() {
   if (watching) { input.value = ""; autosize(); closeMention(); return void watchUi().then((w) => w.start(watching[1])).catch(() => {}); }
   voice.stopSpeaking();
   const text = input.value.trim();
+  const resume = state.resumeBrief; // Resume task: the brief the user checked goes instead of the visible text
+  const wholeDoc = state.wholeDocOnce; // "Use whole document": this question goes without section focus
+  state.resumeBrief = null;
+  state.wholeDocOnce = false;
   const hasAtts = state.attachments.length > 0;
   if ((!text && !hasAtts && !isSharingScreen) || state.running || (!state.sessionId && !state.sessionPending)) return;
 
@@ -3188,7 +3335,8 @@ async function submit() {
     }
   }
 
-  const view = isSharingScreen ? null : await captureActiveView();
+  const uiHelp = isUiHelpQuestion(text);
+  const view = isSharingScreen ? null : await captureActiveView({ uiHelp });
   if (state.currentChat !== captureChat) return;
   if (view?.attachment) processed.push(view.attachment);
 
@@ -3217,6 +3365,8 @@ async function submit() {
   if (screenSent) outgoingParts.push("1 screen image");
   else if (screenUnchanged) outgoingParts.push("screen unchanged");
   if (view?.attachment) outgoingParts.push("a screenshot of the page you are viewing");
+  else if (view?.reused) outgoingParts.push("page view unchanged (screenshot not sent again)");
+  if (resume) outgoingParts.push("the task brief");
   if (state.currentChat) {
     const isFirstUserMsg = !state.currentChat.messages.some((m) => m.role === "user");
     if (isFirstUserMsg && text) {
@@ -3227,8 +3377,10 @@ async function submit() {
       text,
       attachments: processed.map((a) => ({ name: a.name, kind: a.kind })),
       ...(quote ? { quote } : {}),
+      ...(resume ? { resume: true } : {}),
       time: Date.now(),
     });
+    trackTaskTurn(state.currentChat);
     state.currentChat.updatedAt = Date.now();
     saveCurrentChat();
   }
@@ -3237,7 +3389,11 @@ async function submit() {
   showOutgoing(state.provider, outgoingParts);
   setRunning(true);
 
-  const msg = { type: "prompt", text: view?.attachment ? `${text}\n\n(${view.note})` : text };
+  const body = resume ?? text;
+  const msg = { type: "prompt", text: view?.attachment || view?.reused ? `${body}\n\n(${view.note})` : body };
+  if (resume) msg.typed = text;
+  if (uiHelp) msg.uiHelp = true; // helper.ts: docs first, then what the screenshot shows
+  if (state.focusSections && !wholeDoc && text) msg.focusQuestion = text; // the user's words: msg.text also has the notes added here
   if (trace && activeTurnTrace === trace) msg.traceId = trace.traceId;
   if (state.selection) { // used once, then cleared
     const tab = state.chips.get(state.selection.tabId);
@@ -3285,6 +3441,7 @@ function flushQueued() {
     const lost = queued.attachments.filter((a) => a.kind === "image" && !isViewName(a.name)).map((a) => a.name);
     queued.attachments = queued.attachments.filter((a) => a.kind !== "image");
     queued.text = stripViewNote(queued.text);
+    viewReuse.drop(); // the staged screenshot never went
     if (!queued.attachments.length) delete queued.attachments;
     if (lost.length) imagesLeftOut(lost);
   }
@@ -3310,6 +3467,7 @@ function dropQueued(reason = "dropped") {
   if (!input.value) { input.value = dropped.typed ?? dropped.text; autosize(); }
   state.queued = null;
   if (pendingFrame?.queuedMsg === dropped) clearPendingFrame();
+  viewReuse.drop();
   finalizeTurnTrace(reason);
   setRunning(false);
 }
@@ -3330,7 +3488,8 @@ const pdfPageOf = (url) => {
   return page ? Number(page[1]) : null;
 };
 // Returns { page, note, attachment? }: a PDF's page number rides along even when this provider takes no images.
-async function captureActiveView() {
+const viewReuse = createViewReuse(); // an unchanged view is not sent twice in one chat session (view-reuse.js)
+async function captureActiveView({ uiHelp = false } = {}) {
   const chip = state.chips.get(state.autoTabId);
   if (isMock || !chip) return null;
   try {
@@ -3338,7 +3497,8 @@ async function captureActiveView() {
     const url = new URL(tab.url);
     if (!tab.active) return null;
     const isPdf = /\.pdf$/i.test(url.pathname) || tab.url === state.docUrl || hasSourceUrl(state.docSources, tab.url);
-    if (!isPdf && (state.promptCapabilities?.image === false || !(await tabShowsVisualMedia(tab)))) return null;
+    // A question about the page's UI gets the one view screenshot too: docs answer it, the screenshot says what is visible.
+    if (!isPdf && (state.promptCapabilities?.image === false || !(uiHelp || await tabShowsVisualMedia(tab)))) return null;
     const page = isPdf ? pdfPageOf(tab.url) : null;
     const [name, note] = isPdf ? [PDF_VIEW_NAME, PDF_VIEW_NOTE] : [PAGE_VIEW_NAME, PAGE_VIEW_NOTE];
     // A file:// PDF is invisible to captureVisibleTab until "Allow access to file URLs" is on: say so once per panel.
@@ -3350,7 +3510,10 @@ async function captureActiveView() {
     }
     if (state.promptCapabilities?.image === false) return { page };
     const shot = await screenshot({ tabId: tab.id }); // as the screenshot tool: without our boxes, secret fields painted over
-    return { page, note, attachment: { kind: "image", name: `${name}.${shot.mimeType === "image/png" ? "png" : "jpg"}`, mimeType: shot.mimeType, data: shot.data } };
+    const seen = { chatId: state.currentChat?.id, sessionId: state.sessionId, provider: state.provider, tabId: tab.id, url: tab.url, mimeType: shot.mimeType, digest: await imageDigest(shot.data), bytes: shot.data.length };
+    if (seen.chatId && seen.sessionId && viewReuse.isReusable(seen)) return { page, note: VIEW_REUSE_NOTE, reused: true };
+    viewReuse.stage(seen); // confirmed when the turn ends normally (turnDone)
+    return { page, note, attachment: { kind: "image", name: `${name}.${shot.mimeType === "image/png" ? "png" : "jpg"}`, mimeType: shot.mimeType, data: shot.data, auto: `tab:${tab.id}` } };
   } catch {
     return null; // e.g. file:// without "Allow access to file URLs"
   }
@@ -3533,10 +3696,12 @@ updateSendEnabled();
 updateShareCapabilities();
 void refreshSiteNotes();
 void refreshMemoryEnabled();
+if (!isMock) chrome.storage?.sync?.get({ focusSections: false }).then((s) => { state.focusSections = s.focusSections === true; }, () => {});
 if (!isMock && globalThis.chrome?.storage?.onChanged) {
   chrome.storage.onChanged.addListener((changes, areaName) => {
     if (areaName !== "sync") return;
     if (Object.keys(changes).some((k) => k.startsWith("sitenote:"))) void refreshSiteNotes();
+    if ("focusSections" in changes) state.focusSections = changes.focusSections.newValue === true;
     if ("memoryEnabled" in changes) {
       state.memoryEnabled = Boolean(changes.memoryEnabled.newValue);
       updateRememberButtons();

@@ -63,7 +63,7 @@ async function runScenario(opts: {
   };
   const bridge = {
     mode: "guide",
-    attachTabs() {},
+    attachTabs() {}, beginTurn() {},
     cancelSession() {},
     close: async () => {},
     pageText: async (_s: string, tab: number) => {

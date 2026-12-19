@@ -4,6 +4,8 @@ const MAX_ENTRIES = 200;
 const IGNORED_TOOLS = new Set(["highlight_elements", "fetch_document", "describe_action"]);
 const SEARCH_TOOLS = new Set(["find_in_page", "doc_search", "search_history"]);
 const STALE_REF_TOOLS = new Set(["click", "type", "scroll"]);
+// Their results carry no page content: three "Next" or "Load more" clicks look identical even when the page moves on.
+const NO_REPEAT_TOOLS = new Set(["click", "type"]);
 
 const USER_REFUSAL_RE = /took over this tab|has not approved|doesn't allow the AI to act|never acts on|never types into|user\s+(?:refused|denied|declined|rejected|cancelled|canceled)/i;
 const UNAVAILABLE_RE = /\bis not available\b|\bunknown (?:browser )?tool\b|acting on pages is turned off|acting on pages is not turned on/i;
@@ -187,10 +189,13 @@ export class LoopGuard {
     }
 
     const callKey = `${tool}:${fingerprint(args)}`;
-    const resHash = fingerprint(outcome.result);
-    const prev = ledger.repeats.get(callKey);
-    const count = prev && prev.resultHash === resHash ? prev.count + 1 : 1;
-    setBounded(ledger.repeats, callKey, { resultHash: resHash, count });
+    let count = 0;
+    if (!NO_REPEAT_TOOLS.has(tool)) {
+      const resHash = fingerprint(outcome.result);
+      const prev = ledger.repeats.get(callKey);
+      count = prev && prev.resultHash === resHash ? prev.count + 1 : 1;
+      setBounded(ledger.repeats, callKey, { resultHash: resHash, count });
+    }
 
     if (SEARCH_TOOLS.has(tool) && isEmptySearchResult(tool, outcome.result)) {
       ledger.emptySearches += 1;

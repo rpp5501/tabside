@@ -300,7 +300,7 @@ test("Helper passes context budget to pageText and does not claim truncated pref
   const pageTextCalls: { sessionId: string; tabId: number; hasSignal: boolean; maxChars: number | undefined }[] = [];
   const prompts: string[] = [];
   const bridge = {
-    attachTabs: () => {},
+    attachTabs: () => {}, beginTurn: () => {},
     cancelSession: () => {},
     close: async () => {},
     getDocEngine: () => ({ get: async () => { throw new Error("not a PDF"); } }),

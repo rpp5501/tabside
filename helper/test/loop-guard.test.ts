@@ -285,3 +285,10 @@ test("bridge out-of-band hint keeps original result shape and cancelSession(ende
   assert.deepEqual(await call(), { text: "ok" });
   assert.equal(hints.length, 0);
 });
+
+test("clicking Next or Load more repeatedly is not a loop, even when each result looks the same", () => {
+  const guard = new LoopGuard();
+  const same = { ok: true as const, result: { done: 'Clicked button "Load more"', effect: { verified: false, changes: [] } } };
+  for (let i = 0; i < 6; i += 1) assert.equal(guard.observe("s", "click", { tabId: 1, ref: "7" }, same), undefined);
+  for (let i = 0; i < 4; i += 1) assert.equal(guard.observe("s", "type", { tabId: 1, ref: "3", text: "a" }, same), undefined);
+});

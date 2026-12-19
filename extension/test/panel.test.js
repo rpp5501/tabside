@@ -14,6 +14,9 @@ import { createRoutinesUi } from "../panel-routines.js";
 import { isMemoryEnabled, readMemory, addRecentTask, formatMemoryBlock } from "../memory.js";
 import { createExternalReadNotice } from "../external-notice.js";
 import { CARRY_CHARS, buildTaskHandoff } from "../task-handoff.js";
+import * as taskState from "../task-state.js";
+import { VIEW_REUSE_NOTE, imageDigest, createViewReuse } from "../view-reuse.js";
+import { isUiHelpQuestion } from "../ui-help.js";
 await mathReady;
 
 const source = (await readFile(new URL("../panel.js", import.meta.url), "utf8")).replace(/^import .*$/gm, "");
@@ -62,6 +65,7 @@ async function harness({ saved = {}, sync, get, set, render = renderMarkdown, po
     addRecentTask: (text, opts) => addRecentTask(text, { ...opts, local: chrome.storage.local, sync: chrome.storage.sync }),
     formatMemoryBlock,
     CARRY_CHARS, buildTaskHandoff,
+    ...taskState, VIEW_REUSE_NOTE, imageDigest, createViewReuse, isUiHelpQuestion,
     createSiteNoteEditor: () => ({ open() {}, close() {} }),
     openRememberForm: () => {},
     actChip: () => () => {},
@@ -1276,4 +1280,72 @@ test("importChats strips root webSources and sanitizes message webSources", asyn
     "w-44": { title: "File", status: "partial" },
   });
   assert.equal(c.messages[1].webSources, undefined);
+});
+
+test("an action the AI starts makes the chat a task and stays uncertain until the page reports back", async () => {
+  const h = await liveChat();
+  const chat = h.state.currentChat;
+  h.setRunning(true);
+  h.onMessage({ type: "tool_event", sessionId: "other", callId: "x", tool: "click", args: { tabId: 3, ref: 1 }, phase: "start" });
+  assert.equal(chat.task, undefined); // another session's call is not this chat's
+  h.onMessage({ type: "tool_event", sessionId: "s1", callId: "c1", tool: "click", args: { tabId: 3, ref: 7 }, phase: "start" });
+  assert.equal(chat.task.steps[0].status, "uncertain");
+  assert.equal(chat.task.inFlight, true);
+  await new Promise(r => setTimeout(r, 0));
+  assert.ok(h.writes.some(w => w.chats?.[0]?.task?.steps?.[0]?.status === "uncertain")); // saved before the outcome is known
+  h.onMessage({ type: "tool_event", sessionId: "s1", callId: "c1", tool: "click", args: { tabId: 3, ref: 7 }, phase: "ok", acted: { role: "button", name: "Send" }, uncertain: true });
+  assert.equal(chat.task.steps[0].status, "uncertain"); // dispatched, but the page could not confirm it
+  assert.match(chat.task.steps[0].target, /button "Send"/);
+
+  h.turnDone({ stopReason: "cancelled" });
+  assert.equal(chat.task.inFlight, undefined);
+  assert.equal(chat.task.interruption.reason, "stopped");
+  const buttons = h.document.getElementById("messages").querySelectorAll(".msg-continue").map(b => b.textContent);
+  assert.ok(buttons.includes("Resume task"));
+  assert.ok(!buttons.includes("Continue")); // continuing the cut-off text could repeat the click
+
+  const gemini = pill(h, "Gemini");
+  gemini.onclick();
+  assert.match(chat.carry, /## Task state/);
+  assert.match(chat.carry, /Uncertain actions[^\n]*\n- click tab 3 button "Send"/);
+});
+
+test("a task turn the panel never saw finish is offered as Resume task when the chat reopens", async () => {
+  const h = await harness();
+  h.state.started = true;
+  const task = { ...taskState.updateTaskFromMessages(null, [{ role: "user", text: "Compare the two plans" }]), inFlight: true };
+  await h.openChat({ id: "c2", provider: "claude", remoteSessionId: "r2", title: "t", messages: [{ role: "user", text: "Compare the two plans" }], task });
+  assert.equal(h.state.currentChat.task.interruption.reason, "restart");
+  assert.equal(h.state.currentChat.task.inFlight, undefined);
+  assert.match(shown(h), /This task was interrupted/);
+  assert.match(shown(h), /Resume task/);
+});
+
+test("an ordinary stopped answer still offers Continue, not Resume task", async () => {
+  const h = await liveChat();
+  h.setRunning(true);
+  h.appendDelta("text", "some text");
+  h.turnDone({ stopReason: "cancelled" });
+  const buttons = h.document.getElementById("messages").querySelectorAll(".msg-continue").map(b => b.textContent);
+  assert.ok(buttons.includes("Continue"));
+  assert.ok(!buttons.includes("Resume task"));
+});
+
+test("a dry-run click is not kept as a step, and a finished task drops its old next step", async () => {
+  const h = await liveChat();
+  const chat = h.state.currentChat;
+  h.setRunning(true);
+  h.onMessage({ type: "tool_event", sessionId: "s1", callId: "d1", tool: "click", args: { tabId: 3, ref: 7 }, phase: "start" });
+  h.onMessage({ type: "tool_event", sessionId: "s1", callId: "d1", tool: "click", args: { tabId: 3, ref: 7 }, phase: "ok", dry: true });
+  assert.equal(chat.task.steps.length, 0);
+  h.appendDelta("text", "Read plan A.\n\n```task-progress\nnext: send the email\n```");
+  h.turnDone({ stopReason: "cancelled" });
+  assert.equal(chat.task.progress.next, "send the email");
+
+  h.setRunning(true);
+  chat.task.inFlight = true; // as submit() marks a task turn
+  h.appendDelta("text", "Sent.");
+  h.turnDone({ stopReason: "end_turn" });
+  assert.deepEqual({ ...chat.task.progress }, { done: [], open: [], next: "" });
+  assert.equal(chat.task.interruption, null);
 });

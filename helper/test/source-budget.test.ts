@@ -55,7 +55,7 @@ async function promptFor(order: number[]) {
     3: { text: "Price is $20. ".repeat(200), title: "B", url: "https://b.invalid/" },
   };
   const bridge = {
-    mode: "guide", attachTabs() {}, cancelSession() {}, close: async () => {},
+    mode: "guide", attachTabs() {}, beginTurn() {}, cancelSession() {}, close: async () => {},
     pageText: async (_s: string, tab: number) => pages[tab],
     tabDocId: async (_s: string, tab: number) => { if (tab === 1) return "big"; throw new Error("This tab is not a PDF"); },
     getDocEngine: () => ({ get: async () => doc }),
@@ -111,7 +111,7 @@ async function runBudgetScenario(
     connection: { signal: abort.signal, agent: { notify: async () => {}, request: async (method: string, params: any) => { if (method === "session/prompt") prompts.push(params); return { stopReason }; } } },
   };
   const bridge = {
-    mode: "guide", attachTabs() {}, cancelSession() {}, close: async () => {},
+    mode: "guide", attachTabs() {}, beginTurn() {}, cancelSession() {}, close: async () => {},
     pageText: async (_s: string, tab: number) => pages[tab],
     tabDocId: async (_s: string, tab: number) => { if (tab in tabDocs) return tabDocs[tab]; throw new Error("This tab is not a PDF"); },
     getDocEngine: () => ({ get: async (id: string) => docs[id] }),

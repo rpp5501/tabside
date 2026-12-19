@@ -63,7 +63,7 @@ async function createHarness(
 
   const fakeBridge = {
     mode: "guide",
-    attachTabs() {},
+    attachTabs() {}, beginTurn() {},
     cancelSession() {},
     close: async () => {},
   };

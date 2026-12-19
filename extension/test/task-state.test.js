@@ -75,6 +75,16 @@ test("started click then cancel is uncertain; secrets and paths are not stored",
   assert.equal(t.steps[0].status, "done");
 });
 
+test("an ok click the page could not confirm stays uncertain and gains its role/name", () => {
+  let t = recordToolCall(null, { tool: "click", args: { tabId: 3, ref: 7 }, phase: "start", callId: "c" });
+  t = recordToolCall(t, { tool: "click", args: { tabId: 3, ref: 7, role: "button", name: "Send" }, phase: "ok", callId: "c", uncertain: true });
+  assert.equal(t.steps.length, 1);
+  assert.equal(t.steps[0].status, "uncertain");
+  assert.match(t.steps[0].target, /button "Send"/);
+  t = recordToolCall(t, { tool: "get_accessibility_tree", args: { tabId: 3 }, phase: "ok", callId: "r", uncertain: true });
+  assert.equal(t.steps[1].status, "done"); // only actions can be uncertain
+});
+
 test("navigate stores host only", () => {
   const t = recordToolCall(null, { tool: "navigate", args: { url: "https://example.com/private/path?token=abc" }, phase: "ok", callId: "n" });
   assert.equal(t.steps[0].target, "example.com");
@@ -124,4 +134,20 @@ test("buildTaskHandoff: unchanged without taskBrief, carries brief within maxCha
   const out = buildTaskHandoff(long, { maxChars: 8000, taskBrief: formatTaskBrief(t) });
   assert.ok(out.length <= 8000);
   assert.ok(out.includes("Task state") && out.includes("Never submit the order."));
+});
+
+test("a dry-run action leaves no step behind: nothing was performed", () => {
+  let t = recordToolCall(null, { tool: "click", args: { role: "button", name: "Submit order" }, phase: "start", callId: "d1" });
+  assert.equal(t.steps.length, 1);
+  t = recordToolCall(t, { tool: "click", args: { role: "button", name: "Submit order" }, phase: "ok", callId: "d1", dry: true });
+  assert.equal(t.steps.length, 0);
+  assert.ok(!formatTaskBrief(t).includes("Submit order"));
+});
+
+test("an over-long brief keeps the uncertain actions after the constraints are cut", () => {
+  let t = recordToolCall(null, { tool: "click", args: { role: "button", name: "Pay now" }, phase: "start", callId: "u1" });
+  t = { ...t, constraints: Array.from({ length: 12 }, (_, i) => `Never ${i} ` + "x".repeat(590)) };
+  const brief = formatTaskBrief(t);
+  assert.ok(brief.length <= TASK_BRIEF_MAX_CHARS);
+  assert.match(brief, /Uncertain actions[^\n]*\n- click button "Pay now"/);
 });
