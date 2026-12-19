@@ -1048,8 +1048,9 @@ export async function getSelection(args = {}) {
  * Content script function for get_accessibility_tree.
  * Returns a compact list of meaningful/interactive elements:
  * role, accessible name, value/state, and a ref that stays the same across reads of this document. Capped size.
+ * Optional filter { role, name } is applied before the element cap.
  */
-function extractAccessibilityTreeInContent(maxElements = 500) {
+function extractAccessibilityTreeInContent(maxElements = 500, filter = null) {
   // Refs live only in the extension's isolated world, never in the page's DOM: a page can neither read them nor put one on a decoy.
   const refs = (globalThis.__aispRefs ??= new Map()); // ref -> WeakRef(element)
   const refOf = (globalThis.__aispRefOf ??= new WeakMap()); // element -> ref
@@ -1299,20 +1300,28 @@ function extractAccessibilityTreeInContent(maxElements = 500) {
   const seen = (globalThis.__aispSeen ??= {});
   globalThis.__aispDescribe = (el) => ({ role: getRole(el), name: getAccessibleName(el), secret: isSecretField(el) });
 
-  const results = [];
-  for (const el of candidates) {
-    if (results.length >= maxElements) break;
-    if (!isVisible(el)) continue;
+  const normFilter = (s) => String(s ?? "").replace(/\s+/g, " ").trim().toLowerCase();
+  const roleFilter = typeof filter?.role === "string" ? filter.role.trim().toLowerCase() : "";
+  const nameFilter = typeof filter?.name === "string" ? normFilter(filter.name) : "";
 
+  const results = [];
+  let more = false;
+  for (const el of candidates) {
     const role = getRole(el);
     if (!role || role === "generic") continue;
+    if (roleFilter && role !== roleFilter) continue;
+    if (!isVisible(el)) continue;
 
     const name = getAccessibleName(el);
-    const { value, state } = getValueAndState(el, role);
 
     // Skip uninformative structural wrappers lacking an accessible name
     if (!name && (role === "group" || role === "form")) continue;
+    if (nameFilter && !normFilter(name).includes(nameFilter)) continue;
 
+    // One match past the cap is enough to say there are more; counting them all would read every element of a huge page.
+    if (results.length >= maxElements) { more = true; break; }
+
+    const { value, state } = getValueAndState(el, role);
     const ref = getOrAssignRef(el);
 
     const item = {
@@ -1333,19 +1342,35 @@ function extractAccessibilityTreeInContent(maxElements = 500) {
     results.push(item);
   }
 
+  if (more) {
+    results.push({
+      role: "note",
+      name: `Showing the first ${maxElements} matching elements; there are more. Call again with role and/or name to narrow it.`,
+    });
+  }
+
   return results;
 }
 
 /**
- * Tool: get_accessibility_tree { tabId? }
- * Returns: compact list of meaningful/interactive elements.
+ * Tool: get_accessibility_tree { tabId?, role?, name? }
+ * Returns: compact list of meaningful/interactive elements (with a trailing note entry when capped).
  */
 export async function getAccessibilityTree(args = {}) {
   if (args && typeof args !== "object") {
     throw new Error("Invalid arguments: expected an object");
   }
+  if (args?.role !== undefined && typeof args.role !== "string") {
+    throw new Error("Invalid argument: role must be a string");
+  }
+  if (args?.name !== undefined && typeof args.name !== "string") {
+    throw new Error("Invalid argument: name must be a string");
+  }
   const tab = await resolveTargetTab(args?.tabId);
-  const tree = await executeScriptOnTab(tab, extractAccessibilityTreeInContent, [500]);
+  const filter = args?.role !== undefined || args?.name !== undefined
+    ? { role: args?.role ?? "", name: args?.name ?? "" }
+    : null;
+  const tree = await executeScriptOnTab(tab, extractAccessibilityTreeInContent, [500, filter]);
   return Array.isArray(tree) ? await enrichWithChromeAx(tab, tree) : [];
 }
 

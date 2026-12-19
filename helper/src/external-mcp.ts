@@ -51,7 +51,7 @@ const KEEP_ROLES = new Set(["button", "link", "textbox", "searchbox", "checkbox"
 // One line per element instead of JSON (after browser-use): 12 button "Send", 15 textbox "Email" value="a@b.c" required, 3 heading(2) "Title".
 function treeText(elements: TreeElement[]): string {
   const lines = elements.filter(e => KEEP_ROLES.has(e.role) || e.name || e.value).map(({ ref, role, name, value, state = {} }) => [
-    `${ref} ${role}${state.level ? `(${state.level})` : ""}`,
+    `${ref !== undefined ? `${ref} ` : ""}${role}${state.level ? `(${state.level})` : ""}`,
     name ? JSON.stringify(name) : "",
     value ? `value=${JSON.stringify(value)}` : "",
     ...Object.entries(state).map(([k, v]) => v === true ? k.toLowerCase() : k === "checked" ? "unchecked" : k === "expanded" ? "collapsed" : ""),
