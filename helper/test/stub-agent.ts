@@ -235,7 +235,7 @@ async function handle(m: any): Promise<void> {
           else if (spec.type === "http") await client.connect(new StreamableHTTPClientTransport(new URL(spec.url), { requestInit: { headers: Object.fromEntries(spec.headers.map(h => [h.name, h.value])) } }));
           else throw new Error("Unexpected SSE transport");
           const listing = await client.listTools();
-          assert.deepEqual(listing.tools.map(t => t.name), ["list_tabs", "get_page_text", "get_selection", "get_accessibility_tree", "search_history",
+          assert.deepEqual(listing.tools.map(t => t.name), ["list_tabs", "get_page_text", "find_in_page", "get_selection", "get_accessibility_tree", "search_history",
             ...(mode === "no-image" ? [] : ["screenshot"]), "highlight_elements", "doc_outline", "doc_search", "doc_read"]);
           const name = text === "mcp-invalid" ? "navigate" : text === "mcp-screenshot" ? "screenshot" : "get_page_text";
           const reply = await client.callTool({ name, arguments: { tabId: 42 } });
