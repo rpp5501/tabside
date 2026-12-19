@@ -6,14 +6,14 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
+import { pruneSupersededAutoImages, shouldPrune, type Message, type MessageTags, type Part, type Tag } from "./image-pruning.js";
 
 const [, , url = "", model = "", keyVar = "", optionArg = "images"] = process.argv;
 const options = new Set(optionArg.split(","));
 const images = options.has("images"), reasoning = options.has("reasoning");
 const extra = (() => { try { return JSON.parse(process.env.AISP_API_EXTRA || "{}"); } catch { return {}; } })(); // merged into every request body
-type Part = { type: "text"; text: string } | { type: "image_url"; image_url: { url: string } };
-type Message = { role: "user" | "assistant"; content: string | Part[]; reasoning_details?: unknown[] };
-type SessionState = { messages: Message[]; abort?: AbortController; effort?: string; system?: string; closed?: boolean };
+const pruneEvery = Number(process.env.AISP_PRUNE_AUTO_IMAGES_EVERY) || 0;
+type SessionState = { messages: Message[]; tags: MessageTags; abort?: AbortController; effort?: string; system?: string; closed?: boolean };
 const sessions = new Map<string, SessionState>();
 // ACP systemPrompt (append mode only): the system message of every request; the client sends it again on resume, so it is not saved.
 function systemText(params: { systemPrompt?: { mode?: string; content?: { type?: string; text?: string }[] } | null } | undefined): string | undefined {
@@ -42,7 +42,7 @@ const save = (id: string, session: SessionState) => {
   if (!file) return;
   const tmp = `${file}.${process.pid}.${randomUUID()}.tmp`;
   try {
-    writeFileSync(tmp, JSON.stringify(session.messages));
+    writeFileSync(tmp, JSON.stringify(session.tags.some(Boolean) ? { messages: session.messages, tags: session.tags } : session.messages));
     renameSync(tmp, file);
   } catch {
     try { rmSync(tmp, { force: true }); } catch { /* best effort */ }
@@ -70,6 +70,43 @@ function isValidHistory(value: unknown): value is Message[] {
   }
   return true;
 }
+function parseTag(value: unknown): { ok: true; tag: Tag } | { ok: false } {
+  if (value === null || value === undefined) return { ok: true, tag: undefined };
+  if (typeof value !== "object" || Array.isArray(value)) return { ok: false };
+  const auto = (value as Record<string, unknown>).auto;
+  if (typeof auto !== "string" || auto.length === 0) return { ok: false };
+  return { ok: true, tag: { auto } };
+}
+// Accepts legacy Message[] files (no tags) and { messages, tags } files; rejects malformed tags.
+function parseHistory(value: unknown): { messages: Message[]; tags: MessageTags } | undefined {
+  if (Array.isArray(value)) {
+    return isValidHistory(value) ? { messages: value, tags: new Array<Tag[] | undefined>(value.length).fill(undefined) } : undefined;
+  }
+  if (!value || typeof value !== "object") return undefined;
+  const obj = value as Record<string, unknown>;
+  const messages = obj.messages;
+  if (!isValidHistory(messages) || !Array.isArray(obj.tags) || obj.tags.length !== messages.length) return undefined;
+  const tags: MessageTags = [];
+  for (let i = 0; i < messages.length; i++) {
+    const rawMsgTags = obj.tags[i];
+    if (rawMsgTags === null || rawMsgTags === undefined) {
+      tags.push(undefined);
+      continue;
+    }
+    const content = messages[i].content;
+    if (!Array.isArray(rawMsgTags) || !Array.isArray(content) || rawMsgTags.length !== content.length) return undefined;
+    const msgTags: Tag[] = [];
+    let hasTag = false;
+    for (let j = 0; j < rawMsgTags.length; j++) {
+      const parsed = parseTag(rawMsgTags[j]);
+      if (!parsed.ok) return undefined;
+      if (parsed.tag) hasTag = true;
+      msgTags.push(parsed.tag);
+    }
+    tags.push(hasTag ? msgTags : undefined);
+  }
+  return { messages, tags };
+}
 for (const name of readdirSync(historyDir)) { // chats not touched in 30 days are gone from the panel's history too
   try { if (Date.now() - statSync(join(historyDir, name)).mtimeMs > 30 * 86_400_000) rmSync(join(historyDir, name)); } catch { /* in use */ }
 }
@@ -78,19 +115,39 @@ const send = (m: unknown) => process.stdout.write(JSON.stringify(m) + "\n");
 const update = (sessionId: string, sessionUpdate: string, text: string) =>
   send({ jsonrpc: "2.0", method: "session/update", params: { sessionId, update: { sessionUpdate, content: { type: "text", text } } } });
 
-function parts(prompt: { type: string; text?: string; data?: string; mimeType?: string; resource?: { uri?: string; text?: string } }[]): Part[] {
-  return prompt.flatMap((b): Part[] =>
-    b.type === "text" && b.text ? [{ type: "text", text: b.text }] :
-    b.type === "image" && b.data ? [{ type: "image_url", image_url: { url: `data:${b.mimeType ?? "image/png"};base64,${b.data}` } }] :
-    b.type === "resource" && b.resource?.text ? [{ type: "text", text: `<resource uri="${b.resource.uri ?? ""}">\n${b.resource.text}\n</resource>` }] : []);
+type PromptBlock = { type: string; text?: string; data?: string; mimeType?: string; resource?: { uri?: string; text?: string }; _meta?: { aispAuto?: unknown } };
+
+// Keep auto-capture tags local only; never copy _meta or internal keys into outbound message parts.
+function partsWithTags(prompt: PromptBlock[]): { content: Part[]; tags?: Tag[] } {
+  const content: Part[] = [];
+  const tags: Tag[] = [];
+  let hasTag = false;
+  for (const b of prompt) {
+    if (b.type === "text" && b.text) {
+      content.push({ type: "text", text: b.text });
+      tags.push(undefined);
+    } else if (b.type === "image" && b.data) {
+      content.push({ type: "image_url", image_url: { url: `data:${b.mimeType ?? "image/png"};base64,${b.data}` } });
+      const auto = b._meta?.aispAuto;
+      const tag: Tag = typeof auto === "string" && auto.length > 0 ? { auto } : undefined;
+      if (tag) hasTag = true;
+      tags.push(tag);
+    } else if (b.type === "resource" && b.resource?.text) {
+      content.push({ type: "text", text: `<resource uri="${b.resource.uri ?? ""}">\n${b.resource.text}\n</resource>` });
+      tags.push(undefined);
+    }
+  }
+  return { content, ...(hasTag ? { tags } : {}) };
 }
 
-async function prompt(sessionId: string, blocks: Parameters<typeof parts>[0]): Promise<{ stopReason: string }> {
+async function prompt(sessionId: string, blocks: PromptBlock[]): Promise<{ stopReason: string }> {
   const session = sessions.get(sessionId);
   if (!session) throw new Error("Unknown session");
   const key = process.env[keyVar];
   if (!key) throw new Error(`${keyVar} is not set`);
-  const userMessage: Message = { role: "user", content: parts(blocks) };
+  const { content, tags } = partsWithTags(blocks);
+  const userTags = pruneEvery > 0 ? tags : undefined; // tags switch the history file to { messages, tags }, which older helpers read as corrupt: keep them only while the experiment is on
+  const userMessage: Message = { role: "user", content };
   const abort = session.abort = new AbortController();
   let answer = "", finish = "", committed = false;
   const details: unknown[] = [];
@@ -99,6 +156,19 @@ async function prompt(sessionId: string, blocks: Parameters<typeof parts>[0]): P
     committed = true;
     // reasoning_details go back unmodified so the model continues its reasoning on the next turn.
     session.messages.push(userMessage, { role: "assistant", content: answer, ...(details.length ? { reasoning_details: details } : {}) });
+    session.tags.push(userTags, undefined);
+    if (shouldPrune(session.messages.length / 2, pruneEvery)) {
+      const pruned = pruneSupersededAutoImages(session.messages, session.tags);
+      if (pruned.removed > 0) {
+        session.messages = pruned.messages;
+        session.tags = session.tags.map((msgTags, i) => {
+          const msgContent = session.messages[i].content;
+          if (!msgTags || !Array.isArray(msgContent)) return undefined;
+          const next = msgTags.map((t, j) => (msgContent[j]?.type === "image_url" ? t : undefined));
+          return next.some(Boolean) ? next : undefined;
+        });
+      }
+    }
     save(sessionId, session);
   };
   try {
@@ -150,7 +220,7 @@ async function handle(m: { id?: number | string; method: string; params?: any })
     case "initialize": return { protocolVersion: 1, agentCapabilities: { promptCapabilities: { image: images, audio: false, embeddedContext: true }, sessionCapabilities: { close: {}, resume: {}, systemPrompt: {} } }, authMethods: [] };
     case "session/new": {
       const system = systemText(m.params), sessionId = randomUUID();
-      const session: SessionState = { messages: [], system };
+      const session: SessionState = { messages: [], tags: [], system };
       sessions.set(sessionId, session);
       save(sessionId, session);
       return { sessionId, configOptions: configOptionsFor(sessionId) };
@@ -166,19 +236,19 @@ async function handle(m: { id?: number | string; method: string; params?: any })
       const id = String(m.params?.sessionId ?? ""), system = systemText(m.params);
       let gap: "missing" | "corrupt" | undefined;
       if (!sessions.has(id)) {
-        let messages: Message[] = [];
+        let messages: Message[] = [], tags: MessageTags = [];
         const file = historyFile(id);
         if (!file) gap = "missing";
         else {
           try {
-            const parsed = JSON.parse(readFileSync(file, "utf8"));
-            if (isValidHistory(parsed)) messages = parsed;
+            const loaded = parseHistory(JSON.parse(readFileSync(file, "utf8")));
+            if (loaded) { messages = loaded.messages; tags = loaded.tags; }
             else gap = "corrupt";
           } catch (error) {
             gap = (error as NodeJS.ErrnoException)?.code === "ENOENT" ? "missing" : "corrupt";
           }
         }
-        sessions.set(id, { messages, system });
+        sessions.set(id, { messages, tags, system });
       } else {
         sessions.get(id)!.system = system;
       }
