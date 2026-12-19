@@ -263,6 +263,8 @@ export class BrowserBridge {
     let next = first.nextOffset;
     let totalChars = typeof first.totalChars === "number" ? first.totalChars : undefined;
     if (firstText.length > budget) {
+      // An older extension ignores maxChars and returns everything in one untruncated reply: its length is the exact total.
+      if (totalChars === undefined && !first.truncated && next === undefined) totalChars = firstText.length;
       return {
         title: first.title,
         url: first.url,
@@ -302,6 +304,7 @@ export class BrowserBridge {
       text += take;
       lastOffset = next;
       if (chunk.length > remaining) {
+        if (totalChars === undefined && !more.truncated && more.nextOffset === undefined) totalChars = lastOffset + chunk.length;
         next = lastOffset + take.length;
         truncated = true;
         break;

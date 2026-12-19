@@ -1201,7 +1201,7 @@ test("expanded context budget resends a previously truncated web page, then reus
   assert.match(first[1].text, /\[Included the first 1000 of \d+ characters; get_page_text has the rest\.\]/);
   const unchanged = await ask(h, sessionId, 42, page, "inspect-content: same budget");
   assert.equal(unchanged.length, 1);
-  assert.match(unchanged[0].text, /was sent earlier in this chat and has not changed/);
+  assert.match(unchanged[0].text, /^(?=[\s\S]*\bbeginning\b[\s\S]*\bsent earlier in this chat\b)(?=[\s\S]*\bhas not changed\b)(?=[\s\S]*\brest was not included\b)/i);
 
   const cfgPath = join(h.dir, "ai-side-panel/config.json");
   const cfg = JSON.parse(await readFile(cfgPath, "utf8"));

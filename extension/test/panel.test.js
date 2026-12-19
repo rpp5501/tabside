@@ -752,8 +752,9 @@ test("a screen frame goes only when the shared screen changed, with a note when 
   assert.equal(h.sent.at(-1).attachments.length, 1);
   assert.equal(h.sent.at(-1).attachments[0].name, "screen.jpg");
   assert.equal(line.textContent, "Sending to Anthropic (Claude): your message, 1 screen image");
+  assert.equal(h.frameGate(), null);
+  h.onMessage({ type: "turn_done", sessionId: "s1", stopReason: "end_turn" });
   assert.equal(h.frameGate().length, 576);
-  h.turnDone({ stopReason: "end_turn" });
 
   // Same screen: no image, a note in the prompt instead.
   input.value = "and now?";
@@ -761,7 +762,7 @@ test("a screen frame goes only when the shared screen changed, with a note when 
   assert.equal(h.sent.at(-1).attachments, undefined);
   assert.equal(h.sent.at(-1).text, "and now?\n\n(Shared screen unchanged since the last image.)");
   assert.equal(line.textContent, "Sending to Anthropic (Claude): your message, screen unchanged");
-  h.turnDone({ stopReason: "end_turn" });
+  h.onMessage({ type: "turn_done", sessionId: "s1", stopReason: "end_turn" });
 
   // The screen changed: attached again.
   color = [200, 200, 200];
@@ -769,7 +770,7 @@ test("a screen frame goes only when the shared screen changed, with a note when 
   await h.submit();
   assert.equal(h.sent.at(-1).attachments.length, 1);
   assert.equal(h.sent.at(-1).text, "and now?");
-  h.turnDone({ stopReason: "end_turn" });
+  h.onMessage({ type: "turn_done", sessionId: "s1", stopReason: "end_turn" });
 
   // Switching provider forgets the last frame.
   pill(h, "ChatGPT").onclick();
@@ -777,7 +778,7 @@ test("a screen frame goes only when the shared screen changed, with a note when 
   input.value = "same screen, new provider";
   await h.submit();
   assert.equal(h.sent.at(-1).attachments.length, 1);
-  h.turnDone({ stopReason: "end_turn" });
+  h.onMessage({ type: "turn_done", sessionId: "s2", stopReason: "end_turn" });
 
   // A new chat forgets it too.
   h.newChat();
@@ -785,19 +786,19 @@ test("a screen frame goes only when the shared screen changed, with a note when 
   input.value = "same screen, new chat";
   await h.submit();
   assert.equal(h.sent.at(-1).attachments.length, 1);
-  h.turnDone({ stopReason: "end_turn" });
+  h.onMessage({ type: "turn_done", sessionId: "s3", stopReason: "end_turn" });
 
   // Stopping and starting the share does as well.
   input.value = "screen before restart";
   await h.submit();
   assert.equal(h.sent.at(-1).attachments, undefined);
-  h.turnDone({ stopReason: "end_turn" });
+  h.onMessage({ type: "turn_done", sessionId: "s3", stopReason: "end_turn" });
   h.setSharingScreenActive(false);
   h.setSharingScreenActive(true);
   input.value = "screen after restart";
   await h.submit();
   assert.equal(h.sent.at(-1).attachments.length, 1);
-  h.turnDone({ stopReason: "end_turn" });
+  h.onMessage({ type: "turn_done", sessionId: "s3", stopReason: "end_turn" });
 });
 
 test("site notes show a chip, inject once per matching host, and can be skipped for one message", async () => {

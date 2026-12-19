@@ -63,13 +63,13 @@ test("document cache retains recently used documents and reloads evicted ones wi
 
 test("document cache limits retained text, including a single oversized document", async t => {
   const store = await cache(t);
-  const ids = await Promise.all([1, 2, 3].map(i => store(i, "x".repeat(3_000_000))));
+  const ids = await Promise.all([1, 2, 3].map(i => store(i, `<!-- p. 1 -->\n${"x".repeat(3_000_000)}`)));
   const engine = new DocumentEngine();
   const first = await engine.get(ids[0]);
   await engine.get(ids[1]);
   await engine.get(ids[2]);
   assert.notEqual(await engine.get(ids[0]), first);
-  const oversizedId = await store(4, "y".repeat(8_000_001));
+  const oversizedId = await store(4, `<!-- p. 1 -->\n${"y".repeat(8_000_001)}`);
   const oversized = await engine.get(oversizedId);
   const again = await engine.get(oversizedId);
   assert.notEqual(again, oversized);
