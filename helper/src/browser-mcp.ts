@@ -236,17 +236,91 @@ export class BrowserBridge {
   }
 
   // Text of an ordinary web page tab, read up front so the agent needs no get_page_text round trip.
-  // get_page_text returns 200k chars per call; follow nextOffset up to 1M so the per-provider budget can be filled.
-  async pageText(sessionId: string, tabId: number, signal?: AbortSignal): Promise<{ title?: string; url?: string; text?: string; truncated?: boolean }> {
-    type Page = { title?: string; url?: string; text?: string; truncated?: boolean; nextOffset?: number };
-    const first = await this.callBrowserTool(sessionId, "get_page_text", { tabId }, signal) as Page;
-    let text = first.text ?? "", next = first.nextOffset;
-    while (next !== undefined && text.length < 1_000_000) {
-      const more = await this.callBrowserTool(sessionId, "get_page_text", { tabId, offset: next }, signal) as Page;
-      if (!more.text) break; // page shrank between calls
-      text += more.text; next = more.nextOffset;
+  // Sends an internal maxChars limit so current extensions return one bounded extraction across frames;
+  // older extensions that ignore maxChars still page via nextOffset only up to the budget (capped at 1M).
+  async pageText(
+    sessionId: string,
+    tabId: number,
+    signal?: AbortSignal,
+    maxChars?: number,
+  ): Promise<{ title?: string; url?: string; text?: string; truncated?: boolean; totalChars?: number; nextOffset?: number }> {
+    const MAX_PAGE_TEXT = 1_000_000;
+    const budget = maxChars === undefined
+      ? MAX_PAGE_TEXT
+      : typeof maxChars !== "number" || Number.isNaN(maxChars) || maxChars <= 0
+        ? 0
+        : !Number.isFinite(maxChars)
+          ? MAX_PAGE_TEXT
+          : Math.min(MAX_PAGE_TEXT, Math.floor(maxChars));
+    if (budget === 0) {
+      signal?.throwIfAborted();
+      return { text: "", truncated: false };
     }
-    return { title: first.title, url: first.url, text, truncated: next !== undefined };
+    type Page = { title?: string; url?: string; text?: string; truncated?: boolean; totalChars?: number; nextOffset?: number };
+    const first = await this.callBrowserTool(sessionId, "get_page_text", { tabId }, signal, { maxChars: budget }) as Page;
+    const firstText = first.text ?? "";
+    let text = firstText.slice(0, budget);
+    let next = first.nextOffset;
+    let totalChars = typeof first.totalChars === "number" ? first.totalChars : undefined;
+    if (firstText.length > budget) {
+      return {
+        title: first.title,
+        url: first.url,
+        text,
+        truncated: true,
+        ...(totalChars !== undefined ? { totalChars } : {}),
+        nextOffset: budget,
+      };
+    }
+    let truncated = Boolean(first.truncated || next !== undefined);
+    let lastOffset = 0;
+    if (!text && next !== undefined) {
+      truncated = true;
+      next = undefined;
+    }
+    while (next !== undefined && text.length < budget) {
+      if (!Number.isSafeInteger(next) || next <= lastOffset || next < text.length) {
+        truncated = true;
+        next = undefined;
+        break;
+      }
+      const remaining = budget - text.length;
+      const more = await this.callBrowserTool(sessionId, "get_page_text", { tabId, offset: next }, signal, { maxChars: remaining }) as Page;
+      if (first.url !== undefined && more.url !== undefined && more.url !== first.url) {
+        truncated = true;
+        next = undefined;
+        break;
+      }
+      if (typeof more.totalChars === "number") totalChars = more.totalChars;
+      const chunk = more.text ?? "";
+      if (!chunk) {
+        truncated = Boolean(more.truncated);
+        next = undefined;
+        break;
+      }
+      const take = chunk.slice(0, remaining);
+      text += take;
+      lastOffset = next;
+      if (chunk.length > remaining) {
+        next = lastOffset + take.length;
+        truncated = true;
+        break;
+      }
+      next = more.nextOffset;
+      truncated = Boolean(more.truncated || next !== undefined);
+    }
+    if (next !== undefined && (!Number.isSafeInteger(next) || next <= 0 || next < text.length)) {
+      truncated = true;
+      next = undefined;
+    }
+    return {
+      title: first.title,
+      url: first.url,
+      text,
+      truncated,
+      ...(totalChars !== undefined ? { totalChars } : {}),
+      ...(next !== undefined ? { nextOffset: next } : {}),
+    };
   }
 
   private async handleDocTool(
@@ -275,10 +349,17 @@ export class BrowserBridge {
     throw new Error(`Unhandled doc tool: ${tool}`);
   }
 
-  private callBrowserTool(sessionId: string | undefined, tool: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<unknown> {
+  private callBrowserTool(
+    sessionId: string | undefined,
+    tool: string,
+    args: Record<string, unknown>,
+    signal?: AbortSignal,
+    internalArgs?: Record<string, unknown>,
+  ): Promise<unknown> {
     validateTool(tool, args);
     if (sessionId !== undefined && !this.hasSession(sessionId)) throw new Error("Browser session is no longer available");
     signal?.throwIfAborted();
+    const wireArgs = internalArgs ? { ...args, ...internalArgs } : args;
     return new Promise((resolve, reject) => {
       const callId = randomUUID();
       const abort = () => this.result(callId, false, "Browser request disconnected");
@@ -288,7 +369,7 @@ export class BrowserBridge {
         if (ok) resolve(value); else reject(new Error(String(value)));
       } });
       signal?.addEventListener("abort", abort, { once: true });
-      this.send({ type: "tool_call", ...(sessionId !== undefined ? { sessionId } : {}), callId, tool: tool as BrowserToolName, args });
+      this.send({ type: "tool_call", ...(sessionId !== undefined ? { sessionId } : {}), callId, tool: tool as BrowserToolName, args: wireArgs });
     });
   }
 

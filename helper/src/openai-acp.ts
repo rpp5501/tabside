@@ -3,7 +3,7 @@
 // options (comma list): "images" = accepts images; "reasoning" = OpenRouter reasoning on, reasoning_details handed back.
 // Text plus inlined page/PDF context; no tools (the browser MCP is not offered to it).
 import { randomUUID } from "node:crypto";
-import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 
@@ -13,7 +13,8 @@ const images = options.has("images"), reasoning = options.has("reasoning");
 const extra = (() => { try { return JSON.parse(process.env.AISP_API_EXTRA || "{}"); } catch { return {}; } })(); // merged into every request body
 type Part = { type: "text"; text: string } | { type: "image_url"; image_url: { url: string } };
 type Message = { role: "user" | "assistant"; content: string | Part[]; reasoning_details?: unknown[] };
-const sessions = new Map<string, { messages: Message[]; abort?: AbortController; effort?: string; system?: string }>();
+type SessionState = { messages: Message[]; abort?: AbortController; effort?: string; system?: string; closed?: boolean };
+const sessions = new Map<string, SessionState>();
 // ACP systemPrompt (append mode only): the system message of every request; the client sends it again on resume, so it is not saved.
 function systemText(params: { systemPrompt?: { mode?: string; content?: { type?: string; text?: string }[] } | null } | undefined): string | undefined {
   const p = params?.systemPrompt;
@@ -31,8 +32,44 @@ const configOptionsFor = (id: string) => reasoning ? [{ id: "effort", name: "Rea
 // History is kept on disk so a reopened chat resumes after this process (or the helper) was restarted.
 const historyDir = join(process.env.AISP_NIM_DIR ?? join(process.env.LOCALAPPDATA ?? process.cwd(), "ai-side-panel", "nim-sessions"));
 mkdirSync(historyDir, { recursive: true });
-const historyFile = (id: string) => join(historyDir, `${id.replace(/[^\w-]/g, "")}.json`);
-const save = (id: string) => { try { writeFileSync(historyFile(id), JSON.stringify(sessions.get(id)?.messages ?? [])); } catch { /* best effort */ } };
+const historyFile = (id: string) => {
+  const safe = id.replace(/[^\w-]/g, "");
+  return safe ? join(historyDir, `${safe}.json`) : undefined;
+};
+const save = (id: string, session: SessionState) => {
+  if (session.closed || sessions.get(id) !== session) return;
+  const file = historyFile(id);
+  if (!file) return;
+  const tmp = `${file}.${process.pid}.${randomUUID()}.tmp`;
+  try {
+    writeFileSync(tmp, JSON.stringify(session.messages));
+    renameSync(tmp, file);
+  } catch {
+    try { rmSync(tmp, { force: true }); } catch { /* best effort */ }
+  }
+};
+function isValidPart(p: unknown): boolean {
+  if (!p || typeof p !== "object") return false;
+  const part = p as Record<string, unknown>;
+  if (part.type === "text") return typeof part.text === "string";
+  if (part.type === "image_url") {
+    const img = part.image_url;
+    return !!img && typeof img === "object" && typeof (img as Record<string, unknown>).url === "string";
+  }
+  return false;
+}
+function isValidHistory(value: unknown): value is Message[] {
+  if (!Array.isArray(value) || value.length % 2 !== 0) return false;
+  for (let i = 0; i < value.length; i++) {
+    const msg = value[i];
+    if (!msg || typeof msg !== "object") return false;
+    const m = msg as Record<string, unknown>;
+    if (m.role !== (i % 2 === 0 ? "user" : "assistant")) return false;
+    if (typeof m.content !== "string" && !(Array.isArray(m.content) && m.content.every(isValidPart))) return false;
+    if (m.reasoning_details !== undefined && !Array.isArray(m.reasoning_details)) return false;
+  }
+  return true;
+}
 for (const name of readdirSync(historyDir)) { // chats not touched in 30 days are gone from the panel's history too
   try { if (Date.now() - statSync(join(historyDir, name)).mtimeMs > 30 * 86_400_000) rmSync(join(historyDir, name)); } catch { /* in use */ }
 }
@@ -53,22 +90,32 @@ async function prompt(sessionId: string, blocks: Parameters<typeof parts>[0]): P
   if (!session) throw new Error("Unknown session");
   const key = process.env[keyVar];
   if (!key) throw new Error(`${keyVar} is not set`);
-  session.messages.push({ role: "user", content: parts(blocks) });
+  const userMessage: Message = { role: "user", content: parts(blocks) };
   const abort = session.abort = new AbortController();
-  let answer = "", finish = "";
+  let answer = "", finish = "", committed = false;
   const details: unknown[] = [];
+  const commit = () => {
+    if (committed || abort.signal.aborted || session.closed || sessions.get(sessionId) !== session || !answer) return;
+    committed = true;
+    // reasoning_details go back unmodified so the model continues its reasoning on the next turn.
+    session.messages.push(userMessage, { role: "assistant", content: answer, ...(details.length ? { reasoning_details: details } : {}) });
+    save(sessionId, session);
+  };
   try {
+    const outbound = [...session.messages, userMessage];
     const response = await fetch(url, {
       method: "POST", signal: abort.signal,
       headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json", Accept: "text/event-stream" },
-      body: JSON.stringify({ model, messages: session.system ? [{ role: "system", content: session.system }, ...session.messages] : session.messages, stream: true, max_tokens: MAX_TOKENS, temperature: 0.5, top_p: 1, ...(reasoning ? { reasoning: { enabled: true, effort: session.effort ?? DEFAULT_EFFORT } } : {}), ...extra }),
+      body: JSON.stringify({ model, messages: session.system ? [{ role: "system", content: session.system }, ...outbound] : outbound, stream: true, max_tokens: MAX_TOKENS, temperature: 0.5, top_p: 1, ...(reasoning ? { reasoning: { enabled: true, effort: session.effort ?? DEFAULT_EFFORT } } : {}), ...extra }),
     });
     if (!response.ok || !response.body) throw new Error(`${model}: HTTP ${response.status} ${(await response.text()).slice(0, 300)}`);
     let buffer = "";
     for await (const chunk of response.body as unknown as AsyncIterable<Uint8Array>) {
+      if (abort.signal.aborted) return { stopReason: "cancelled" };
       buffer += Buffer.from(chunk).toString("utf8");
       let nl: number;
       while ((nl = buffer.indexOf("\n")) >= 0) {
+        if (abort.signal.aborted) return { stopReason: "cancelled" };
         const line = buffer.slice(0, nl).trim(); buffer = buffer.slice(nl + 1);
         if (!line.startsWith("data:") || line === "data: [DONE]") continue;
         const choice = JSON.parse(line.slice(5)).choices?.[0] ?? {}, delta = choice.delta ?? {};
@@ -79,28 +126,35 @@ async function prompt(sessionId: string, blocks: Parameters<typeof parts>[0]): P
         if (delta.content) { answer += delta.content; update(sessionId, "agent_message_chunk", delta.content); }
       }
     }
-    if (finish !== "length") return { stopReason: "end_turn" };
+    if (abort.signal.aborted) return { stopReason: "cancelled" };
+    if (finish !== "length") {
+      if (!answer) throw new Error(`${model}: returned an empty response`);
+      commit();
+      return { stopReason: "end_turn" };
+    }
     // The note is not saved to history: it only tells the user why the reply stopped. A turn with no answer is dropped from history.
     update(sessionId, "agent_message_chunk", answer ? "\n\n*(Cut off: the reply reached the output limit.)*"
       : "*The model spent its whole output budget reasoning and didn't answer. Try again, or pick a lower Reasoning level.*");
-    if (!answer) session.messages.pop();
+    commit();
     return { stopReason: "max_tokens" };
   } catch (error) {
     if (abort.signal.aborted) return { stopReason: "cancelled" };
-    session.messages.pop(); // keep history consistent for a retry
     throw error;
   } finally {
-    // reasoning_details go back unmodified so the model continues its reasoning on the next turn.
-    if (answer) session.messages.push({ role: "assistant", content: answer, ...(details.length ? { reasoning_details: details } : {}) });
-    session.abort = undefined;
-    save(sessionId);
+    if (session.abort === abort) session.abort = undefined;
   }
 }
 
 async function handle(m: { id?: number | string; method: string; params?: any }): Promise<unknown> {
   switch (m.method) {
     case "initialize": return { protocolVersion: 1, agentCapabilities: { promptCapabilities: { image: images, audio: false, embeddedContext: true }, sessionCapabilities: { close: {}, resume: {}, systemPrompt: {} } }, authMethods: [] };
-    case "session/new": { const system = systemText(m.params), sessionId = randomUUID(); sessions.set(sessionId, { messages: [], system }); save(sessionId); return { sessionId, configOptions: configOptionsFor(sessionId) }; }
+    case "session/new": {
+      const system = systemText(m.params), sessionId = randomUUID();
+      const session: SessionState = { messages: [], system };
+      sessions.set(sessionId, session);
+      save(sessionId, session);
+      return { sessionId, configOptions: configOptionsFor(sessionId) };
+    }
     case "session/set_config_option": {
       const session = sessions.get(String(m.params?.sessionId));
       if (!session) throw new Error("Unknown session");
@@ -110,17 +164,36 @@ async function handle(m: { id?: number | string; method: string; params?: any })
     }
     case "session/resume": {
       const id = String(m.params?.sessionId ?? ""), system = systemText(m.params);
+      let gap: "missing" | "corrupt" | undefined;
       if (!sessions.has(id)) {
         let messages: Message[] = [];
-        try { messages = JSON.parse(readFileSync(historyFile(id), "utf8")); } catch { /* unknown or pruned: continue without earlier turns */ }
-        sessions.set(id, { messages });
+        const file = historyFile(id);
+        if (!file) gap = "missing";
+        else {
+          try {
+            const parsed = JSON.parse(readFileSync(file, "utf8"));
+            if (isValidHistory(parsed)) messages = parsed;
+            else gap = "corrupt";
+          } catch (error) {
+            gap = (error as NodeJS.ErrnoException)?.code === "ENOENT" ? "missing" : "corrupt";
+          }
+        }
+        sessions.set(id, { messages, system });
+      } else {
+        sessions.get(id)!.system = system;
       }
-      sessions.get(id)!.system = system;
-      return reasoning ? { configOptions: configOptionsFor(id) } : {};
+      return {
+        ...(reasoning ? { configOptions: configOptionsFor(id) } : {}),
+        ...(gap ? { _meta: { historyLost: true, reason: gap } } : {}),
+      };
     }
     case "session/prompt": return prompt(m.params.sessionId, m.params.prompt ?? []);
     case "session/cancel": sessions.get(m.params?.sessionId)?.abort?.abort(); return undefined;
-    case "session/close": sessions.get(m.params?.sessionId)?.abort?.abort(); sessions.delete(m.params?.sessionId); return {};
+    case "session/close": {
+      const id = m.params?.sessionId, session = sessions.get(id);
+      if (session) { session.closed = true; session.abort?.abort(); sessions.delete(id); }
+      return {};
+    }
     default: throw Object.assign(new Error(`Method not found: ${m.method}`), { code: -32601 });
   }
 }

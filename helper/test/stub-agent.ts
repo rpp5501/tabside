@@ -99,13 +99,20 @@ async function handle(m: any): Promise<void> {
       const sessionId = m.params.sessionId;
       if (mode === "slow-resume") await new Promise(resolve => setTimeout(resolve, 300));
       const dir = directories.get(sessionId) ?? m.params.cwd;
-      const options = JSON.parse(await readFile(join(dir, sessionId + ".json"), "utf8"));
+      const options = mode === "resume-missing" || mode === "resume-corrupt"
+        ? await readFile(join(dir, sessionId + ".json"), "utf8").then(s => JSON.parse(s), () => configOptions())
+        : JSON.parse(await readFile(join(dir, sessionId + ".json"), "utf8"));
       sessions.set(sessionId, m.params.mcpServers[0]); configs.set(sessionId, options);
       directories.set(sessionId, m.params.cwd);
       if (dir !== m.params.cwd) await writeFile(join(m.params.cwd, sessionId + ".json"), JSON.stringify(options));
       if (mode === "resume-config") options.find((o: SessionConfigOption) => o.id === "effort").currentValue = "high";
       if (m.method === "session/load") update(sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "old history" } });
-      result = { configOptions: options }; break;
+      result = {
+        configOptions: options,
+        ...(mode === "resume-missing" || mode === "resume-corrupt"
+          ? { _meta: { historyLost: true, reason: mode === "resume-missing" ? "missing" : "corrupt" } }
+          : {}),
+      }; break;
     }
     case "session/set_config_option": {
       assert.deepEqual(Object.keys(m.params).sort(), ["configId", "sessionId", "value"]);
@@ -143,6 +150,19 @@ async function handle(m: any): Promise<void> {
       if (text === "attachment-size") {
         update(sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: String(Buffer.from(m.params.prompt[1].resource.blob, "base64").length) } });
         result = { stopReason: "end_turn" }; break;
+      }
+      if (text.includes("inspect-cancel")) {
+        update(sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: JSON.stringify(m.params.prompt) } });
+        await new Promise<void>(resolve => cancelled.set(sessionId, resolve));
+        cancelled.delete(sessionId); result = { stopReason: "cancelled" }; break;
+      }
+      if (text.includes("inspect-error")) {
+        update(sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: JSON.stringify(m.params.prompt) } });
+        send({ jsonrpc: "2.0", id: m.id, error: { code: -32603, message: "Prompt failed" } }); return;
+      }
+      if (text.includes("inspect-max-tokens")) {
+        update(sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: JSON.stringify(m.params.prompt) } });
+        result = { stopReason: "max_tokens" }; break;
       }
       if (text.includes("inspect-content")) {
         update(sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: JSON.stringify(m.params.prompt) } });

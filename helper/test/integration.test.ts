@@ -768,3 +768,54 @@ test("assistantPrompt \"off\" (the bench's A/B baseline) sends the guide nowhere
   const withAccess = await harness(t, "normal", false, 0, true, { assistantPrompt: "replace" });
   await withAccess.session("claude"); await withAccess.next("session_config"); // with PC access: still "append"
 });
+
+test("fallback panel guide is re-sent after cancellation and omitted after confirmed delivery", { timeout: 20_000 }, async t => {
+  const h = await harness(t, "no-resume");
+  const sessionId = await h.session("gemini"); await h.next("session_config");
+  h.send({ type: "prompt", sessionId, text: "inspect-cancel: first" });
+  const first = JSON.parse((await h.next("text_delta")).text);
+  h.send({ type: "cancel", sessionId });
+  assert.equal((await h.next("turn_done")).stopReason, "cancelled");
+  assert.equal(first[0].text, `<panel-guide>\n${GUIDE}\n</panel-guide>`);
+
+  h.send({ type: "prompt", sessionId, text: "inspect-content: retry" });
+  const retry = JSON.parse((await h.next("text_delta")).text);
+  assert.equal((await h.next("turn_done")).stopReason, "end_turn");
+  assert.equal(retry[0].text, `<panel-guide>\n${GUIDE}\n</panel-guide>`);
+
+  h.send({ type: "prompt", sessionId, text: "inspect-content: next" });
+  const next = JSON.parse((await h.next("text_delta")).text);
+  assert.equal((await h.next("turn_done")).stopReason, "end_turn");
+  assert.deepEqual(next, [{ type: "text", text: "inspect-content: next" }]);
+});
+
+for (const mode of ["resume-missing", "resume-corrupt"] as const) {
+  test(`${mode} keeps chat usable, signals gap, invalidates context and sends one-time handoff`, { timeout: 20_000 }, async t => {
+    const h = await harness(t, mode);
+    h.send({ type: "resume_session", provider: "codex", remoteSessionId: `lost-${mode}` });
+    const started = await h.next("session_started");
+    await h.next("session_config");
+    const warning = await h.next("error");
+    assert.equal(warning.sessionId, started.sessionId);
+    assert.match(warning.message, mode === "resume-corrupt" ? /could not be read/i : /could not be found/i);
+
+    h.send({ type: "prompt", sessionId: started.sessionId, text: "inspect-cancel: first", instructions: "Style A" });
+    const cancelled = JSON.parse((await h.next("text_delta")).text);
+    h.send({ type: "cancel", sessionId: started.sessionId });
+    assert.equal((await h.next("turn_done")).stopReason, "cancelled");
+    assert.match(cancelled[0].text, mode === "resume-corrupt" ? /history was unreadable/i : /history was missing/i);
+    assert.match(cancelled[0].text, /<answer-style>[\s\S]*Style A/);
+
+    h.send({ type: "prompt", sessionId: started.sessionId, text: "inspect-content: retry", instructions: "Style A" });
+    const retried = JSON.parse((await h.next("text_delta")).text);
+    assert.equal((await h.next("turn_done")).stopReason, "end_turn");
+    assert.match(retried[0].text, mode === "resume-corrupt" ? /history was unreadable/i : /history was missing/i);
+    assert.match(retried[0].text, /<answer-style>[\s\S]*Style A/);
+
+    h.send({ type: "prompt", sessionId: started.sessionId, text: "inspect-content: follow-up", instructions: "Style A" });
+    const followUp = JSON.parse((await h.next("text_delta")).text);
+    assert.equal((await h.next("turn_done")).stopReason, "end_turn");
+    assert.doesNotMatch(followUp[0].text, /Earlier messages from this chat could not be restored/);
+    assert.doesNotMatch(followUp[0].text, /<answer-style>/);
+  });
+}

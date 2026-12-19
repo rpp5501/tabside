@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -73,8 +73,149 @@ test("openai-acp streams answers and thoughts, sends images and history, reports
   assert.deepEqual((await call("session/resume", { sessionId, cwd: ".", mcpServers: [], systemPrompt: system })).result, {});
   await call("session/prompt", { sessionId, prompt: [{ type: "text", text: "after reopen" }] });
   assert.deepEqual(bodies.at(-1).body.messages.map((m: any) => m.role), ["system", "user", "assistant", "user", "assistant", "user"]); // re-sent on resume, not saved
-  // An unknown id (history pruned) still resumes, just without earlier turns, instead of locking the chat.
-  assert.deepEqual((await call("session/resume", { sessionId: "gone", cwd: ".", mcpServers: [] })).result, {});
+  // An unknown id (history pruned) stays usable and signals the gap instead of silently resuming as empty.
+  assert.deepEqual((await call("session/resume", { sessionId: "gone", cwd: ".", mcpServers: [] })).result, { _meta: { historyLost: true, reason: "missing" } });
+});
+
+test("openai-acp keeps coherent turn pairs across stream errors, delayed cancel/close/reopen, max_tokens, and missing/corrupt/empty resume", async t => {
+  const bodies: any[] = [];
+  const timers: NodeJS.Timeout[] = [];
+  let streamStartedResolve: (() => void) | undefined;
+  const server = createServer((req, res) => {
+    let raw = ""; req.on("data", c => (raw += c)); req.on("end", () => {
+      const body = JSON.parse(raw); bodies.push(body);
+      const last = body.messages.at(-1).content[0]?.text ?? "";
+      res.writeHead(200, { "Content-Type": "text/event-stream" });
+      if (last === "stream-fail") {
+        res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: "partial" } }] })}\n\n`);
+        res.write("data: {broken json\n\n");
+        res.end();
+        return;
+      }
+      if (last.startsWith("stream-cancel")) {
+        res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: `halfway:${last}` } }] })}\n\n`);
+        streamStartedResolve?.();
+        const timer = setTimeout(() => { if (!res.writableEnded) res.end(); }, 1500);
+        timers.push(timer);
+        res.once("close", () => {
+          const closeTimer = setTimeout(() => { clearTimeout(timer); if (!res.writableEnded) res.end(); }, 120);
+          timers.push(closeTimer);
+        });
+        return;
+      }
+      if (last === "length-with-answer") {
+        res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: "cut answer" } }] })}\n\n`);
+        res.write(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: "length" }] })}\n\n`);
+        res.end("data: [DONE]\n\n");
+        return;
+      }
+      if (last === "length-empty") {
+        res.write(`data: ${JSON.stringify({ choices: [{ delta: { reasoning_content: "thinking" } }] })}\n\n`);
+        res.write(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: "length" }] })}\n\n`);
+        res.end("data: [DONE]\n\n");
+        return;
+      }
+      res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: `ok:${last}` } }] })}\n\n`);
+      res.end("data: [DONE]\n\n");
+    });
+  });
+  await new Promise<void>(r => server.listen(0, "127.0.0.1", r));
+  const url = `http://127.0.0.1:${(server.address() as { port: number }).port}/v1/chat/completions`;
+  const dir = mkdtempSync(join(tmpdir(), "nim-retry-"));
+  const agents: ChildProcess[] = [], lines: any[] = [];
+  t.after(() => { for (const timer of timers) clearTimeout(timer); for (const a of agents) a.kill(); server.close(); rmSync(dir, { recursive: true, force: true, maxRetries: 5 }); });
+  let id = 0, call: (method: string, params: unknown) => Promise<any> = async () => undefined;
+  const start = () => {
+    const agent = spawn(process.execPath, [fileURLToPath(new URL("../src/openai-acp.js", import.meta.url)), url, "m", "TEST_KEY"], { env: { ...process.env, TEST_KEY: "k123", AISP_NIM_DIR: dir } });
+    agents.push(agent);
+    const mine: any[] = [], waiters: (() => void)[] = [];
+    createInterface({ input: agent.stdout! }).on("line", l => { const m = JSON.parse(l); mine.push(m); lines.push(m); waiters.splice(0).forEach(w => w()); });
+    call = async (method, params) => {
+      const my = ++id; agent.stdin!.write(JSON.stringify({ jsonrpc: "2.0", id: my, method, params }) + "\n");
+      for (;;) { const r = mine.find(l => l.id === my); if (r) return r; await new Promise<void>(w => waiters.push(w)); }
+    };
+  };
+  const readSaved = (sid: string) => JSON.parse(readFileSync(join(dir, `${sid}.json`), "utf8"));
+  const waitForChunk = async (text: string) => {
+    for (let i = 0; i < 200; i++) {
+      if (lines.some(l => l.method === "session/update" && l.params?.update?.content?.text === text)) return;
+      await new Promise(r => setTimeout(r, 10));
+    }
+    assert.fail(`Timed out waiting for chunk ${text}`);
+  };
+
+  start();
+  await call("initialize", { protocolVersion: 1 });
+
+  // Truly new empty chat resumes cleanly with no history gap.
+  const emptyId = (await call("session/new", { cwd: ".", mcpServers: [] })).result.sessionId;
+  start();
+  await call("initialize", { protocolVersion: 1 });
+  assert.deepEqual((await call("session/resume", { sessionId: emptyId, cwd: ".", mcpServers: [] })).result, {});
+
+  // Corrupt JSON and incoherent turn-pair files stay usable and signal reason: "corrupt".
+  writeFileSync(join(dir, "bad-json.json"), "{broken");
+  assert.deepEqual((await call("session/resume", { sessionId: "bad-json", cwd: ".", mcpServers: [] })).result, { _meta: { historyLost: true, reason: "corrupt" } });
+  assert.equal((await call("session/prompt", { sessionId: "bad-json", prompt: [{ type: "text", text: "recover" }] })).result.stopReason, "end_turn");
+  assert.deepEqual(readSaved("bad-json").map((m: any) => m.role), ["user", "assistant"]);
+  const orphanRaw = JSON.stringify([{ role: "user", content: "only-user" }]);
+  writeFileSync(join(dir, "orphan.json"), orphanRaw);
+  assert.deepEqual((await call("session/resume", { sessionId: "orphan", cwd: ".", mcpServers: [] })).result, { _meta: { historyLost: true, reason: "corrupt" } });
+  assert.equal(readFileSync(join(dir, "orphan.json"), "utf8"), orphanRaw);
+  writeFileSync(join(dir, "bad-pair.json"), JSON.stringify([{ role: "user", content: "u1" }, { role: "assistant", content: "a1" }, { role: "assistant", content: "orphan" }]));
+  assert.deepEqual((await call("session/resume", { sessionId: "bad-pair", cwd: ".", mcpServers: [] })).result, { _meta: { historyLost: true, reason: "corrupt" } });
+
+  // Verified turn 1 saved; stream error after first chunk keeps partial display separate and saves neither user nor assistant.
+  const { sessionId } = (await call("session/new", { cwd: ".", mcpServers: [] })).result;
+  assert.equal((await call("session/prompt", { sessionId, prompt: [{ type: "text", text: "first" }] })).result.stopReason, "end_turn");
+  const failed = await call("session/prompt", { sessionId, prompt: [{ type: "text", text: "stream-fail" }] });
+  assert.ok(failed.error);
+  await waitForChunk("partial");
+  assert.deepEqual(readSaved(sessionId).map((m: any) => m.role), ["user", "assistant"]);
+  assert.equal(readSaved(sessionId)[1].content, "ok:first");
+
+  // Delayed stream cancellation drops the aborted turn from confirmed history and keeps turn 1 intact.
+  const startedCancel = new Promise<void>(r => { streamStartedResolve = r; });
+  const cancelPrompt = call("session/prompt", { sessionId, prompt: [{ type: "text", text: "stream-cancel:1" }] });
+  await startedCancel;
+  await waitForChunk("halfway:stream-cancel:1");
+  await call("session/cancel", { sessionId });
+  assert.equal((await cancelPrompt).result.stopReason, "cancelled");
+  assert.deepEqual(readSaved(sessionId).map((m: any) => m.role), ["user", "assistant"]);
+
+  // Empty output at max_tokens drops the turn; partial answer at max_tokens commits a coherent pair without the cut-off note.
+  assert.equal((await call("session/prompt", { sessionId, prompt: [{ type: "text", text: "length-empty" }] })).result.stopReason, "max_tokens");
+  assert.deepEqual(readSaved(sessionId).map((m: any) => m.role), ["user", "assistant"]);
+  assert.equal((await call("session/prompt", { sessionId, prompt: [{ type: "text", text: "length-with-answer" }] })).result.stopReason, "max_tokens");
+  assert.deepEqual(readSaved(sessionId).map((m: any) => m.role), ["user", "assistant", "user", "assistant"]);
+  assert.equal(readSaved(sessionId)[3].content, "cut answer");
+
+  // Next outbound request has coherent pairs with no orphaned partial reply and no duplicate user turn.
+  assert.equal((await call("session/prompt", { sessionId, prompt: [{ type: "text", text: "after" }] })).result.stopReason, "end_turn");
+  assert.deepEqual(bodies.at(-1).messages.map((m: any) => m.role), ["user", "assistant", "user", "assistant", "user"]);
+  assert.equal(bodies.at(-1).messages[4].content[0].text, "after");
+
+  // Delayed stream cancellation + immediate session/close + session/resume: late unwinding never overwrites verified history with [].
+  const verifiedBeforeClose = readSaved(sessionId);
+  const startedClose = new Promise<void>(r => { streamStartedResolve = r; });
+  const closingPrompt = call("session/prompt", { sessionId, prompt: [{ type: "text", text: "stream-cancel:2" }] });
+  await startedClose;
+  await waitForChunk("halfway:stream-cancel:2");
+  await call("session/close", { sessionId });
+  assert.deepEqual((await call("session/resume", { sessionId, cwd: ".", mcpServers: [] })).result, {});
+  assert.equal((await closingPrompt).result.stopReason, "cancelled");
+  await new Promise(r => setTimeout(r, 200));
+  assert.deepEqual(readSaved(sessionId), verifiedBeforeClose);
+
+  // Close without reopening also never overwrites verified history with [].
+  const startedCloseOnly = new Promise<void>(r => { streamStartedResolve = r; });
+  const closingOnlyPrompt = call("session/prompt", { sessionId, prompt: [{ type: "text", text: "stream-cancel:3" }] });
+  await startedCloseOnly;
+  await waitForChunk("halfway:stream-cancel:3");
+  await call("session/close", { sessionId });
+  assert.equal((await closingOnlyPrompt).result.stopReason, "cancelled");
+  await new Promise(r => setTimeout(r, 200));
+  assert.deepEqual(readSaved(sessionId), verifiedBeforeClose);
 });
 
 test("openai-acp with OpenRouter reasoning: requests reasoning, streams it as thoughts, hands reasoning_details back; text-only", async t => {
