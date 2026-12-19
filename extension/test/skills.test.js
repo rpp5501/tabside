@@ -25,3 +25,10 @@ test("table skills ask for the columns the CSV and calendar buttons need", () =>
   assert.match(prompt("flashcards"), /Front \| Back/);
   assert.ok(prompt("extract-table").endsWith("\n\n{selection}"));
 });
+
+test("compare-tabs asks for evidence per cell and explicit unavailable states", () => {
+  const prompt = BUILTIN_SKILLS.find((s) => s.id === "compare-tabs").prompt;
+  assert.ok(prompt.startsWith("Compare"));
+  assert.match(prompt, /\[w-<tabId>: short verbatim phrase\]/);
+  assert.match(prompt, /unavailable/i);
+});

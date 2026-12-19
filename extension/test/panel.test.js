@@ -1160,3 +1160,120 @@ test("importChats sanitizes docSources, message citationSources, and message doc
   assert.deepEqual(plain(c.messages[1].citationSources), {});
   assert.equal(c.messages[2].docUrl, null);
 });
+
+test("comparison_sources binds to active session only, refreshes stream, isolates turns, and survives reload and fork", async () => {
+  const h = await harness();
+  h.newChat();
+  // Before session_started, missing sessionId, and wrong sessionId are ignored.
+  h.onMessage({ type: "comparison_sources", sessionId: null, sources: { "w-42": { title: "Early", url: "https://early.example", status: "included" } } });
+  assert.equal(h.state.webSources, null);
+  h.state.sessionId = "s1";
+  h.onMessage({ type: "comparison_sources", sources: { "w-42": { title: "Missing", url: "https://missing.example", status: "included" } } });
+  assert.equal(h.state.webSources, null);
+  h.onMessage({ type: "comparison_sources", sessionId: "other", sources: { "w-42": { title: "Other", url: "https://other.example", status: "included" } } });
+  assert.equal(h.state.webSources, null);
+
+  // Stream blocks ahead of comparison_sources, then verify refresh re-renders retained blocks.
+  h.onMessage({ type: "text_delta", sessionId: "s1", text: "| Tab | Plan |\n|---|---|\n| A | $10 [w-42: ten-dollars] [w-43: nope] |\n\nSecond\n\nThird\n\nFourth" });
+  h.renderDirty();
+  assert.equal(h.document.getElementById("messages").querySelectorAll(".web-citation").length, 0);
+
+  h.onMessage({
+    type: "comparison_sources",
+    sessionId: "s1",
+    sources: {
+      "w-42": { title: "Acme", url: "https://acme.example/pricing", status: "included", text: "SECRET_PAGE_TEXT", pageText: "MORE_SECRET" },
+      "w-43": { title: "Blocked", url: "https://blocked.example/p", status: "unavailable" },
+      "w-44": { title: "Creds", url: "https://u:p@creds.example/", status: "included" },
+      "w-45": { title: "Local", url: "file:///C:/local.html", status: "included" },
+      "w-46": { title: "Bad", url: "https://bad.example/", status: "bogus" },
+      "w-042": { title: "Pad", url: "https://pad.example/", status: "included" },
+    },
+  });
+  const t1Links = h.document.getElementById("messages").querySelectorAll(".citation-link");
+  assert.equal(t1Links.length, 1);
+  assert.equal(t1Links[0].href, "https://acme.example/pricing#:~:text=ten%2Ddollars");
+  const t1Badges = h.document.getElementById("messages").querySelectorAll(".citation-badge");
+  assert.equal(t1Badges.length, 1);
+  assert.equal(t1Badges[0].dataset.source, "w-43");
+
+  h.onMessage({ type: "turn_done", sessionId: "s1", stopReason: "end_turn" });
+  assert.equal(h.state.webSources, null);
+  assert.deepEqual(plain(h.state.currentChat.messages[0].webSources), {
+    "w-42": { title: "Acme", url: "https://acme.example/pricing", status: "included" },
+    "w-43": { title: "Blocked", url: "https://blocked.example/p", status: "unavailable" },
+    "w-44": { title: "Creds", status: "included" },
+    "w-45": { title: "Local", status: "included" },
+  });
+
+  // Turn 2 without comparison_sources must not inherit Turn 1's webSources.
+  h.onMessage({ type: "text_delta", sessionId: "s1", text: "Follow-up [w-42: ten-dollars]" });
+  h.onMessage({ type: "turn_done", sessionId: "s1", stopReason: "end_turn" });
+  assert.equal(h.state.currentChat.messages[1].webSources, undefined);
+  assert.equal(h.document.getElementById("messages").querySelectorAll(".assistant")[1].querySelectorAll(".citation-link").length, 0);
+
+  // Turn 3 mixes PDF and a fresh comparison_sources map without mutating Turn 1.
+  h.onMessage({ type: "document_ready", sessionId: "s1", docId: DOC_A, title: "Alpha PDF", pages: 5, source: "https://example.com/a.pdf" });
+  h.onMessage({ type: "comparison_sources", sessionId: "s1", sources: { "w-42": { title: "Acme New", url: "https://acme.example/new", status: "partial" } } });
+  h.onMessage({ type: "text_delta", sessionId: "s1", text: `Mix [p. 2 | ${ALIAS_A}] and [w-42: new-price].` });
+  h.onMessage({ type: "turn_done", sessionId: "s1", stopReason: "end_turn" });
+
+  // Reload from saved copy preserves each turn's independent snapshot.
+  const reopened = await harness();
+  await reopened.openChat(structuredClone(h.state.currentChat));
+  const articles = reopened.document.getElementById("messages").querySelectorAll(".assistant");
+  assert.equal(articles.length, 3);
+  assert.deepEqual(articles[0].querySelectorAll(".citation-link").map((a) => a.href), ["https://acme.example/pricing#:~:text=ten%2Ddollars"]);
+  assert.equal(articles[1].querySelectorAll(".citation-link").length, 0);
+  assert.deepEqual(articles[2].querySelectorAll(".citation-link").map((a) => a.href), [
+    "https://example.com/a.pdf#page=2",
+    "https://acme.example/new#:~:text=new%2Dprice",
+  ]);
+
+  // Fork clones message snapshots independently and starts without active webSources.
+  const parentChat = reopened.state.currentChat;
+  reopened.forkChat(1);
+  assert.equal(reopened.state.webSources, null);
+  reopened.state.currentChat.messages[0].webSources["w-42"].title = "Mutated";
+  assert.equal(parentChat.messages[0].webSources["w-42"].title, "Acme");
+  assert.deepEqual(reopened.document.getElementById("messages").querySelectorAll(".citation-link").map((a) => a.href), ["https://acme.example/pricing#:~:text=ten%2Ddollars"]);
+
+  // Switching provider clears any in-flight webSources from the old session.
+  reopened.state.sessionId = "s2";
+  reopened.onMessage({ type: "comparison_sources", sessionId: "s2", sources: { "w-42": { title: "Temp", url: "https://temp.example", status: "included" } } });
+  assert.ok(reopened.state.webSources["w-42"]);
+  pill(reopened, "Gemini").onclick();
+  assert.equal(reopened.state.webSources, null);
+});
+
+test("importChats strips root webSources and sanitizes message webSources", async () => {
+  const saved = { chats: [] };
+  const h = await harness({ saved });
+  await h.importChats({ text: async () => JSON.stringify([{
+    id: "imp-web-1",
+    provider: "claude",
+    webSources: { "w-42": { title: "Root", url: "https://root.example", status: "included" } },
+    messages: [
+      {
+        role: "assistant",
+        text: "Compare [w-42: ok].",
+        webSources: {
+          "w-42": { title: " Valid ", url: "https://valid.example/a", status: "included", text: "SECRET" },
+          "w-43": { title: "Creds", url: "https://user:pass@evil.example/", status: "included" },
+          "w-44": { title: "File", url: "file:///C:/x", status: "partial" },
+          "w-45": { title: "BadStatus", url: "https://x.example", status: "ok" },
+          "w-09": { title: "Pad", url: "https://pad.example", status: "included" },
+        },
+      },
+      { role: "assistant", text: "Bad shape", webSources: ["not-an-object"] },
+    ],
+  }]) });
+  const c = saved.chats[0];
+  assert.equal(c.webSources, undefined);
+  assert.deepEqual(plain(c.messages[0].webSources), {
+    "w-42": { title: "Valid", url: "https://valid.example/a", status: "included" },
+    "w-43": { title: "Creds", status: "included" },
+    "w-44": { title: "File", status: "partial" },
+  });
+  assert.equal(c.messages[1].webSources, undefined);
+});

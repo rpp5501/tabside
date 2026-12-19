@@ -618,6 +618,19 @@ details.thinking div { white-space: pre-wrap; margin-top: 4px; padding-left: 8px
   border-color: var(--accent);
   background: var(--user);
 }
+.citation.web-citation {
+  font-size: 0.78em;
+  line-height: 1.3;
+  padding: 0 4px;
+  margin-left: 2px;
+  white-space: nowrap;
+}
+.citation.web-citation[data-status="partial"] {
+  border-style: dashed;
+}
+.citation.web-citation[data-status="unavailable"] {
+  border-style: dotted;
+}
 
 .doc-ready-chip {
   align-self: center;

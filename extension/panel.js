@@ -81,6 +81,7 @@ const state = {
   isReadOnly: false,
   docUrl: null,
   docSources: {},
+  webSources: null,
   citationVersion: 0,
   resuming: false,
   checkedFileAccess: false, // chrome.extension.isAllowedFileSchemeAccess is asked at most once per panel
@@ -804,6 +805,10 @@ function forkChat(upTo, draft) { // messages [0, upTo) go into the branch; draft
     if (hasOwn(copy, "citationSources") && isPlainObject(copy.citationSources)) {
       copy.citationSources = normalizeCitationSources(copy.citationSources);
     }
+    if (hasOwn(copy, "webSources")) {
+      if (isPlainObject(copy.webSources)) copy.webSources = normalizeWebSources(copy.webSources);
+      else delete copy.webSources;
+    }
     return copy;
   });
   const forkedDocSources = cloneDocSources(src.docSources);
@@ -843,6 +848,8 @@ function switchProvider(id) {
   state.configOptions = [];
   state.pendingConfig.clear();
   state.sessionConfigApplied = false;
+  state.webSources = null;
+  state.citationVersion++;
   state.tools.clear();
   state.perms.clear();
   state.resuming = state.autoRestore = false; // a reopen still in flight must not fall back to the provider just left
@@ -1082,6 +1089,7 @@ function turnDone(m) {
     done(m);
     state.cur?.el.remove();
     state.cur = null;
+    state.webSources = null;
     return setRunning(false);
   }
   const lessons = takeSiteLessons(state.cur);
@@ -1114,6 +1122,7 @@ function turnDone(m) {
   });
   if (cur) void routinesUi.afterTurn(cur.el, lessons);
   state.cur = null;
+  state.webSources = null;
   setRunning(false);
   settlePendingFrame(m);
   const outcome = typeof m.stopReason === "string" && m.stopReason ? m.stopReason : "unknown";
@@ -1271,6 +1280,43 @@ function cloneDocSources(raw) {
   return normalizeDocSources(raw);
 }
 
+const WEB_SOURCE_KEY = /^w-(?:0|[1-9]\d*)$/;
+const WEB_SOURCE_STATUSES = new Set(["included", "partial", "unavailable"]);
+
+function isValidWebSourceKey(key) {
+  if (!WEB_SOURCE_KEY.test(key) || key.length > 18) return false;
+  return Number.isSafeInteger(Number(key.slice(2)));
+}
+
+function safeWebSourceUrl(raw) {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed || /[\u0000-\u001f\u007f]/.test(trimmed)) return null;
+  try {
+    const u = new URL(trimmed);
+    if (u.protocol !== "http:" && u.protocol !== "https:") return null;
+    if (u.username || u.password) return null;
+    return u.href;
+  } catch {
+    return null;
+  }
+}
+
+function normalizeWebSources(raw) {
+  const out = {};
+  if (!isPlainObject(raw)) return out;
+  for (const key of Object.keys(raw)) {
+    if (!isValidWebSourceKey(key)) continue;
+    const entry = raw[key];
+    if (!isPlainObject(entry)) continue;
+    if (!WEB_SOURCE_STATUSES.has(entry.status)) continue;
+    const url = safeWebSourceUrl(entry.url);
+    const title = normalizeSourceTitle(entry.title);
+    out[key] = { ...(title ? { title } : {}), ...(url ? { url } : {}), status: entry.status };
+  }
+  return out;
+}
+
 function buildCitationSources(docSources) {
   const byAlias = new Map();
   for (const docId of Object.keys(docSources || {})) {
@@ -1298,24 +1344,36 @@ function buildCitationSources(docSources) {
 
 function currentCitationContext() {
   const citationSources = buildCitationSources(state.docSources);
-  if (Object.keys(citationSources).length > 0) return { citationSources };
-  return { docUrl: state.docUrl };
+  const web = state.webSources !== null ? { webSources: normalizeWebSources(state.webSources) } : {};
+  if (Object.keys(citationSources).length > 0) return { citationSources, ...web };
+  return { docUrl: state.docUrl, ...web };
 }
 
 function snapshotCitationMetadata() {
   const citationSources = buildCitationSources(state.docSources);
-  if (Object.keys(citationSources).length > 0) return { citationSources };
-  return { docUrl: state.docUrl ?? null };
+  const web = state.webSources !== null ? { webSources: normalizeWebSources(state.webSources) } : {};
+  if (Object.keys(citationSources).length > 0) return { citationSources, ...web };
+  return { docUrl: state.docUrl ?? null, ...web };
 }
 
 function messageCitationContext(msg) {
+  const web = msg && hasOwn(msg, "webSources") && isPlainObject(msg.webSources)
+    ? { webSources: normalizeWebSources(msg.webSources) }
+    : {};
   if (msg && hasOwn(msg, "citationSources") && isPlainObject(msg.citationSources)) {
-    return { citationSources: normalizeCitationSources(msg.citationSources) };
+    return { citationSources: normalizeCitationSources(msg.citationSources), ...web };
   }
   if (msg && hasOwn(msg, "docUrl")) {
-    return { docUrl: msg.docUrl === null ? null : safeSourceUrl(msg.docUrl) };
+    return { docUrl: msg.docUrl === null ? null : safeSourceUrl(msg.docUrl), ...web };
   }
-  return { docUrl: state.docUrl };
+  return { docUrl: state.docUrl, ...web };
+}
+
+function handleComparisonSources(m) {
+  if (!state.sessionId || m.sessionId !== state.sessionId) return;
+  state.webSources = normalizeWebSources(m.sources);
+  state.citationVersion++;
+  if (state.cur) refreshCurrentMarkdown();
 }
 
 function hasSourceUrl(docSources, targetUrl) {
@@ -1613,6 +1671,7 @@ async function importChats(file) {
     const fresh = parsed.filter((c) => typeof c?.id === "string" && !have.has(c.id) && PROVIDERS.some((p) => p.id === c.provider) && Array.isArray(c.messages) && c.messages.every(isMessage))
       .map((c) => {
         const sanitized = { ...c, remoteSessionId: null, docUrl: (c.docUrl && safeUrl(c.docUrl)) || null }; // no agent holds these sessions
+        delete sanitized.webSources;
         const docSources = normalizeDocSources(c.docSources);
         if (Object.keys(docSources).length) sanitized.docSources = docSources;
         else delete sanitized.docSources;
@@ -1621,6 +1680,10 @@ async function importChats(file) {
           if (hasOwn(msg, "citationSources")) {
             if (isPlainObject(msg.citationSources)) msg.citationSources = normalizeCitationSources(msg.citationSources);
             else delete msg.citationSources;
+          }
+          if (hasOwn(msg, "webSources")) {
+            if (isPlainObject(msg.webSources)) msg.webSources = normalizeWebSources(msg.webSources);
+            else delete msg.webSources;
           }
           if (hasOwn(msg, "docUrl")) {
             msg.docUrl = msg.docUrl === null ? null : (safeSourceUrl(msg.docUrl) || null);
@@ -1664,6 +1727,7 @@ async function openChat(chat) {
   state.sessionConfigApplied = false;
   state.docUrl = safeSourceUrl(chat.docUrl) || null;
   state.docSources = normalizeDocSources(chat.docSources);
+  state.webSources = null;
   state.citationVersion++;
   state.resuming = true;
   resetFrameGate();
@@ -1763,6 +1827,7 @@ function newChat() {
   state.sessionConfigApplied = false;
   state.docUrl = null;
   state.docSources = {};
+  state.webSources = null;
   state.citationVersion++;
   state.resuming = false;
   resetFrameGate();
@@ -1905,6 +1970,9 @@ function onMessage(m) {
       break;
     case "document_ready":
       handleDocumentReady(m);
+      break;
+    case "comparison_sources":
+      handleComparisonSources(m);
       break;
     case "page_selection": // text highlighted on a tab (selection.js): one in this chat, or the one being viewed
       if (state.chips.has(m.tabId) || m.tabId === shownTabId) void showSelection(m.tabId, m.text);

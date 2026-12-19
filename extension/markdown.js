@@ -59,6 +59,78 @@ const WORD = /[*\w]/;
 const CITATION = /\[(pp?\.\s*\d+(?:\s*[\u2013\u2014\-]\s*\d+)?)(?:\s*\|\s*(d-[0-9a-fA-F]{12}))?\](?!\()/y;
 const CITATION_ALIAS_KEY = /^d-[0-9a-f]{12}$/;
 const MAX_CITATION_PAGE = 1_000_000;
+const WEB_CITATION = /\[(w-(?:0|[1-9]\d*)):\s*([^\[\]\r\n]{1,240})\](?!\()/y;
+const WEB_SOURCE_KEY = /^w-(?:0|[1-9]\d*)$/;
+const WEB_SOURCE_STATUSES = new Set(["included", "partial", "unavailable"]);
+const MAX_WEB_QUOTE_LEN = 240;
+
+function isValidWebSourceKey(key) {
+  if (!WEB_SOURCE_KEY.test(key) || key.length > 18) return false;
+  return Number.isSafeInteger(Number(key.slice(2)));
+}
+
+function safeWebSourceUrl(s) {
+  if (typeof s !== "string") return null;
+  const trimmed = s.trim();
+  if (!trimmed || /[\u0000-\u001f\u007f]/.test(trimmed)) return null;
+  try {
+    const u = new URL(trimmed);
+    if (u.protocol !== "http:" && u.protocol !== "https:") return null;
+    if (u.username || u.password) return null;
+    return u.href;
+  } catch {
+    return null;
+  }
+}
+
+function normalizeWebQuote(raw) {
+  if (typeof raw !== "string") return "";
+  return raw.replace(/\s+/g, " ").trim().slice(0, MAX_WEB_QUOTE_LEN);
+}
+
+function encodeTextFragment(phrase) {
+  return encodeURIComponent(phrase).replace(/-/g, "%2D");
+}
+
+function safeWebCitationUrl(s, quote) {
+  const base = safeWebSourceUrl(s);
+  const phrase = normalizeWebQuote(quote);
+  if (!base || !phrase) return null;
+  try {
+    const u = new URL(base);
+    u.hash = `:~:text=${encodeTextFragment(phrase)}`;
+    return u.href;
+  } catch {
+    return null;
+  }
+}
+
+function getWebCitationContext(ctx) {
+  if (!ctx || typeof ctx !== "object" || ctx.webSources === undefined) return null;
+  const sources = new Map();
+  const raw = ctx.webSources;
+  if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+    for (const key of Object.keys(raw)) {
+      if (!isValidWebSourceKey(key)) continue;
+      const entry = raw[key];
+      if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+      const status = WEB_SOURCE_STATUSES.has(entry.status) ? entry.status : null;
+      const title = typeof entry.title === "string" ? entry.title.trim().slice(0, 500) : "";
+      const url = status === "included" || status === "partial" ? safeWebSourceUrl(entry.url) : null;
+      sources.set(key, { id: key, title, url, status });
+    }
+  }
+  return sources;
+}
+
+function resolveWebCitation(sourceId, quote, sources) {
+  if (!isValidWebSourceKey(sourceId)) return { sourceId, source: null, targetUrl: null };
+  const source = sources.get(sourceId) ?? null;
+  const targetUrl = source && (source.status === "included" || source.status === "partial") && source.url
+    ? safeWebCitationUrl(source.url, quote)
+    : null;
+  return { sourceId, source, targetUrl };
+}
 
 function parseCitationPage(label) {
   const nums = label.match(/\d+/g);
@@ -192,6 +264,7 @@ export function inline(parent, text, ctx) {
   let last = 0;
   let i = 0;
   let citationCtx = null;
+  let webCtx;
   const append = node => { parent.append(text.slice(last, i)); parent.append(node); };
   while (i < n) {
     const c = text[i];
@@ -278,21 +351,61 @@ export function inline(parent, text, ctx) {
         i = last = i + citText.length;
         handled = true;
       } else {
-        const close = nextCloser("bracket", NEWLINE, isBracketClose, i + 1);
-        if (close >= i + 2 && text[close + 1] === "(") {
-          const end = linkEnd(text, close + 2);
-          if (end >= 0) {
-            const href = safeUrl(text.slice(close + 2, end));
-            if (href) {
-              const a = el("a");
-              a.href = href;
+        WEB_CITATION.lastIndex = i;
+        const webCite = WEB_CITATION.exec(text);
+        const webQuote = webCite ? normalizeWebQuote(webCite[2]) : "";
+        if (webCite && webQuote) {
+          if (webCtx === undefined) webCtx = getWebCitationContext(ctx);
+          if (webCtx) {
+            const citText = webCite[0];
+            const { sourceId, source, targetUrl } = resolveWebCitation(webCite[1], webQuote, webCtx);
+            if (targetUrl) {
+              const sourceLabel = source.title || sourceId;
+              const statusNote = source.status === "partial" ? " (partial)" : "";
+              const title = `${sourceLabel}${statusNote}: "${webQuote}"`;
+              const a = el("a", "citation link citation-link web-citation");
+              a.href = targetUrl;
+              a.dataset.source = sourceId;
+              a.dataset.url = targetUrl;
+              if (source.status === "partial") a.dataset.status = "partial";
+              a.setAttribute("title", title);
+              a.setAttribute("aria-label", `Source ${title}`);
               a.target = "_blank";
               a.rel = "noopener noreferrer";
+              a.textContent = `[${sourceId}]`;
               append(a);
-              inline(a, text.slice(i + 1, close), ctx);
-            } else append(text.slice(i + 1, close));
-            i = last = end + 1;
+            } else {
+              const sourceLabel = source?.title || sourceId;
+              const reason = !source ? "missing" : source.status === "unavailable" ? "unavailable" : source.status === null ? "unsupported" : "unlinked";
+              const title = `${sourceLabel} (${reason}): "${webQuote}"`;
+              const badge = el("span", "citation badge citation-badge web-citation");
+              badge.dataset.source = sourceId;
+              if (source?.status) badge.dataset.status = source.status;
+              badge.setAttribute("title", title);
+              badge.textContent = `[${sourceId}]`;
+              append(badge);
+            }
+            i = last = i + citText.length;
             handled = true;
+          }
+        }
+        if (!handled) {
+          const close = nextCloser("bracket", NEWLINE, isBracketClose, i + 1);
+          if (close >= i + 2 && text[close + 1] === "(") {
+            const end = linkEnd(text, close + 2);
+            if (end >= 0) {
+              const href = safeUrl(text.slice(close + 2, end));
+              if (href) {
+                const a = el("a");
+                a.href = href;
+                a.target = "_blank";
+                a.rel = "noopener noreferrer";
+                append(a);
+                inline(a, text.slice(i + 1, close), ctx);
+              } else append(text.slice(i + 1, close));
+              i = last = end + 1;
+              handled = true;
+            }
           }
         }
       }

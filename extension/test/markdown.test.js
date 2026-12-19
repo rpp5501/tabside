@@ -221,3 +221,97 @@ test("zero and overflow page labels stay unlinked while valid citations stream c
   };
   checkStream("First [p. 2 | d-ab12cd34ef56].\n\nSecond [pp. 2\u20134 | d-001122334455].\n\nThird [p. 2].\n\nLast.", 4, multiCtx);
 });
+
+test("web citations render compact accessible anchors with hyphen-escaped text fragments", () => {
+  const ctx = {
+    webSources: {
+      "w-42": { title: "Acme Docs", url: "https://acme.example/plan?tier=pro#top", status: "included" },
+      "w-7": { title: "Beta Docs", url: "http://beta.example/docs", status: "partial" },
+    },
+  };
+  const root = document.createElement("div");
+  root.append(renderMarkdown(
+    "| Feature | Acme | Beta |\n|---|---|---|\n| SSO | Yes [w-42: SAML 2.0-ready, $10 & 50%] | Limited [w-7: beta-only] |",
+    ctx,
+  ));
+  const links = root.querySelectorAll(".citation-link");
+  assert.equal(links.length, 2);
+  assert.equal(links[0].href, "https://acme.example/plan?tier=pro#:~:text=SAML%202.0%2Dready%2C%20%2410%20%26%2050%25");
+  assert.equal(links[0].dataset.source, "w-42");
+  assert.equal(links[0].dataset.url, links[0].href);
+  assert.equal(links[0].dataset.status, undefined);
+  assert.equal(links[0].target, "_blank");
+  assert.equal(links[0].rel, "noopener noreferrer");
+  assert.equal(links[0].textContent, "[w-42]");
+  assert.equal(links[0].attributes.get("title"), 'Acme Docs: "SAML 2.0-ready, $10 & 50%"');
+  assert.equal(links[0].attributes.get("aria-label"), 'Source Acme Docs: "SAML 2.0-ready, $10 & 50%"');
+  assert.equal(links[1].href, "http://beta.example/docs#:~:text=beta%2Donly");
+  assert.equal(links[1].dataset.source, "w-7");
+  assert.equal(links[1].dataset.status, "partial");
+  assert.equal(links[1].textContent, "[w-7]");
+  assert.equal(links[1].attributes.get("title"), 'Beta Docs (partial): "beta-only"');
+  assert.equal(links[1].attributes.get("aria-label"), 'Source Beta Docs (partial): "beta-only"');
+});
+
+test("missing, unsafe, unsupported, unavailable, and invalid web sources stay unlinked", () => {
+  const ctx = {
+    webSources: {
+      "w-1": { title: "Unavail", url: "https://ok.example/page", status: "unavailable" },
+      "w-2": { title: "Creds", url: "https://user:pass@ok.example/page", status: "included" },
+      "w-3": { title: "UserOnly", url: "https://user@ok.example/page", status: "included" },
+      "w-4": { title: "PassOnly", url: "https://:pass@ok.example/page", status: "included" },
+      "w-5": { title: "JS", url: "javascript:alert(1)", status: "included" },
+      "w-6": { title: "File", url: "file:///C:/secret.html", status: "included" },
+      "w-7": { title: "Data", url: "data:text/html,hi", status: "included" },
+      "w-8": { title: "BadStatus", url: "https://ok.example/s", status: "cached" },
+      "w-09": { title: "ZeroPad", url: "https://ok.example/z", status: "included" },
+    },
+  };
+  const root = document.createElement("div");
+  root.append(renderMarkdown(
+    "[w-1: q1] [w-2: q2] [w-3: q3] [w-4: q4] [w-5: q5] [w-6: q6] [w-7: q7] [w-8: q8] [w-09: q9] [w-99: q99] [w-1:   ]",
+    ctx,
+  ));
+  assert.equal(root.querySelectorAll(".citation-link").length, 0);
+  const badges = root.querySelectorAll(".web-citation");
+  assert.equal(badges.length, 9);
+  assert.equal(badges[0].dataset.status, "unavailable");
+  assert.equal(badges[0].attributes.get("title"), 'Unavail (unavailable): "q1"');
+  assert.equal(badges[7].dataset.status, undefined);
+  assert.equal(badges[7].attributes.get("title"), 'BadStatus (unsupported): "q8"');
+  assert.equal(badges[8].dataset.source, "w-99");
+  assert.equal(badges[8].attributes.get("title"), 'w-99 (missing): "q99"');
+  const html = serialize(root);
+  assert.equal(html.includes(":~:text="), false);
+  assert.ok(html.includes("[w-09: q9]"));
+  assert.ok(html.includes("[w-1:   ]"));
+});
+
+test("web citations preserve PDFs, ordinary markdown, code, streaming, and do not leak quotes into unrelated URLs", () => {
+  const noWeb = document.createElement("div");
+  noWeb.append(renderMarkdown("See [w-42: secret-phrase] and [w-42: label](https://unrelated.example/).", { docUrl: "https://example.com/paper.pdf" }));
+  assert.equal(noWeb.querySelectorAll(".web-citation").length, 0);
+  assert.equal(serialize(noWeb).includes(":~:text="), false);
+  assert.ok(serialize(noWeb).includes("href=https://unrelated.example/"));
+  assert.ok(serialize(noWeb).includes("[w-42: secret-phrase]"));
+
+  const codeRoot = document.createElement("div");
+  codeRoot.append(renderMarkdown("Inline `[w-42: code-phrase]`.\n\n```\n[w-42: fence-phrase]\n```", {
+    webSources: { "w-42": { title: "Acme", url: "https://acme.example/plan", status: "included" } },
+  }));
+  assert.equal(codeRoot.querySelectorAll(".citation-link").length, 0);
+
+  const mixedCtx = {
+    citationSources: { "d-ab12cd34ef56": { url: "file:///C:/a.pdf", title: "Alpha PDF" } },
+    webSources: { "w-42": { url: "https://acme.example/plan", title: "Acme", status: "included" } },
+  };
+  const { target } = checkStream(
+    "| Tab | Info |\n|---|---|\n| Acme | Pro [w-42: pro-tier] |\n| Paper | [p. 2 | d-ab12cd34ef56] |\n\nAlso [link](https://other.example/).\n\nLast.",
+    5,
+    mixedCtx,
+  );
+  const out = serialize(target);
+  assert.ok(out.includes("https://acme.example/plan#:~:text=pro%2Dtier"));
+  assert.ok(out.includes("file:///C:/a.pdf#page=2"));
+  assert.ok(out.includes("href=https://other.example/>link</a>"));
+});
