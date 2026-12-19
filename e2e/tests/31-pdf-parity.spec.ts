@@ -577,7 +577,7 @@ for (const name of ["corrupt-garbage.pdf", "corrupt-truncated.pdf", "corrupt-emp
 }
 
 // ================================================================ 8. several tabs
-test("two PDFs in two tabs at once: both documents reach the model; which one a [p. N] citation belongs to is ambiguous", async ({ ext }) => {
+test("two PDFs in two tabs at once: qualified citations resolve per document, bare [p. N] stays unlinked, and links persist across reload", async ({ ext }) => {
   const a = await ext.openPdf(`${origin}/files/doc.pdf`);
   const b = await ext.openPdf(`${origin}/files/docB.pdf`);
   await a.bringToFront();
@@ -590,19 +590,65 @@ test("two PDFs in two tabs at once: both documents reach the model; which one a 
   await item.dispatchEvent("mousedown").catch(() => {});
   await item.click({ force: true }).catch(() => {});
   await expect(panel.chips).toHaveCount(2);
-  await panel.input.fill("what does page 2 say in each document? #cite");
+  await panel.input.fill("what does page 2 say in each document? #cite-two-docs");
   await panel.arm();
   await panel.input.press("Enter");
   await panel.turnMarks(40_000);
+
+  const prompt = ext.prompts().at(-1)!;
   const r = resources(ext);
-  console.log(`[pdf31] two tabs: resources have A=${r.includes("MARKA-2")} B=${r.includes("MARKB-2")}; fetch calls=${fetchCalls(ext).length}; docs ready=${ext.nm("document_ready", "out").length}`);
+  const docsReady = ext.nm("document_ready", "out");
+  console.log(`[pdf31] two tabs: resources have A=${r.includes("MARKA-2")} B=${r.includes("MARKB-2")}; fetch calls=${fetchCalls(ext).length}; docs ready=${docsReady.length}`);
   expect(r).toContain("MARKA-2");
   expect(r).toContain("MARKB-2");
-  expect(ext.nm("document_ready", "out")).toHaveLength(2);
-  // Both resources are named after their titles, so the model can tell them apart; the panel's citation links cannot.
-  const urls = await panel.assistant.last().locator("a.citation-link").evaluateAll(els => els.map(e => (e as HTMLElement).dataset.url));
-  console.log(`[pdf31] two tabs: citation links -> ${JSON.stringify(urls)}`);
-  void b; // every link above targets state.docUrl (the last document_ready source): [p. N] cannot say which of the two PDFs it cites
+  expect(docsReady).toHaveLength(2);
+
+  // Verify upstream resource URIs match the two distinct real 64-hex docIds announced via document_ready.
+  const urlA = `${origin}/files/doc.pdf`;
+  const urlB = `${origin}/files/docB.pdf`;
+  const expectedA = `${urlA}#page=2`;
+  const expectedB = `${urlB}#page=2`;
+  const readyByUrl = new Map(docsReady.map((d: any) => [d.msg.source, d.msg.docId as string]));
+  const docIdA = readyByUrl.get(urlA)!;
+  const docIdB = readyByUrl.get(urlB)!;
+  expect(docIdA).toMatch(/^[0-9a-f]{64}$/i);
+  expect(docIdB).toMatch(/^[0-9a-f]{64}$/i);
+  expect(docIdA).not.toBe(docIdB);
+  const resourceDocIds = [...new Set(
+    prompt.blocks
+      .filter((bl: any) => bl.type === "resource" && typeof bl.resource?.uri === "string")
+      .map((bl: any) => /^file:\/\/\/documents\/([0-9a-f]{64})(?:\/|$)/i.exec(bl.resource.uri)?.[1])
+      .filter(Boolean) as string[]
+  )];
+  expect([...resourceDocIds].sort()).toEqual([docIdA, docIdB].sort());
+
+  const assertCitationLinks = async () => {
+    const last = panel.assistant.last();
+    const links = last.locator("a.citation-link");
+    await expect(links).toHaveCount(2);
+    const urls = await links.evaluateAll(els => els.map(e => (e as HTMLElement).dataset.url ?? ""));
+    console.log(`[pdf31] two tabs: citation links -> ${JSON.stringify(urls)}`);
+    expect([...urls].sort()).toEqual([expectedA, expectedB].sort());
+    await expect(last.locator("a.citation-link", { hasText: `d-${docIdA.slice(0, 12)}` })).toHaveAttribute("data-url", expectedA);
+    await expect(last.locator("a.citation-link", { hasText: `d-${docIdB.slice(0, 12)}` })).toHaveAttribute("data-url", expectedB);
+    // Bare [p. 2] stays unlinked when multiple documents are in context.
+    await expect(last).toContainText("bare ambiguity control [p. 2]");
+    const texts = await links.allInnerTexts();
+    expect(texts.some(t => t.trim() === "[p. 2]")).toBe(false);
+  };
+  await assertCitationLinks();
+
+  // Verify links survive panel reload and reopen from history.
+  await panel.page.reload({ waitUntil: "domcontentloaded" });
+  await panel.ready();
+  await panel.press(panel.page.locator("#history-btn"));
+  await expect(panel.page.locator("#history-view")).toBeVisible();
+  const firstHistory = panel.page.locator("#history-list .history-item-title").first();
+  await expect(firstHistory).toBeVisible();
+  await panel.press(firstHistory);
+  await expect(panel.page.locator("#history-view")).toBeHidden();
+  await assertCitationLinks();
+  void b;
 });
 
 test("switching tab PDF -> HTML -> PDF: the chip follows, the HTML page is not treated as a PDF, the PDF is not re-downloaded", async ({ ext }) => {

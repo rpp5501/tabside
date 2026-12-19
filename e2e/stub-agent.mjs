@@ -100,6 +100,21 @@ async function prompt(sessionId, blocks) {
   if (body.includes("#table")) { text(sessionId, "| Task | Due | Notes |\n|---|---|---|\n| Essay, part 1 | March 5, 2027 | 5%, \"final\" |\n| =Quiz | 2027-03-09 | $x^2$ |\n| Lab | 03/04/2027 | skipped |\n\nPlain:\n\n| Name | Score |\n|---|---|\n| Ana | 9 |"); return "end_turn"; }
   if (body.includes("#md")) return (await stream(sessionId, chunked(MARKDOWN, 11), 15)) ? "end_turn" : "cancelled";
   if (body.includes("#xss")) { text(sessionId, 'x <img src=x onerror="window.__pwn=1"> <script>window.__pwn=2</script> [bad](javascript:window.__pwn=3) $\\href{javascript:window.__pwn=4}{y}$ $\\includegraphics{http://127.0.0.1:1/x.png}$ end'); return "end_turn"; }
+  if (body.includes("#cite-two-docs")) {
+    const docIds = [...new Set(
+      blocks
+        .filter(b => b.type === "resource" && typeof b.resource?.uri === "string")
+        .map(b => /^file:\/\/\/documents\/([0-9a-f]{64})(?:\/|$)/i.exec(b.resource.uri)?.[1])
+        .filter(Boolean)
+    )];
+    if (docIds.length < 2) {
+      text(sessionId, `expected at least 2 document resource URIs, got ${docIds.length}`);
+      return "end_turn";
+    }
+    const [first, second] = docIds;
+    text(sessionId, `First doc [p. 2 | d-${first.slice(0, 12)}]; second doc [p. 2 | d-${second.slice(0, 12)}]; bare ambiguity control [p. 2].`);
+    return "end_turn";
+  }
   if (body.includes("#cite")) { text(sessionId, "Convex sets are defined on [p. 3]; the SVM margin is on [p. 4]."); return "end_turn"; }
   if (body.includes("#attach")) {
     text(sessionId, "attachments: " + JSON.stringify(blocks.slice(1).map(b => b.type === "image" ? { type: "image", mime: b.mimeType, bytes: Buffer.from(b.data, "base64").length } :
