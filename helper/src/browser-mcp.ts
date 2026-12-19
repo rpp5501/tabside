@@ -7,6 +7,7 @@ import type { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { BROWSER_TOOLS, DOC_TOOLS, browserToolsForMode, type AgentMode, type BrowserToolName, type ExternalToolName, type HelperToPanel } from "../../shared/protocol.js";
 import { DocumentEngine } from "./docs/engine.js";
 import { EXTERNAL_UNAVAILABLE_ERROR, ExternalDiscovery, formatMcpToolResult, validateExternalTool, validateToolArgs } from "./external-mcp.js";
+import { LoopGuard } from "./loop-guard.js";
 
 // Loaded on first use: the MCP SDK costs ~150 ms of helper start-up and is needed only once an agent connects.
 let sdk: Promise<{
@@ -133,6 +134,21 @@ async function downloadPdf(url: string, signal?: AbortSignal): Promise<Uint8Arra
 const grantKey = (tool: string, args?: Record<string, unknown>) =>
   `${tool}|${args ? JSON.stringify(Object.keys(args).filter(k => k !== "dryRun" && args[k] !== undefined).sort().map(k => [k, args[k]])) : "*"}`;
 
+type McpContentBlock =
+  | { type: "text"; text: string }
+  | { type: "image"; data: string; mimeType: string };
+
+const asArgs = (args: unknown): Record<string, unknown> =>
+  args && typeof args === "object" && !Array.isArray(args) ? args as Record<string, unknown> : {};
+
+// HTTP MCP delivers hints out-of-band as an extra text block; /call (and direct call) adds loopHint only when a hint fires.
+function attachLoopHint(result: unknown, hint: string): unknown {
+  if (result && typeof result === "object") {
+    return Array.isArray(result) ? { items: result, loopHint: hint } : { ...(result as Record<string, unknown>), loopHint: hint };
+  }
+  return { value: result, loopHint: hint };
+}
+
 export class BrowserBridge {
   private token = randomBytes(32).toString("hex");
   private externalToken = randomBytes(32).toString("hex");
@@ -146,6 +162,7 @@ export class BrowserBridge {
   private sentDocs = new Set<string>(); // `${sessionId}:${docId}` already announced with document_ready
   private attached = new Map<string, Set<number>>(); // sessionId -> tabs the agent may read
   private grants = new Map<string, Map<string, number>>(); // sessionId -> action tool -> Allows the user gave and the agent has not used yet
+  private loops = new LoopGuard();
   mode: AgentMode = "guide"; // the user's setting (Options); the helper sets it from the panel's settings message
   private server = createServer((req, response) => {
     if (req.url === "/external/call") {
@@ -165,14 +182,22 @@ export class BrowserBridge {
     if (req.method !== "POST" || req.url !== "/call") { response.writeHead(403).end(); req.resume(); return; }
     void readJsonBody(req, response).then(body => {
       if (body === undefined || response.writableEnded || response.destroyed) return;
+      let parsedSessionId: string | undefined;
+      let parsedTool: string | undefined;
+      let parsedArgs: Record<string, unknown> = {};
       try {
         const call = JSON.parse(body);
-        if (typeof call.sessionId !== "string" || !this.hasSession(call.sessionId)) throw new Error("Browser session is no longer available");
+        if (call && typeof call === "object") {
+          if (typeof call.sessionId === "string" && this.hasSession(call.sessionId)) parsedSessionId = call.sessionId;
+          if (typeof call.tool === "string") parsedTool = call.tool;
+          parsedArgs = asArgs(call.args);
+        }
+        if (!parsedSessionId) throw new Error("Browser session is no longer available");
         assertToolAllowed(this.mode, call.tool);
         validateTool(call.tool, call.args);
         const abort = new AbortController();
         response.once("close", () => abort.abort());
-        void this.call(call.sessionId, call.tool, call.args, abort.signal).then(
+        void this.call(parsedSessionId, call.tool, call.args, abort.signal).then(
           result => ({ ok: true, result }), error => ({ ok: false, error: (error as Error).message }),
         ).then(reply => {
           if (response.writableEnded || response.destroyed) return;
@@ -180,8 +205,13 @@ export class BrowserBridge {
           response.end(JSON.stringify(reply));
         });
       } catch (error) {
+        let message = (error as Error).message;
+        if (parsedSessionId && parsedTool) {
+          const hint = this.loops.observe(parsedSessionId, parsedTool, parsedArgs, { ok: false, error: message });
+          if (hint) message = `${message}\n\n${hint}`;
+        }
         if (!response.writableEnded && !response.destroyed) {
-          response.writeHead(400).end(JSON.stringify({ ok: false, error: (error as Error).message }));
+          response.writeHead(400).end(JSON.stringify({ ok: false, error: message }));
         }
       }
     }, () => {});
@@ -202,6 +232,10 @@ export class BrowserBridge {
     const set = this.attached.get(sessionId) ?? new Set<number>();
     for (const id of tabIds) set.add(id);
     this.attached.set(sessionId, set);
+  }
+
+  beginTurn(sessionId: string): void {
+    this.loops.beginTurn(sessionId);
   }
 
   // The user pressed Allow on an action's card: the agent may make that one call. args: what the card showed (the adapter's rawInput);
@@ -236,7 +270,12 @@ export class BrowserBridge {
     // Stateless transports must be fresh for each request (including concurrent clients).
     try {
       const { StreamableHTTPServerTransport } = await mcpSdk();
-      const server = await browserServer((tool, args, signal) => this.call(sessionId, tool, args, signal), images, () => this.mode);
+      const server = await browserServer(
+        (tool, args, signal, onHint) => this.call(sessionId, tool, args, signal, onHint),
+        images,
+        () => this.mode,
+        (tool, args, error) => this.loops.observe(sessionId, tool, asArgs(args), { ok: false, error }),
+      );
       const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
       this.mcpRequests.add(server);
       response.once("close", () => { this.mcpRequests.delete(server); void server.close(); });
@@ -516,11 +555,31 @@ export class BrowserBridge {
     }
   }
 
-  private async call(sessionId: string, tool: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<unknown> {
-    assertToolAllowed(this.mode, tool);
-    validateTool(tool, args);
-    if (!this.hasSession(sessionId)) throw new Error("Browser session is no longer available");
-    return this.guarded(sessionId, tool, args, signal);
+  private async call(
+    sessionId: string,
+    tool: string,
+    args: Record<string, unknown>,
+    signal?: AbortSignal,
+    onHint?: (hint: string) => void,
+  ): Promise<unknown> {
+    const safeArgs = asArgs(args);
+    try {
+      assertToolAllowed(this.mode, tool);
+      validateTool(tool, args);
+      if (!this.hasSession(sessionId)) throw new Error("Browser session is no longer available");
+      const result = await this.guarded(sessionId, tool, args, signal);
+      const hint = this.loops.observe(sessionId, tool, safeArgs, { ok: true, result });
+      if (!hint) return result;
+      if (onHint) { onHint(hint); return result; }
+      return attachLoopHint(result, hint);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      const hint = !signal?.aborted && this.hasSession(sessionId)
+        ? this.loops.observe(sessionId, tool, safeArgs, { ok: false, error: message })
+        : undefined;
+      if (hint) throw new Error(`${message}\n\n${hint}`);
+      throw error;
+    }
   }
 
   // The one gate for agent calls (MCP and /call both end here): tab-reading tools only touch tabs attached to this chat.
@@ -604,8 +663,11 @@ export class BrowserBridge {
     for (const [id, pending] of this.pending) if (pending.sessionId === sessionId) this.result(id, false, "Session cancelled or adapter disconnected");
     for (const key of this.inFlightTabs.keys()) if (key.startsWith(`${sessionId}:`)) this.inFlightTabs.delete(key);
     this.grants.delete(sessionId);
-    if (ended) this.attached.delete(sessionId);
-    if (ended) for (const key of this.sentDocs) if (key.startsWith(`${sessionId}:`)) this.sentDocs.delete(key);
+    if (ended) {
+      this.attached.delete(sessionId);
+      this.loops.endSession(sessionId);
+      for (const key of this.sentDocs) if (key.startsWith(`${sessionId}:`)) this.sentDocs.delete(key);
+    }
   }
 
   async close(): Promise<void> {
@@ -620,7 +682,7 @@ export class BrowserBridge {
   }
 }
 
-function forward(tool: string, args: Record<string, unknown>): Promise<unknown> {
+function forward(tool: string, args: Record<string, unknown>, _signal?: AbortSignal, onHint?: (hint: string) => void): Promise<unknown> {
   return new Promise((resolve, reject) => {
     const port = Number(process.env.AI_SIDE_PANEL_PORT);
     const token = process.env.AI_SIDE_PANEL_TOKEN;
@@ -634,7 +696,20 @@ function forward(tool: string, args: Record<string, unknown>): Promise<unknown> 
       res.on("end", () => {
         try {
           const reply = JSON.parse(body);
-          if (reply.ok) resolve(reply.result); else reject(new Error(reply.error ?? "Browser bridge rejected the call"));
+          if (reply.ok) {
+            const raw = reply.result;
+            if (onHint && raw && typeof raw === "object" && !Array.isArray(raw) && typeof (raw as { loopHint?: unknown }).loopHint === "string") {
+              const obj = raw as Record<string, unknown>;
+              onHint(obj.loopHint as string);
+              const keys = Object.keys(obj);
+              if (keys.length === 2 && Array.isArray(obj.items)) { resolve(obj.items); return; }
+              if (keys.length === 2 && "value" in obj) { resolve(obj.value); return; }
+              const { loopHint: _, ...rest } = obj;
+              resolve(rest);
+              return;
+            }
+            resolve(raw);
+          } else reject(new Error(reply.error ?? "Browser bridge rejected the call"));
         } catch (error) { reject(error); }
       });
     });
@@ -644,21 +719,39 @@ function forward(tool: string, args: Record<string, unknown>): Promise<unknown> 
   });
 }
 
-async function browserServer(call: (tool: string, args: Record<string, unknown>, signal: AbortSignal) => Promise<unknown>, images: boolean, mode: () => AgentMode): Promise<Server> {
+async function browserServer(
+  call: (tool: string, args: Record<string, unknown>, signal: AbortSignal, onHint?: (hint: string) => void) => Promise<unknown>,
+  images: boolean,
+  mode: () => AgentMode,
+  onError?: (tool: string, args: unknown, error: string) => string | undefined,
+): Promise<Server> {
   const { Server, types: { CallToolRequestSchema, ListToolsRequestSchema } } = await mcpSdk();
   const server = new Server({ name: "aisp_browser", version: "1.0.0" }, { capabilities: { tools: {} } });
   server.setRequestHandler(ListToolsRequestSchema, async () => ({
     tools: agentTools(mode()).filter(t => images || t.name !== "screenshot").map(({ name, description, inputSchema }) => ({ name, description, inputSchema })),
   }));
   server.setRequestHandler(CallToolRequestSchema, async (req, extra) => {
+    let hint: string | undefined;
+    let enteredCall = false;
     try {
       const args = req.params.arguments ?? {};
       assertToolAllowed(mode(), req.params.name);
       validateTool(req.params.name, args);
       if (req.params.name === "screenshot" && !images) throw new Error("screenshot is not available: this model does not take images.");
-      const result = await call(req.params.name, args, extra.signal);
-      return formatMcpToolResult(req.params.name, result);
-    } catch (error) { return { isError: true, content: [{ type: "text", text: (error as Error).message }] }; }
+      enteredCall = true;
+      const result = await call(req.params.name, args, extra.signal, h => { hint = h; });
+      const formatted = formatMcpToolResult(req.params.name, result);
+      if (!hint) return formatted;
+      const content: McpContentBlock[] = [...(formatted.content as McpContentBlock[]), { type: "text", text: hint }];
+      return { ...formatted, content };
+    } catch (error) {
+      let message = error instanceof Error ? error.message : String(error);
+      if (!enteredCall) {
+        const extraHint = onError?.(req.params.name, req.params.arguments, message);
+        if (extraHint) message = `${message}\n\n${extraHint}`;
+      }
+      return { isError: true, content: [{ type: "text", text: message }] };
+    }
   });
   return server;
 }
