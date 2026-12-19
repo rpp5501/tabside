@@ -115,6 +115,34 @@ async function prompt(sessionId, blocks) {
     text(sessionId, `First doc [p. 2 | d-${first.slice(0, 12)}]; second doc [p. 2 | d-${second.slice(0, 12)}]; bare ambiguity control [p. 2].`);
     return "end_turn";
   }
+  if (body.includes("#compare-evidence")) {
+    const pages = [...body.matchAll(/<page\s+tabId="(\d+)"([^>]*)>([\s\S]*?)<\/page>/g)].map(match => ({
+      tabId: match[1],
+      attrs: match[2],
+      content: match[3],
+    }));
+    const alpha = pages.find(p => /alpha\.html/i.test(p.attrs) || p.content.includes("E2E-MARKER-ALPHA"));
+    const beta = pages.find(p => /beta\.html/i.test(p.attrs) || p.content.includes("E2E-MARKER-BETA"));
+    const docId = blocks
+      .filter(b => b.type === "resource" && typeof b.resource?.uri === "string")
+      .map(b => /^file:\/\/\/documents\/([0-9a-f]{64})(?:\/|$)/i.exec(b.resource.uri)?.[1])
+      .find(Boolean);
+    if (!alpha || !beta) {
+      text(sessionId, `expected alpha and beta <page> blocks, got ${pages.map(p => p.tabId).join(",") || "none"}`);
+      return "end_turn";
+    }
+    const alphaAlias = `w-${alpha.tabId}`;
+    const betaAlias = `w-${beta.tabId}`;
+    const unknownAlias = `w-${pages.reduce((max, p) => Math.max(max, Number(p.tabId)), 999998) + 1}`;
+    const rows = [
+      "| Aspect | Alpha | Beta | Unknown |",
+      "|---|---|---|---|",
+      `| Evidence | [${alphaAlias}: quick brown fox] | [${betaAlias}: five dozen liquor jugs] | [${unknownAlias}: phantom phrase] |`,
+    ];
+    if (docId) rows.push("| PDF | Convex sets [p. 3] | SVM [p. 4] | — |");
+    text(sessionId, rows.join("\n"));
+    return "end_turn";
+  }
   if (body.includes("#cite")) { text(sessionId, "Convex sets are defined on [p. 3]; the SVM margin is on [p. 4]."); return "end_turn"; }
   if (body.includes("#attach")) {
     text(sessionId, "attachments: " + JSON.stringify(blocks.slice(1).map(b => b.type === "image" ? { type: "image", mime: b.mimeType, bytes: Buffer.from(b.data, "base64").length } :
