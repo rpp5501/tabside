@@ -104,6 +104,7 @@ export function adapterEnvironment(pcAccess = true, provider?: ProviderId, guide
   const api = provider && API_PROVIDERS[provider];
   if (api) env[api.key] = apiKey(api.key); // only that provider's own key
   if (api?.extra) env.AISP_API_EXTRA = JSON.stringify(api.extra); // extra request fields (e.g. OpenRouter provider routing)
+  if (api && process.env.AISP_PRUNE_AUTO_IMAGES_EVERY) env.AISP_PRUNE_AUTO_IMAGES_EVERY = process.env.AISP_PRUNE_AUTO_IMAGES_EVERY; // experiment, off unless set
   if (provider === "codex") {
     // Codex has no ACP systemPrompt; developer instructions are its equivalent channel.
     const panel = guide ? { developer_instructions: GUIDE } : {};

@@ -8,7 +8,7 @@ import { ACTION_TOOLS, AGENT_MODES, PROTOCOL_VERSION, type AgentMode, type Compa
 import type { Adapter } from "./acp.js";
 import type { BrowserBridge } from "./browser-mcp.js";
 import { contextBudget, loadConfig, PROVIDER_IDS, providerStatuses, type Config } from "./providers.js";
-import { buildDocumentContext, buildPageImageBlocks, buildWholeDocument, MAX_PAGE_IMAGES } from "./docs/context.js";
+import { buildDocumentContext, buildFocusedDocument, buildPageImageBlocks, buildWholeDocument, focusCoverageKey, MAX_PAGE_IMAGES, selectFocusedRange, type FocusedRange } from "./docs/context.js";
 import { allocateSourceBudget } from "./docs/source-budget.js";
 import { isValidTraceId, since, timing, traceTiming } from "./timing.js";
 import { GeminiPreparation } from "./prepare-gemini.js";
@@ -91,7 +91,9 @@ function attachmentBlocks(attachments: unknown, adapter: Adapter): ContentBlock[
     if (bytes > 20 * 1024 * 1024) throw new Error(`Attachment ${a.name} exceeds 20 MB; attach a smaller file.`);
     if (a.kind === "image") {
       if (!adapter.promptCapabilities.image) throw new Error(`${adapter.provider} does not accept images`);
-      return { type: "image", mimeType: a.mimeType, data: a.data };
+      // Only openai-acp reads the tag (its opt-in pruning of superseded automatic captures); the CLI adapters get plain images.
+      const auto = typeof a.auto === "string" && /^[\w:.-]{1,64}$/.test(a.auto) && (adapter.provider === "nvidia" || adapter.provider === "openrouter") ? a.auto : undefined;
+      return { type: "image", mimeType: a.mimeType, data: a.data, ...(auto ? { _meta: { aispAuto: auto } } : {}) };
     }
     if (!adapter.promptCapabilities.embeddedContext) throw new Error(`${adapter.provider} does not accept embedded files`);
     return { type: "resource", resource: {
@@ -195,6 +197,11 @@ function validateMessage(value: unknown): asserts value is PanelToHelper {
   }
 }
 
+// Per turn, after the cached context, so the guide prefix stays the same for every question.
+const UI_HELP_NOTE = "This question asks where something is, or how to do something, in an app's or website's interface. Answer docs-first: " +
+  "if you can search or fetch the web, look up the product's official documentation or help pages (its own domain) and use any screenshot or page text attached here at the same time. " +
+  "Give the steps, then say which come from the official docs (link them) and which you can see on the screen; if they disagree, say so and prefer what is on the screen for this user's version. " +
+  "With neither docs nor a screenshot, say the steps are from general knowledge and may differ in their version. Do not turn on or ask for desktop access or screen sharing yourself; the user can attach a screenshot if one would help.\n\n";
 const CITATION_INSTRUCTION = 'Cite as [p. N] using the physical page number N from the markers (you may add the printed page after, e.g. "[p. 153] (printed 131)").\n\n';
 const NEGATED_COMPARE = /\b(?:do not|don't|dont|without|no need to|avoid|should not|must not)\s+compar(?:e|ing)\b/i;
 const COMPARISON_PROMPT = /^\s*(?:please\s+|could you\s+|can you\s+|help me\s+)?compar(?:e|ison)\b|\bcompare\b|\bcomparison\s+(?:of|between|across|table)\b|\bcontrast\s+(?:these|them|both|each|the\s+(?:tabs|pages|sources|docs|documents|pdfs|options|plans|terms|policies))\b|\b(?:side[- ]by[- ]side|differences?\s+between|similarities?\s+and\s+differences?|versus|vs\.?)\b|\bhow\s+(?:do|does|are)\b[^.?!\n]{0,60}\b(?:differ|compare|similar|stack\s+up)\b|\bwhich\s+(?:one|tab|page|option|plan|source|doc|document|policy|offer)\s+is\s+(?:better|best|cheaper|faster|more\s+useful|preferable)\b/i;
@@ -861,6 +868,7 @@ export class Helper {
       const bridge = await this.browserBridge();
       if (session.cancelled) { finishCancelled(); return; }
       bridge.attachTabs(msg.sessionId, msg.contextTabIds ?? []); // inside try: a failure must not leave the session busy
+      bridge.beginTurn(msg.sessionId); // loop detection counts repeats within one turn
       // Uploaded (chunked) attachments become ordinary ones: PDFs keep their bytes, text is trimmed to the context budget.
       const budget = contextBudget(await loadConfig(), session.adapter.provider);
       if (session.cancelled) { finishCancelled(); return; }
@@ -1023,12 +1031,28 @@ export class Helper {
       const tabStatus = new Map<number, { key: string; digest: string; prior?: string; send: boolean }>();
       const eligible: { id: string; need: number }[] = [];
       let hasDocNote = false;
+      // Opt-in: a narrow question about one part of the only PDF ("summarize 7.1") gets just that part. It has its own
+      // coverage key, so the whole document still goes out in full when a later question needs it.
+      let focus: { docId: string; title: string; range: FocusedRange; key: string } | undefined;
+      if (msg.focusSections === true && activeDocs.length === 1) {
+        const { docId, title } = activeDocs[0].metadata;
+        const range = sent.get(`doc:${docId}`) === docId ? undefined : selectFocusedRange(activeDocs[0], msg.text);
+        if (range) focus = { docId, title, range, key: focusCoverageKey(docId, range) };
+      }
+      const focusNote = (f: NonNullable<typeof focus>) =>
+        `Only ${f.range.label} (pages ${f.range.fromPage}–${f.range.toPage}) of the document ${JSON.stringify(f.title)} (docId=${f.docId}) was sent earlier in this chat and has not changed; the rest of the document was not sent (read other pages with doc_read, or say which part is missing).`;
       for (const doc of activeDocs) {
         const { docId, title } = doc.metadata, key = `doc:${docId}`;
         if (sent.get(key) === docId) {
           hasDocNote = true;
           notes.push(`The document ${JSON.stringify(title)} (docId=${docId}) was sent earlier in this chat and has not changed.`);
-        } else eligible.push({ id: key, need: (buildWholeDocument(doc, Infinity) as { resource: { text: string } }).resource.text.length });
+        } else if (focus?.docId === docId && sent.get(focus.key) === docId) {
+          hasDocNote = true;
+          notes.push(focusNote(focus));
+        } else {
+          const focused = focus?.docId === docId ? buildFocusedDocument(doc, focus.range, Infinity) : undefined;
+          eligible.push({ id: key, need: focused ? chars(focused) : (buildWholeDocument(doc, Infinity) as { resource: { text: string } }).resource.text.length });
+        }
       }
       for (const { tabId, page } of tabDocuments) {
         if (!page?.text) continue;
@@ -1107,10 +1131,14 @@ export class Helper {
       for (const doc of uniqueDocuments.values()) {
         const { docId, title } = doc.metadata, key = `doc:${docId}`;
         if (sent.get(key) === docId) continue;
+        const docFocus = focus?.docId === docId ? focus : undefined;
+        if (docFocus && sent.get(docFocus.key) === docId) continue;
         const cap = capOf(key);
-        const whole = buildWholeDocument(doc, cap);
+        const focused = docFocus ? buildFocusedDocument(doc, docFocus.range, cap) : undefined;
+        const whole = focused ? undefined : buildWholeDocument(doc, cap);
         let blocks: ContentBlock[];
-        if (whole) blocks = [whole];
+        if (focused) blocks = focused;
+        else if (whole) blocks = [whole];
         else {
           blocks = buildDocumentContext(doc, msg.text, cap);
           if (shares.size) {
@@ -1129,7 +1157,10 @@ export class Helper {
             }
           }
         }
-        if (whole) newlySent.push([key, docId]); else cut.push(title);
+        if (focused) newlySent.push([docFocus!.key, docId]);
+        else if (whole) newlySent.push([key, docId]);
+        else cut.push(title);
+        if (!focused && docFocus) focus = undefined; // the excerpt did not fit: the usual path ran, so no focus notice
         const used = shares.size ? blockChars(blocks) : chars(blocks);
         remaining -= used; slack = Math.max(0, cap - used);
         pdfBlocks.push(...blocks);
@@ -1205,7 +1236,7 @@ export class Helper {
       const context = handoffNote + styleNote + pageHint + comparisonInstruction + (included.length ? `The text of the user's browser tab${included.length > 1 ? "s" : ""} (id ${included.join(", ")}) is included below; answer from it.\n\n` : "") +
         (pageTabIds.length ? `The user attached browser tab ids: ${pageTabIds.join(", ")}. Read them with the get_page_text tool of the aisp_browser MCP server; these ids are tabs in the user's own browser, which no other browser tool can see.\n\n` : "") +
         unavailableNote + omittedNote +
-        notes.map(n => n + "\n\n").join("");
+        notes.map(n => n + "\n\n").join("") + (msg.uiHelp === true ? UI_HELP_NOTE : "");
       // Large context goes first and the question last, so the provider can cache the prefix.
       const large = pageBlocks.length > 0 || pdfBlocks.length > 0;
       prompt = large ? [...guide, { type: "text", text: citationInstruction + context }, ...pageBlocks, ...pdfBlocks, ...otherBlocks, { type: "text", text: msg.text }]
@@ -1213,6 +1244,7 @@ export class Helper {
       // A Stop during the awaits above reached the agent before this prompt existed, so the agent would ignore it.
       if (session.cancelled) { finishCancelled(); return; }
       if (cut.length || omitted.length) this.send({ type: "context_trimmed", sessionId: msg.sessionId, cut, omitted }); // the model is told in the prompt; the user is told here
+      if (focus) this.send({ type: "context_focus", sessionId: msg.sessionId, title: focus.title, label: focus.range.label, fromPage: focus.range.fromPage, toPage: focus.range.toPage });
       if (comparisonSources) this.send({ type: "comparison_sources", sessionId: msg.sessionId, sources: comparisonSources });
       timing(`${session.adapter.provider} prompt prepared ${since(started)}`);
       if (turnTrace) {

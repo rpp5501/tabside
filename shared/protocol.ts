@@ -35,7 +35,8 @@ export interface PromptCapabilities { image: boolean; audio: boolean; embeddedCo
 
 // A file the user attached. data is base64 (no data: prefix). Text-like files may send text instead.
 export type Attachment =
-  | { kind: "image"; name: string; mimeType: string; data: string }
+  // auto: an automatic capture of a view (e.g. "tab:12"), not a user upload; an opaque key the helper passes on as _meta.aispAuto.
+  | { kind: "image"; name: string; mimeType: string; data: string; auto?: string }
   | { kind: "file"; name: string; mimeType: string; text: string }
   | { kind: "file"; name: string; mimeType: string; data: string }
   // A large file sent ahead in upload_part messages (Chrome caps one native message at 64 MiB); asText: decode as UTF-8 text.
@@ -49,7 +50,7 @@ export type PanelToHelper =
   | { type: "new_session"; provider: ProviderId; requestId?: string }
   | { type: "resume_session"; provider: ProviderId; remoteSessionId: string; requestId?: string } // reopen a saved chat (ACP session/resume or session/load)
   | { type: "settings"; pcAccess: boolean; autoAllowReadTools: boolean; externalMcp?: boolean; agentMode?: AgentMode } // from the Options page; sent after hello and on change
-  | { type: "prompt"; sessionId: string; text: string; contextTabIds?: number[]; attachments?: Attachment[]; instructions?: string; traceId?: string } // instructions: answer styles on for this chat ("" = turned off); traceId: optional opaque per-turn trace ID when panel tracing is opted in
+  | { type: "prompt"; sessionId: string; text: string; contextTabIds?: number[]; attachments?: Attachment[]; instructions?: string; traceId?: string; focusSections?: boolean; uiHelp?: boolean } // instructions: answer styles on for this chat ("" = turned off); traceId: optional opaque per-turn trace ID when panel tracing is opted in; focusSections: opt-in, send only the asked section of a PDF for a narrow question; uiHelp: the question asks where/how something is done in an app's interface
   | { type: "upload_part"; uploadId: string; index: number; total: number; data: string } // base64 piece of a large attachment, sent before its prompt
   | { type: "set_config"; sessionId: string; optionId: string; value: string } // change model / effort / mode
   | { type: "cancel"; sessionId: string } // Stop button: abort the current turn
@@ -76,6 +77,7 @@ export type HelperToPanel =
   | { type: "session_started"; sessionId: string; provider: ProviderId; requestId?: string; promptCapabilities: PromptCapabilities; remoteSessionId: string } // remoteSessionId: the agent's id, saved by the panel for chat history
   | { type: "document_ready"; sessionId: string; docId: string; title: string; pages: number; source: string } // a PDF (tab or attachment) was converted to Markdown and indexed
   | { type: "context_trimmed"; sessionId: string; cut: string[]; omitted: string[] } // titles of tabs/PDFs only partly included / left out of this prompt by the context budget
+  | { type: "context_focus"; sessionId: string; title: string; label: string; fromPage: number; toPage: number } // only this part of a PDF went with the prompt (focusSections)
   | { type: "comparison_sources"; sessionId: string; sources: Record<string, ComparisonSource> } // keyed by w-<decimal tabId>; trusted http(s) URLs without credentials, sent ahead of the provider reply for multi-source comparisons
   | { type: "session_config"; sessionId: string; options: ConfigOption[] } // after session_started and whenever the agent changes them
   | { type: "text_delta"; sessionId: string; text: string }
