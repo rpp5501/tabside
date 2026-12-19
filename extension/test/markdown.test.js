@@ -96,3 +96,128 @@ test("escaped and price dollars stay text, real math renders, and TeX that fails
   assert.equal(html(String.raw`Here $\undefinedmacro{x}$ fails.`), String.raw`<p>Here <code class=math-source>\undefinedmacro{x}</code> fails.</p>`);
   assert.doesNotMatch(html(String.raw`$x^{2$ and \(\frac{1}{\)`), /ParseError/);
 });
+
+test("source-specific PDF citations resolve allowed sources and distinguish documents", () => {
+  const ctx = {
+    docUrl: "file:///C:/ignored/legacy.pdf",
+    citationSources: {
+      "d-ab12cd34ef56": { url: "https://example.com/alpha.pdf?v=1#old", title: "Alpha PDF" },
+      "d-001122334455": { url: "file:///C:/docs/beta.pdf#zoom=80", title: "Beta PDF" },
+    },
+  };
+  const root = document.createElement("div");
+  root.append(renderMarkdown("Compare [p. 2 | d-ab12cd34ef56], [pp. 2\u20134 | d-001122334455], [p. 2 | d-AB12CD34EF56], and [p. 2].", ctx));
+  const links = root.querySelectorAll(".citation-link");
+  assert.equal(links.length, 3);
+  assert.equal(links[0].href, "https://example.com/alpha.pdf?v=1#page=2");
+  assert.equal(links[0].dataset.source, "d-ab12cd34ef56");
+  assert.equal(links[0].dataset.page, "2");
+  assert.equal(links[0].dataset.url, "https://example.com/alpha.pdf?v=1#page=2");
+  assert.equal(links[0].attributes.get("title"), "Alpha PDF");
+  assert.equal(links[0].textContent, "[p. 2 | d-ab12cd34ef56]");
+  assert.equal(links[1].href, "file:///C:/docs/beta.pdf#page=2");
+  assert.equal(links[1].dataset.source, "d-001122334455");
+  assert.equal(links[1].dataset.page, "2");
+  assert.equal(links[1].attributes.get("title"), "Beta PDF");
+  assert.equal(links[1].textContent, "[pp. 2\u20134 | d-001122334455]");
+  assert.equal(links[2].href, "https://example.com/alpha.pdf?v=1#page=2");
+  assert.equal(links[2].dataset.source, "d-ab12cd34ef56");
+  assert.equal(links[2].textContent, "[p. 2 | d-AB12CD34EF56]");
+  const badges = root.querySelectorAll(".citation-badge");
+  assert.equal(badges.length, 1);
+  assert.equal(badges[0].tagName, "span");
+  assert.equal(badges[0].textContent, "[p. 2]");
+  assert.equal(badges[0].attributes.get("title"), "Ambiguous citation");
+});
+
+test("unknown aliases, invalid protocols, non-lowercase keys, and raw model URLs stay unlinked", () => {
+  const ctx = {
+    docUrl: "https://example.com/legacy.pdf",
+    citationSources: {
+      "d-111111111111": { url: "javascript:alert(1)", title: "Bad JS" },
+      "d-222222222222": { url: "data:application/pdf,x", title: "Bad Data" },
+      "d-333333333333": { url: "chrome://extensions", title: "Bad Chrome" },
+      "d-444444444444": { url: "/relative/paper.pdf", title: "Bad Rel" },
+      "d-AABBCCDDEEFF": { url: "https://example.com/upper.pdf", title: "Upper Key" },
+    },
+  };
+  const root = document.createElement("div");
+  root.append(renderMarkdown(
+    "[p. 2 | d-999999999999] [p. 2 | d-111111111111] [p. 2 | d-222222222222] [p. 2 | d-333333333333] [p. 2 | d-444444444444] [p. 2 | d-aabbccddeeff] [p. 2 | d-AABBCCDDEEFF] [p. 2 | https://evil.example/x.pdf]",
+    ctx
+  ));
+  assert.equal(root.querySelectorAll(".citation-link").length, 0);
+  const badges = root.querySelectorAll(".citation-badge");
+  assert.equal(badges.length, 7);
+  assert.equal(badges[0].attributes.get("title"), undefined);
+  assert.equal(badges[1].attributes.get("title"), "Bad JS");
+  assert.equal(badges[2].attributes.get("title"), "Bad Data");
+  assert.equal(badges[3].attributes.get("title"), "Bad Chrome");
+  assert.equal(badges[4].attributes.get("title"), "Bad Rel");
+  assert.equal(badges[5].attributes.get("title"), undefined);
+  assert.equal(badges[6].attributes.get("title"), undefined);
+  assert.ok(serialize(root).includes("[p. 2 | https://evil.example/x.pdf]"));
+});
+
+test("citationSources is authoritative and legacy single-source links keep existing behavior", () => {
+  const render = (src, ctx) => {
+    const root = document.createElement("div");
+    root.append(renderMarkdown(src, ctx));
+    return root;
+  };
+  for (const ctx of ["file:///C:/reading/paper.pdf#zoom=100", { docUrl: "file:///C:/reading/paper.pdf#zoom=100" }]) {
+    const r = render("See [p. 2].", ctx);
+    const a = r.querySelector(".citation-link");
+    assert.ok(a);
+    assert.equal(a.href, "file:///C:/reading/paper.pdf#page=2");
+    assert.equal(a.dataset.source, undefined);
+    const q = render("See [p. 2 | d-ab12cd34ef56].", ctx);
+    assert.equal(q.querySelectorAll(".citation-link").length, 0);
+    assert.equal(q.querySelectorAll(".citation-badge").length, 1);
+  }
+  const empty = render("See [p. 2].", { docUrl: "https://example.com/legacy.pdf", citationSources: {} });
+  assert.equal(empty.querySelectorAll(".citation-link").length, 0);
+  assert.equal(empty.querySelectorAll(".citation-badge").length, 1);
+  const single = render("See [p. 2] and [p. 2 | d-ffffffffffff].", {
+    docUrl: "https://example.com/legacy.pdf",
+    citationSources: { "d-abcdef012345": { url: "https://example.com/only.pdf#page=9", title: "Only PDF" } },
+  });
+  assert.equal(single.querySelectorAll(".citation-link").length, 1);
+  assert.equal(single.querySelector(".citation-link").href, "https://example.com/only.pdf#page=2");
+  assert.equal(single.querySelector(".citation-link").dataset.source, "d-abcdef012345");
+  assert.equal(single.querySelector(".citation-link").attributes.get("title"), "Only PDF");
+  assert.equal(single.querySelectorAll(".citation-badge").length, 1);
+  const noUrl = render("See [p. 2].", {
+    docUrl: "https://example.com/legacy.pdf",
+    citationSources: { "d-abcdef012345": { title: "Local Only" } },
+  });
+  assert.equal(noUrl.querySelectorAll(".citation-link").length, 0);
+  const badge = noUrl.querySelector(".citation-badge");
+  assert.ok(badge);
+  assert.equal(badge.dataset.source, "d-abcdef012345");
+  assert.equal(badge.attributes.get("title"), "Local Only");
+});
+
+test("zero and overflow page labels stay unlinked while valid citations stream consistently", () => {
+  const ctx = { docUrl: "https://example.com/paper.pdf#section" };
+  const root = document.createElement("div");
+  root.append(renderMarkdown("[p. 0] [pp. 0-3] [pp. 2-0] [p. 1000001] [p. 99999999999999999999] [p. 02]", ctx));
+  const links = root.querySelectorAll(".citation-link");
+  assert.equal(links.length, 1);
+  assert.equal(links[0].href, "https://example.com/paper.pdf#page=2");
+  assert.equal(links[0].dataset.page, "2");
+  assert.equal(root.querySelectorAll(".citation-badge").length, 5);
+
+  const badDoc = document.createElement("div");
+  badDoc.append(renderMarkdown("See [p. 2].", { docUrl: "javascript:alert(1)" }));
+  assert.equal(badDoc.querySelectorAll(".citation-link").length, 0);
+  assert.equal(badDoc.querySelectorAll(".citation-badge").length, 1);
+
+  const multiCtx = {
+    citationSources: {
+      "d-ab12cd34ef56": { url: "https://example.com/a.pdf", title: "A" },
+      "d-001122334455": { url: "file:///C:/b.pdf#zoom=100", title: "B" },
+    },
+  };
+  checkStream("First [p. 2 | d-ab12cd34ef56].\n\nSecond [pp. 2\u20134 | d-001122334455].\n\nThird [p. 2].\n\nLast.", 4, multiCtx);
+});
