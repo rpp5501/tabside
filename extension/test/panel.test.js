@@ -13,6 +13,7 @@ import { hostFromUrl, readSiteNotes, matchingSiteNotesForTabs, formatSiteNotesPr
 import { createRoutinesUi } from "../panel-routines.js";
 import { isMemoryEnabled, readMemory, addRecentTask, formatMemoryBlock } from "../memory.js";
 import { createExternalReadNotice } from "../external-notice.js";
+import { CARRY_CHARS, buildTaskHandoff } from "../task-handoff.js";
 await mathReady;
 
 const source = (await readFile(new URL("../panel.js", import.meta.url), "utf8")).replace(/^import .*$/gm, "");
@@ -60,6 +61,7 @@ async function harness({ saved = {}, sync, get, set, render = renderMarkdown, po
     readMemory: () => readMemory(chrome.storage.local),
     addRecentTask: (text, opts) => addRecentTask(text, { ...opts, local: chrome.storage.local, sync: chrome.storage.sync }),
     formatMemoryBlock,
+    CARRY_CHARS, buildTaskHandoff,
     createSiteNoteEditor: () => ({ open() {}, close() {} }),
     openRememberForm: () => {},
     actChip: () => () => {},

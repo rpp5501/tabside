@@ -55,6 +55,7 @@ import { createExternalReadNotice } from "./external-notice.js";
 import { actChip } from "./act-ui.js";
 import { createRoutinesUi } from "./panel-routines.js";
 import { endTakeover } from "./act.js";
+import { CARRY_CHARS, buildTaskHandoff } from "./task-handoff.js";
 
 // ---- state ----
 const state = {
@@ -757,11 +758,7 @@ function assistant() {
 
 // ---- edit and fork: a branch is a new chat holding the earlier messages; the model gets them once, as a transcript ----
 // No provider can rewind its own session to an earlier message, so this works the same for every one of them.
-const CARRY_CHARS = 60_000;
-const transcript = (messages) => {
-  const t = messages.map((m) => `${m.role === "user" ? "User" : "Assistant"}: ${m.quote ? `[selected text: """${m.quote}"""]\n` : ""}${m.text}`).join("\n\n");
-  return t.length > CARRY_CHARS ? `[earlier messages cut]\n${t.slice(-CARRY_CHARS)}` : t;
-};
+const transcript = (messages, options = {}) => buildTaskHandoff(messages, { maxChars: CARRY_CHARS, ...options });
 // Copy, Reply, Fork, Edit and Continue share one row under the message, so they cost one line of height.
 const actionRow = (bubble) => bubble.querySelector(":scope > .msg-actions") ?? bubble.appendChild(el("div", "msg-actions"));
 function addMsgAction(bubble, label, aria, onclick) {
@@ -802,7 +799,7 @@ function forkChat(upTo, draft) { // messages [0, upTo) go into the branch; draft
   const src = state.currentChat, kept = src.messages.slice(0, upTo).map((m) => ({ ...m }));
   newChat();
   Object.assign(state.currentChat, { title: `${src.title || "Chat"} (branch)`, messages: kept, docUrl: src.docUrl ?? null, styles: src.styles });
-  if (kept.length) state.currentChat.carry = transcript(kept);
+  if (kept.length) state.currentChat.carry = transcript(src.messages, { forkBoundary: kept.length });
   state.docUrl = state.currentChat.docUrl;
   renderStyles();
   if (kept.length) { messagesEl.replaceChildren(); renderMessages(kept); void saveCurrentChat(); }
