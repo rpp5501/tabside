@@ -102,6 +102,11 @@ function pageAt(doc: LoadedDoc, offset: number): number {
   return page;
 }
 
+const numberedTitle = (title: string) => title.match(/^(?:Chapter\s+|Section\s+)?(\d+(?:\.\d+)*)(?:\.?\s|$)/i)?.[1];
+const findHeadings = (markdown: string) =>
+  [...markdown.matchAll(/^(?:#{1,6}\s+)?(?:(Chapter|Section)\s+)?(\d+(?:\.\d+)*)(?:\.?[ \t]+)([^\n]+)$/gim)]
+    .filter(m => !/(?:\.\s*){3,}|\s\d+\s*$/.test(m[3]));
+
 export function resolveDocumentReference(doc: LoadedDoc, ref: DocumentReference): PageRange | undefined {
   const { metadata, markdown } = doc;
   if (ref.kind === "pages") {
@@ -112,7 +117,6 @@ export function resolveDocumentReference(doc: LoadedDoc, ref: DocumentReference)
     return fromPage > 0 && fromPage <= metadata.pages && toPage >= fromPage
       ? { fromPage, toPage: Math.min(toPage, metadata.pages) } : undefined;
   }
-  const numberedTitle = (title: string) => title.match(/^(?:Chapter\s+|Section\s+)?(\d+(?:\.\d+)*)(?:\.?\s|$)/i)?.[1];
   const item = metadata.outline.find(e => (ref.kind !== "chapter" || e.level === 1) && (e.id === ref.number || numberedTitle(e.title) === ref.number));
   if (item) return { fromPage: item.fromPage, toPage: item.toPage };
   if (ref.kind === "chapter") {
@@ -124,8 +128,7 @@ export function resolveDocumentReference(doc: LoadedDoc, ref: DocumentReference)
   }
 
   // Skip dotted-leader TOC entries and running headers ending in a page number.
-  const headings = [...markdown.matchAll(/^(?:#{1,6}\s+)?(?:(Chapter|Section)\s+)?(\d+(?:\.\d+)*)(?:\.?[ \t]+)([^\n]+)$/gim)]
-    .filter(m => !/(?:\.\s*){3,}|\s\d+\s*$/.test(m[3]));
+  const headings = findHeadings(markdown);
   const heading = headings.find(m => m[2] === ref.number && (ref.kind !== "chapter" || /^chapter$/i.test(m[1] ?? "")));
   if (heading) {
     const fromPage = pageAt(doc, heading.index!);
@@ -153,6 +156,107 @@ export function buildWholeDocument(doc: LoadedDoc, maxChars: number): ContentBlo
   const head = `Document "${doc.metadata.title}" (docId=${doc.metadata.docId}, ${doc.metadata.pages} pages). Full text below; cite [p. N].\nOutline:\n${outlineText(doc)}\n\n`;
   if (head.length + doc.markdown.length > maxChars) return undefined;
   return { type: "resource", resource: { uri: `file:///documents/${doc.metadata.docId}/${encodeURIComponent(doc.metadata.title)}.md`, mimeType: "text/markdown", text: head + doc.markdown } };
+}
+
+export type FocusedRange = { fromPage: number; toPage: number; label: string };
+
+/** Separate coverage key so a partial excerpt never marks the whole document as delivered. */
+export function focusCoverageKey(docId: string, range: FocusedRange): string {
+  return `docpart:${docId}:${range.fromPage}-${range.toPage}`;
+}
+
+const BROAD_OR_CROSS_PART =
+  /\b(?:whole|entire|all\s+of|the\s+(?:book|paper|doc(?:ument)?|pdf|article|report|thesis|manuscript|textbook|manual|dissertation)|overall|compare|comparison|contrast|versus|vs\.?|relate\b.{0,40}\bto\b|rest\s+of|the\s+rest|elsewhere|throughout|across|(?:other|earlier|later|previous|next)\s+(?:chapters?|sections?|parts?|pages?))\b/i;
+
+const NARROW_INTENT =
+  /\b(?:sum+[ae]?r[iy](?:[sz](?:e|es|ed|ing)|es|s)?|tl;?dr|recap|overview|key\s+(?:points?|ideas?|takeaways?)|main\s+(?:points?|ideas?|takeaways?)|takeaways?|gist|bullets?|bullet\s+points?|expla(?:in(?:s|ed|ing)?|n(?:e|ed|ing)|nations?)|expalin|clarif(?:y|ies|ied)|walk\s+(?:me\s+)?through|break\s*down|elaborate|describ(?:e|es|ing)|interpret|unpack|simplif(?:y|ies)|eli5|teach|understand|def(?:in(?:e|es|ed|ing|itions?)|ne)|deriv(?:e|es|ed|ing|ations?)|prov(?:e|es|ed|ing)|proof|solv(?:e|es|ed|ing)|solutions?|work\s+(?:through|out)|calculat(?:e|es|ing)|comput(?:e|es|ing)|evaluat(?:e|es|ing)|quiz+(?:es|ed|ing)?|test\s+me|flashcards?|practice\s+questions?|list(?:s|ed|ing)?|enumerat(?:e|es|ing)|extract|quot(?:e|es|ing)|translat(?:e|es|ing)|paraphras(?:e|es|ing)|rewrit(?:e|es|ing)|condens(?:e|es|ing)|study\s+notes?|cheat\s*sheet|notes?\s+(?:on|for|about|from)|outline|read\s+(?:me\s+)?(?:section|chapter|pages?|pp?\.)|tell\s+me\s+about|what\s+does\b.{0,40}\b(?:say|mean|claim|state|show|prove|define|cover|explain|describe|discuss|argue|conclude|list|give|do)|what(?:'s|\s+is|\s+are)\s+(?:in|on|covered\s+in|the\s+(?:main|key|point|idea|gist|theorem|lemma|equation|formula|definition|proof|result|conclusion|argument)))\b/i;
+
+// Catches version ranges like "version 7.1 and 7.2" where the parser only skips the first number.
+const VERSION_PAIR =
+  /(?:\b(?:version|ver\.?|release|rel\.?)\s*\d+(?:\.\d+)+|(?<![a-z])v\d+(?:\.\d+)+)(?:\s*(?:and|or|to|with|vs\.?|versus|[-–—]|,)\s*(?:version\s+|ver\.?\s*|v\.?\s*)?\d+(?:\.\d+)+)+/i;
+
+const NON_DOC_NUMBER_BEFORE = /(?:[$€£¥₹¢=<>~≈±]|(?<!\w)[+-])\s*$|\b(?:version|ver\.?|v|release|rel\.?|build)\s*$/i;
+const NON_DOC_NUMBER_AFTER =
+  /^\s*(?:%|°|Ω|σ)|^(?:[kKmMbBxXgGsSlLcCfFvVwWjJ])(?![a-z])|^\s+(?:m|g|l)(?![a-z])|^\s*(?:percent(?:age)?|pct|million|billion|trillion|thousand|hundred|times|fold|usd|eur|gbp|jpy|cad|aud|dollars?|euros?|pounds?|yen|cents?|kg|mg|ug|µg|lb|lbs|oz|tons?|tonnes?|grams?|kilograms?|milligrams?|km|cm|mm|um|µm|nm|mi|ft|yd|miles?|meters?|metres?|centimeters?|millimeters?|feet|inch(?:es)?|yards?|ms|ns|µs|μs|sec|secs|seconds?|min|mins|minutes?|hr|hrs|hours?|days?|weeks?|months?|years?|yrs?|kb|mb|gb|tb|pb|kib|mib|gib|tib|bytes?|bits?|bps|kbps|mbps|gbps|hz|khz|mhz|ghz|mph|kph|km\/h|m\/s|fps|rpm|deg|degrees?|kj|mj|cal|kcal|kw|mw|gw|wh|kwh|mv|kv|ma|ohms?|ml|gal|liters?|litres?|px|pt|em|rem|db|dpi|ppi|ph|gpa|pts|points?|stars?|sigma|sd|std)(?![a-z])/i;
+
+function looksLikeNonDocNumber(question: string, ref: DocumentReference): boolean {
+  if (VERSION_PAIR.test(question)) return true;
+  if (ref.kind !== "section") return false;
+  const escaped = ref.number.replace(/\./g, "\\.");
+  if (new RegExp(`(?:\\bsection\\s*|§\\s*)${escaped}(?![\\w.]\\d)`, "i").test(question)) return false;
+  const bare = new RegExp(`(?<![\\w.])${escaped}(?![\\w.]\\d)`, "gi");
+  for (const match of question.matchAll(bare)) {
+    const start = match.index!;
+    if (NON_DOC_NUMBER_BEFORE.test(question.slice(0, start))) return true;
+    if (NON_DOC_NUMBER_AFTER.test(question.slice(start + match[0].length))) return true;
+  }
+  return false;
+}
+
+function hasUniqueResolution(doc: LoadedDoc, ref: DocumentReference): boolean {
+  const { metadata, markdown } = doc;
+  if (ref.kind === "pages") {
+    if (!metadata.pageLabels?.length) return true;
+    const countLabel = (page: number | string) => {
+      const target = String(page).toLowerCase();
+      return metadata.pageLabels!.filter(label => label.trim().toLowerCase() === target).length;
+    };
+    return countLabel(ref.fromPage) === 1 && countLabel(ref.toPage) === 1;
+  }
+  const outlineMatches = metadata.outline.filter(e =>
+    (ref.kind !== "chapter" || e.level === 1) && (e.id === ref.number || numberedTitle(e.title) === ref.number));
+  if (outlineMatches.length > 1) return false;
+  if (outlineMatches.length === 1) return true;
+  if (ref.kind === "chapter") {
+    const chapters = metadata.outline.filter(e => e.level === 1);
+    if (chapters.every(e => !e.id && !numberedTitle(e.title))) return true;
+  }
+  return findHeadings(markdown).filter(m =>
+    m[2] === ref.number && (ref.kind !== "chapter" || /^chapter$/i.test(m[1] ?? ""))).length <= 1;
+}
+
+/** Selects a narrow, uniquely resolved page range when the question targets only that part. */
+export function selectFocusedRange(doc: LoadedDoc, question: string): FocusedRange | undefined {
+  const refs = parseDocumentReferences(question, true);
+  if (refs.length !== 1) return undefined;
+  const ref = refs[0];
+  if (looksLikeNonDocNumber(question, ref)) return undefined;
+  if (BROAD_OR_CROSS_PART.test(question) || !NARROW_INTENT.test(question)) return undefined;
+  if (!hasUniqueResolution(doc, ref)) return undefined;
+  const range = resolveDocumentReference(doc, ref);
+  if (!range || range.fromPage < 1 || range.toPage < range.fromPage || range.toPage > doc.metadata.pages) return undefined;
+  const span = range.toPage - range.fromPage + 1;
+  if (span >= doc.metadata.pages || span > Math.max(1, Math.floor(doc.metadata.pages * 0.5))) return undefined;
+  const label = ref.kind === "pages"
+    ? (ref.fromPage === ref.toPage ? `page ${ref.fromPage}` : `pages ${ref.fromPage}–${ref.toPage}`)
+    : `${ref.kind} ${ref.number}`;
+  return { fromPage: range.fromPage, toPage: range.toPage, label };
+}
+
+/** Framed partial excerpt for a focused range; returns undefined if it exceeds maxChars. */
+export function buildFocusedDocument(doc: LoadedDoc, range: FocusedRange, maxChars: number): ContentBlock[] | undefined {
+  const { docId, title, pages, pageOffsets, pageLabels } = doc.metadata;
+  const { fromPage, toPage, label } = range;
+  const fromLabel = pageLabels?.[fromPage - 1]?.trim();
+  const toLabel = pageLabels?.[toPage - 1]?.trim();
+  const printedNote = fromPage === toPage
+    ? (fromLabel ? `, printed page ${fromLabel}` : "")
+    : (fromLabel || toLabel ? `, printed pages ${fromLabel || "?"}–${toLabel || "?"}` : "");
+  const pageSpan = fromPage === toPage ? `physical page ${fromPage}` : `physical pages ${fromPage}–${toPage}`;
+  const verb = fromPage === toPage ? "is" : "are";
+  const header =
+    `Document "${title}" (docId=${docId}, ${pages} pages). ` +
+    `ONLY ${pageSpan} (${label}${printedNote}) ${verb} included because the user asked about that part; the rest of the document was not sent. ` +
+    `Cite [p. N] using physical page numbers. ` +
+    `If answering needs other pages, read them with doc_read when available; otherwise say exactly which part is missing instead of guessing.\n` +
+    `Outline:\n${capped(outlineText(doc), 4000)}`;
+  const excerpt = doc.markdown.slice(pageOffsets[fromPage - 1] ?? 0, pageOffsets[toPage] ?? doc.markdown.length);
+  if (header.length + excerpt.length > maxChars) return undefined;
+  const name = `${title} — ${label} (pp. ${fromPage}–${toPage}).md`;
+  return [
+    { type: "text", text: header },
+    { type: "resource", resource: { uri: `file:///documents/${docId}/${encodeURIComponent(name)}`, mimeType: "text/markdown", text: excerpt } },
+  ];
 }
 
 export function buildDocumentContext(doc: LoadedDoc | undefined, text: string, maxChars = 40_000): ContentBlock[] {
