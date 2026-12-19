@@ -60,7 +60,7 @@ test("bridge tool timeout is 60 seconds", async t => {
 test("the mode decides which browser tools are listed and callable", async () => {
   const { browserToolsForMode } = await import("../../shared/protocol.js");
   const names = (mode: "read" | "guide" | "dryrun" | "act") => browserToolsForMode(mode).map(t => t.name as string);
-  const reads = ["list_tabs", "get_page_text", "get_selection", "get_accessibility_tree", "search_history", "screenshot"];
+  const reads = ["list_tabs", "get_page_text", "find_in_page", "get_selection", "get_accessibility_tree", "search_history", "screenshot"];
   const actions = ["navigate", "click", "type", "scroll"];
   assert.deepEqual(names("read"), reads);
   assert.deepEqual(names("guide"), [...reads, "highlight_elements"]);
