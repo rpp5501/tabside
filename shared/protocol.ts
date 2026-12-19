@@ -60,6 +60,13 @@ export type PanelToHelper =
   | { type: "tool_result"; callId: string; ok: true; result: unknown }
   | { type: "tool_result"; callId: string; ok: false; error: string };
 
+export type ComparisonSourceStatus = "included" | "partial" | "unavailable";
+export interface ComparisonSource {
+  title: string;
+  url: string;
+  status: ComparisonSourceStatus;
+}
+
 // ---- helper -> panel ----
 export type HelperToPanel =
   | { type: "hello_ack"; version: number; helperPath?: string }
@@ -69,6 +76,7 @@ export type HelperToPanel =
   | { type: "session_started"; sessionId: string; provider: ProviderId; requestId?: string; promptCapabilities: PromptCapabilities; remoteSessionId: string } // remoteSessionId: the agent's id, saved by the panel for chat history
   | { type: "document_ready"; sessionId: string; docId: string; title: string; pages: number; source: string } // a PDF (tab or attachment) was converted to Markdown and indexed
   | { type: "context_trimmed"; sessionId: string; cut: string[]; omitted: string[] } // titles of tabs/PDFs only partly included / left out of this prompt by the context budget
+  | { type: "comparison_sources"; sessionId: string; sources: Record<string, ComparisonSource> } // keyed by w-<decimal tabId>; trusted http(s) URLs without credentials, sent ahead of the provider reply for multi-source comparisons
   | { type: "session_config"; sessionId: string; options: ConfigOption[] } // after session_started and whenever the agent changes them
   | { type: "text_delta"; sessionId: string; text: string }
   | { type: "thought_delta"; sessionId: string; text: string }

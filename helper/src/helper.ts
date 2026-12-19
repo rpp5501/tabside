@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ContentBlock, McpServer, NewSessionRequest, RequestPermissionRequest, RequestPermissionResponse, ResumeSessionResponse, LoadSessionResponse, SessionConfigOption, SessionNotification } from "@agentclientprotocol/sdk";
-import { ACTION_TOOLS, AGENT_MODES, PROTOCOL_VERSION, type AgentMode, type ConfigOption, type PanelToHelper, type HelperToPanel, type ProviderId, type SignInState, type Attachment } from "../../shared/protocol.js";
+import { ACTION_TOOLS, AGENT_MODES, PROTOCOL_VERSION, type AgentMode, type ComparisonSource, type ConfigOption, type PanelToHelper, type HelperToPanel, type ProviderId, type SignInState, type Attachment } from "../../shared/protocol.js";
 import type { Adapter } from "./acp.js";
 import type { BrowserBridge } from "./browser-mcp.js";
 import { contextBudget, loadConfig, PROVIDER_IDS, providerStatuses, type Config } from "./providers.js";
@@ -196,6 +196,44 @@ function validateMessage(value: unknown): asserts value is PanelToHelper {
 }
 
 const CITATION_INSTRUCTION = 'Cite as [p. N] using the physical page number N from the markers (you may add the printed page after, e.g. "[p. 153] (printed 131)").\n\n';
+const NEGATED_COMPARE = /\b(?:do not|don't|dont|without|no need to|avoid|should not|must not)\s+compar(?:e|ing)\b/i;
+const COMPARISON_PROMPT = /^\s*(?:please\s+|could you\s+|can you\s+|help me\s+)?compar(?:e|ison)\b|\bcompare\b|\bcomparison\s+(?:of|between|across|table)\b|\bcontrast\s+(?:these|them|both|each|the\s+(?:tabs|pages|sources|docs|documents|pdfs|options|plans|terms|policies))\b|\b(?:side[- ]by[- ]side|differences?\s+between|similarities?\s+and\s+differences?|versus|vs\.?)\b|\bhow\s+(?:do|does|are)\b[^.?!\n]{0,60}\b(?:differ|compare|similar|stack\s+up)\b|\bwhich\s+(?:one|tab|page|option|plan|source|doc|document|policy|offer)\s+is\s+(?:better|best|cheaper|faster|more\s+useful|preferable)\b/i;
+const isComparisonTabId = (tabId: number) => Number.isSafeInteger(tabId) && tabId >= 0;
+const comparisonLabel = (key: string | undefined, title: string) => key ? `${key} (${JSON.stringify(title)})` : JSON.stringify(title);
+
+export function isComparisonPrompt(text: string): boolean {
+  return !NEGATED_COMPARE.test(text) && COMPARISON_PROMPT.test(text);
+}
+
+export function trustedComparisonUrl(raw: unknown): string | undefined {
+  if (typeof raw !== "string") return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed || /[\u0000-\u001f\u007f]/.test(trimmed)) return undefined;
+  if (/^https?:\/\/[^/?#]*@/i.test(trimmed)) return undefined;
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return undefined;
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return undefined;
+  if (parsed.username || parsed.password) return undefined;
+  return parsed.href;
+}
+
+function buildComparisonInstruction(webKeys: string[], pdfCount: number, multiPdfRulesHere: boolean): string {
+  const parts = ["Compare in a table."];
+  if (webKeys.length) {
+    parts.push(`Cite web cells as [w-<tabId>: short verbatim phrase] (exact substring, no ellipsis/paraphrase) for ${webKeys.join(", ")}.`);
+  }
+  if (pdfCount > 0) {
+    const pdfHint = pdfCount === 1 ? "[p. N]" : multiPdfRulesHere ? "the multi-PDF rules above" : "the earlier multi-PDF alias rules";
+    parts.push(`Keep PDF citations (${pdfHint}).`);
+  }
+  parts.push("Mark unreadable/omitted sources unavailable, missing facts unstated; do not guess.");
+  parts.push(`For partial/unchanged ${webKeys.length ? "tabs" : "sources"}, cite only text already shown.`);
+  return `${parts.join(" ")}\n\n`;
+}
 type PageText = { text: string; title?: string | null; url?: string | null; truncated?: boolean; totalChars?: number };
 const safeSlice = (text: string, n: number) => {
   if (n <= 0) return "";
@@ -1008,19 +1046,63 @@ export class Helper {
             : `The text of ${label} was sent earlier in this chat and has not changed.`);
         }
       }
+      const isComparison = (activeDocs.length + tabDocuments.filter(t => !t.doc).length) >= 2 && isComparisonPrompt(msg.text);
+      const comparisonMeta = new Map<number, { key?: string; title: string; url?: string }>();
+      const comparisonStatus = new Map<number, ComparisonSource["status"]>();
+      const omittedDocIds = new Set<string>();
+      const unavailableLabels: string[] = [];
+      const omittedLabels: string[] = [];
+      let unavailableNote = "", omittedNote = "", comparisonInstruction = "";
+      const formatOmittedNote = () => omittedLabels.length ? `Omitted by budget (unavailable; do not cite or guess): ${omittedLabels.join(", ")}.\n\n` : "";
+      if (isComparison) {
+        for (const { tabId, doc, page } of tabDocuments) {
+          if (doc) continue;
+          if (unreadablePdfs.has(tabId)) {
+            unavailableLabels.push(JSON.stringify(nameOf(tabId)));
+            continue;
+          }
+          const rawUrl = typeof page?.url === "string" && page.url.trim() ? page.url : tabMeta.get(tabId)?.url;
+          const url = trustedComparisonUrl(rawUrl);
+          const key = url && isComparisonTabId(tabId) ? `w-${tabId}` : undefined;
+          const title = (page?.title?.trim() || tabMeta.get(tabId)?.title?.trim() || (url ? new URL(url).hostname : "") || `Tab ${tabId}`).slice(0, 300);
+          comparisonMeta.set(tabId, { key, title, url });
+          const st = tabStatus.get(tabId);
+          if (!page?.text || !st) {
+            if (key) comparisonStatus.set(tabId, "unavailable");
+            unavailableLabels.push(comparisonLabel(key, title));
+          } else if (!st.send) {
+            if (key) comparisonStatus.set(tabId, Boolean(page.truncated) || st.prior !== st.digest ? "partial" : "included");
+          }
+        }
+        if (unavailableLabels.length) unavailableNote = `Unavailable (could not read; do not cite or guess): ${unavailableLabels.join(", ")}.\n\n`;
+        const candidateWebKeys = tabDocuments.flatMap(t => {
+          const meta = comparisonMeta.get(t.tabId);
+          const st = tabStatus.get(t.tabId);
+          return meta?.key && st ? [meta.key] : [];
+        });
+        comparisonInstruction = buildComparisonInstruction(candidateWebKeys, activeDocs.length, pendingCitation.length > 0);
+      }
       let shares = new Map<string, number>();
       if (eligible.length > 1) {
         const eligibleTabs = tabDocuments.filter(t => tabStatus.get(t.tabId)?.send).map(t => t.tabId);
-        const unreadTabs = tabDocuments.filter(t => !t.doc && !unreadablePdfs.has(t.tabId) && !tabStatus.has(t.tabId)).map(t => t.tabId);
+        const unreadTabs = isComparison ? [] : tabDocuments.filter(t => !t.doc && !unreadablePdfs.has(t.tabId) && !tabStatus.has(t.tabId)).map(t => t.tabId);
         const tabIntro = eligibleTabs.length ? `The text of the user's browser tab${eligibleTabs.length > 1 ? "s" : ""} (id ${eligibleTabs.join(", ")}) is included below; answer from it.\n\n` : "";
         const unreadHint = unreadTabs.length ? `The user attached browser tab ids: ${unreadTabs.join(", ")}. Read them with the get_page_text tool of the aisp_browser MCP server; these ids are tabs in the user's own browser, which no other browser tool can see.\n\n` : "";
         const overhead = chars(guide) + pendingCitation.length +
-          handoffNote.length + styleNote.length + pageHint.length + tabIntro.length + unreadHint.length +
+          handoffNote.length + styleNote.length + pageHint.length + comparisonInstruction.length + tabIntro.length + unreadHint.length + unavailableNote.length +
           notes.reduce((n, s) => n + s.length + 2, 0) + msg.text.length + guide.length + 1 + eligible.length;
         remaining = Math.max(0, remaining - overhead);
         shares = allocateSourceBudget(eligible, remaining);
       }
       let slack = 0;
+      const recordOmitted = (label: string) => {
+        if (!isComparison) return;
+        const prev = omittedNote.length;
+        omittedLabels.push(label);
+        omittedNote = formatOmittedNote();
+        const delta = omittedNote.length - prev;
+        if (delta > 0) slack = Math.max(0, slack - delta);
+      };
       const capOf = (id: string) => Math.min(remaining, (shares.size ? (shares.get(id) ?? 0) : remaining) + slack);
       for (const doc of uniqueDocuments.values()) {
         const { docId, title } = doc.metadata, key = `doc:${docId}`;
@@ -1042,7 +1124,7 @@ export class Helper {
               const note = `\n[Excerpt limit: only the first part of this document is included; use doc_read for the rest.]`;
               const head = `Document ${JSON.stringify(title)} (docId=${docId}, ${doc.metadata.pages} pages). Cite [p. N].\n`;
               const excerpt = safeSlice(doc.markdown, cap - head.length - note.length);
-              if (!excerpt) { omitted.push(title); slack += cap; continue; }
+              if (!excerpt) { omitted.push(title); omittedDocIds.add(docId); slack += cap; recordOmitted(JSON.stringify(title)); continue; }
               blocks = [{ type: "resource", resource: { uri: `file:///documents/${docId}/${encodeURIComponent(title)}-excerpt.md`, mimeType: "text/markdown", text: head + excerpt + note } }];
             }
           }
@@ -1080,18 +1162,49 @@ export class Helper {
         const text = !shares.size
           ? (page.text.length <= cap ? page.text : page.text.slice(0, cap))
           : fitTabText(tabId, { ...page, text: page.text }, cap);
-        if ((!shares.size && cap < 500 && page.text.length > cap) || !text) { omitted.push(page.title || page.url || `Tab ${tabId}`); slack += cap; continue; }
+        if ((!shares.size && cap < 500 && page.text.length > cap) || !text) {
+          omitted.push(page.title || page.url || `Tab ${tabId}`);
+          slack += cap;
+          if (isComparison) {
+            const meta = comparisonMeta.get(tabId);
+            if (meta?.key) comparisonStatus.set(tabId, "unavailable");
+            recordOmitted(comparisonLabel(meta?.key, meta?.title ?? (page.title || `Tab ${tabId}`)));
+          }
+          continue;
+        }
         const { text: rendered, isPartial } = formatTab(tabId, { ...page, text: page.text }, text);
         if (isPartial) cut.push(page.title || page.url || `Tab ${tabId}`);
+        if (isComparison && comparisonMeta.get(tabId)?.key) comparisonStatus.set(tabId, isPartial ? "partial" : "included");
         included.push(tabId); handled.add(tabId); newlySent.push([status.key, isPartial ? `${status.digest}:part:${text.length}` : status.digest]);
         const block: ContentBlock = { type: "text", text: rendered };
         const spent = shares.size ? rendered.length : text.length;
         remaining -= spent; slack = Math.max(0, cap - spent);
         pageBlocks.push(block);
       }
-      const pageTabIds = tabDocuments.filter(t => !t.doc && !unreadablePdfs.has(t.tabId) && !handled.has(t.tabId)).map(t => t.tabId);
-      const context = handoffNote + styleNote + pageHint + (included.length ? `The text of the user's browser tab${included.length > 1 ? "s" : ""} (id ${included.join(", ")}) is included below; answer from it.\n\n` : "") +
+      if (isComparison && omittedLabels.length) {
+        const citableWebKeys = tabDocuments.flatMap(t => {
+          const meta = comparisonMeta.get(t.tabId);
+          const status = comparisonStatus.get(t.tabId);
+          return meta?.key && (status === "included" || status === "partial") ? [meta.key] : [];
+        });
+        const remainingPdfCount = activeDocs.filter(d => !omittedDocIds.has(d.metadata.docId)).length;
+        comparisonInstruction = buildComparisonInstruction(citableWebKeys, remainingPdfCount > 0 ? activeDocs.length : 0, pendingCitation.length > 0);
+      }
+      let comparisonSources: Record<string, ComparisonSource> | undefined;
+      if (isComparison) {
+        const sources: Record<string, ComparisonSource> = {};
+        for (const { tabId } of tabDocuments) {
+          const meta = comparisonMeta.get(tabId);
+          const status = comparisonStatus.get(tabId);
+          if (!meta?.key || !meta.url || !status) continue;
+          sources[meta.key] = { title: meta.title, url: meta.url, status };
+        }
+        if (Object.keys(sources).length) comparisonSources = sources;
+      }
+      const pageTabIds = isComparison ? [] : tabDocuments.filter(t => !t.doc && !unreadablePdfs.has(t.tabId) && !handled.has(t.tabId)).map(t => t.tabId);
+      const context = handoffNote + styleNote + pageHint + comparisonInstruction + (included.length ? `The text of the user's browser tab${included.length > 1 ? "s" : ""} (id ${included.join(", ")}) is included below; answer from it.\n\n` : "") +
         (pageTabIds.length ? `The user attached browser tab ids: ${pageTabIds.join(", ")}. Read them with the get_page_text tool of the aisp_browser MCP server; these ids are tabs in the user's own browser, which no other browser tool can see.\n\n` : "") +
+        unavailableNote + omittedNote +
         notes.map(n => n + "\n\n").join("");
       // Large context goes first and the question last, so the provider can cache the prefix.
       const large = pageBlocks.length > 0 || pdfBlocks.length > 0;
@@ -1100,6 +1213,7 @@ export class Helper {
       // A Stop during the awaits above reached the agent before this prompt existed, so the agent would ignore it.
       if (session.cancelled) { finishCancelled(); return; }
       if (cut.length || omitted.length) this.send({ type: "context_trimmed", sessionId: msg.sessionId, cut, omitted }); // the model is told in the prompt; the user is told here
+      if (comparisonSources) this.send({ type: "comparison_sources", sessionId: msg.sessionId, sources: comparisonSources });
       timing(`${session.adapter.provider} prompt prepared ${since(started)}`);
       if (turnTrace) {
         traceTiming(turnTrace.id, "context_prepared", { provider: session.adapter.provider, dtMs: performance.now() - turnTrace.receivedAt });
