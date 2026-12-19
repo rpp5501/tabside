@@ -9,6 +9,7 @@ import type { Adapter } from "./acp.js";
 import type { BrowserBridge } from "./browser-mcp.js";
 import { contextBudget, loadConfig, PROVIDER_IDS, providerStatuses, type Config } from "./providers.js";
 import { buildDocumentContext, buildPageImageBlocks, buildWholeDocument, MAX_PAGE_IMAGES } from "./docs/context.js";
+import { allocateSourceBudget } from "./docs/source-budget.js";
 import { isValidTraceId, since, timing, traceTiming } from "./timing.js";
 import { GeminiPreparation } from "./prepare-gemini.js";
 import { GUIDE } from "./guide.js";
@@ -193,6 +194,37 @@ function validateMessage(value: unknown): asserts value is PanelToHelper {
     throw new Error("Invalid traceId; expected 1-64 characters matching [A-Za-z0-9_-].");
   }
 }
+
+const CITATION_INSTRUCTION = 'Cite as [p. N] using the physical page number N from the markers (you may add the printed page after, e.g. "[p. 153] (printed 131)").\n\n';
+type PageText = { text: string; title?: string | null; url?: string | null; truncated?: boolean; totalChars?: number };
+const safeSlice = (text: string, n: number) => {
+  if (n <= 0) return "";
+  if (n < text.length) {
+    const c = text.charCodeAt(n - 1);
+    if (c >= 0xd800 && c <= 0xdbff) n--;
+  }
+  return text.slice(0, n);
+};
+const formatTab = (tabId: number, page: PageText, text: string) => {
+  const isPartial = text.length < page.text.length || Boolean(page.truncated);
+  const knownTotal = typeof page.totalChars === "number" && page.totalChars >= page.text.length ? page.totalChars : (!page.truncated ? page.text.length : undefined);
+  const more = knownTotal !== undefined && text.length < knownTotal
+    ? `\n[Included the first ${text.length} of ${knownTotal} characters; get_page_text has the rest.]`
+    : isPartial ? "\n[Truncated; get_page_text has the rest.]" : "";
+  return { text: `<page tabId="${tabId}" title=${JSON.stringify(page.title ?? "")} url=${JSON.stringify(page.url ?? "")}>\n${text}${more}\n</page>`, isPartial };
+};
+const fitTabText = (tabId: number, page: PageText, cap: number) => {
+  if (formatTab(tabId, page, page.text).text.length <= cap) return page.text;
+  let n = Math.max(0, cap - formatTab(tabId, page, "").text.length);
+  let text = safeSlice(page.text, n);
+  for (let i = 0; i < 4 && text; i++) {
+    const over = formatTab(tabId, page, text).text.length - cap;
+    if (over <= 0) break;
+    n = Math.max(0, text.length - over);
+    text = safeSlice(page.text, n);
+  }
+  return formatTab(tabId, page, text).text.length <= cap ? text : "";
+};
 
 export class Helper {
   private deltas = new Map<string, { message: Extract<HelperToPanel, { type: "text_delta" | "thought_delta" }>; bytes: number; timer?: NodeJS.Timeout }>();
@@ -886,22 +918,139 @@ export class Helper {
       const sent = session.sentContext ?? new Map<string, string>(), newlySent: [string, string][] = [];
       const hash = (text: string) => createHash("sha1").update(text).digest("hex");
       const chars = (bs: ContentBlock[]) => bs.reduce((n, b) => n + (b.type === "text" ? b.text.length : b.type === "resource" && "text" in b.resource ? b.resource.text.length : 0), 0);
+      const blockChars = (bs: ContentBlock[]) => chars(bs) + Math.max(0, bs.length - 1);
       const pdfBlocks: ContentBlock[] = [], notes: string[] = [], cut: string[] = [], omitted: string[] = [];
       // A file and multiple tabs can name the same PDF: spend text/image budget once per document.
       const uniqueDocuments = new Map<string, (typeof documents)[number]>();
       for (const doc of [...documents, ...tabDocuments.flatMap(t => t.doc ? [t.doc] : [])]) {
         if (!uniqueDocuments.has(doc.metadata.docId)) uniqueDocuments.set(doc.metadata.docId, doc);
       }
+      // Prepare fixed prompt text so shared-budget shares reflect truthful framed block costs within the total budget.
+      // The panel reads the page out of the viewer's #page=N fragment; it is only known after a page jump, not a scroll.
+      const pageHint = typeof extras.pdfPage === "number" ? `The user is viewing page ${extras.pdfPage} of this PDF.\n\n` : "";
+      const historyGap = session.historyGapReason;
+      const handoffNote = historyGap
+        ? `Note: Earlier messages from this chat could not be restored (history was ${historyGap === "corrupt" ? "unreadable" : "missing"}), so you are seeing only this turn and the attached context.\n\n`
+        : "";
+      // Answer styles (e.g. ADHD-friendly): sent once per chat and again only when they change, for every provider alike.
+      const style = msg.instructions ?? "", priorStyle = sent.get("style") ?? "";
+      const styleNote = style === priorStyle ? "" : style
+        ? `<answer-style>\nFollow these instructions for every answer in this chat until told otherwise:\n${style}\n</answer-style>\n\n`
+        : "The answer-style instructions given earlier in this chat no longer apply; answer normally.\n\n";
+      if (style !== priorStyle) newlySent.push(["style", style]);
+      const guide: ContentBlock[] = guided(session.adapter, session.guide) || sent.has("guide") ? [] : [{ type: "text", text: `<panel-guide>\n${GUIDE}\n</panel-guide>` }];
+      if (guide.length) newlySent.push(["guide", "sent"]);
+      // With several sources to deliver they share the remaining budget by truthful framed block length; a lone source
+      // keeps the exact legacy budget. Each source's cap is its share plus whatever earlier sources left unspent.
+      const activeDocs = [...uniqueDocuments.values()];
+      let pendingCitation = "", pendingCitationValue: string | undefined;
+      if (activeDocs.length === 1) {
+        if (!sent.has("citation")) {
+          pendingCitation = CITATION_INSTRUCTION;
+          pendingCitationValue = "sent";
+        }
+      } else if (activeDocs.length > 1) {
+        const multiKey = `multi:${activeDocs.map(d => d.metadata.docId).sort().join(",")}`;
+        if (sent.get("citation") !== multiKey) {
+          const aliasCounts = new Map<string, number>();
+          for (const doc of activeDocs) {
+            const id = doc.metadata.docId;
+            if (/^[0-9a-f]{64}$/.test(id)) {
+              const alias = `d-${id.slice(0, 12)}`;
+              aliasCounts.set(alias, (aliasCounts.get(alias) ?? 0) + 1);
+            }
+          }
+          const lines = activeDocs.map(doc => {
+            const { docId, title } = doc.metadata;
+            if (!/^[0-9a-f]{64}$/.test(docId)) {
+              return `- (no citation alias available; name the document title): ${JSON.stringify(title)} (docId=${docId})`;
+            }
+            const alias = `d-${docId.slice(0, 12)}`;
+            if ((aliasCounts.get(alias) ?? 0) > 1) {
+              return `- (alias ${alias} collides; do not use it—name the document title): ${JSON.stringify(title)} (docId=${docId})`;
+            }
+            return `- ${alias}: ${JSON.stringify(title)} (docId=${docId})`;
+          });
+          const sampleAlias = [...aliasCounts.entries()].find(([, count]) => count === 1)?.[0];
+          const example = sampleAlias
+            ? `e.g. "[p. 2 | ${sampleAlias}]" (you may add the printed page after, e.g. "[p. 153 | ${sampleAlias}] (printed 131)")`
+            : "name the document title instead of using a colliding alias";
+          pendingCitation =
+            `Multiple PDFs are active in this chat. Do not use bare [p. N] citations (this overrides any generic "[p. N]" instruction in the guide or document blocks). ` +
+            `Cite each source using its alias and the physical page number N from the markers, ${example}:\n` +
+            `${lines.join("\n")}\n\n`;
+          pendingCitationValue = multiKey;
+        }
+      }
+      const tabStatus = new Map<number, { key: string; digest: string; prior?: string; send: boolean }>();
+      const eligible: { id: string; need: number }[] = [];
+      let hasDocNote = false;
+      for (const doc of activeDocs) {
+        const { docId, title } = doc.metadata, key = `doc:${docId}`;
+        if (sent.get(key) === docId) {
+          hasDocNote = true;
+          notes.push(`The document ${JSON.stringify(title)} (docId=${docId}) was sent earlier in this chat and has not changed.`);
+        } else eligible.push({ id: key, need: (buildWholeDocument(doc, Infinity) as { resource: { text: string } }).resource.text.length });
+      }
+      for (const { tabId, page } of tabDocuments) {
+        if (!page?.text) continue;
+        const label = `tab ${tabId} (${JSON.stringify(page.title ?? "")}, ${page.url ?? ""})`, key = `tab:${tabId}:${page.url ?? ""}`, digest = hash(page.text);
+        const prior = sent.get(key), prefix = `${digest}:part:`;
+        const priorPart = prior?.startsWith(prefix) ? Number(prior.slice(prefix.length)) : undefined;
+        const canExpand = priorPart !== undefined && Number.isFinite(priorPart) && remaining >= 500 && Math.min(page.text.length, remaining) > priorPart;
+        const send = !((prior === digest || prior === `${digest}:part` || priorPart !== undefined) && !canExpand);
+        tabStatus.set(tabId, { key, digest, prior, send });
+        if (send) eligible.push({ id: `tab:${tabId}`, need: formatTab(tabId, { ...page, text: page.text }, page.text).text.length });
+        else {
+          const partial = Boolean(page.truncated) || prior !== digest;
+          notes.push(partial
+            ? `Only the beginning of ${label} was sent earlier in this chat; that beginning has not changed, and the rest was not included (get_page_text has the rest).`
+            : `The text of ${label} was sent earlier in this chat and has not changed.`);
+        }
+      }
+      let shares = new Map<string, number>();
+      if (eligible.length > 1) {
+        const eligibleTabs = tabDocuments.filter(t => tabStatus.get(t.tabId)?.send).map(t => t.tabId);
+        const unreadTabs = tabDocuments.filter(t => !t.doc && !unreadablePdfs.has(t.tabId) && !tabStatus.has(t.tabId)).map(t => t.tabId);
+        const tabIntro = eligibleTabs.length ? `The text of the user's browser tab${eligibleTabs.length > 1 ? "s" : ""} (id ${eligibleTabs.join(", ")}) is included below; answer from it.\n\n` : "";
+        const unreadHint = unreadTabs.length ? `The user attached browser tab ids: ${unreadTabs.join(", ")}. Read them with the get_page_text tool of the aisp_browser MCP server; these ids are tabs in the user's own browser, which no other browser tool can see.\n\n` : "";
+        const overhead = chars(guide) + pendingCitation.length +
+          handoffNote.length + styleNote.length + pageHint.length + tabIntro.length + unreadHint.length +
+          notes.reduce((n, s) => n + s.length + 2, 0) + msg.text.length + guide.length + 1 + eligible.length;
+        remaining = Math.max(0, remaining - overhead);
+        shares = allocateSourceBudget(eligible, remaining);
+      }
+      let slack = 0;
+      const capOf = (id: string) => Math.min(remaining, (shares.size ? (shares.get(id) ?? 0) : remaining) + slack);
       for (const doc of uniqueDocuments.values()) {
         const { docId, title } = doc.metadata, key = `doc:${docId}`;
-        if (sent.get(key) === docId) notes.push(`The document ${JSON.stringify(title)} (docId=${docId}) was sent earlier in this chat and has not changed.`);
+        if (sent.get(key) === docId) continue;
+        const cap = capOf(key);
+        const whole = buildWholeDocument(doc, cap);
+        let blocks: ContentBlock[];
+        if (whole) blocks = [whole];
         else {
-          const whole = buildWholeDocument(doc, remaining);
-          const blocks = whole ? [whole] : buildDocumentContext(doc, msg.text, remaining);
-          if (whole) newlySent.push([key, docId]); else cut.push(title);
-          remaining -= chars(blocks);
-          pdfBlocks.push(...blocks);
+          blocks = buildDocumentContext(doc, msg.text, cap);
+          if (shares.size) {
+            // Shared budget: the block must stay inside its cap even with the outline/notes buildDocumentContext appends.
+            for (let m = cap, tries = 0; blockChars(blocks) > cap && m > 0 && tries++ < 3;) {
+              m = Math.max(0, m - (blockChars(blocks) - cap));
+              blocks = buildDocumentContext(doc, msg.text, m);
+            }
+            // No section excerpt (or none that fits): a compact header plus a bounded excerpt of the real text beats an outline alone.
+            if (blockChars(blocks) > cap || !blocks.some(b => b.type === "resource")) {
+              const note = `\n[Excerpt limit: only the first part of this document is included; use doc_read for the rest.]`;
+              const head = `Document ${JSON.stringify(title)} (docId=${docId}, ${doc.metadata.pages} pages). Cite [p. N].\n`;
+              const excerpt = safeSlice(doc.markdown, cap - head.length - note.length);
+              if (!excerpt) { omitted.push(title); slack += cap; continue; }
+              blocks = [{ type: "resource", resource: { uri: `file:///documents/${docId}/${encodeURIComponent(title)}-excerpt.md`, mimeType: "text/markdown", text: head + excerpt + note } }];
+            }
+          }
         }
+        if (whole) newlySent.push([key, docId]); else cut.push(title);
+        const used = shares.size ? blockChars(blocks) : chars(blocks);
+        remaining -= used; slack = Math.max(0, cap - used);
+        pdfBlocks.push(...blocks);
       }
 
       const otherBlocks = attachmentBlocks(otherAttachments, session.adapter);
@@ -918,91 +1067,29 @@ export class Helper {
       if (!pageImageBlocks || session.cancelled) { finishCancelled(); return; }
       pdfBlocks.push(...pageImageBlocks);
 
-      const hasDoc = pdfBlocks.length > 0 || notes.length > 0;
-      const activeDocs = [...uniqueDocuments.values()];
-      let citationInstruction = "";
-      if (hasDoc) {
-        if (activeDocs.length === 1) {
-          if (!sent.has("citation")) {
-            newlySent.push(["citation", "sent"]);
-            citationInstruction = 'Cite as [p. N] using the physical page number N from the markers (you may add the printed page after, e.g. "[p. 153] (printed 131)").\n\n';
-          }
-        } else if (activeDocs.length > 1) {
-          const multiKey = `multi:${activeDocs.map(d => d.metadata.docId).sort().join(",")}`;
-          if (sent.get("citation") !== multiKey) {
-            newlySent.push(["citation", multiKey]);
-            const aliasCounts = new Map<string, number>();
-            for (const doc of activeDocs) {
-              const id = doc.metadata.docId;
-              if (/^[0-9a-f]{64}$/.test(id)) {
-                const alias = `d-${id.slice(0, 12)}`;
-                aliasCounts.set(alias, (aliasCounts.get(alias) ?? 0) + 1);
-              }
-            }
-            const lines = activeDocs.map(doc => {
-              const { docId, title } = doc.metadata;
-              if (!/^[0-9a-f]{64}$/.test(docId)) {
-                return `- (no citation alias available; name the document title): ${JSON.stringify(title)} (docId=${docId})`;
-              }
-              const alias = `d-${docId.slice(0, 12)}`;
-              if ((aliasCounts.get(alias) ?? 0) > 1) {
-                return `- (alias ${alias} collides; do not use it—name the document title): ${JSON.stringify(title)} (docId=${docId})`;
-              }
-              return `- ${alias}: ${JSON.stringify(title)} (docId=${docId})`;
-            });
-            const sampleAlias = [...aliasCounts.entries()].find(([, count]) => count === 1)?.[0];
-            const example = sampleAlias
-              ? `e.g. "[p. 2 | ${sampleAlias}]" (you may add the printed page after, e.g. "[p. 153 | ${sampleAlias}] (printed 131)")`
-              : "name the document title instead of using a colliding alias";
-            citationInstruction =
-              `Multiple PDFs are active in this chat. Do not use bare [p. N] citations (this overrides any generic "[p. N]" instruction in the guide or document blocks). ` +
-              `Cite each source using its alias and the physical page number N from the markers, ${example}:\n` +
-              `${lines.join("\n")}\n\n`;
-          }
-        }
-      }
+      const hasDoc = pdfBlocks.length > 0 || hasDocNote;
+      const citationInstruction = hasDoc ? pendingCitation : "";
+      if (hasDoc && pendingCitationValue) newlySent.push(["citation", pendingCitationValue]);
 
       const pageBlocks: ContentBlock[] = [], included: number[] = [], handled = new Set<number>();
       for (const { tabId, page } of tabDocuments) {
-        if (!page?.text) continue;
-        const label = `tab ${tabId} (${JSON.stringify(page.title ?? "")}, ${page.url ?? ""})`, key = `tab:${tabId}:${page.url ?? ""}`, digest = hash(page.text);
-        const prior = sent.get(key);
-        const prefix = `${digest}:part:`;
-        const priorPart = prior?.startsWith(prefix) ? Number(prior.slice(prefix.length)) : undefined;
-        const canExpand = priorPart !== undefined && Number.isFinite(priorPart) && remaining >= 500 && Math.min(page.text.length, remaining) > priorPart;
-        if ((prior === digest || prior === `${digest}:part` || priorPart !== undefined) && !canExpand) {
-          const partial = Boolean(page.truncated) || prior !== digest;
-          notes.push(partial
-            ? `Only the beginning of ${label} was sent earlier in this chat; that beginning has not changed, and the rest was not included (get_page_text has the rest).`
-            : `The text of ${label} was sent earlier in this chat and has not changed.`);
-          handled.add(tabId); continue;
-        }
-        if (remaining < 500) { omitted.push(page.title || page.url || `Tab ${tabId}`); continue; }
-        const text = page.text.slice(0, remaining);
-        const isPartial = text.length < page.text.length || Boolean(page.truncated);
+        const status = tabStatus.get(tabId);
+        if (!page?.text || !status) continue;
+        if (!status.send) { handled.add(tabId); continue; }
+        const cap = capOf(`tab:${tabId}`);
+        const text = !shares.size
+          ? (page.text.length <= cap ? page.text : page.text.slice(0, cap))
+          : fitTabText(tabId, { ...page, text: page.text }, cap);
+        if ((!shares.size && cap < 500 && page.text.length > cap) || !text) { omitted.push(page.title || page.url || `Tab ${tabId}`); slack += cap; continue; }
+        const { text: rendered, isPartial } = formatTab(tabId, { ...page, text: page.text }, text);
         if (isPartial) cut.push(page.title || page.url || `Tab ${tabId}`);
-        remaining -= text.length; included.push(tabId); handled.add(tabId); newlySent.push([key, isPartial ? `${digest}:part:${text.length}` : digest]);
-        const knownTotal = typeof page.totalChars === "number" && page.totalChars >= page.text.length ? page.totalChars : (!page.truncated ? page.text.length : undefined);
-        const more = knownTotal !== undefined && text.length < knownTotal
-          ? `\n[Included the first ${text.length} of ${knownTotal} characters; get_page_text has the rest.]`
-          : isPartial ? "\n[Truncated; get_page_text has the rest.]" : "";
-        pageBlocks.push({ type: "text", text: `<page tabId="${tabId}" title=${JSON.stringify(page.title ?? "")} url=${JSON.stringify(page.url ?? "")}>\n${text}${more}\n</page>` });
+        included.push(tabId); handled.add(tabId); newlySent.push([status.key, isPartial ? `${status.digest}:part:${text.length}` : status.digest]);
+        const block: ContentBlock = { type: "text", text: rendered };
+        const spent = shares.size ? rendered.length : text.length;
+        remaining -= spent; slack = Math.max(0, cap - spent);
+        pageBlocks.push(block);
       }
       const pageTabIds = tabDocuments.filter(t => !t.doc && !unreadablePdfs.has(t.tabId) && !handled.has(t.tabId)).map(t => t.tabId);
-      // The panel reads the page out of the viewer's #page=N fragment; it is only known after a page jump, not a scroll.
-      const pageHint = typeof extras.pdfPage === "number" ? `The user is viewing page ${extras.pdfPage} of this PDF.\n\n` : "";
-      const historyGap = session.historyGapReason;
-      const handoffNote = historyGap
-        ? `Note: Earlier messages from this chat could not be restored (history was ${historyGap === "corrupt" ? "unreadable" : "missing"}), so you are seeing only this turn and the attached context.\n\n`
-        : "";
-      // Answer styles (e.g. ADHD-friendly): sent once per chat and again only when they change, for every provider alike.
-      const style = msg.instructions ?? "", priorStyle = sent.get("style") ?? "";
-      const styleNote = style === priorStyle ? "" : style
-        ? `<answer-style>\nFollow these instructions for every answer in this chat until told otherwise:\n${style}\n</answer-style>\n\n`
-        : "The answer-style instructions given earlier in this chat no longer apply; answer normally.\n\n";
-      if (style !== priorStyle) newlySent.push(["style", style]);
-      const guide: ContentBlock[] = guided(session.adapter, session.guide) || sent.has("guide") ? [] : [{ type: "text", text: `<panel-guide>\n${GUIDE}\n</panel-guide>` }];
-      if (guide.length) newlySent.push(["guide", "sent"]);
       const context = handoffNote + styleNote + pageHint + (included.length ? `The text of the user's browser tab${included.length > 1 ? "s" : ""} (id ${included.join(", ")}) is included below; answer from it.\n\n` : "") +
         (pageTabIds.length ? `The user attached browser tab ids: ${pageTabIds.join(", ")}. Read them with the get_page_text tool of the aisp_browser MCP server; these ids are tabs in the user's own browser, which no other browser tool can see.\n\n` : "") +
         notes.map(n => n + "\n\n").join("");
