@@ -92,7 +92,7 @@ test("removing and then closing an explicitly attached tab excludes it from late
 // A small configured budget (contextChars) makes the shared-budget behavior cheap to exercise.
 test.describe("shared budget", () => {
 test.use({ setup: { flags: {}, config: { contextChars: { claude: 30_000 } }, sync: {}, noHost: false, args: [] } });
-test("multiple long Unicode pages share one context budget and omitted tabs retain a tool hint", async ({ ext }) => {
+test("multiple long Unicode pages share one context budget and every attached tab keeps a share", async ({ ext }) => {
   const first = await ext.openTab("/site/alpha.html?budget=first");
   const second = await ext.openTab("/site/beta.html?budget=second");
   const third = await ext.openTab("/site/beta.html?budget=third");
@@ -107,14 +107,14 @@ test("multiple long Unicode pages share one context budget and omitted tabs reta
   await mention(panel, "Budget third");
   await panel.askTimed("Compare the attached pages.");
   const blocks = pages(ext);
-  expect(blocks).toHaveLength(2);
+  expect(blocks).toHaveLength(3); // each source is reserved a share before the rest is split (7654337)
   expect(blocks[0].text).toContain(unicode);
   expect(blocks[1].text).toContain("SECOND-PAGE");
   expect(blocks[1].text).not.toContain("SECOND-TAIL");
   expect(blocks[1].text).toMatch(/\[Included the first \d+ of \d+ characters; get_page_text has the rest\.\]/);
   expect(blocks.reduce((n: number, b: any) => n + b.text.split("\n").slice(1, -1).join("\n").replace(/\n\[Included the first[^\]]*\]$/, "").length, 0)).toBeLessThanOrEqual(30_000);
-  expect(ext.prompts().at(-1)!.text).toContain(`The user attached browser tab ids: ${thirdId}. Read them with the get_page_text tool`);
-  expect(ext.prompts().at(-1)!.text).not.toContain("THIRD-PAGE-EVIDENCE");
+  expect(blocks[2].text).toContain(`<page tabId="${thirdId}"`);
+  expect(blocks[2].text).toContain("THIRD-PAGE-EVIDENCE");
   expect(panel.errors).toEqual([]);
 });
 });
@@ -131,7 +131,7 @@ test("an unreadable tab does not erase readable evidence or inherit another tab'
   expect(pages(ext)).toHaveLength(1);
   expect(pages(ext)[0].text).toContain("E2E-MARKER-ALPHA");
   expect(pages(ext)[0].text).not.toContain(`<page tabId="${internalId}"`);
-  expect(ext.prompts().at(-1)!.text).toContain(`The user attached browser tab ids: ${internalId}. Read them with the get_page_text tool`);
+  expect(ext.prompts().at(-1)!.text).toContain('Unavailable (could not read; do not cite or guess): "About Version"'); // a comparison names it instead (7654337)
   expect(panel.errors).toEqual([]);
 });
 

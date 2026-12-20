@@ -151,6 +151,19 @@ async function prompt(sessionId, blocks) {
       b.type === "resource" ? { type: "resource", mime: b.resource.mimeType, uri: b.resource.uri, text: b.resource.text?.slice(0, 200), bytes: b.resource.blob ? Buffer.from(b.resource.blob, "base64").length : undefined } : { type: b.type })));
     return "end_turn";
   }
+  // #calls:<tool>:[{json},...]: one turn calling the tool once per argument object, in order; reports which results carried a loop-guard hint.
+  if ((m = /#calls:(\w+):(\[.*\])/.exec(body))) {
+    const hints = [];
+    for (const [i, args] of JSON.parse(m[2]).entries()) {
+      update(sessionId, { sessionUpdate: "tool_call", toolCallId: `c${i}`, title: `aisp_browser: ${m[1]}`, status: "in_progress" });
+      let out;
+      try { out = (await mcpCall(sessionId, m[1], args)).content.map(c => c.text ?? "").join("\n"); } catch (e) { out = e.message; }
+      update(sessionId, { sessionUpdate: "tool_call_update", toolCallId: `c${i}`, status: "completed" });
+      if (out.includes("Loop guard")) hints.push(i + 1);
+    }
+    text(sessionId, `calls-done; loop-guard hints on calls: ${hints.join(",") || "none"}`);
+    return "end_turn";
+  }
   // #act:<tool>:{json}: like #mcp, but asks permission first (with the call's arguments, as a real adapter does) and acts only if allowed.
   if ((m = /#(mcp|act):(\w+):(\{.*\})/.exec(body))) {
     m.splice(1, 1);

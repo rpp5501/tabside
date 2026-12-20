@@ -252,7 +252,9 @@ test("a very large combined context is truncated with an announcement to the mod
     const blocks = pages(ext);
     expect(blocks.reduce((n: number, b: any) => n + b.text.length, 0)).toBeLessThan(401_000); // one shared 400k budget plus <page> wrappers
     expect(blocks.some((b: any) => /\[Included the first|\[Truncated/.test(b.text)), "truncation marker in a page block").toBe(true);
-    expect(/attached browser tab ids?: /.test(prompt.text), "omitted tabs listed with a get_page_text hint").toBe(true);
+    // Every tab keeps a share of the budget (7654337); one that still does not fit is listed with a get_page_text hint.
+    const hinted = /attached browser tab ids?: ([\d, ]+)\./.exec(prompt.text)?.[1].split(", ") ?? [];
+    expect(blocks.length + hinted.length, "every tab included or listed with a get_page_text hint").toBe(4);
     // The user, not just the model, should see that part of their tabs was cut.
     const visible = await panel.page.locator("#banner, #chips, #messages .msg.user, #messages .msg:not(.assistant):not(.user)").allInnerTexts();
     expect(visible.join("\n"), "user-visible truncation notice").toMatch(/truncat|omitted|too (large|long)|partial|not (fully )?included|cut/i);

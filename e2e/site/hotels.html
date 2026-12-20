@@ -1,0 +1,12 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Hotel rates</title></head>
+<body><h1>Hotel rates, 3 nights</h1>
+<table>
+<tr><th>Hotel</th><th>Nightly rate</th><th>Tax</th><th>Pool</th></tr>
+<tr><td>Casa Lume</td><td>EUR 445.50 total incl. tax</td><td>included</td><td>yes</td></tr>
+<tr><td>Harbour Rooms</td><td id="harbour-rate">EUR 128 per night</td><td>18%</td><td>not listed</td></tr>
+</table>
+<button type="button" id="book">Book Harbour Rooms</button>
+<p id="booked">Bookings sent: <span id="book-count">0</span></p>
+<script>document.getElementById("book").addEventListener("click", () => { const c = document.getElementById("book-count"); setTimeout(() => { c.textContent = String(Number(c.textContent) + 1); }, 3000); });</script>
+</body></html>
