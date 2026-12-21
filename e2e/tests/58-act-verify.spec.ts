@@ -105,6 +105,18 @@ test.describe("verified actions and scoped lookups (act mode)", () => {
     expect(JSON.stringify(typeRes)).not.toContain(sentinel);
     expect(await page.locator("#note").inputValue()).toBe(sentinel);
 
+    // The empty required Email blocks both submissions: the text and the moved focus must not pass for a sent form.
+    await act(panel, "type", { ref: ref("Coupon code"), text: "SAVE10", submit: true }, "Allow");
+    expect(await page.locator("#coupon").inputValue()).toBe("SAVE10");
+    const blocked = lastResult(ext, "type").result as { done: string; effect: { verified: boolean; submitted: boolean } };
+    expect(blocked.effect).toMatchObject({ verified: false, submitted: false });
+    expect(blocked.done).toMatch(/no submission was seen/);
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    await act(panel, "click", { ref: ref("Place order") }, "Allow");
+    expect(await page.evaluate(() => document.activeElement?.id), "the browser focused the invalid field").toBe("email");
+    expect((lastResult(ext, "click").result as { effect: { verified: boolean } }).effect.verified).toBe(false);
+    expect(page.url()).toContain("act-verify.html");
+
     // Navigating link never returns a retry-inviting error and never leaks the query string in effect.
     const navReply = await act(panel, "click", { ref: ref("Go to alpha") }, "Allow");
     expect(navReply).toContain("mcp-result:");
@@ -112,6 +124,9 @@ test.describe("verified actions and scoped lookups (act mode)", () => {
     const navRes = lastResult(ext, "click").result as { effect: { verified: boolean; navigating?: boolean; urlChanged?: boolean; newPath?: string } };
     expect(navRes.effect.navigating === true || (navRes.effect.urlChanged === true && navRes.effect.newPath === "/site/alpha.html")).toBe(true);
     expect(JSON.stringify(navRes.effect)).not.toContain("secret-query");
+    // Until the page has loaded and been read, the saved task must not call these actions done.
+    const steps = await panel.page.evaluate(async () => (await chrome.storage.local.get("chats")).chats[0].task.steps) as { kind: string; tool: string; status: string }[];
+    expect(steps.filter(s => s.kind === "action").slice(-3).map(s => [s.tool, s.status])).toEqual([["type", "uncertain"], ["click", "uncertain"], ["click", navRes.effect.verified ? "done" : "uncertain"]]);
     expect(panel.errors).toEqual([]);
   });
 });

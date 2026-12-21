@@ -17,7 +17,7 @@ function port(name) {
   result.disconnect = () => { result.disconnected = true; result.onDisconnect.emit(); };
   return result;
 }
-function harness({ settings = {}, getSettings } = {}) {
+function harness({ settings = {}, getSettings, executeTool = async () => ({ text: "result" }) } = {}) {
   const timers = new Map(), natives = [], onConnect = event(), onChanged = event();
   let timerId = 0;
   const chrome = {
@@ -28,7 +28,7 @@ function harness({ settings = {}, getSettings } = {}) {
   };
   vm.runInNewContext(source, {
     chrome, console,
-    executeTool: async () => ({ text: "result" }),
+    executeTool,
     setTimeout: (fn, ms) => { timers.set(++timerId, { fn, ms }); return timerId; },
     clearTimeout: id => timers.delete(id),
   });
@@ -220,6 +220,24 @@ test("oversized native tool results return a small error without disconnecting h
   const reply = native.messages.find(m => m.type === "tool_result");
   assert.equal(reply.ok, false);
   assert.match(reply.error, /too large/);
+});
+
+test("tool_event marks an action done only when the page confirmed it", async () => {
+  const cases = [
+    ["click", { effect: { verified: false, navigating: true } }, true],
+    ["click", { effect: { verified: false, uncertain: true } }, true],
+    ["click", { effect: { verified: false } }, true],
+    ["click", { effect: { verified: true } }, false],
+    ["navigate", { tabId: 1, status: "loading" }, true],
+    ["navigate", { tabId: 1, status: "complete" }, false],
+    ["get_page_text", { text: "x" }, false],
+  ];
+  for (const [tool, result, uncertain] of cases) {
+    const h = harness({ executeTool: async () => result }); const panel = h.connect(); await flush();
+    await h.start(panel);
+    h.natives[0].onMessage.emit({ type: "tool_call", sessionId: "chat", callId: "c", tool, args: {} }); await flush();
+    assert.equal(panel.messages.find(m => m.type === "tool_event" && m.phase === "ok").uncertain, uncertain, `${tool} ${JSON.stringify(result)}`);
+  }
 });
 
 test("reverse-order overlapping starts and session traffic go only to the requesting panel", async () => {

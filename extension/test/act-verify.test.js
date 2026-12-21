@@ -114,7 +114,7 @@ test("summarizeEffect verifies type via valueMatches and submit without echoing 
       after: { urlChanged: false, valueMatches: false, submitted: true },
     }),
     {
-      verified: true,
+      verified: false,
       valueMatches: false,
       submitted: true,
       changes: ["form submitted"],
@@ -134,6 +134,29 @@ test("summarizeEffect verifies type via valueMatches and submit without echoing 
       urlChanged: false,
     },
   );
+});
+
+test("a submission counts as verified only when the page moved on, never by its own typing, submit event or focus", () => {
+  const field = { role: "textbox", name: "Email" };
+  // Validation blocked it: the text is in and the browser focused the invalid field, but nothing was submitted.
+  const blocked = summarizeEffect({ tool: "type", submit: true, after: { valueMatches: true, submitted: false, focusTarget: field } });
+  assert.equal(blocked.verified, false);
+  assert.equal(blocked.submitted, false);
+  assert.equal(summarizeEffect({ tool: "click", submit: true, after: { focusTarget: field } }).verified, false);
+  // The submit event fired, but the page may still reject it (an inline error, an error dialog, a busy button).
+  assert.equal(summarizeEffect({ tool: "type", submit: true, after: { valueMatches: true, submitted: true } }).verified, false);
+  assert.equal(summarizeEffect({ tool: "click", submit: true, after: { submitted: true, targetGone: true, openedDialogs: ["Payment failed"] } }).verified, false);
+  // The page moved on.
+  assert.equal(summarizeEffect({ tool: "type", submit: true, after: { valueMatches: true, submitted: true, urlChanged: true } }).verified, true);
+  // A default-type button in a form that only opens a menu still verifies by what it changed.
+  assert.equal(summarizeEffect({ tool: "click", submit: true, before: { expanded: false }, after: { expanded: true } }).verified, true);
+});
+
+test("formatDoneMessage does not present an unconfirmed submission as done", () => {
+  const info = { role: "textbox", name: "Email", url: "https://shop.example/cart" };
+  assert.match(formatDoneMessage({ tool: "type", info, submit: true, effect: { verified: false, valueMatches: true, submitted: true } }), /form was submitted.*not confirmed.*do not submit again/);
+  assert.match(formatDoneMessage({ tool: "click", info, effect: { verified: false, submitted: true } }), /form was submitted.*not confirmed.*do not submit again/);
+  assert.match(formatDoneMessage({ tool: "type", info, submit: true, effect: { verified: false, valueMatches: true, submitted: false } }), /no submission was seen/);
 });
 
 test("formatDoneMessage explains unverified/navigating/uncertain outcomes and never echoes typed text", () => {

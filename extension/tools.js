@@ -1730,6 +1730,18 @@ function screenshotPrepInContent() {
 }
 
 /**
+ * The visible pixels of `tab` as a data URL. captureVisibleTab takes a window, not a tab, so the image is discarded when
+ * another tab or page is showing afterwards: it would be labelled, and its secret fields painted over, as the wrong page.
+ * shortcut: a switch away and back within the capture is not noticed; upgrade by listening to tabs.onActivated.
+ */
+export async function captureTab(tab) {
+  const dataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, { format: "png" });
+  const now = await chrome.tabs.get(tab.id);
+  if (!now.active || now.windowId !== tab.windowId || now.url !== tab.url) throw new Error(`Tab ${tab.id} changed while it was being captured, so the image was discarded. Try again.`);
+  return dataUrl;
+}
+
+/**
  * Tool: screenshot { tabId? }
  * Returns: { tabId, url, width, height, mimeType, data } (width x height: the viewport; data: base64)
  */
@@ -1746,7 +1758,7 @@ export async function screenshot(args = {}) {
   const page = await executeScriptOnTab(tab, screenshotPrepInContent).catch(() => null); // PDF viewer, chrome:// pages: captured as they are
   let dataUrl;
   try {
-    dataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, { format: "png" });
+    dataUrl = await captureTab(tab);
   } finally {
     if (page) await executeScriptOnTab(tab, () => globalThis.__aispGuideHide?.(false)).catch(() => {});
   }

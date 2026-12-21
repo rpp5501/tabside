@@ -44,7 +44,7 @@ const jumpBtn = $("jump-latest");
 // ---- safe markdown -> DOM ----
 import { renderMarkdown, safeUrl, mathReady } from "./markdown.js";
 import { tableRows, toCsv, toIcs } from "./export.js";
-import { tabShowsVisualMedia, screenshot, executeTool } from "./tools.js";
+import { tabShowsVisualMedia, screenshot, captureTab, executeTool } from "./tools.js";
 import { frameDiff, FRAME_DIFF_THRESHOLD, FRAME_THUMB_WIDTH, FRAME_THUMB_HEIGHT } from "./frame-gate.js";
 import { describeOutgoing, fileKinds, readingLabel } from "./outgoing.js";
 import { createVoiceController } from "./voice.js";
@@ -3647,7 +3647,7 @@ async function selectArea() {
     } catch {
       picked = undefined; // script not allowed on this page: use the whole view
     }
-    const dataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, { format: "png" });
+    const dataUrl = await captureTab(await chrome.tabs.get(tab.id)); // read again: drawing the boxes took a while
     const shot = await (await fetch(dataUrl)).blob();
     const blobs = picked ? await cropRects(shot, picked) : [shot];
     await addFiles(blobs.map((b, i) => new File([b], !picked ? "page-view.png" : blobs.length > 1 ? `page-selection-${i + 1}.png` : "page-selection.png", { type: "image/png" })));

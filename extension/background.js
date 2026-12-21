@@ -326,8 +326,8 @@ async function handleHelperMessage(msg, sourcePort) {
         const effect = result?.effect;
         postToPanel(port, {
           type: "tool_event", sessionId: msg.sessionId, callId, tool, args, phase: "ok", acted: result?.acted,
-          // Only a change the page showed counts as done; a click with no visible effect may or may not have worked.
-          uncertain: effect?.uncertain === true || (effect?.verified === false && !effect?.navigating),
+          // Only a change the page showed counts as done; a click with no visible effect, or a page still loading, may or may not have worked.
+          uncertain: effect?.verified === false || (tool === "navigate" && result?.status === "loading"),
           dry: typeof result === "string" && result.startsWith("Dry run:"), // act.js dry run: nothing was performed
         });
         // The panel offers to save what the AI did as a routine (routines.js).

@@ -31,6 +31,7 @@ async function currentMode() {
 /**
  * Summarizes before/after page observations from actInContent into a compact `effect` object.
  * Pure helper (unit-tested in Node): never echoes typed values or URL query/hash strings.
+ * submit: the action was meant to submit a form (type with submit, or a click on a submit button).
  */
 export function summarizeEffect({ tool, submit = false, before = {}, after = {} } = {}) {
   if (after?.navigating) return { verified: false, navigating: true, changes: [] };
@@ -42,6 +43,13 @@ export function summarizeEffect({ tool, submit = false, before = {}, after = {} 
   const newPath = urlChanged && after?.pathChanged && typeof after.newPath === "string" ? after.newPath : undefined;
   if (urlChanged) changes.push(newPath ? `navigated to ${newPath}` : "URL changed");
   if (after?.submitted) changes.push("form submitted");
+
+  // The typed text, the submit event and the focus on an invalid field are all there when a form is rejected: once a
+  // submission was sent (or typing asked for one), only a new URL confirms it.
+  const isVerified = () => {
+    if (after?.submitted || (tool === "type" && submit)) return urlChanged;
+    return changes.length > (submit && after?.focusTarget ? 1 : 0);
+  };
 
   const addDialogAndFocus = () => {
     for (const d of Array.isArray(after?.openedDialogs) ? after.openedDialogs : []) {
@@ -60,7 +68,7 @@ export function summarizeEffect({ tool, submit = false, before = {}, after = {} 
     const valueMatches = Boolean(after?.valueMatches);
     if (valueMatches) changes.push("value matched");
     addDialogAndFocus();
-    const effect = { verified: changes.length > 0, valueMatches, changes, urlChanged };
+    const effect = { verified: isVerified(), valueMatches, changes, urlChanged };
     if (newPath) effect.newPath = newPath;
     if (submit || after?.submitted) effect.submitted = Boolean(after?.submitted);
     return effect;
@@ -86,7 +94,7 @@ export function summarizeEffect({ tool, submit = false, before = {}, after = {} 
       }
     }
     addDialogAndFocus();
-    const effect = { verified: changes.length > 0, changes, urlChanged };
+    const effect = { verified: isVerified(), changes, urlChanged };
     if (newPath) effect.newPath = newPath;
     if (after?.submitted) effect.submitted = true;
     return effect;
@@ -109,13 +117,16 @@ export function formatDoneMessage({ tool, info = {}, submit = false, direction =
     : `Typed into ${t} on ${where}${submit ? " and pressed Enter" : ""}`;
   if (effect?.navigating) return `${base} — navigation in progress (read the page after it loads instead of repeating this action)`;
   if (effect?.uncertain) return `${base} — action was sent, but its outcome is unknown (inspect the page with get_accessibility_tree or get_page_text; do not repeat it)`;
+  if (effect?.submitted && !effect.verified) {
+    return `${base} — the form was submitted, but the result is not confirmed (read the page to see it; do not submit again)`;
+  }
   if (tool === "click" && !effect?.verified) {
     return `${base} — no visible change yet (it may still have worked; read the page once to check before clicking again)`;
   }
   if (tool === "type" && !effect?.verified) {
     return effect?.valueMatches === false
       ? `${base} — value did not match (read the page once to check before repeating)`
-      : `${base} — no visible change yet (read the page once to check before repeating)`;
+      : `${base} — ${submit ? "the text is in, but no submission was seen" : "no visible change yet"} (read the page once to check before repeating)`;
   }
   return base;
 }
@@ -603,7 +614,7 @@ export async function actionTool(tool, args = {}) {
     out.acted = { role: info.role, name: info.name, url: info.url }; // the panel saves steps as a routine by these (routines.js)
     return out;
   }
-  const effect = summarizeEffect({ tool, submit: spec.submit, before: res.before, after: res.after });
+  const effect = summarizeEffect({ tool, submit: tool === "click" ? info.submitsForm : spec.submit, before: res.before, after: res.after });
   if (args.ref !== undefined && !effect.navigating && !effect.uncertain) { // flash the box where it happened, unless the page changed under it
     if ((await mark(tab, args.ref, tool === "click" ? "Clicked" : "Typed"))?.shown?.length) { await new Promise((r) => setTimeout(r, 1300)); await clearMarks([tab.id]); }
   }
