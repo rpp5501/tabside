@@ -46,7 +46,7 @@ import { renderMarkdown, safeUrl, mathReady } from "./markdown.js";
 import { tableRows, toCsv, toIcs } from "./export.js";
 import { tabShowsVisualMedia, screenshot, captureTab, executeTool } from "./tools.js";
 import { frameDiff, FRAME_DIFF_THRESHOLD, FRAME_THUMB_WIDTH, FRAME_THUMB_HEIGHT } from "./frame-gate.js";
-import { describeOutgoing, fileKinds, readingLabel } from "./outgoing.js";
+import { describeOutgoing, fileKinds, readingLabel, tabTexts } from "./outgoing.js";
 import { createVoiceController } from "./voice.js";
 import { hostFromUrl, readSiteNotes, matchingSiteNotesForTabs, formatSiteNotesPromptPrefix, splitSiteLessons } from "./site-notes.js";
 import { isMemoryEnabled, readMemory, addRecentTask, formatMemoryBlock } from "./memory.js";
@@ -3358,7 +3358,7 @@ async function submit() {
   // What this message takes with it, shown above the composer while the turn runs.
   const outgoingParts = [];
   if (text) outgoingParts.push("your message");
-  for (const tab of [...state.chips.values()].slice(0, 3)) outgoingParts.push(`page text of ${JSON.stringify(tab.title ?? "")}`);
+  if (state.chips.size) outgoingParts.push(tabTexts([...state.chips.values()]));
   if (quote) outgoingParts.push("the quoted passage");
   const files = fileKinds(fileAtts);
   if (files) outgoingParts.push(files);
@@ -3367,6 +3367,10 @@ async function submit() {
   if (view?.attachment) outgoingParts.push("a screenshot of the page you are viewing");
   else if (view?.reused) outgoingParts.push("page view unchanged (screenshot not sent again)");
   if (resume) outgoingParts.push("the task brief");
+  if (notesToSend.length) outgoingParts.push(`${notesToSend.length} site note${notesToSend.length > 1 ? "s" : ""}`);
+  if (memoryBlock) outgoingParts.push("your saved memory");
+  if (state.currentChat?.carry) outgoingParts.push("the earlier conversation");
+  if (chatStyles().length) outgoingParts.push("your answer style");
   if (state.currentChat) {
     const isFirstUserMsg = !state.currentChat.messages.some((m) => m.role === "user");
     if (isFirstUserMsg && text) {

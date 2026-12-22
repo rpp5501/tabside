@@ -64,8 +64,10 @@ const LEAN_DISALLOWED_TOOLS = [
   "Glob", "Grep", "EnterWorktree", "ExitWorktree",
 ];
 
-function configOptions(options: SessionConfigOption[] | null | undefined): ConfigOption[] {
-  return (options ?? []).filter(o => o.type === "select").map(o => ({
+function configOptions(session: Session, options: SessionConfigOption[] | null | undefined): ConfigOption[] {
+  // Codex's "Mode" is its sandbox preset: without PC access it is not offered, or the panel's saved choice would lift the lockdown.
+  const locked = session.adapter.provider === "codex" && !session.pcAccess;
+  return (options ?? []).filter(o => !(locked && o.category === "mode")).filter(o => o.type === "select").map(o => ({
     id: o.id, name: o.name, ...(o.category != null ? { category: o.category } : {}), currentValue: o.currentValue,
     options: o.options.flatMap(value => "options" in value ? value.options : [value]).map(({ value, name }) => ({ value, name })),
   }));
@@ -286,6 +288,7 @@ export class Helper {
   private active = new Map<ProviderId, number>();
   private idleTimers = new Map<Adapter, NodeJS.Timeout>();
   private stopping = new Set<Adapter>();
+  private retired = new Set<Adapter>(); // Codex adapters started under the other PC access setting, finishing a running turn
   private runtimePcAccess?: boolean;
   private autoAllowReadTools = true;
   private externalMcp = false;
@@ -395,6 +398,7 @@ export class Helper {
         case "list_providers": await this.providers(); break;
         case "settings": {
           this.runtimePcAccess = value.pcAccess;
+          void this.adapters.get("codex")?.then(adapter => { if (this.stale(adapter)) this.retire(adapter); }, () => {});
           this.autoAllowReadTools = value.autoAllowReadTools;
           this.agentMode = value.agentMode ?? "guide";
           if (this.bridge) this.bridge.mode = this.agentMode;
@@ -450,6 +454,7 @@ export class Helper {
       if (provider) {
         this.active.set(provider, (this.active.get(provider) ?? 1) - 1);
         void this.adapters.get(provider)?.then(adapter => this.scheduleIdle(adapter), () => {});
+        for (const adapter of this.retired) this.scheduleIdle(adapter);
       }
       if (operation) this.send({ type: "operation_done", operation, ...correlation,
         ...(operationProvider ? { provider: operationProvider } : {}),
@@ -465,10 +470,32 @@ export class Helper {
     return session;
   }
 
-  private adapter(provider: ProviderId): Promise<Adapter> {
+  // Codex reads its sandbox and shell settings once, when its adapter starts, and all its chats share that process. So a
+  // change of the PC access switch replaces the adapter: open chats move to the new one with their next message, and an
+  // answer already running finishes on the old one (permission() refuses its commands once access is off).
+  private stale(adapter: Adapter): boolean {
+    return this.retired.has(adapter) || adapter.provider === "codex" && this.runtimePcAccess !== undefined && adapter.pcAccess === !this.runtimePcAccess;
+  }
+
+  private retire(adapter: Adapter): void {
+    if (adapter.connection.signal.aborted) return;
+    this.retired.add(adapter);
+    this.scheduleIdle(adapter);
+  }
+
+  private async adapter(provider: ProviderId): Promise<Adapter> {
+    const pending = this.launch(provider), adapter = await pending;
+    if (!this.stale(adapter)) return adapter;
+    if (this.adapters.get(provider) === pending) this.adapters.delete(provider);
+    this.retire(adapter);
+    return this.adapter(provider);
+  }
+
+  private launch(provider: ProviderId): Promise<Adapter> {
     let pending = this.adapters.get(provider);
     if (!pending) {
       let launched: Adapter | undefined;
+      const pcAccess = this.runtimePcAccess;
       pending = import("./acp.js").then(({ Adapter }) => Adapter.launch(provider, {
         update: params => this.update(provider, params),
         permission: params => this.permission(provider, params),
@@ -477,7 +504,7 @@ export class Helper {
           if (correlation) this.send({ type: "sign_in_required", provider, ...correlation, url });
         },
         dead: () => {
-          if (launched) { clearTimeout(this.idleTimers.get(launched)); this.idleTimers.delete(launched); }
+          if (launched) { clearTimeout(this.idleTimers.get(launched)); this.idleTimers.delete(launched); this.retired.delete(launched); }
           if (this.adapters.get(provider) === pending) { this.adapters.delete(provider); this.states.set(provider, "unknown"); }
           for (const [id, session] of this.sessions) if (session.adapter === launched && !session.suspended) {
             this.cancelPending(id, true); this.sessions.delete(id);
@@ -485,7 +512,7 @@ export class Helper {
             if (!this.closing && !session.busy) this.send({ type: "error", sessionId: id, message: `${provider} adapter disconnected; start a new session.` });
           }
         },
-      }, this.lifetime.signal)).then(adapter => { launched = adapter; this.scheduleIdle(adapter); return adapter; });
+      }, this.lifetime.signal, pcAccess)).then(adapter => { launched = adapter; this.scheduleIdle(adapter); return adapter; });
       this.adapters.set(provider, pending);
       void pending.catch(() => { if (this.adapters.get(provider) === pending) this.adapters.delete(provider); });
     }
@@ -494,24 +521,27 @@ export class Helper {
 
   private scheduleIdle(adapter: Adapter): void {
     clearTimeout(this.idleTimers.get(adapter)); this.idleTimers.delete(adapter);
+    const retired = this.retired.has(adapter);
+    const resumable = adapter.capabilities.loadSession || adapter.capabilities.sessionCapabilities?.resume != null;
     const protectedAdapter = () => this.closing || adapter.connection.signal.aborted || adapter.authenticating ||
       (this.active.get(adapter.provider) ?? 0) > 0 ||
-      ((!adapter.capabilities.loadSession && adapter.capabilities.sessionCapabilities?.resume == null) &&
+      (!retired && !resumable &&
         [...this.sessions.values()].some(s => s.adapter === adapter)) ||
       [...this.sessions.values()].some(s => s.adapter === adapter && s.busy) ||
       [...this.permissions.values()].some(p => this.sessions.get(p.sessionId)?.adapter === adapter);
-    if (!adapter.idleMs || protectedAdapter()) return;
+    if ((!adapter.idleMs && !retired) || protectedAdapter()) return;
     const timer = setTimeout(() => {
       this.idleTimers.delete(adapter);
       if (protectedAdapter()) return;
-      for (const [id, session] of this.sessions) if (session.adapter === adapter) {
+      // A chat that cannot be resumed is left to dead(), which tells the user it ended.
+      if (resumable) for (const [id, session] of this.sessions) if (session.adapter === adapter) {
         session.suspended = true; this.cancelPending(id);
       }
-      this.adapters.delete(adapter.provider);
+      if (!retired) this.adapters.delete(adapter.provider); // dead() clears a retired one, unless its replacement is there
       this.stopping.add(adapter);
       void adapter.stopped.then(() => this.stopping.delete(adapter));
       adapter.close();
-    }, adapter.idleMs);
+    }, retired ? 0 : adapter.idleMs);
     timer.unref(); this.idleTimers.set(adapter, timer);
   }
 
@@ -550,13 +580,19 @@ export class Helper {
     });
   }
 
+  private suspendStale(session: Session): void {
+    if (!session.busy && this.stale(session.adapter)) session.suspended = true;
+  }
+
   private async resume(id: string, session: Session): Promise<void> {
+    this.suspendStale(session);
     if (!session.suspended) return;
     if (!session.restoring) session.restoring = (async () => {
       const previous = session.options;
       try {
         if (session.adapter.connection.signal.aborted) await session.adapter.stopped;
         const adapter = await this.adapter(session.adapter.provider);
+        if (adapter.provider === "codex") session.pcAccess = adapter.pcAccess;
         const request = {
           sessionId: session.remoteId, cwd: session.cwd, mcpServers: this.mcpServers(id, adapter), ...systemPrompt(adapter, session.guide),
           ...(!session.pcAccess && session.adapter.provider === "claude" ? {
@@ -585,7 +621,7 @@ export class Helper {
         }
         timing(`${adapter.provider} wake suspended session ${since(started)}`);
         session.suspended = false;
-        if (reply.configOptions != null) session.options = configOptions(reply.configOptions);
+        if (reply.configOptions != null) session.options = configOptions(session, reply.configOptions);
         if (JSON.stringify(session.options) !== JSON.stringify(previous)) {
           this.send({ type: "session_config", sessionId: id, options: session.options });
         }
@@ -614,7 +650,7 @@ export class Helper {
     session.historyGapReason = undefined;
     let raw = reply.configOptions;
     for (const old of previous) {
-      const now = configOptions(raw).find(o => o.id === old.id);
+      const now = configOptions(session, raw).find(o => o.id === old.id);
       if (now && now.currentValue !== old.currentValue && now.options.some(o => o.value === old.currentValue)) {
         raw = (await agent.request<{ configOptions?: SessionConfigOption[] | null }>("session/set_config_option", { sessionId: session.remoteId, configId: old.id, value: old.currentValue })).configOptions ?? raw;
       }
@@ -649,7 +685,7 @@ export class Helper {
       timing(`${provider} session/new ${since(started)} (since request ${since(requested)})`);
       session.remoteId = reply.sessionId;
       this.states.set(provider, "signed_in");
-      session.options = configOptions(reply.configOptions);
+      session.options = configOptions(session, reply.configOptions);
       this.send({ type: "session_started", ...correlation, sessionId: id, provider, promptCapabilities: adapter.promptCapabilities, remoteSessionId: session.remoteId });
       this.send({ type: "session_config", sessionId: id, options: session.options });
     } catch (error) {
@@ -720,7 +756,7 @@ export class Helper {
       if (session.closing || this.sessions.get(id) !== session) return;
       session.suspended = false;
       this.states.set(provider, "signed_in");
-      if (reply.configOptions != null) session.options = configOptions(reply.configOptions);
+      if (reply.configOptions != null) session.options = configOptions(session, reply.configOptions);
       this.send({ type: "session_started", ...correlation, sessionId: id, provider, promptCapabilities: adapter.promptCapabilities, remoteSessionId });
       this.send({ type: "session_config", sessionId: id, options: session.options });
       this.applyResumeMeta(id, session, reply);
@@ -748,7 +784,7 @@ export class Helper {
       const reply = await session.adapter.connection.agent.request("session/set_config_option", {
         sessionId: session.remoteId, configId: msg.optionId, value: msg.value,
       });
-      session.options = configOptions(reply.configOptions);
+      session.options = configOptions(session, reply.configOptions);
       timing(`${session.adapter.provider} set ${msg.optionId}=${msg.value} ${since(started)}`);
     } catch (error) {
       this.send({ type: "error", sessionId: msg.sessionId, message: `Could not change ${msg.optionId} for ${session.adapter.provider}: ${(error as Error).message}. Choose an available value and try again.` });
@@ -857,6 +893,7 @@ export class Helper {
     const started = performance.now();
     const traceField = turnTrace ? { traceId: turnTrace.id } : {};
     const turnAbort = new AbortController();
+    this.suspendStale(session);
     session.busy = true; session.cancelled = false; session.turnAbort = turnAbort; session.promptStarted = started; session.messageId = undefined; session.turnTrace = turnTrace;
     const finishCancelled = () => {
       this.finishTurnTrace(turnTrace, "cancelled", session.adapter.provider);
@@ -1293,7 +1330,7 @@ export class Helper {
     const u = params.update;
     // session/load replays history already shown by the panel.
     if (session.suspended) {
-      if (u.sessionUpdate === "config_option_update") session.options = configOptions(u.configOptions);
+      if (u.sessionUpdate === "config_option_update") session.options = configOptions(session, u.configOptions);
       return;
     }
     if ((u.sessionUpdate === "agent_message_chunk" || u.sessionUpdate === "agent_thought_chunk") && u.content.type === "text") {
@@ -1314,7 +1351,7 @@ export class Helper {
     } else if (u.sessionUpdate === "usage_update") {
       process.stderr.write(`[usage_update] ${JSON.stringify(u)}\n`);
     } else if (u.sessionUpdate === "config_option_update") {
-      session.options = configOptions(u.configOptions);
+      session.options = configOptions(session, u.configOptions);
       this.send({ type: "session_config", sessionId, options: session.options });
     } else if (u.sessionUpdate === "tool_call" || u.sessionUpdate === "tool_call_update") {
       const title = u.title ?? session.titles.get(u.toolCallId) ?? "Browser tool";
@@ -1329,7 +1366,8 @@ export class Helper {
     const [sessionId, session] = found;
     // codex-acp asks to approve a Codex MCP call with only the id of the tool_call it announced: name it from that announcement.
     const toolCall = { ...params.toolCall, title: params.toolCall.title ?? session.titles.get(params.toolCall.toolCallId) };
-    if (!session.pcAccess && !isAispBrowserToolCall(toolCall)) {
+    const pcAccess = session.pcAccess && !this.stale(session.adapter); // switched off during this answer
+    if (!pcAccess && !isAispBrowserToolCall(toolCall)) {
       const reject = params.options.find(o => o.kind === "reject_once") ?? params.options.find(o => o.kind === "reject_always");
       return reject ? { outcome: { outcome: "selected", optionId: reject.optionId } } : { outcome: { outcome: "cancelled" } };
     }
@@ -1381,7 +1419,7 @@ export class Helper {
     for (const id of this.deltas.keys()) this.flushDelta(id, true);
     this.preparation.close();
     // Abort callbacks can remove adapters before the first awaited operation.
-    const adapters = [...this.adapters.values()];
+    const adapters = [...this.adapters.values(), ...this.retired];
     for (const timer of this.idleTimers.values()) clearTimeout(timer);
     this.idleTimers.clear();
     this.lifetime.abort();

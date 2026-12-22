@@ -85,7 +85,10 @@ test("answer styles: /adhd stays on for the chat, is sent once to the AI, and ca
   const chip = panel.page.locator("#styles li");
   await expect(chip).toHaveText(/ADHD-friendly answers/);
   const text = () => ext.prompts().at(-1)!.blocks.map((b: any) => b.text ?? "").join("\n");
-  await panel.askTimed("first question");
+  await panel.input.fill("first question #slow");
+  await panel.input.press("Enter");
+  await expect(panel.page.locator("#outgoing")).toContainText("your answer style");
+  await panel.answer();
   expect(text()).toContain("<answer-style>");
   expect(text()).toContain("The reader has ADHD");
   await panel.askTimed("second question");

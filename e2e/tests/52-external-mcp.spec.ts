@@ -112,6 +112,15 @@ test("external MCP reads the active tab, shows a panel notice, and refuses when 
     expect(pdfHits.content[0].text).toContain("Convex sets");
     await expect(notice).toContainText("A coding agent read this tab (doc_search)");
 
+    // Close the panel: the helper stays up for the "keep ready" time, but nothing could show a notice, so reads are refused.
+    await panel.page.close();
+    await expect.poll(async () => (await callTool(client, "get_page_text")).content[0].text).toMatch(/open the side panel/i);
+    expect(existsSync(discoveryPath)).toBe(true);
+    const reopened = await ext.openPanel({ over: pdf });
+    await reopened.ready();
+    await pdf.bringToFront();
+    await expect.poll(async () => (await callTool(client, "doc_search", { query: "convex" })).isError).toBeUndefined();
+
     // Turn setting off: discovery file is deleted and subsequent calls fail cleanly.
     await ext.sw.evaluate(() => chrome.storage.sync.set({ externalMcp: false }));
     await expect.poll(() => existsSync(discoveryPath)).toBe(false);

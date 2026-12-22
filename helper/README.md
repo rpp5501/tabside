@@ -50,6 +50,17 @@ once at the top of a chat's first turn. Without PC access, Codex also runs with
 `skills.include_instructions = false`, so the user's own coding skills (about
 30,000 characters of listings) stay out of panel chats.
 
+PC access comes from the Options switch; `pcAccess` in `config.json` (default
+`false`) counts only until the extension has sent that setting. Codex takes its
+shell and sandbox settings when its adapter starts, so changing the switch
+replaces a running Codex adapter: open chats resume on the new one with their
+next message. An answer already running finishes on the old adapter, and after
+the switch is turned off the helper rejects the commands it asks to run.
+Commands Codex runs without asking are not stopped until that answer ends;
+press Stop to end it at once. While access is off, the panel is not offered
+Codex's Mode (its sandbox preset). Claude and Gemini chats keep the setting
+they started with.
+
 After 60 seconds without a running turn or panel session message, the helper
 stops that provider's adapter and suspends its sessions. `idleSeconds` overrides
 this timeout (fractional seconds are supported); `0` disables it. Running turns,

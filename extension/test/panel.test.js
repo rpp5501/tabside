@@ -6,7 +6,7 @@ import { createHash } from "node:crypto";
 import { createDocument, serialize } from "./dom-harness.js";
 import { renderMarkdown, safeUrl, mathReady } from "../markdown.js";
 import { frameDiff, FRAME_DIFF_THRESHOLD, FRAME_THUMB_WIDTH, FRAME_THUMB_HEIGHT } from "../frame-gate.js";
-import { describeOutgoing, fileKinds, readingLabel } from "../outgoing.js";
+import { describeOutgoing, fileKinds, readingLabel, tabTexts } from "../outgoing.js";
 import { createVoiceController } from "../voice.js";
 import { tableRows, toCsv, toIcs } from "../export.js";
 import { hostFromUrl, readSiteNotes, matchingSiteNotesForTabs, formatSiteNotesPromptPrefix, splitSiteLessons } from "../site-notes.js";
@@ -54,7 +54,7 @@ async function harness({ saved = {}, sync, get, set, render = renderMarkdown, po
   };
   const api = await vm.runInNewContext(`(async () => { ${source}\nreturn { state, onMessage, appendDelta, renderDirty, turnDone, newChat, openChat, forkChat, prewarm, flushQueued, handleDocumentReady, importChats, saveConfigs, getSavedConfigs, setRunning, transcript, chatMarkdown, submit, flushConfig: () => configQueue, watchPdf, setSharingScreenActive, setLocalVideo: (v) => { localVideo = v; }, frameGate: () => lastFrameThumb, refreshSiteNotes, renderChips, routinesUi }; })()`, {
     chrome, document, console, renderMarkdown: render, tableRows, toCsv, toIcs, safeUrl, mathReady, createVoiceController, createExternalReadNotice, tabShowsVisualMedia: async () => false, URL, URLSearchParams, Blob,
-    frameDiff, FRAME_DIFF_THRESHOLD, FRAME_THUMB_WIDTH, FRAME_THUMB_HEIGHT, describeOutgoing, fileKinds, readingLabel,
+    frameDiff, FRAME_DIFF_THRESHOLD, FRAME_THUMB_WIDTH, FRAME_THUMB_HEIGHT, describeOutgoing, fileKinds, readingLabel, tabTexts,
     hostFromUrl,
     readSiteNotes: () => readSiteNotes(chrome.storage.sync),
     matchingSiteNotesForTabs,
@@ -725,6 +725,32 @@ test("the outgoing line names the provider and the page, adds what a browser too
   assert.equal(line.textContent, 'Sending to Anthropic (Claude): your message, page text of "Example Domain" + page text'); // once per call
   h.turnDone({ stopReason: "end_turn" });
   assert.equal(line.hidden, true);
+});
+
+test("the outgoing line counts every tab and says when site notes, memory and earlier messages go too", async () => {
+  const h = await harness({ saved: { memory: { preferences: ["Answer in French"], recent: [] } }, sync: { memoryEnabled: true } });
+  h.state.started = true;
+  await h.openChat({ id: "c1", provider: "claude", remoteSessionId: "r1", messages: [] });
+  h.onMessage({ type: "session_started", provider: "claude", sessionId: "s1", remoteSessionId: "r1", promptCapabilities: { image: true } });
+  h.state.siteNotesLoaded = true;
+  h.state.siteNotes = [{ host: "a.test", note: "Use metric units" }];
+  for (let i = 1; i <= 5; i++) h.state.chips.set(i, { id: i, title: `Tab ${i}`, url: `https://${i === 1 ? "a" : "b"}.test/${i}` });
+  const line = h.document.getElementById("outgoing"), input = h.document.getElementById("input");
+  input.value = "compare";
+  await h.submit();
+  const sent = h.sent.at(-1);
+  assert.equal(sent.contextTabIds.length, 5);
+  assert.match(sent.text, /Answer in French/);
+  assert.match(sent.text, /Use metric units/);
+  assert.equal(line.textContent, 'Sending to Anthropic (Claude): your message, page text of 5 tabs ("Tab 1", "Tab 2" and 3 more), 1 site note, your saved memory');
+  h.onMessage({ type: "turn_done", sessionId: "s1", stopReason: "end_turn" });
+
+  h.state.chips.clear();
+  h.state.currentChat.carry = "User: earlier";
+  input.value = "go on";
+  await h.submit();
+  assert.match(h.sent.at(-1).text, /<earlier-conversation>/);
+  assert.equal(line.textContent, "Sending to Anthropic (Claude): your message, the earlier conversation");
 });
 
 // A fake 2D canvas for the screen-frame path: every getImageData call yields one flat RGBA colour.

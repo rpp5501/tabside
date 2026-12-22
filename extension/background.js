@@ -316,6 +316,8 @@ async function handleHelperMessage(msg, sourcePort) {
         const { externalMcp } = await getSettings();
         if (nativePort !== sourcePort) return;
         if (!externalMcp) throw new Error("External MCP access is disabled.");
+        // The helper outlives the panel (keepReady), but only a panel can show that the tab is being read.
+        if (!panelPorts.size) throw new Error("The AI Side Panel is closed. Open the side panel in Chrome, then try again.");
       }
       // The panel keeps the chat's task state (task-state.js): an action that started but never reported back stays "uncertain".
       if (msg.sessionId !== undefined) postToPanel(sessionOwners.get(msg.sessionId)?.port, { type: "tool_event", sessionId: msg.sessionId, callId, tool, args, phase: "start" });
