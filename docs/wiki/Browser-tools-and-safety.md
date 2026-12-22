@@ -22,13 +22,13 @@ The mode decides which tools the model is offered, and calls to other tools are 
 | Tool | Does |
 | --- | --- |
 | `list_tabs` | Lists the tabs shared with this chat ([browser-mcp.ts:599-602](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/helper/src/browser-mcp.ts#L599-L602)) |
-| `get_page_text` | Text of all frames, including collapsed parts ([tools.js:565-634](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/extension/tools.js#L565-L634)) |
-| `find_in_page` | Exact text in one shared web page: up to 25 matches, with a note on what was not searched ([tools.js:701-1005](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/extension/tools.js#L701-L1005)) |
+| `get_page_text` | Text of all frames, including collapsed parts ([tools.js:564-633](https://github.com/rpp5501/ai-side-panel/blob/b6e2234df7579c74babcdcfb8bcdf3025da07e2c/extension/tools.js#L564-L633)) |
+| `find_in_page` | Exact text in one shared web page: up to 25 matches, with a note on what was not searched ([tools.js:700-1004](https://github.com/rpp5501/ai-side-panel/blob/b6e2234df7579c74babcdcfb8bcdf3025da07e2c/extension/tools.js#L700-L1004)) |
 | `get_selection` | Selected text |
-| `get_accessibility_tree` | Up to 500 elements with a reference number each, filtered by role or name on request. Says when there are more ([tools.js:1355-1375](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/extension/tools.js#L1355-L1375)) |
-| `screenshot` | The visible part of the tab in front. Discarded if another tab or page is showing by then ([tools.js:1732-1742](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/extension/tools.js#L1732-L1742)) ([tools.js:1744-1757](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/extension/tools.js#L1744-L1757)) |
-| `search_history` | Browser history ([tools.js:1470-1506](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/extension/tools.js#L1470-L1506)) |
-| `highlight_elements` | Draws boxes; never clicks ([tools.js:1377-1383](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/extension/tools.js#L1377-L1383)) |
+| `get_accessibility_tree` | Up to 500 elements with a reference number each, filtered by role or name on request. Says when there are more ([tools.js:1354-1374](https://github.com/rpp5501/ai-side-panel/blob/b6e2234df7579c74babcdcfb8bcdf3025da07e2c/extension/tools.js#L1354-L1374)) |
+| `screenshot` | The visible part of the tab in front. Discarded if another tab or page is showing by then ([tools.js:1731-1741](https://github.com/rpp5501/ai-side-panel/blob/b6e2234df7579c74babcdcfb8bcdf3025da07e2c/extension/tools.js#L1731-L1741)) ([tools.js:1743-1756](https://github.com/rpp5501/ai-side-panel/blob/b6e2234df7579c74babcdcfb8bcdf3025da07e2c/extension/tools.js#L1743-L1756)) |
+| `search_history` | Browser history ([tools.js:1469-1505](https://github.com/rpp5501/ai-side-panel/blob/b6e2234df7579c74babcdcfb8bcdf3025da07e2c/extension/tools.js#L1469-L1505)) |
+| `highlight_elements` | Draws boxes; never clicks ([tools.js:1376-1382](https://github.com/rpp5501/ai-side-panel/blob/b6e2234df7579c74babcdcfb8bcdf3025da07e2c/extension/tools.js#L1376-L1382)) |
 | `navigate`, `click`, `type`, `scroll` | Actions ([act.js:551-626](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/extension/act.js#L551-L626)) |
 
 Tools that read a tab work only on tabs shared with the chat, or opened by the AI ([browser-mcp.ts:585-627](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/helper/src/browser-mcp.ts#L585-L627)). `search_history` is not tied to a tab, so that rule does not limit it.
@@ -37,7 +37,7 @@ Tools that read a tab work only on tabs shared with the chat, or opened by the A
 
 ![The steps from the permission request to the click, with the four ways it can stop](../diagrams/before-the-ai-clicks/before-the-ai-clicks.svg)
 
-1. The helper asks the extension what the action would do. A target that is not allowed is rejected without asking the user ([helper.ts:1385-1393](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/helper/src/helper.ts#L1385-L1393)).
+1. The helper asks the extension what the action would do. A target that is not allowed is rejected without asking the user ([helper.ts:1388-1396](https://github.com/rpp5501/ai-side-panel/blob/b6e2234df7579c74babcdcfb8bcdf3025da07e2c/helper/src/helper.ts#L1388-L1396)).
 2. The card shows the action and the site. Actions that cannot be undone are marked ([panel.js:1142-1173](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/extension/panel.js#L1142-L1173)) ([act-gate.js:63-81](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/extension/act-gate.js#L63-L81)).
 3. Allow covers one call with the arguments on the card. If the adapter gave no arguments, it covers the next call of that tool ([browser-mcp.ts:241-257](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/helper/src/browser-mcp.ts#L241-L257)).
 4. The extension checks the element again just before acting: still there, visible, enabled, same role and name, and not covered by something else ([act.js:229-302](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/extension/act.js#L229-L302)).
@@ -46,7 +46,7 @@ Tools that read a tab work only on tabs shared with the chat, or opened by the A
 
 A form counts as confirmed only when the address changes, because a rejected form looks the same as a sent one until then ([act.js:47-52](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/extension/act.js#L47-L52)).
 
-Scrolling in Act mode needs no card ([helper.ts:1378-1384](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/helper/src/helper.ts#L1378-L1384)).
+Scrolling in Act mode needs no card ([helper.ts:1381-1387](https://github.com/rpp5501/ai-side-panel/blob/b6e2234df7579c74babcdcfb8bcdf3025da07e2c/helper/src/helper.ts#L1381-L1387)).
 
 ## What is always refused
 
@@ -63,7 +63,7 @@ A real click or key press in a tab the AI acted in pauses acting there. Pressing
 
 ## Secrets
 
-Password, card and code fields are painted black in screenshots ([tools.js:1705-1730](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/extension/tools.js#L1705-L1730)), and selections in them are not read ([selection.js:11-16](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/extension/selection.js#L11-L16)). The screenshot rule covers only the top frame, so a card field inside a payment provider's frame stays visible ([tools.js:1708](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/extension/tools.js#L1708)).
+Password, card and code fields are painted black in screenshots ([tools.js:1704-1729](https://github.com/rpp5501/ai-side-panel/blob/b6e2234df7579c74babcdcfb8bcdf3025da07e2c/extension/tools.js#L1704-L1729)), and selections in them are not read ([selection.js:11-16](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/extension/selection.js#L11-L16)). The screenshot rule covers only the top frame, so a card field inside a payment provider's frame stays visible ([tools.js:1707](https://github.com/rpp5501/ai-side-panel/blob/b6e2234df7579c74babcdcfb8bcdf3025da07e2c/extension/tools.js#L1707)).
 
 ## Known limits
 
