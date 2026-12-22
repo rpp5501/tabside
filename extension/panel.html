@@ -94,6 +94,7 @@
   </div>
 
   <form id="composer" autocomplete="off">
+    <div id="composer-resize" role="separator" aria-orientation="horizontal" aria-label="Message box height" aria-valuemin="32" aria-valuenow="32" tabindex="0" title="Drag to resize, double-click to reset"></div>
     <p id="outgoing" class="outgoing" hidden aria-live="polite"></p>
     <div id="site-note-editor" class="site-note-editor" role="region" aria-label="Site note editor" hidden>
       <div class="site-note-editor-head">
@@ -122,7 +123,7 @@
     <span id="voice-announce" class="sr" aria-live="polite"></span>
     <div class="field">
       <ul id="mentions" role="listbox" aria-label="Open tabs" hidden></ul>
-      <textarea id="input" rows="1" aria-label="Message" placeholder="Ask about this page. Type @ to add tabs, / for skills."
+      <textarea id="input" rows="1" aria-label="Message" placeholder="Ask about this page (@ tabs, / skills)"
         role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="mentions"></textarea>
     </div>
     <div class="actions">
@@ -163,9 +164,12 @@
         </svg>
       </button>
       <span id="agent-mode" class="mode-badge" data-mode="guide" role="status" tabindex="0">Guide</span>
-      <span class="hint">Enter to send, Shift+Enter for a new line</span>
-      <button id="send" type="submit">Send</button>
-      <button id="stop" type="button" hidden>Stop</button>
+      <button id="send" type="submit" aria-label="Send" title="Send (Enter). Shift+Enter for a new line">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"></path></svg>
+      </button>
+      <button id="stop" type="button" aria-label="Stop" title="Stop" hidden>
+        <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2"></rect></svg>
+      </button>
     </div>
   </form>
 </body>

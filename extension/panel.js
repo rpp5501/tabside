@@ -457,7 +457,7 @@ async function saveConfigs(provider, options) {
 // ---- session settings bar ----
 // An On/Off option (Claude's Fast mode) is a toggle button, not a two-item menu.
 const isToggle = (opt) => opt.options?.length === 2 && opt.options.every((c) => c.value === "on" || c.value === "off");
-// Used until the user picks something: Sonnet 5.5 at medium effort, tools approved by Claude's auto mode.
+// Used until the user picks something: the current Sonnet at medium effort, tools approved by Claude's auto mode.
 const FIRST_RUN_CONFIG = { claude: { model: "sonnet", effort: "medium", mode: "auto" } };
 
 function getOptionRank(opt) {
@@ -1328,7 +1328,7 @@ function setReadOnly(ro) {
     const shareBtn = $("share-screen-btn");
     if (shareBtn) shareBtn.disabled = true;
   } else {
-    input.placeholder = "Ask about this page. Type @ to add tabs, / for skills.";
+    input.placeholder = "Ask about this page (@ tabs, / skills)";
     updateSendEnabled();
     updateAttachCapabilities();
     updateShareCapabilities();
@@ -2893,9 +2893,43 @@ async function processAttachments(items) {
 }
 
 // ---- composer ----
+const HEIGHT_KEY = "composerHeight", INPUT_MIN = 32, INPUT_AUTO_MAX = 140;
+let inputHeight = 0; // the height the user dragged the box to; 0 = one line, growing with the text
 function autosize() {
   input.style.height = "auto";
-  input.style.height = `${input.scrollHeight + 2}px`; // +2: border
+  input.style.height = `${Math.max(inputHeight, Math.min(input.scrollHeight, INPUT_AUTO_MAX))}px`;
+}
+function setInputHeight(px, save = true) {
+  const max = Math.round(innerHeight * 0.6); // same limit as #input in panel.css
+  inputHeight = px > INPUT_MIN ? Math.min(Math.round(px), max) : 0;
+  stickyScroll(autosize);
+  const handle = $("composer-resize");
+  handle?.setAttribute("aria-valuemax", String(max));
+  handle?.setAttribute("aria-valuenow", String(inputHeight || INPUT_MIN));
+  if (save) Promise.resolve(isMock ? localStorage.setItem(HEIGHT_KEY, String(inputHeight)) : chrome.storage?.local?.set({ [HEIGHT_KEY]: inputHeight })).catch(() => {});
+}
+{
+  const handle = $("composer-resize");
+  let from = null; // { y, height } while dragging
+  handle?.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0) return;
+    from = { y: e.clientY, height: input.offsetHeight };
+    handle.setPointerCapture(e.pointerId);
+  });
+  handle?.addEventListener("pointermove", (e) => { if (from) setInputHeight(from.height + from.y - e.clientY, false); });
+  handle?.addEventListener("lostpointercapture", (e) => {
+    if (from && e.clientY !== from.y) setInputHeight(inputHeight);
+    from = null;
+  });
+  handle?.addEventListener("dblclick", () => setInputHeight(0));
+  handle?.addEventListener("keydown", (e) => {
+    const step = { ArrowUp: 20, ArrowDown: -20 }[e.key];
+    if (!step) return;
+    e.preventDefault();
+    setInputHeight(input.offsetHeight + step);
+  });
+  Promise.resolve(isMock ? Number(localStorage.getItem(HEIGHT_KEY)) : chrome.storage?.local?.get([HEIGHT_KEY]).then((r) => r?.[HEIGHT_KEY]))
+    .then((h) => { if (h > 0) setInputHeight(h, false); }, () => {});
 }
 
 input.addEventListener("input", () => {

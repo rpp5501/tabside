@@ -116,3 +116,33 @@ test("collapsed controls: one slim row with the current AI, expands and remember
   await again.press(again.page.locator("#controls-toggle"));
   await expect(again.page.locator("#providers")).toBeVisible();
 });
+
+test("the message box is resized by its handle (drag or arrow keys), remembered, still grows with text, and double-click resets it", async ({ ext }) => {
+  const panel = await ext.openPanel();
+  await panel.ready();
+  const height = (p = panel) => p.input.evaluate((e: HTMLElement) => e.offsetHeight);
+  const handle = panel.page.locator("#composer-resize");
+  const start = await height();
+  expect(start).toBeLessThan(40); // one line
+  const drag = async (dy: number) => {
+    const b = (await handle.boundingBox())!, x = b.x + b.width / 2, y = b.y + b.height / 2;
+    await panel.page.mouse.move(x, y); await panel.page.mouse.down(); await panel.page.mouse.move(x, y + dy, { steps: 4 }); await panel.page.mouse.up();
+  };
+  await drag(-100);
+  expect(Math.abs(await height() - (start + 100))).toBeLessThanOrEqual(2);
+  await handle.press("ArrowUp");
+  const set = await height();
+  expect(Math.abs(set - (start + 120))).toBeLessThanOrEqual(2);
+  await expect(handle).toHaveAttribute("aria-valuenow", String(set));
+
+  const again = await ext.openPanel();
+  await again.ready();
+  await expect.poll(() => height(again)).toBe(set); // remembered
+
+  await drag(-5000); // never swallows the conversation
+  expect(await height()).toBeLessThanOrEqual(Math.ceil(await panel.page.evaluate(() => innerHeight * 0.6)));
+  await handle.dblclick();
+  expect(await height()).toBe(start);
+  await panel.input.fill("line\n".repeat(30));
+  expect(await height()).toBe(140); // automatic growth stops here; the rest scrolls
+});
