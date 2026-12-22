@@ -17,4 +17,4 @@
 
 ## Keeping this current
 
-Wiki pages cite code at a fixed commit. The `repo-docs` skill's `check_docs.py` reports citations whose lines have changed. Diagrams are Archify JSON files. Edit the JSON, then render the SVG again.
+Wiki pages cite code at a fixed commit. The `repo-docs` skill's `check_docs.py` reports citations whose lines have changed. Run it with `--archive "docs/validation/*"`, because those reports are kept as history. Diagrams are Archify JSON files. Edit the JSON, then render the SVG again.
