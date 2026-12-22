@@ -30,6 +30,21 @@ test("screenshot: the agent gets the visible tab's pixels as an image block; a t
   expect(hidden.text).toContain(`mcp-error: Tab ${betaId} is not visible (another tab is showing in its window)`);
 });
 
+test("screenshot: a tab switch during the capture discards the image instead of labelling another page's pixels", async ({ ext }) => {
+  await ext.openTab("/site/beta.html");
+  const canvas = await ext.openTab("/site/canvas.html");
+  const panel = await ext.openPanel({ over: canvas });
+  await panel.ready();
+  const [tabId, betaId] = [await ext.tabId("canvas.html"), await ext.tabId("beta.html")];
+  await ext.sw.evaluate(other => {
+    const capture = chrome.tabs.captureVisibleTab.bind(chrome.tabs) as (...a: unknown[]) => Promise<string>;
+    (chrome.tabs as any).captureVisibleTab = async (...a: unknown[]) => { await chrome.tabs.update(other, { active: true }); return capture(...a); };
+  }, betaId);
+  const shot = await panel.askTimed(`look #mcp:screenshot:{"tabId":${tabId}}`);
+  expect(shot.text).toContain(`mcp-error: Tab ${tabId} changed while it was being captured`);
+  expect(ext.agent("mcp/image")).toHaveLength(0);
+});
+
 test("screenshot: secret fields are painted over and the guide's boxes are left out of the image, not the page", async ({ ext }) => {
   const page = await ext.openTab("/site/checkout.html");
   await page.emulateMedia({ reducedMotion: "reduce" });

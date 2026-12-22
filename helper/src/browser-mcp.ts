@@ -7,6 +7,7 @@ import type { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { BROWSER_TOOLS, DOC_TOOLS, browserToolsForMode, type AgentMode, type BrowserToolName, type ExternalToolName, type HelperToPanel } from "../../shared/protocol.js";
 import { DocumentEngine } from "./docs/engine.js";
 import { EXTERNAL_UNAVAILABLE_ERROR, ExternalDiscovery, formatMcpToolResult, validateExternalTool, validateToolArgs } from "./external-mcp.js";
+import { LoopGuard } from "./loop-guard.js";
 
 // Loaded on first use: the MCP SDK costs ~150 ms of helper start-up and is needed only once an agent connects.
 let sdk: Promise<{
@@ -35,10 +36,68 @@ export function assertToolAllowed(mode: AgentMode, name: string): void {
     : `The tool "${name}" is not available in ${MODE_NAMES[mode]} mode.`);
 }
 
+const FIND_IN_PAGE_MAX_QUERY_CHARS = 512;
+const FIND_IN_PAGE_MAX_CONTEXT_CHARS = 400;
+const FIND_IN_PAGE_MAX_MATCHES = 25;
+const FIND_IN_PAGE_MAX_SCAN_CHARS = 2_000_000;
+const FIND_IN_PAGE_UNAVAILABLE_ERROR =
+  "find_in_page is not available in the loaded browser extension. Reload or update the extension, or use get_page_text on the attached tab instead.";
+
+function normalizeFindInPageArgs(args: Record<string, unknown>): Record<string, unknown> {
+  const tabId = args.tabId;
+  if (typeof tabId !== "number" || !Number.isSafeInteger(tabId) || tabId < 0) {
+    throw new Error("Invalid tool argument: tabId must be an explicit non-negative integer");
+  }
+  const rawQuery = args.query;
+  if (typeof rawQuery !== "string") {
+    throw new Error("Invalid tool argument: query must be a non-empty string");
+  }
+  if (rawQuery.length > FIND_IN_PAGE_MAX_QUERY_CHARS) {
+    throw new Error(`Invalid tool argument: query must be at most ${FIND_IN_PAGE_MAX_QUERY_CHARS} characters`);
+  }
+  const query = rawQuery.trim();
+  if (query.length === 0) {
+    throw new Error("Invalid tool argument: query must be a non-empty string");
+  }
+  const boundInt = (key: string, min: number, max: number): number | undefined => {
+    const value = args[key];
+    if (value === undefined) return undefined;
+    if (typeof value !== "number" || !Number.isSafeInteger(value) || value < min) {
+      throw new Error(`Invalid tool argument: ${key} must be an integer >= ${min}`);
+    }
+    return Math.min(value, max);
+  };
+  const contextChars = boundInt("contextChars", 0, FIND_IN_PAGE_MAX_CONTEXT_CHARS);
+  const maxMatches = boundInt("maxMatches", 1, FIND_IN_PAGE_MAX_MATCHES);
+  const maxScannedChars = boundInt("maxScannedChars", 0, FIND_IN_PAGE_MAX_SCAN_CHARS);
+  return {
+    tabId,
+    query,
+    ...(args.caseSensitive !== undefined ? { caseSensitive: args.caseSensitive } : {}),
+    ...(contextChars !== undefined ? { contextChars } : {}),
+    ...(maxMatches !== undefined ? { maxMatches } : {}),
+    ...(maxScannedChars !== undefined ? { maxScannedChars } : {}),
+  };
+}
+
+function isFindInPageResult(value: unknown): boolean {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const v = value as Record<string, unknown>;
+  return typeof v.tabId === "number" &&
+    Array.isArray(v.matches) &&
+    !!v.coverage && typeof v.coverage === "object" && !Array.isArray(v.coverage);
+}
+
+function isFindInPageUnavailableError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err);
+  return /unknown tool/i.test(msg) && /find_in_page/i.test(msg);
+}
+
 export function validateTool(name: string, args: unknown): asserts args is Record<string, unknown> {
   const tool = allTools.find(t => t.name === name);
   if (!tool) throw new Error(`Unknown browser tool: ${name}`);
   validateToolArgs(tool.inputSchema, args);
+  if (name === "find_in_page") normalizeFindInPageArgs(args);
 }
 
 function readJsonBody(req: IncomingMessage, response: ServerResponse): Promise<string | undefined> {
@@ -75,6 +134,21 @@ async function downloadPdf(url: string, signal?: AbortSignal): Promise<Uint8Arra
 const grantKey = (tool: string, args?: Record<string, unknown>) =>
   `${tool}|${args ? JSON.stringify(Object.keys(args).filter(k => k !== "dryRun" && args[k] !== undefined).sort().map(k => [k, args[k]])) : "*"}`;
 
+type McpContentBlock =
+  | { type: "text"; text: string }
+  | { type: "image"; data: string; mimeType: string };
+
+const asArgs = (args: unknown): Record<string, unknown> =>
+  args && typeof args === "object" && !Array.isArray(args) ? args as Record<string, unknown> : {};
+
+// HTTP MCP delivers hints out-of-band as an extra text block; /call (and direct call) adds loopHint only when a hint fires.
+function attachLoopHint(result: unknown, hint: string): unknown {
+  if (result && typeof result === "object") {
+    return Array.isArray(result) ? { items: result, loopHint: hint } : { ...(result as Record<string, unknown>), loopHint: hint };
+  }
+  return { value: result, loopHint: hint };
+}
+
 export class BrowserBridge {
   private token = randomBytes(32).toString("hex");
   private externalToken = randomBytes(32).toString("hex");
@@ -88,6 +162,7 @@ export class BrowserBridge {
   private sentDocs = new Set<string>(); // `${sessionId}:${docId}` already announced with document_ready
   private attached = new Map<string, Set<number>>(); // sessionId -> tabs the agent may read
   private grants = new Map<string, Map<string, number>>(); // sessionId -> action tool -> Allows the user gave and the agent has not used yet
+  private loops = new LoopGuard();
   mode: AgentMode = "guide"; // the user's setting (Options); the helper sets it from the panel's settings message
   private server = createServer((req, response) => {
     if (req.url === "/external/call") {
@@ -107,14 +182,22 @@ export class BrowserBridge {
     if (req.method !== "POST" || req.url !== "/call") { response.writeHead(403).end(); req.resume(); return; }
     void readJsonBody(req, response).then(body => {
       if (body === undefined || response.writableEnded || response.destroyed) return;
+      let parsedSessionId: string | undefined;
+      let parsedTool: string | undefined;
+      let parsedArgs: Record<string, unknown> = {};
       try {
         const call = JSON.parse(body);
-        if (typeof call.sessionId !== "string" || !this.hasSession(call.sessionId)) throw new Error("Browser session is no longer available");
+        if (call && typeof call === "object") {
+          if (typeof call.sessionId === "string" && this.hasSession(call.sessionId)) parsedSessionId = call.sessionId;
+          if (typeof call.tool === "string") parsedTool = call.tool;
+          parsedArgs = asArgs(call.args);
+        }
+        if (!parsedSessionId) throw new Error("Browser session is no longer available");
         assertToolAllowed(this.mode, call.tool);
         validateTool(call.tool, call.args);
         const abort = new AbortController();
         response.once("close", () => abort.abort());
-        void this.call(call.sessionId, call.tool, call.args, abort.signal).then(
+        void this.call(parsedSessionId, call.tool, call.args, abort.signal).then(
           result => ({ ok: true, result }), error => ({ ok: false, error: (error as Error).message }),
         ).then(reply => {
           if (response.writableEnded || response.destroyed) return;
@@ -122,8 +205,13 @@ export class BrowserBridge {
           response.end(JSON.stringify(reply));
         });
       } catch (error) {
+        let message = (error as Error).message;
+        if (parsedSessionId && parsedTool) {
+          const hint = this.loops.observe(parsedSessionId, parsedTool, parsedArgs, { ok: false, error: message });
+          if (hint) message = `${message}\n\n${hint}`;
+        }
         if (!response.writableEnded && !response.destroyed) {
-          response.writeHead(400).end(JSON.stringify({ ok: false, error: (error as Error).message }));
+          response.writeHead(400).end(JSON.stringify({ ok: false, error: message }));
         }
       }
     }, () => {});
@@ -144,6 +232,10 @@ export class BrowserBridge {
     const set = this.attached.get(sessionId) ?? new Set<number>();
     for (const id of tabIds) set.add(id);
     this.attached.set(sessionId, set);
+  }
+
+  beginTurn(sessionId: string): void {
+    this.loops.beginTurn(sessionId);
   }
 
   // The user pressed Allow on an action's card: the agent may make that one call. args: what the card showed (the adapter's rawInput);
@@ -178,7 +270,12 @@ export class BrowserBridge {
     // Stateless transports must be fresh for each request (including concurrent clients).
     try {
       const { StreamableHTTPServerTransport } = await mcpSdk();
-      const server = await browserServer((tool, args, signal) => this.call(sessionId, tool, args, signal), images, () => this.mode);
+      const server = await browserServer(
+        (tool, args, signal, onHint) => this.call(sessionId, tool, args, signal, onHint),
+        images,
+        () => this.mode,
+        (tool, args, error) => this.loops.observe(sessionId, tool, asArgs(args), { ok: false, error }),
+      );
       const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
       this.mcpRequests.add(server);
       response.once("close", () => { this.mcpRequests.delete(server); void server.close(); });
@@ -236,17 +333,94 @@ export class BrowserBridge {
   }
 
   // Text of an ordinary web page tab, read up front so the agent needs no get_page_text round trip.
-  // get_page_text returns 200k chars per call; follow nextOffset up to 1M so the per-provider budget can be filled.
-  async pageText(sessionId: string, tabId: number, signal?: AbortSignal): Promise<{ title?: string; url?: string; text?: string; truncated?: boolean }> {
-    type Page = { title?: string; url?: string; text?: string; truncated?: boolean; nextOffset?: number };
-    const first = await this.callBrowserTool(sessionId, "get_page_text", { tabId }, signal) as Page;
-    let text = first.text ?? "", next = first.nextOffset;
-    while (next !== undefined && text.length < 1_000_000) {
-      const more = await this.callBrowserTool(sessionId, "get_page_text", { tabId, offset: next }, signal) as Page;
-      if (!more.text) break; // page shrank between calls
-      text += more.text; next = more.nextOffset;
+  // Sends an internal maxChars limit so current extensions return one bounded extraction across frames;
+  // older extensions that ignore maxChars still page via nextOffset only up to the budget (capped at 1M).
+  async pageText(
+    sessionId: string,
+    tabId: number,
+    signal?: AbortSignal,
+    maxChars?: number,
+  ): Promise<{ title?: string; url?: string; text?: string; truncated?: boolean; totalChars?: number; nextOffset?: number }> {
+    const MAX_PAGE_TEXT = 1_000_000;
+    const budget = maxChars === undefined
+      ? MAX_PAGE_TEXT
+      : typeof maxChars !== "number" || Number.isNaN(maxChars) || maxChars <= 0
+        ? 0
+        : !Number.isFinite(maxChars)
+          ? MAX_PAGE_TEXT
+          : Math.min(MAX_PAGE_TEXT, Math.floor(maxChars));
+    if (budget === 0) {
+      signal?.throwIfAborted();
+      return { text: "", truncated: false };
     }
-    return { title: first.title, url: first.url, text, truncated: next !== undefined };
+    type Page = { title?: string; url?: string; text?: string; truncated?: boolean; totalChars?: number; nextOffset?: number };
+    const first = await this.callBrowserTool(sessionId, "get_page_text", { tabId }, signal, { maxChars: budget }) as Page;
+    const firstText = first.text ?? "";
+    let text = firstText.slice(0, budget);
+    let next = first.nextOffset;
+    let totalChars = typeof first.totalChars === "number" ? first.totalChars : undefined;
+    if (firstText.length > budget) {
+      // An older extension ignores maxChars and returns everything in one untruncated reply: its length is the exact total.
+      if (totalChars === undefined && !first.truncated && next === undefined) totalChars = firstText.length;
+      return {
+        title: first.title,
+        url: first.url,
+        text,
+        truncated: true,
+        ...(totalChars !== undefined ? { totalChars } : {}),
+        nextOffset: budget,
+      };
+    }
+    let truncated = Boolean(first.truncated || next !== undefined);
+    let lastOffset = 0;
+    if (!text && next !== undefined) {
+      truncated = true;
+      next = undefined;
+    }
+    while (next !== undefined && text.length < budget) {
+      if (!Number.isSafeInteger(next) || next <= lastOffset || next < text.length) {
+        truncated = true;
+        next = undefined;
+        break;
+      }
+      const remaining = budget - text.length;
+      const more = await this.callBrowserTool(sessionId, "get_page_text", { tabId, offset: next }, signal, { maxChars: remaining }) as Page;
+      if (first.url !== undefined && more.url !== undefined && more.url !== first.url) {
+        truncated = true;
+        next = undefined;
+        break;
+      }
+      if (typeof more.totalChars === "number") totalChars = more.totalChars;
+      const chunk = more.text ?? "";
+      if (!chunk) {
+        truncated = Boolean(more.truncated);
+        next = undefined;
+        break;
+      }
+      const take = chunk.slice(0, remaining);
+      text += take;
+      lastOffset = next;
+      if (chunk.length > remaining) {
+        if (totalChars === undefined && !more.truncated && more.nextOffset === undefined) totalChars = lastOffset + chunk.length;
+        next = lastOffset + take.length;
+        truncated = true;
+        break;
+      }
+      next = more.nextOffset;
+      truncated = Boolean(more.truncated || next !== undefined);
+    }
+    if (next !== undefined && (!Number.isSafeInteger(next) || next <= 0 || next < text.length)) {
+      truncated = true;
+      next = undefined;
+    }
+    return {
+      title: first.title,
+      url: first.url,
+      text,
+      truncated,
+      ...(totalChars !== undefined ? { totalChars } : {}),
+      ...(next !== undefined ? { nextOffset: next } : {}),
+    };
   }
 
   private async handleDocTool(
@@ -275,11 +449,19 @@ export class BrowserBridge {
     throw new Error(`Unhandled doc tool: ${tool}`);
   }
 
-  private callBrowserTool(sessionId: string | undefined, tool: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<unknown> {
+  private callBrowserTool(
+    sessionId: string | undefined,
+    tool: string,
+    args: Record<string, unknown>,
+    signal?: AbortSignal,
+    internalArgs?: Record<string, unknown>,
+  ): Promise<unknown> {
     validateTool(tool, args);
     if (sessionId !== undefined && !this.hasSession(sessionId)) throw new Error("Browser session is no longer available");
     signal?.throwIfAborted();
-    return new Promise((resolve, reject) => {
+    const normalizedArgs = tool === "find_in_page" ? normalizeFindInPageArgs(args) : args;
+    const wireArgs = internalArgs ? { ...normalizedArgs, ...internalArgs } : normalizedArgs;
+    const promise = new Promise((resolve, reject) => {
       const callId = randomUUID();
       const abort = () => this.result(callId, false, "Browser request disconnected");
       const timer = setTimeout(() => this.result(callId, false, "Browser tool timed out after 60 seconds; reconnect the panel."), 60_000);
@@ -288,8 +470,19 @@ export class BrowserBridge {
         if (ok) resolve(value); else reject(new Error(String(value)));
       } });
       signal?.addEventListener("abort", abort, { once: true });
-      this.send({ type: "tool_call", ...(sessionId !== undefined ? { sessionId } : {}), callId, tool: tool as BrowserToolName, args });
+      this.send({ type: "tool_call", ...(sessionId !== undefined ? { sessionId } : {}), callId, tool: tool as BrowserToolName, args: wireArgs });
     });
+    if (tool !== "find_in_page") return promise;
+    return promise.then(
+      value => {
+        if (!isFindInPageResult(value)) throw new Error(FIND_IN_PAGE_UNAVAILABLE_ERROR);
+        return value;
+      },
+      err => {
+        if (isFindInPageUnavailableError(err)) throw new Error(FIND_IN_PAGE_UNAVAILABLE_ERROR);
+        throw err;
+      },
+    );
   }
 
   async setExternalEnabled(enabled: boolean): Promise<void> {
@@ -362,11 +555,31 @@ export class BrowserBridge {
     }
   }
 
-  private async call(sessionId: string, tool: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<unknown> {
-    assertToolAllowed(this.mode, tool);
-    validateTool(tool, args);
-    if (!this.hasSession(sessionId)) throw new Error("Browser session is no longer available");
-    return this.guarded(sessionId, tool, args, signal);
+  private async call(
+    sessionId: string,
+    tool: string,
+    args: Record<string, unknown>,
+    signal?: AbortSignal,
+    onHint?: (hint: string) => void,
+  ): Promise<unknown> {
+    const safeArgs = asArgs(args);
+    try {
+      assertToolAllowed(this.mode, tool);
+      validateTool(tool, args);
+      if (!this.hasSession(sessionId)) throw new Error("Browser session is no longer available");
+      const result = await this.guarded(sessionId, tool, args, signal);
+      const hint = this.loops.observe(sessionId, tool, safeArgs, { ok: true, result });
+      if (!hint) return result;
+      if (onHint) { onHint(hint); return result; }
+      return attachLoopHint(result, hint);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      const hint = !signal?.aborted && this.hasSession(sessionId)
+        ? this.loops.observe(sessionId, tool, safeArgs, { ok: false, error: message })
+        : undefined;
+      if (hint) throw new Error(`${message}\n\n${hint}`);
+      throw error;
+    }
   }
 
   // The one gate for agent calls (MCP and /call both end here): tab-reading tools only touch tabs attached to this chat.
@@ -396,6 +609,9 @@ export class BrowserBridge {
       const opened = tool === "navigate" && (result as { tabId?: unknown } | null)?.tabId;
       if (typeof opened === "number") this.attachTabs(sessionId, [opened]);
       return result;
+    }
+    if (tool === "find_in_page" && (typeof args.tabId !== "number" || !Number.isSafeInteger(args.tabId) || args.tabId < 0)) {
+      throw new Error("Invalid tool argument: tabId must be an explicit non-negative integer");
     }
     let tabId = args.tabId;
     if (tabId === undefined) { // the active tab of the focused window, as the extension resolves it
@@ -447,8 +663,11 @@ export class BrowserBridge {
     for (const [id, pending] of this.pending) if (pending.sessionId === sessionId) this.result(id, false, "Session cancelled or adapter disconnected");
     for (const key of this.inFlightTabs.keys()) if (key.startsWith(`${sessionId}:`)) this.inFlightTabs.delete(key);
     this.grants.delete(sessionId);
-    if (ended) this.attached.delete(sessionId);
-    if (ended) for (const key of this.sentDocs) if (key.startsWith(`${sessionId}:`)) this.sentDocs.delete(key);
+    if (ended) {
+      this.attached.delete(sessionId);
+      this.loops.endSession(sessionId);
+      for (const key of this.sentDocs) if (key.startsWith(`${sessionId}:`)) this.sentDocs.delete(key);
+    }
   }
 
   async close(): Promise<void> {
@@ -463,7 +682,7 @@ export class BrowserBridge {
   }
 }
 
-function forward(tool: string, args: Record<string, unknown>): Promise<unknown> {
+function forward(tool: string, args: Record<string, unknown>, _signal?: AbortSignal, onHint?: (hint: string) => void): Promise<unknown> {
   return new Promise((resolve, reject) => {
     const port = Number(process.env.AI_SIDE_PANEL_PORT);
     const token = process.env.AI_SIDE_PANEL_TOKEN;
@@ -477,7 +696,20 @@ function forward(tool: string, args: Record<string, unknown>): Promise<unknown> 
       res.on("end", () => {
         try {
           const reply = JSON.parse(body);
-          if (reply.ok) resolve(reply.result); else reject(new Error(reply.error ?? "Browser bridge rejected the call"));
+          if (reply.ok) {
+            const raw = reply.result;
+            if (onHint && raw && typeof raw === "object" && !Array.isArray(raw) && typeof (raw as { loopHint?: unknown }).loopHint === "string") {
+              const obj = raw as Record<string, unknown>;
+              onHint(obj.loopHint as string);
+              const keys = Object.keys(obj);
+              if (keys.length === 2 && Array.isArray(obj.items)) { resolve(obj.items); return; }
+              if (keys.length === 2 && "value" in obj) { resolve(obj.value); return; }
+              const { loopHint: _, ...rest } = obj;
+              resolve(rest);
+              return;
+            }
+            resolve(raw);
+          } else reject(new Error(reply.error ?? "Browser bridge rejected the call"));
         } catch (error) { reject(error); }
       });
     });
@@ -487,21 +719,39 @@ function forward(tool: string, args: Record<string, unknown>): Promise<unknown> 
   });
 }
 
-async function browserServer(call: (tool: string, args: Record<string, unknown>, signal: AbortSignal) => Promise<unknown>, images: boolean, mode: () => AgentMode): Promise<Server> {
+async function browserServer(
+  call: (tool: string, args: Record<string, unknown>, signal: AbortSignal, onHint?: (hint: string) => void) => Promise<unknown>,
+  images: boolean,
+  mode: () => AgentMode,
+  onError?: (tool: string, args: unknown, error: string) => string | undefined,
+): Promise<Server> {
   const { Server, types: { CallToolRequestSchema, ListToolsRequestSchema } } = await mcpSdk();
   const server = new Server({ name: "aisp_browser", version: "1.0.0" }, { capabilities: { tools: {} } });
   server.setRequestHandler(ListToolsRequestSchema, async () => ({
     tools: agentTools(mode()).filter(t => images || t.name !== "screenshot").map(({ name, description, inputSchema }) => ({ name, description, inputSchema })),
   }));
   server.setRequestHandler(CallToolRequestSchema, async (req, extra) => {
+    let hint: string | undefined;
+    let enteredCall = false;
     try {
       const args = req.params.arguments ?? {};
       assertToolAllowed(mode(), req.params.name);
       validateTool(req.params.name, args);
       if (req.params.name === "screenshot" && !images) throw new Error("screenshot is not available: this model does not take images.");
-      const result = await call(req.params.name, args, extra.signal);
-      return formatMcpToolResult(req.params.name, result);
-    } catch (error) { return { isError: true, content: [{ type: "text", text: (error as Error).message }] }; }
+      enteredCall = true;
+      const result = await call(req.params.name, args, extra.signal, h => { hint = h; });
+      const formatted = formatMcpToolResult(req.params.name, result);
+      if (!hint) return formatted;
+      const content: McpContentBlock[] = [...(formatted.content as McpContentBlock[]), { type: "text", text: hint }];
+      return { ...formatted, content };
+    } catch (error) {
+      let message = error instanceof Error ? error.message : String(error);
+      if (!enteredCall) {
+        const extraHint = onError?.(req.params.name, req.params.arguments, message);
+        if (extraHint) message = `${message}\n\n${extraHint}`;
+      }
+      return { isError: true, content: [{ type: "text", text: message }] };
+    }
   });
   return server;
 }

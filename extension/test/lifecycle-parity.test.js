@@ -5,10 +5,13 @@ import vm from "node:vm";
 import { createDocument, serialize } from "./dom-harness.js";
 import { renderMarkdown, safeUrl, mathReady } from "../markdown.js";
 import { frameDiff, FRAME_DIFF_THRESHOLD, FRAME_THUMB_WIDTH, FRAME_THUMB_HEIGHT } from "../frame-gate.js";
-import { describeOutgoing, fileKinds, readingLabel } from "../outgoing.js";
+import { describeOutgoing, fileKinds, readingLabel, tabTexts } from "../outgoing.js";
 import { createVoiceController } from "../voice.js";
 import { splitSiteLessons } from "../site-notes.js";
 import { createRoutinesUi } from "../panel-routines.js";
+import * as taskState from "../task-state.js";
+import { VIEW_REUSE_NOTE, imageDigest, createViewReuse } from "../view-reuse.js";
+import { isUiHelpQuestion } from "../ui-help.js";
 await mathReady;
 
 const source = (await readFile(new URL("../panel.js", import.meta.url), "utf8")).replace(/^import .*$/gm, "");
@@ -31,11 +34,12 @@ async function panel(extra = {}) {
       storage: { local: { get: async () => saved, set: async values => Object.assign(saved, values) } },
     },
     document, console, renderMarkdown, safeUrl, mathReady, createVoiceController, tabShowsVisualMedia: async () => false, URLSearchParams, Blob,
-    frameDiff, FRAME_DIFF_THRESHOLD, FRAME_THUMB_WIDTH, FRAME_THUMB_HEIGHT, describeOutgoing, fileKinds, readingLabel,
+    frameDiff, FRAME_DIFF_THRESHOLD, FRAME_THUMB_WIDTH, FRAME_THUMB_HEIGHT, describeOutgoing, fileKinds, readingLabel, tabTexts,
     hostFromUrl: () => "", readSiteNotes: async () => [], matchingSiteNotesForTabs: () => [], formatSiteNotesPromptPrefix: () => "",
     isMemoryEnabled: async () => false, readMemory: async () => ({}), addRecentTask: async () => {}, formatMemoryBlock: () => "",
     createSiteNoteEditor: () => ({ open() {}, close() {} }), openRememberForm: () => {}, actChip: () => () => {},
     splitSiteLessons, createRoutinesUi, executeTool: async () => { throw new Error("no tools here"); }, endTakeover: async () => {},
+    ...taskState, VIEW_REUSE_NOTE, imageDigest, createViewReuse, isUiHelpQuestion,
     addEventListener() {}, location: { search: "" }, window: { addEventListener() {} },
     setTimeout: (fn, ms) => { timers.set(++timer, { fn, ms }); return timer; },
     clearTimeout: id => timers.delete(id),

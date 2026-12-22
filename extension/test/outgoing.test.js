@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { describeOutgoing, fileKinds, readingLabel } from "../outgoing.js";
+import { describeOutgoing, fileKinds, readingLabel, tabTexts } from "../outgoing.js";
 
 test("describeOutgoing names each provider in plain words", () => {
   assert.equal(describeOutgoing({ provider: "claude", parts: ["your message"] }), "Sending to Anthropic (Claude): your message");
@@ -67,4 +67,14 @@ test("readingLabel says what a browser tool read, and ignores the rest", () => {
   assert.equal(readingLabel("Read page"), null);
   assert.equal(readingLabel("aisp_browser: scroll"), null);
   assert.equal(readingLabel(undefined), null);
+});
+
+test("tabTexts counts every tab, names at most two and shortens long titles", () => {
+  const tabs = (...titles) => titles.map(title => ({ title }));
+  assert.equal(tabTexts([]), "");
+  assert.equal(tabTexts(tabs("Alpha")), 'page text of "Alpha"');
+  assert.equal(tabTexts(tabs("Alpha", "Beta")), 'page text of 2 tabs ("Alpha", "Beta")');
+  assert.equal(tabTexts(tabs("Alpha", "Beta", "Gamma")), 'page text of 3 tabs ("Alpha", "Beta" and 1 more)');
+  assert.equal(tabTexts(tabs("x".repeat(60))), `page text of "${"x".repeat(39)}…"`);
+  assert.equal(tabTexts([{ title: "", url: "https://a.test/" }]), 'page text of "https://a.test/"');
 });

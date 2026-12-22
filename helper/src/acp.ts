@@ -39,7 +39,7 @@ export class Adapter {
     permission: (params: RequestPermissionRequest) => Promise<RequestPermissionResponse>;
     url: (url: string) => void;
     dead: () => void;
-  }) {
+  }, readonly pcAccess: boolean) {
     Adapter.activeAdapters.add(this);
     if (!Adapter.exitHookRegistered) {
       Adapter.exitHookRegistered = true;
@@ -83,9 +83,10 @@ export class Adapter {
     });
   }
 
-  static async launch(provider: ProviderId, hooks: ConstructorParameters<typeof Adapter>[2], signal: AbortSignal): Promise<Adapter> {
+  static async launch(provider: ProviderId, hooks: ConstructorParameters<typeof Adapter>[2], signal: AbortSignal, runtimePcAccess?: boolean): Promise<Adapter> {
     const started = performance.now();
     const config = await loadConfig();
+    const pcAccess = runtimePcAccess ?? config.pcAccess ?? false; // the Options switch wins over config.json
     const command = providerCommand(provider, config);
     const executable = command && await resolveCommand(command.command);
     signal.throwIfAborted();
@@ -100,9 +101,9 @@ export class Adapter {
     };
     const spawnAdapter = (env: NodeJS.ProcessEnv) => shell ? spawn([executable, ...command.args].map(quote).join(" "), [], { shell: true, windowsHide: true, env, stdio: "pipe" }) :
       spawn(executable, command.args, { windowsHide: true, env, stdio: "pipe" });
-    const baseEnv = adapterEnvironment(config.pcAccess ?? false, provider, config.assistantPrompt !== "off");
+    const baseEnv = adapterEnvironment(pcAccess, provider, config.assistantPrompt !== "off");
     const idleMs = idleSecondsFor(provider, config.idleSeconds) * 1000;
-    const start = (child: ChildProcessWithoutNullStreams, initTimeout: number, attach?: (adapter: Adapter) => void) => Adapter.handshake(provider, child, hooks, signal, idleMs, initTimeout, started, attach);
+    const start = (child: ChildProcessWithoutNullStreams, initTimeout: number, attach?: (adapter: Adapter) => void) => Adapter.handshake(provider, pcAccess, child, hooks, signal, idleMs, initTimeout, started, attach);
 
     // PyInstaller one-file adapter: reuse an unpacked copy, or unpack into a private TEMP we can harvest or delete.
     let key: string | undefined;
@@ -126,9 +127,9 @@ export class Adapter {
     return adapter;
   }
 
-  private static async handshake(provider: ProviderId, child: ChildProcessWithoutNullStreams, hooks: ConstructorParameters<typeof Adapter>[2],
+  private static async handshake(provider: ProviderId, pcAccess: boolean, child: ChildProcessWithoutNullStreams, hooks: ConstructorParameters<typeof Adapter>[2],
     signal: AbortSignal, idleMs: number, initTimeout: number, started: number, attach?: (adapter: Adapter) => void): Promise<Adapter> {
-    const adapter = new Adapter(provider, child, hooks);
+    const adapter = new Adapter(provider, child, hooks, pcAccess);
     attach?.(adapter);
     adapter.idleMs = idleMs;
     const abort = () => adapter.close(new Error("Helper disconnected"));

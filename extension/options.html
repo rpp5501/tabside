@@ -29,7 +29,7 @@
           <input type="checkbox" id="pcAccess" name="pcAccess" class="checkbox-input">
           <div class="setting-content">
             <label for="pcAccess" class="setting-label">Allow the AI to use files and run commands on this computer (not recommended)</label>
-            <p class="setting-hint">Allows agents with shell/file access to execute local commands outside the browser.</p>
+            <p class="setting-hint">Allows agents with shell/file access to execute local commands outside the browser. ChatGPT follows a change from your next message; other providers follow it in new chats.</p>
           </div>
         </div>
       </section>
@@ -47,6 +47,14 @@
             <option value="15m">15 minutes</option>
             <option value="always">Always</option>
           </select>
+        </div>
+
+        <div class="setting-item setting-checkbox">
+          <input type="checkbox" id="focusSections" name="focusSections" class="checkbox-input">
+          <div class="setting-content">
+            <label for="focusSections" class="setting-label">Send only the asked section of a PDF for narrow questions</label>
+            <p class="setting-hint">For questions like "summarize 7.1", only that section goes to the AI, which is faster and uses fewer tokens. The chat says what was sent and offers the whole document.</p>
+          </div>
         </div>
       </section>
 

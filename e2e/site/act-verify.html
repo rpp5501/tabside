@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Act Verify Page</title>
+<style>
+  body{font:16px/1.5 Arial,sans-serif;margin:0;padding:2rem}
+  [hidden]{display:none!important}
+  label{display:block;margin-top:1rem}
+  input{display:block;width:320px;padding:.5rem}
+  button{margin:.5rem .5rem 0 0;padding:.4rem .8rem}
+  #big-form button{padding:.2rem .4rem;font-size:12px}
+  #cookie-overlay{position:fixed;inset:0;z-index:1000;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center}
+  #cookie-overlay .card{background:#fff;padding:1.5rem;border-radius:8px;max-width:360px;box-shadow:0 8px 30px rgba(0,0,0,.25)}
+</style></head>
+<body>
+<h1>Act Verify</h1>
+<p>Covered clicks: <span id="covered-clicks">0</span>.</p>
+<button type="button" id="covered">Covered action</button>
+<button type="button" id="menu-btn" aria-expanded="false" aria-controls="menu-panel">Menu</button>
+<div id="menu-panel" hidden>Menu item</div>
+<button type="button" id="inert">Inert button</button>
+<label for="note">Note</label>
+<input id="note" type="text">
+<form id="order-form" action="/site/alpha.html">
+<label for="coupon">Coupon code</label><input id="coupon">
+<label for="email">Email</label><input id="email" required>
+<button id="place-order">Place order</button>
+</form>
+<p><a id="nav-link" href="/site/alpha.html?token=secret-query">Go to alpha</a></p>
+
+<div id="cookie-overlay" role="dialog" aria-label="Cookie consent">
+  <div class="card">
+    <p>We use cookies to keep things running.</p>
+    <button type="button" id="dismiss-cookie">Close</button>
+  </div>
+</div>
+
+<form id="big-form" aria-label="Bulk items"></form>
+<footer>
+  <button type="button" id="apply-coupon-footer">Apply coupon</button>
+</footer>
+
+<script>
+const form = document.getElementById("big-form");
+for (let i = 1; i <= 700; i++) {
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.id = `item-${i}`;
+  btn.textContent = i === 650 ? "Apply coupon" : `Item ${i}`;
+  form.appendChild(btn);
+}
+document.getElementById("covered").addEventListener("click", () => {
+  const el = document.getElementById("covered-clicks");
+  el.textContent = String(Number(el.textContent) + 1);
+});
+document.getElementById("dismiss-cookie").addEventListener("click", () => {
+  document.getElementById("cookie-overlay").hidden = true;
+});
+document.getElementById("menu-btn").addEventListener("click", (e) => {
+  const btn = e.currentTarget;
+  const open = btn.getAttribute("aria-expanded") !== "true";
+  btn.setAttribute("aria-expanded", String(open));
+  document.getElementById("menu-panel").hidden = !open;
+});
+</script></body></html>

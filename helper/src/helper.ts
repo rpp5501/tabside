@@ -4,12 +4,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ContentBlock, McpServer, NewSessionRequest, RequestPermissionRequest, RequestPermissionResponse, ResumeSessionResponse, LoadSessionResponse, SessionConfigOption, SessionNotification } from "@agentclientprotocol/sdk";
-import { ACTION_TOOLS, AGENT_MODES, PROTOCOL_VERSION, type AgentMode, type ConfigOption, type PanelToHelper, type HelperToPanel, type ProviderId, type SignInState, type Attachment } from "../../shared/protocol.js";
+import { ACTION_TOOLS, AGENT_MODES, PROTOCOL_VERSION, type AgentMode, type ComparisonSource, type ConfigOption, type PanelToHelper, type HelperToPanel, type ProviderId, type SignInState, type Attachment } from "../../shared/protocol.js";
 import type { Adapter } from "./acp.js";
 import type { BrowserBridge } from "./browser-mcp.js";
 import { contextBudget, loadConfig, PROVIDER_IDS, providerStatuses, type Config } from "./providers.js";
-import { buildDocumentContext, buildPageImageBlocks, buildWholeDocument, MAX_PAGE_IMAGES } from "./docs/context.js";
-import { since, timing } from "./timing.js";
+import { buildDocumentContext, buildFocusedDocument, buildPageImageBlocks, buildWholeDocument, focusCoverageKey, MAX_PAGE_IMAGES, selectFocusedRange, type FocusedRange } from "./docs/context.js";
+import { allocateSourceBudget } from "./docs/source-budget.js";
+import { isValidTraceId, since, timing, traceTiming } from "./timing.js";
 import { GeminiPreparation } from "./prepare-gemini.js";
 import { GUIDE } from "./guide.js";
 
@@ -23,6 +24,14 @@ const guided = (adapter: Adapter, guide: GuideMode) => guide === "off" || adapte
 // Replacing drops Claude Code's tool guidance, so only without PC access, where it has no tools to guide.
 const guideMode = (config: Config, pcAccess: boolean): GuideMode => config.assistantPrompt === "replace" && pcAccess ? "append" : config.assistantPrompt;
 
+interface TurnTrace {
+  id: string;
+  provider: ProviderId | "unknown";
+  receivedAt: number;
+  firstWordsLogged: boolean;
+  done: boolean;
+}
+
 interface Session {
   adapter: Adapter;
   remoteId: string;
@@ -34,11 +43,15 @@ interface Session {
   restoring?: Promise<void>;
   titles: Map<string, string>;
   options: ConfigOption[];
-  documentCitationSent?: boolean;
-  sentContext?: Map<string, string>; // source key -> content hash already sent in this chat
+  documentCitationSent?: never; // kept out of Session; citation state lives in sentContext ("citation") so staging/invalidation move together
+  sentContext?: Map<string, string>; // source key -> confirmed coverage/hash already sent in this chat
+  sentContextKey?: string; // provider:remoteId that sentContext belongs to
+  historyGapReason?: "missing" | "corrupt"; // one-time handoff cleared only after end_turn
+  turnAbort?: AbortController; // cancels pre-dispatch waits without aborting shared conversions
   pcAccess: boolean;
   guide: GuideMode; // fixed for the session: Claude fingerprints its system prompt on resume
   promptStarted?: number; // set until the first reply text, for the timing log
+  turnTrace?: TurnTrace; // set only when the current prompt opted into tracing
   saved?: boolean; // a turn finished, so the agent has stored the chat (Codex keeps nothing before that)
   messageId?: string; // of the last reply text in this turn
 }
@@ -51,8 +64,10 @@ const LEAN_DISALLOWED_TOOLS = [
   "Glob", "Grep", "EnterWorktree", "ExitWorktree",
 ];
 
-function configOptions(options: SessionConfigOption[] | null | undefined): ConfigOption[] {
-  return (options ?? []).filter(o => o.type === "select").map(o => ({
+function configOptions(session: Session, options: SessionConfigOption[] | null | undefined): ConfigOption[] {
+  // Codex's "Mode" is its sandbox preset: without PC access it is not offered, or the panel's saved choice would lift the lockdown.
+  const locked = session.adapter.provider === "codex" && !session.pcAccess;
+  return (options ?? []).filter(o => !(locked && o.category === "mode")).filter(o => o.type === "select").map(o => ({
     id: o.id, name: o.name, ...(o.category != null ? { category: o.category } : {}), currentValue: o.currentValue,
     options: o.options.flatMap(value => "options" in value ? value.options : [value]).map(({ value, name }) => ({ value, name })),
   }));
@@ -78,7 +93,9 @@ function attachmentBlocks(attachments: unknown, adapter: Adapter): ContentBlock[
     if (bytes > 20 * 1024 * 1024) throw new Error(`Attachment ${a.name} exceeds 20 MB; attach a smaller file.`);
     if (a.kind === "image") {
       if (!adapter.promptCapabilities.image) throw new Error(`${adapter.provider} does not accept images`);
-      return { type: "image", mimeType: a.mimeType, data: a.data };
+      // Only openai-acp reads the tag (its opt-in pruning of superseded automatic captures); the CLI adapters get plain images.
+      const auto = typeof a.auto === "string" && /^[\w:.-]{1,64}$/.test(a.auto) && (adapter.provider === "nvidia" || adapter.provider === "openrouter") ? a.auto : undefined;
+      return { type: "image", mimeType: a.mimeType, data: a.data, ...(auto ? { _meta: { aispAuto: auto } } : {}) };
     }
     if (!adapter.promptCapabilities.embeddedContext) throw new Error(`${adapter.provider} does not accept embedded files`);
     return { type: "resource", resource: {
@@ -177,7 +194,84 @@ function validateMessage(value: unknown): asserts value is PanelToHelper {
   }
   if (!valid) throw new Error("Invalid panel message; check its type and required fields.");
   if (m.requestId !== undefined && !string("requestId")) throw new Error("Invalid requestId; expected a nonempty string.");
+  if (m.type === "prompt" && m.traceId !== undefined && !isValidTraceId(m.traceId)) {
+    throw new Error("Invalid traceId; expected 1-64 characters matching [A-Za-z0-9_-].");
+  }
 }
+
+// Per turn, after the cached context, so the guide prefix stays the same for every question.
+const UI_HELP_NOTE = "This question asks where something is, or how to do something, in an app's or website's interface. Answer docs-first: " +
+  "if you can search or fetch the web, look up the product's official documentation or help pages (its own domain) and use any screenshot or page text attached here at the same time. " +
+  "Give the steps, then say which come from the official docs (link them) and which you can see on the screen; if they disagree, say so and prefer what is on the screen for this user's version. " +
+  "With neither docs nor a screenshot, say the steps are from general knowledge and may differ in their version. Do not turn on or ask for desktop access or screen sharing yourself; the user can attach a screenshot if one would help.\n\n";
+const CITATION_INSTRUCTION = 'Cite as [p. N] using the physical page number N from the markers (you may add the printed page after, e.g. "[p. 153] (printed 131)").\n\n';
+const NEGATED_COMPARE = /\b(?:do not|don't|dont|without|no need to|avoid|should not|must not)\s+compar(?:e|ing)\b/i;
+const COMPARISON_PROMPT = /^\s*(?:please\s+|could you\s+|can you\s+|help me\s+)?compar(?:e|ison)\b|\bcompare\b|\bcomparison\s+(?:of|between|across|table)\b|\bcontrast\s+(?:these|them|both|each|the\s+(?:tabs|pages|sources|docs|documents|pdfs|options|plans|terms|policies))\b|\b(?:side[- ]by[- ]side|differences?\s+between|similarities?\s+and\s+differences?|versus|vs\.?)\b|\bhow\s+(?:do|does|are)\b[^.?!\n]{0,60}\b(?:differ|compare|similar|stack\s+up)\b|\bwhich\s+(?:one|tab|page|option|plan|source|doc|document|policy|offer)\s+is\s+(?:better|best|cheaper|faster|more\s+useful|preferable)\b/i;
+const isComparisonTabId = (tabId: number) => Number.isSafeInteger(tabId) && tabId >= 0;
+const comparisonLabel = (key: string | undefined, title: string) => key ? `${key} (${JSON.stringify(title)})` : JSON.stringify(title);
+
+export function isComparisonPrompt(text: string): boolean {
+  return !NEGATED_COMPARE.test(text) && COMPARISON_PROMPT.test(text);
+}
+
+export function trustedComparisonUrl(raw: unknown): string | undefined {
+  if (typeof raw !== "string") return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed || /[\u0000-\u001f\u007f]/.test(trimmed)) return undefined;
+  if (/^https?:\/\/[^/?#]*@/i.test(trimmed)) return undefined;
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return undefined;
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return undefined;
+  if (parsed.username || parsed.password) return undefined;
+  return parsed.href;
+}
+
+function buildComparisonInstruction(webKeys: string[], pdfCount: number, multiPdfRulesHere: boolean): string {
+  const parts = ["Compare in a table."];
+  if (webKeys.length) {
+    parts.push(`Cite web cells as [w-<tabId>: short verbatim phrase] (exact substring, no ellipsis/paraphrase) for ${webKeys.join(", ")}.`);
+  }
+  if (pdfCount > 0) {
+    const pdfHint = pdfCount === 1 ? "[p. N]" : multiPdfRulesHere ? "the multi-PDF rules above" : "the earlier multi-PDF alias rules";
+    parts.push(`Keep PDF citations (${pdfHint}).`);
+  }
+  parts.push("Mark unreadable/omitted sources unavailable, missing facts unstated; do not guess.");
+  parts.push(`For partial/unchanged ${webKeys.length ? "tabs" : "sources"}, cite only text already shown.`);
+  return `${parts.join(" ")}\n\n`;
+}
+type PageText = { text: string; title?: string | null; url?: string | null; truncated?: boolean; totalChars?: number };
+const safeSlice = (text: string, n: number) => {
+  if (n <= 0) return "";
+  if (n < text.length) {
+    const c = text.charCodeAt(n - 1);
+    if (c >= 0xd800 && c <= 0xdbff) n--;
+  }
+  return text.slice(0, n);
+};
+const formatTab = (tabId: number, page: PageText, text: string) => {
+  const isPartial = text.length < page.text.length || Boolean(page.truncated);
+  const knownTotal = typeof page.totalChars === "number" && page.totalChars >= page.text.length ? page.totalChars : (!page.truncated ? page.text.length : undefined);
+  const more = knownTotal !== undefined && text.length < knownTotal
+    ? `\n[Included the first ${text.length} of ${knownTotal} characters; get_page_text has the rest.]`
+    : isPartial ? "\n[Truncated; get_page_text has the rest.]" : "";
+  return { text: `<page tabId="${tabId}" title=${JSON.stringify(page.title ?? "")} url=${JSON.stringify(page.url ?? "")}>\n${text}${more}\n</page>`, isPartial };
+};
+const fitTabText = (tabId: number, page: PageText, cap: number) => {
+  if (formatTab(tabId, page, page.text).text.length <= cap) return page.text;
+  let n = Math.max(0, cap - formatTab(tabId, page, "").text.length);
+  let text = safeSlice(page.text, n);
+  for (let i = 0; i < 4 && text; i++) {
+    const over = formatTab(tabId, page, text).text.length - cap;
+    if (over <= 0) break;
+    n = Math.max(0, text.length - over);
+    text = safeSlice(page.text, n);
+  }
+  return formatTab(tabId, page, text).text.length <= cap ? text : "";
+};
 
 export class Helper {
   private deltas = new Map<string, { message: Extract<HelperToPanel, { type: "text_delta" | "thought_delta" }>; bytes: number; timer?: NodeJS.Timeout }>();
@@ -194,6 +288,7 @@ export class Helper {
   private active = new Map<ProviderId, number>();
   private idleTimers = new Map<Adapter, NodeJS.Timeout>();
   private stopping = new Set<Adapter>();
+  private retired = new Set<Adapter>(); // Codex adapters started under the other PC access setting, finishing a running turn
   private runtimePcAccess?: boolean;
   private autoAllowReadTools = true;
   private externalMcp = false;
@@ -269,6 +364,7 @@ export class Helper {
     let sessionId: string | undefined;
     let provider: ProviderId | undefined;
     let isPrompt = false;
+    let turnTrace: TurnTrace | undefined;
     let operation: "new_session" | "resume_session" | "sign_in" | "prewarm" | "close_session" | undefined;
     let operationProvider: ProviderId | undefined;
     let operationSessionId: string | undefined;
@@ -287,11 +383,22 @@ export class Helper {
       provider = value.type === "new_session" || value.type === "sign_in" || value.type === "resume_session" ? value.provider :
         target ? this.sessions.get(target)?.adapter.provider : value.type === "prewarm" ? value.provider : undefined;
       if (provider) this.active.set(provider, (this.active.get(provider) ?? 0) + 1);
+      if (value.type === "prompt" && value.traceId !== undefined) {
+        turnTrace = {
+          id: value.traceId,
+          provider: provider ?? "unknown",
+          receivedAt: performance.now(),
+          firstWordsLogged: false,
+          done: false,
+        };
+        traceTiming(turnTrace.id, "receive", { provider: turnTrace.provider, dtMs: 0 });
+      }
       switch (value.type) {
         case "hello": this.send({ type: "hello_ack", version: PROTOCOL_VERSION, helperPath: fileURLToPath(new URL("./index.js", import.meta.url)) }); timing(`helper ready ${Math.round(process.uptime() * 1000)}ms after process start`); break;
         case "list_providers": await this.providers(); break;
         case "settings": {
           this.runtimePcAccess = value.pcAccess;
+          void this.adapters.get("codex")?.then(adapter => { if (this.stale(adapter)) this.retire(adapter); }, () => {});
           this.autoAllowReadTools = value.autoAllowReadTools;
           this.agentMode = value.agentMode ?? "guide";
           if (this.bridge) this.bridge.mode = this.agentMode;
@@ -312,12 +419,13 @@ export class Helper {
           else if (this.states.get("claude") === "signed_out") this.send({ type: "error", ...correlation, message: "Sign in with the installed Claude Code CLI, then start a new session." });
           await this.providers(); break;
         }
-        case "prompt": await this.prompt(value); break;
+        case "prompt": await this.prompt(value, turnTrace); break;
         case "upload_part": this.storeUploadPart(value); break;
         case "set_config": await this.setConfig(value); break;
         case "cancel": {
           const session = this.session(value.sessionId);
           session.cancelled = true;
+          session.turnAbort?.abort();
           this.cancelPending(value.sessionId);
           if (!session.suspended) await session.adapter.connection.agent.notify("session/cancel", { sessionId: session.remoteId }); break;
         }
@@ -333,13 +441,20 @@ export class Helper {
       }
     } catch (error) {
       this.send({ type: "error", ...correlation, ...(sessionId ? { sessionId } : {}), message: (error as Error).message || "Adapter failed; start a new session." });
-      if (isPrompt && sessionId && !this.sessions.has(sessionId)) this.send({ type: "turn_done", sessionId, stopReason: "error" });
+      if (turnTrace && !turnTrace.done) {
+        const existing = sessionId ? this.sessions.get(sessionId) : undefined;
+        this.finishTurnTrace(turnTrace, existing?.busy && !existing.closing ? "busy" : "error", turnTrace.provider);
+      }
+      if (isPrompt && sessionId && !this.sessions.has(sessionId)) {
+        this.send({ type: "turn_done", sessionId, stopReason: "error", ...(turnTrace ? { traceId: turnTrace.id } : {}) });
+      }
     }
     finally {
       if (--this.foreground === 0) this.preparation.resume();
       if (provider) {
         this.active.set(provider, (this.active.get(provider) ?? 1) - 1);
         void this.adapters.get(provider)?.then(adapter => this.scheduleIdle(adapter), () => {});
+        for (const adapter of this.retired) this.scheduleIdle(adapter);
       }
       if (operation) this.send({ type: "operation_done", operation, ...correlation,
         ...(operationProvider ? { provider: operationProvider } : {}),
@@ -355,10 +470,32 @@ export class Helper {
     return session;
   }
 
-  private adapter(provider: ProviderId): Promise<Adapter> {
+  // Codex reads its sandbox and shell settings once, when its adapter starts, and all its chats share that process. So a
+  // change of the PC access switch replaces the adapter: open chats move to the new one with their next message, and an
+  // answer already running finishes on the old one (permission() refuses its commands once access is off).
+  private stale(adapter: Adapter): boolean {
+    return this.retired.has(adapter) || adapter.provider === "codex" && this.runtimePcAccess !== undefined && adapter.pcAccess === !this.runtimePcAccess;
+  }
+
+  private retire(adapter: Adapter): void {
+    if (adapter.connection.signal.aborted) return;
+    this.retired.add(adapter);
+    this.scheduleIdle(adapter);
+  }
+
+  private async adapter(provider: ProviderId): Promise<Adapter> {
+    const pending = this.launch(provider), adapter = await pending;
+    if (!this.stale(adapter)) return adapter;
+    if (this.adapters.get(provider) === pending) this.adapters.delete(provider);
+    this.retire(adapter);
+    return this.adapter(provider);
+  }
+
+  private launch(provider: ProviderId): Promise<Adapter> {
     let pending = this.adapters.get(provider);
     if (!pending) {
       let launched: Adapter | undefined;
+      const pcAccess = this.runtimePcAccess;
       pending = import("./acp.js").then(({ Adapter }) => Adapter.launch(provider, {
         update: params => this.update(provider, params),
         permission: params => this.permission(provider, params),
@@ -367,7 +504,7 @@ export class Helper {
           if (correlation) this.send({ type: "sign_in_required", provider, ...correlation, url });
         },
         dead: () => {
-          if (launched) { clearTimeout(this.idleTimers.get(launched)); this.idleTimers.delete(launched); }
+          if (launched) { clearTimeout(this.idleTimers.get(launched)); this.idleTimers.delete(launched); this.retired.delete(launched); }
           if (this.adapters.get(provider) === pending) { this.adapters.delete(provider); this.states.set(provider, "unknown"); }
           for (const [id, session] of this.sessions) if (session.adapter === launched && !session.suspended) {
             this.cancelPending(id, true); this.sessions.delete(id);
@@ -375,7 +512,7 @@ export class Helper {
             if (!this.closing && !session.busy) this.send({ type: "error", sessionId: id, message: `${provider} adapter disconnected; start a new session.` });
           }
         },
-      }, this.lifetime.signal)).then(adapter => { launched = adapter; this.scheduleIdle(adapter); return adapter; });
+      }, this.lifetime.signal, pcAccess)).then(adapter => { launched = adapter; this.scheduleIdle(adapter); return adapter; });
       this.adapters.set(provider, pending);
       void pending.catch(() => { if (this.adapters.get(provider) === pending) this.adapters.delete(provider); });
     }
@@ -384,24 +521,27 @@ export class Helper {
 
   private scheduleIdle(adapter: Adapter): void {
     clearTimeout(this.idleTimers.get(adapter)); this.idleTimers.delete(adapter);
+    const retired = this.retired.has(adapter);
+    const resumable = adapter.capabilities.loadSession || adapter.capabilities.sessionCapabilities?.resume != null;
     const protectedAdapter = () => this.closing || adapter.connection.signal.aborted || adapter.authenticating ||
       (this.active.get(adapter.provider) ?? 0) > 0 ||
-      ((!adapter.capabilities.loadSession && adapter.capabilities.sessionCapabilities?.resume == null) &&
+      (!retired && !resumable &&
         [...this.sessions.values()].some(s => s.adapter === adapter)) ||
       [...this.sessions.values()].some(s => s.adapter === adapter && s.busy) ||
       [...this.permissions.values()].some(p => this.sessions.get(p.sessionId)?.adapter === adapter);
-    if (!adapter.idleMs || protectedAdapter()) return;
+    if ((!adapter.idleMs && !retired) || protectedAdapter()) return;
     const timer = setTimeout(() => {
       this.idleTimers.delete(adapter);
       if (protectedAdapter()) return;
-      for (const [id, session] of this.sessions) if (session.adapter === adapter) {
+      // A chat that cannot be resumed is left to dead(), which tells the user it ended.
+      if (resumable) for (const [id, session] of this.sessions) if (session.adapter === adapter) {
         session.suspended = true; this.cancelPending(id);
       }
-      this.adapters.delete(adapter.provider);
+      if (!retired) this.adapters.delete(adapter.provider); // dead() clears a retired one, unless its replacement is there
       this.stopping.add(adapter);
       void adapter.stopped.then(() => this.stopping.delete(adapter));
       adapter.close();
-    }, adapter.idleMs);
+    }, retired ? 0 : adapter.idleMs);
     timer.unref(); this.idleTimers.set(adapter, timer);
   }
 
@@ -413,13 +553,46 @@ export class Helper {
     }];
   }
 
+  private contextKey(session: Session): string {
+    return `${session.adapter.provider}:${session.remoteId}`;
+  }
+
+  private clearDeliveryState(session: Session): void {
+    this.sentByRemote.delete(this.contextKey(session));
+    session.sentContext = undefined;
+    session.sentContextKey = undefined;
+  }
+
+  private applyResumeMeta(id: string, session: Session, reply: unknown): void {
+    if (typeof reply !== "object" || reply === null || !("_meta" in reply)) return;
+    const meta = reply._meta;
+    if (typeof meta !== "object" || meta === null || !("historyLost" in meta) || meta.historyLost !== true) return;
+    const reason = "reason" in meta && meta.reason === "corrupt" ? "corrupt" : "missing";
+    this.clearDeliveryState(session);
+    session.saved = false;
+    session.historyGapReason = reason;
+    this.send({
+      type: "error",
+      sessionId: id,
+      message: reason === "corrupt"
+        ? "Earlier chat history could not be read; continuing without earlier turns."
+        : "Earlier chat history could not be found; continuing without earlier turns.",
+    });
+  }
+
+  private suspendStale(session: Session): void {
+    if (!session.busy && this.stale(session.adapter)) session.suspended = true;
+  }
+
   private async resume(id: string, session: Session): Promise<void> {
+    this.suspendStale(session);
     if (!session.suspended) return;
     if (!session.restoring) session.restoring = (async () => {
       const previous = session.options;
       try {
         if (session.adapter.connection.signal.aborted) await session.adapter.stopped;
         const adapter = await this.adapter(session.adapter.provider);
+        if (adapter.provider === "codex") session.pcAccess = adapter.pcAccess;
         const request = {
           sessionId: session.remoteId, cwd: session.cwd, mcpServers: this.mcpServers(id, adapter), ...systemPrompt(adapter, session.guide),
           ...(!session.pcAccess && session.adapter.provider === "claude" ? {
@@ -430,6 +603,7 @@ export class Helper {
             } } },
           } : {}),
         };
+        const previousKey = this.contextKey(session);
         session.adapter = adapter;
         const started = performance.now();
         const reply = await (adapter.capabilities.sessionCapabilities?.resume != null ?
@@ -438,14 +612,22 @@ export class Helper {
           if (session.saved) throw error;
           return this.restart(id, session, request, previous); // nothing stored yet ("no rollout found"), so nothing to lose
         });
-        if (this.closing || adapter.connection.signal.aborted) throw new Error("Adapter disconnected");
+        if (this.closing || session.closing || this.sessions.get(id) !== session) return;
+        if (adapter.connection.signal.aborted) throw new Error("Adapter disconnected");
+        if (this.contextKey(session) !== previousKey) {
+          this.sentByRemote.delete(previousKey);
+          session.sentContext = undefined;
+          session.sentContextKey = undefined;
+        }
         timing(`${adapter.provider} wake suspended session ${since(started)}`);
         session.suspended = false;
-        if (reply.configOptions != null) session.options = configOptions(reply.configOptions);
+        if (reply.configOptions != null) session.options = configOptions(session, reply.configOptions);
         if (JSON.stringify(session.options) !== JSON.stringify(previous)) {
           this.send({ type: "session_config", sessionId: id, options: session.options });
         }
+        this.applyResumeMeta(id, session, reply);
       } catch (error) {
+        if (this.closing || session.closing || this.sessions.get(id) !== session) return;
         session.options = previous;
         throw new Error(`Could not resume ${session.adapter.provider} chat: ${(error as Error).message}. Start a new chat.`);
       }
@@ -458,11 +640,17 @@ export class Helper {
     const { sessionId: _, ...fresh } = request;
     const agent = session.adapter.connection.agent;
     const reply = await agent.request<{ sessionId: string; configOptions?: SessionConfigOption[] | null }>("session/new", fresh);
+    if (this.closing || session.closing || this.sessions.get(id) !== session) return { configOptions: reply.configOptions };
+    const oldKey = this.contextKey(session);
     session.remoteId = reply.sessionId;
+    this.sentByRemote.delete(oldKey);
     session.sentContext = undefined; // the new agent session has seen none of the pages
+    session.sentContextKey = undefined;
+    session.saved = false;
+    session.historyGapReason = undefined;
     let raw = reply.configOptions;
     for (const old of previous) {
-      const now = configOptions(raw).find(o => o.id === old.id);
+      const now = configOptions(session, raw).find(o => o.id === old.id);
       if (now && now.currentValue !== old.currentValue && now.options.some(o => o.value === old.currentValue)) {
         raw = (await agent.request<{ configOptions?: SessionConfigOption[] | null }>("session/set_config_option", { sessionId: session.remoteId, configId: old.id, value: old.currentValue })).configOptions ?? raw;
       }
@@ -497,7 +685,7 @@ export class Helper {
       timing(`${provider} session/new ${since(started)} (since request ${since(requested)})`);
       session.remoteId = reply.sessionId;
       this.states.set(provider, "signed_in");
-      session.options = configOptions(reply.configOptions);
+      session.options = configOptions(session, reply.configOptions);
       this.send({ type: "session_started", ...correlation, sessionId: id, provider, promptCapabilities: adapter.promptCapabilities, remoteSessionId: session.remoteId });
       this.send({ type: "session_config", sessionId: id, options: session.options });
     } catch (error) {
@@ -519,6 +707,10 @@ export class Helper {
       if (existing) {
         const [sessionId, session] = existing;
         await this.resume(sessionId, session);
+        if (session.sentContextKey !== this.contextKey(session)) {
+          session.sentContext = undefined;
+          session.sentContextKey = undefined;
+        }
         this.states.set(provider, "signed_in");
         this.send({ type: "session_started", ...correlation, sessionId, provider, promptCapabilities: session.adapter.promptCapabilities, remoteSessionId });
         this.send({ type: "session_config", sessionId, options: session.options });
@@ -530,6 +722,7 @@ export class Helper {
       createdCwd = cwd;
       const config = await loadConfig();
       const pcAccess = this.runtimePcAccess !== undefined ? this.runtimePcAccess : (config.pcAccess ?? false);
+      const priorSent = this.sentByRemote.get(key);
       const session: Session = {
         adapter,
         remoteId: remoteSessionId,
@@ -542,7 +735,8 @@ export class Helper {
         pcAccess,
         guide: guideMode(config, pcAccess),
         saved: true,
-        sentContext: this.sentByRemote.get(key),
+        sentContext: priorSent ? new Map(priorSent) : undefined,
+        sentContextKey: priorSent ? key : undefined,
       };
       this.sessions.set(id, session);
       const request = {
@@ -559,12 +753,15 @@ export class Helper {
         ? await adapter.connection.agent.request<ResumeSessionResponse>("session/resume", request)
         : await adapter.connection.agent.request<LoadSessionResponse>("session/load", request);
       if (this.closing || adapter.connection.signal.aborted) throw new Error("Adapter disconnected; start a new session.");
+      if (session.closing || this.sessions.get(id) !== session) return;
       session.suspended = false;
       this.states.set(provider, "signed_in");
-      if (reply.configOptions != null) session.options = configOptions(reply.configOptions);
+      if (reply.configOptions != null) session.options = configOptions(session, reply.configOptions);
       this.send({ type: "session_started", ...correlation, sessionId: id, provider, promptCapabilities: adapter.promptCapabilities, remoteSessionId });
       this.send({ type: "session_config", sessionId: id, options: session.options });
+      this.applyResumeMeta(id, session, reply);
     } catch {
+      const closedByCaller = !!(id && !this.sessions.has(id) && !this.closing);
       if (id) {
         this.sessions.delete(id);
         this.cancelPending(id, true);
@@ -572,7 +769,7 @@ export class Helper {
       if (createdCwd) {
         await rm(createdCwd, { recursive: true, force: true }).catch(() => {});
       }
-      this.send({ type: "error", ...correlation, message: "could not reopen this chat; start a new one" });
+      if (!closedByCaller) this.send({ type: "error", ...correlation, message: "could not reopen this chat; start a new one" });
     } finally { this.resumingRemotes.delete(key); }
   }
 
@@ -587,7 +784,7 @@ export class Helper {
       const reply = await session.adapter.connection.agent.request("session/set_config_option", {
         sessionId: session.remoteId, configId: msg.optionId, value: msg.value,
       });
-      session.options = configOptions(reply.configOptions);
+      session.options = configOptions(session, reply.configOptions);
       timing(`${session.adapter.provider} set ${msg.optionId}=${msg.value} ${since(started)}`);
     } catch (error) {
       this.send({ type: "error", sessionId: msg.sessionId, message: `Could not change ${msg.optionId} for ${session.adapter.provider}: ${(error as Error).message}. Choose an available value and try again.` });
@@ -611,14 +808,17 @@ export class Helper {
     const session = this.sessions.get(id);
     if (!session || session.closing) return;
     session.cancelled = true;
+    session.turnAbort?.abort();
     // A running turn keeps the session until the agent answers session/prompt: chunks it already sent arrive first,
     // and prompt()'s finally then removes the session. Otherwise remove it now.
     const draining = session.busy && !session.suspended;
     if (draining) session.closing = true; else this.sessions.delete(id);
-    if (session.saved && !session.busy && session.sentContext?.size) { // a cancelled turn may not be in the agent's history
-      const key = `${session.adapter.provider}:${session.remoteId}`;
-      this.sentByRemote.delete(key); this.sentByRemote.set(key, session.sentContext);
+    const key = this.contextKey(session);
+    if (session.saved && !session.busy && session.sentContext?.size && session.sentContextKey === key) { // a cancelled turn may not be in the agent's history
+      this.sentByRemote.delete(key); this.sentByRemote.set(key, new Map(session.sentContext));
       if (this.sentByRemote.size > 50) this.sentByRemote.delete(this.sentByRemote.keys().next().value!);
+    } else if (!session.saved) {
+      this.sentByRemote.delete(key);
     }
     this.cancelPending(id, true);
     // Without this the agent's process for the chat (Claude: a CLI, ~300 MB) lives until the adapter idles out.
@@ -629,7 +829,11 @@ export class Helper {
       await session.adapter.connection.agent.request("session/close", { sessionId: session.remoteId }).catch(() => {});
     }
     if (draining) return; // prompt() sends turn_done and cleans up
-    if (session.busy) this.send({ type: "turn_done", sessionId: id, stopReason: "cancelled" });
+    if (session.busy) {
+      const stopTrace = session.turnTrace;
+      this.finishTurnTrace(stopTrace, "cancelled", session.adapter.provider);
+      this.send({ type: "turn_done", sessionId: id, stopReason: "cancelled", ...(stopTrace ? { traceId: stopTrace.id } : {}) });
+    }
     await rm(session.cwd, { recursive: true, force: true }).catch(() => {});
   }
 
@@ -661,17 +865,50 @@ export class Helper {
     return (await this.browserBridge()).getDocEngine().getOrConvert(bytes, title);
   }
 
-  private async prompt(msg: Extract<PanelToHelper, { type: "prompt" }>): Promise<void> {
+  private finishTurnTrace(trace: TurnTrace | undefined, stopReason: string, provider?: ProviderId | "unknown"): void {
+    if (!trace || trace.done) return;
+    trace.done = true;
+    traceTiming(trace.id, "done", {
+      provider: provider ?? trace.provider,
+      dtMs: performance.now() - trace.receivedAt,
+      stopReason,
+    });
+  }
+
+  private awaitOrCancel<T>(work: Promise<T>, signal: AbortSignal): Promise<T | undefined> {
+    if (signal.aborted) { void work.catch(() => {}); return Promise.resolve(undefined); }
+    return new Promise((resolve, reject) => {
+      const onAbort = () => { void work.catch(() => {}); resolve(undefined); };
+      signal.addEventListener("abort", onAbort, { once: true });
+      work.then(
+        value => { signal.removeEventListener("abort", onAbort); resolve(value); },
+        error => { signal.removeEventListener("abort", onAbort); if (signal.aborted) resolve(undefined); else reject(error); },
+      );
+    });
+  }
+
+  private async prompt(msg: Extract<PanelToHelper, { type: "prompt" }>, turnTrace?: TurnTrace): Promise<void> {
     const session = this.session(msg.sessionId);
     if (session.busy) throw new Error("A turn is already running; wait or press Stop.");
     const started = performance.now();
-    session.busy = true; session.cancelled = false; session.promptStarted = started; session.messageId = undefined;
+    const traceField = turnTrace ? { traceId: turnTrace.id } : {};
+    const turnAbort = new AbortController();
+    this.suspendStale(session);
+    session.busy = true; session.cancelled = false; session.turnAbort = turnAbort; session.promptStarted = started; session.messageId = undefined; session.turnTrace = turnTrace;
+    const finishCancelled = () => {
+      this.finishTurnTrace(turnTrace, "cancelled", session.adapter.provider);
+      if (this.sessions.get(msg.sessionId) === session) this.send({ type: "turn_done", sessionId: msg.sessionId, stopReason: "cancelled", ...traceField });
+    };
 
     let prompt: ContentBlock[] | undefined;
     try {
-      (await this.browserBridge()).attachTabs(msg.sessionId, msg.contextTabIds ?? []); // inside try: a failure must not leave the session busy
+      const bridge = await this.browserBridge();
+      if (session.cancelled) { finishCancelled(); return; }
+      bridge.attachTabs(msg.sessionId, msg.contextTabIds ?? []); // inside try: a failure must not leave the session busy
+      bridge.beginTurn(msg.sessionId); // loop detection counts repeats within one turn
       // Uploaded (chunked) attachments become ordinary ones: PDFs keep their bytes, text is trimmed to the context budget.
       const budget = contextBudget(await loadConfig(), session.adapter.provider);
+      if (session.cancelled) { finishCancelled(); return; }
       const rawAttachments = Array.isArray(msg.attachments) ? msg.attachments.map((a: any) => {
         if (!a || typeof a !== "object" || typeof a.uploadId !== "string") return a;
         const bytes = this.takeUpload(a.uploadId, String(a.name));
@@ -708,7 +945,9 @@ export class Helper {
           throw new Error("Invalid attachment; provide a name, MIME type and text or base64 data.");
         }
         if (bytes.length > MAX_ATTACHMENT_BYTES) throw new Error(`PDF attachment ${a.name} exceeds the 100 MB limit; attach a smaller file.`);
+        if (session.cancelled) return undefined;
         const doc = await this.preconvertDocument(bytes, a.name);
+        if (session.cancelled) return doc;
         const { metadata } = doc;
         this.send({
           type: "document_ready",
@@ -732,10 +971,11 @@ export class Helper {
       };
       const unreadablePdfs = new Set<number>();
       const pendingTabs = [...new Set(msg.contextTabIds ?? [])].map(async tabId => {
-        const page = this.bridge!.pageText(msg.sessionId, tabId).catch(() => undefined);
+        const page = this.bridge!.pageText(msg.sessionId, tabId, turnAbort.signal, budget).catch(() => undefined);
         try {
-          return { tabId, doc: await this.bridge!.getDocEngine().get(await this.bridge!.tabDocId(msg.sessionId, tabId)) };
+          return { tabId, doc: await this.bridge!.getDocEngine().get(await this.bridge!.tabDocId(msg.sessionId, tabId, turnAbort.signal)) };
         } catch (error) {
+          if (session.cancelled) return { tabId, doc: undefined, page: undefined };
           // A locked or damaged PDF is named by its tab title and gets plain advice; get_page_text cannot read it, so it keeps no tab hint.
           const advice = pdfReadAdvice(nameOf(tabId), error);
           if (advice) { unreadablePdfs.add(tabId); this.send({ type: "error", sessionId: msg.sessionId, message: advice }); }
@@ -744,63 +984,37 @@ export class Helper {
           return { tabId, doc: undefined, page: await page };
         }
       });
-      const [documents, tabDocuments] = await Promise.all([Promise.all(pendingDocuments), Promise.all(pendingTabs), this.resume(msg.sessionId, session)]);
-      if (session.cancelled) { this.send({ type: "turn_done", sessionId: msg.sessionId, stopReason: "cancelled" }); return; }
-      // One shared character budget per provider; what was already sent in this chat is replaced by a one-line note.
-      const sent = session.sentContext ??= new Map<string, string>(), newlySent: [string, string][] = [];
+      const prepared = await this.awaitOrCancel(
+        Promise.all([Promise.all(pendingDocuments), Promise.all(pendingTabs), this.resume(msg.sessionId, session)]),
+        turnAbort.signal,
+      );
+      if (!prepared || session.cancelled) { finishCancelled(); return; }
+      const [rawDocs, tabDocuments] = prepared;
+      const documents = rawDocs.filter((d): d is NonNullable<typeof d> => d !== undefined);
+      // One shared character budget per provider; stage delivery state until session/prompt confirms delivery.
+      let remaining = budget;
+      const contextKey = this.contextKey(session);
+      if (session.sentContextKey !== contextKey) {
+        session.sentContext = undefined;
+        session.sentContextKey = undefined;
+      }
+      const sent = session.sentContext ?? new Map<string, string>(), newlySent: [string, string][] = [];
       const hash = (text: string) => createHash("sha1").update(text).digest("hex");
       const chars = (bs: ContentBlock[]) => bs.reduce((n, b) => n + (b.type === "text" ? b.text.length : b.type === "resource" && "text" in b.resource ? b.resource.text.length : 0), 0);
-      let remaining = contextBudget(await loadConfig(), session.adapter.provider);
+      const blockChars = (bs: ContentBlock[]) => chars(bs) + Math.max(0, bs.length - 1);
       const pdfBlocks: ContentBlock[] = [], notes: string[] = [], cut: string[] = [], omitted: string[] = [];
       // A file and multiple tabs can name the same PDF: spend text/image budget once per document.
       const uniqueDocuments = new Map<string, (typeof documents)[number]>();
       for (const doc of [...documents, ...tabDocuments.flatMap(t => t.doc ? [t.doc] : [])]) {
         if (!uniqueDocuments.has(doc.metadata.docId)) uniqueDocuments.set(doc.metadata.docId, doc);
       }
-      for (const doc of uniqueDocuments.values()) {
-        const { docId, title } = doc.metadata, key = `doc:${docId}`;
-        if (sent.get(key) === docId) notes.push(`The document ${JSON.stringify(title)} (docId=${docId}) was sent earlier in this chat and has not changed.`);
-        else {
-          const whole = buildWholeDocument(doc, remaining);
-          const blocks = whole ? [whole] : buildDocumentContext(doc, msg.text, remaining);
-          if (whole) newlySent.push([key, docId]); else cut.push(title);
-          remaining -= chars(blocks);
-          pdfBlocks.push(...blocks);
-        }
-      }
-
-      const otherBlocks = attachmentBlocks(otherAttachments, session.adapter);
-      // One image budget per prompt: attached images (e.g. the PDF viewer screenshot) count against it. The viewed page
-      // belongs to a PDF tab, not to an attached file.
-      const tabDocIds = new Set(tabDocuments.flatMap(t => t.doc ? [t.doc.metadata.docId] : []));
-      const viewedPage = typeof extras.pdfPage === "number" ? extras.pdfPage : undefined;
-      pdfBlocks.push(...await buildPageImageBlocks([...uniqueDocuments.values()].map(doc => ({ doc, page: tabDocIds.has(doc.metadata.docId) ? viewedPage : undefined })),
-        msg.text, session.adapter.promptCapabilities.image, MAX_PAGE_IMAGES - otherBlocks.filter(b => b.type === "image").length));
-
-      const hasDoc = pdfBlocks.length > 0 || notes.length > 0;
-      let citationInstruction = "";
-      if (hasDoc && !session.documentCitationSent) {
-        session.documentCitationSent = true;
-        citationInstruction = 'Cite as [p. N] using the physical page number N from the markers (you may add the printed page after, e.g. "[p. 153] (printed 131)").\n\n';
-      }
-
-      const pageBlocks: ContentBlock[] = [], included: number[] = [], handled = new Set<number>();
-      for (const { tabId, page } of tabDocuments) {
-        if (!page?.text) continue;
-        const label = `tab ${tabId} (${JSON.stringify(page.title ?? "")}, ${page.url ?? ""})`, key = `tab:${tabId}:${page.url ?? ""}`, digest = hash(page.text);
-        const prior = sent.get(key);
-        if (prior === digest || prior === `${digest}:part`) { notes.push(`The text of ${label} was sent earlier in this chat and has not changed${prior === digest ? "" : " (only its beginning was included; get_page_text has the rest)"}.`); handled.add(tabId); continue; }
-        if (remaining < 500) { omitted.push(page.title || page.url || `Tab ${tabId}`); continue; }
-        const text = page.text.slice(0, remaining);
-        if (text.length < page.text.length) cut.push(page.title || page.url || `Tab ${tabId}`);
-        remaining -= text.length; included.push(tabId); handled.add(tabId); newlySent.push([key, text.length < page.text.length ? `${digest}:part` : digest]);
-        const more = text.length < page.text.length ? `\n[Included the first ${text.length} of ${page.text.length} characters; get_page_text has the rest.]` : page.truncated ? "\n[Truncated; get_page_text has the rest.]" : "";
-        pageBlocks.push({ type: "text", text: `<page tabId="${tabId}" title=${JSON.stringify(page.title ?? "")} url=${JSON.stringify(page.url ?? "")}>\n${text}${more}\n</page>` });
-      }
-      if (cut.length || omitted.length) this.send({ type: "context_trimmed", sessionId: msg.sessionId, cut, omitted }); // the model is told in the prompt; the user is told here
-      const pageTabIds = tabDocuments.filter(t => !t.doc && !unreadablePdfs.has(t.tabId) && !handled.has(t.tabId)).map(t => t.tabId);
+      // Prepare fixed prompt text so shared-budget shares reflect truthful framed block costs within the total budget.
       // The panel reads the page out of the viewer's #page=N fragment; it is only known after a page jump, not a scroll.
       const pageHint = typeof extras.pdfPage === "number" ? `The user is viewing page ${extras.pdfPage} of this PDF.\n\n` : "";
+      const historyGap = session.historyGapReason;
+      const handoffNote = historyGap
+        ? `Note: Earlier messages from this chat could not be restored (history was ${historyGap === "corrupt" ? "unreadable" : "missing"}), so you are seeing only this turn and the attached context.\n\n`
+        : "";
       // Answer styles (e.g. ADHD-friendly): sent once per chat and again only when they change, for every provider alike.
       const style = msg.instructions ?? "", priorStyle = sent.get("style") ?? "";
       const styleNote = style === priorStyle ? "" : style
@@ -809,29 +1023,298 @@ export class Helper {
       if (style !== priorStyle) newlySent.push(["style", style]);
       const guide: ContentBlock[] = guided(session.adapter, session.guide) || sent.has("guide") ? [] : [{ type: "text", text: `<panel-guide>\n${GUIDE}\n</panel-guide>` }];
       if (guide.length) newlySent.push(["guide", "sent"]);
-      const context = styleNote + pageHint + (included.length ? `The text of the user's browser tab${included.length > 1 ? "s" : ""} (id ${included.join(", ")}) is included below; answer from it.\n\n` : "") +
+      // With several sources to deliver they share the remaining budget by truthful framed block length; a lone source
+      // keeps the exact legacy budget. Each source's cap is its share plus whatever earlier sources left unspent.
+      const activeDocs = [...uniqueDocuments.values()];
+      let pendingCitation = "", pendingCitationValue: string | undefined;
+      if (activeDocs.length === 1) {
+        if (!sent.has("citation")) {
+          pendingCitation = CITATION_INSTRUCTION;
+          pendingCitationValue = "sent";
+        }
+      } else if (activeDocs.length > 1) {
+        const multiKey = `multi:${activeDocs.map(d => d.metadata.docId).sort().join(",")}`;
+        if (sent.get("citation") !== multiKey) {
+          const aliasCounts = new Map<string, number>();
+          for (const doc of activeDocs) {
+            const id = doc.metadata.docId;
+            if (/^[0-9a-f]{64}$/.test(id)) {
+              const alias = `d-${id.slice(0, 12)}`;
+              aliasCounts.set(alias, (aliasCounts.get(alias) ?? 0) + 1);
+            }
+          }
+          const lines = activeDocs.map(doc => {
+            const { docId, title } = doc.metadata;
+            if (!/^[0-9a-f]{64}$/.test(docId)) {
+              return `- (no citation alias available; name the document title): ${JSON.stringify(title)} (docId=${docId})`;
+            }
+            const alias = `d-${docId.slice(0, 12)}`;
+            if ((aliasCounts.get(alias) ?? 0) > 1) {
+              return `- (alias ${alias} collides; do not use it—name the document title): ${JSON.stringify(title)} (docId=${docId})`;
+            }
+            return `- ${alias}: ${JSON.stringify(title)} (docId=${docId})`;
+          });
+          const sampleAlias = [...aliasCounts.entries()].find(([, count]) => count === 1)?.[0];
+          const example = sampleAlias
+            ? `e.g. "[p. 2 | ${sampleAlias}]" (you may add the printed page after, e.g. "[p. 153 | ${sampleAlias}] (printed 131)")`
+            : "name the document title instead of using a colliding alias";
+          pendingCitation =
+            `Multiple PDFs are active in this chat. Do not use bare [p. N] citations (this overrides any generic "[p. N]" instruction in the guide or document blocks). ` +
+            `Cite each source using its alias and the physical page number N from the markers, ${example}:\n` +
+            `${lines.join("\n")}\n\n`;
+          pendingCitationValue = multiKey;
+        }
+      }
+      const tabStatus = new Map<number, { key: string; digest: string; prior?: string; send: boolean }>();
+      const eligible: { id: string; need: number }[] = [];
+      let hasDocNote = false;
+      // Opt-in: a narrow question about one part of the only PDF ("summarize 7.1") gets just that part. It has its own
+      // coverage key, so the whole document still goes out in full when a later question needs it.
+      let focus: { docId: string; title: string; range: FocusedRange; key: string } | undefined;
+      if (typeof msg.focusQuestion === "string" && activeDocs.length === 1) {
+        const { docId, title } = activeDocs[0].metadata;
+        const range = sent.get(`doc:${docId}`) === docId ? undefined : selectFocusedRange(activeDocs[0], msg.focusQuestion.slice(0, 2000));
+        if (range) focus = { docId, title, range, key: focusCoverageKey(docId, range) };
+      }
+      const focusNote = (f: NonNullable<typeof focus>) =>
+        `Only ${f.range.label} (pages ${f.range.fromPage}–${f.range.toPage}) of the document ${JSON.stringify(f.title)} (docId=${f.docId}) was sent earlier in this chat and has not changed; the rest of the document was not sent (read other pages with doc_read, or say which part is missing).`;
+      for (const doc of activeDocs) {
+        const { docId, title } = doc.metadata, key = `doc:${docId}`;
+        if (sent.get(key) === docId) {
+          hasDocNote = true;
+          notes.push(`The document ${JSON.stringify(title)} (docId=${docId}) was sent earlier in this chat and has not changed.`);
+        } else if (focus?.docId === docId && sent.get(focus.key) === docId) {
+          hasDocNote = true;
+          notes.push(focusNote(focus));
+        } else {
+          const focused = focus?.docId === docId ? buildFocusedDocument(doc, focus.range, Infinity) : undefined;
+          eligible.push({ id: key, need: focused ? chars(focused) : (buildWholeDocument(doc, Infinity) as { resource: { text: string } }).resource.text.length });
+        }
+      }
+      for (const { tabId, page } of tabDocuments) {
+        if (!page?.text) continue;
+        const label = `tab ${tabId} (${JSON.stringify(page.title ?? "")}, ${page.url ?? ""})`, key = `tab:${tabId}:${page.url ?? ""}`, digest = hash(page.text);
+        const prior = sent.get(key), prefix = `${digest}:part:`;
+        const priorPart = prior?.startsWith(prefix) ? Number(prior.slice(prefix.length)) : undefined;
+        const canExpand = priorPart !== undefined && Number.isFinite(priorPart) && remaining >= 500 && Math.min(page.text.length, remaining) > priorPart;
+        const send = !((prior === digest || prior === `${digest}:part` || priorPart !== undefined) && !canExpand);
+        tabStatus.set(tabId, { key, digest, prior, send });
+        if (send) eligible.push({ id: `tab:${tabId}`, need: formatTab(tabId, { ...page, text: page.text }, page.text).text.length });
+        else {
+          const partial = Boolean(page.truncated) || prior !== digest;
+          notes.push(partial
+            ? `Only the beginning of ${label} was sent earlier in this chat; that beginning has not changed, and the rest was not included (get_page_text has the rest).`
+            : `The text of ${label} was sent earlier in this chat and has not changed.`);
+        }
+      }
+      const isComparison = (activeDocs.length + tabDocuments.filter(t => !t.doc).length) >= 2 && isComparisonPrompt(msg.text);
+      const comparisonMeta = new Map<number, { key?: string; title: string; url?: string }>();
+      const comparisonStatus = new Map<number, ComparisonSource["status"]>();
+      const omittedDocIds = new Set<string>();
+      const unavailableLabels: string[] = [];
+      const omittedLabels: string[] = [];
+      let unavailableNote = "", omittedNote = "", comparisonInstruction = "";
+      const formatOmittedNote = () => omittedLabels.length ? `Omitted by budget (unavailable; do not cite or guess): ${omittedLabels.join(", ")}.\n\n` : "";
+      if (isComparison) {
+        for (const { tabId, doc, page } of tabDocuments) {
+          if (doc) continue;
+          if (unreadablePdfs.has(tabId)) {
+            unavailableLabels.push(JSON.stringify(nameOf(tabId)));
+            continue;
+          }
+          const rawUrl = typeof page?.url === "string" && page.url.trim() ? page.url : tabMeta.get(tabId)?.url;
+          const url = trustedComparisonUrl(rawUrl);
+          const key = url && isComparisonTabId(tabId) ? `w-${tabId}` : undefined;
+          const title = (page?.title?.trim() || tabMeta.get(tabId)?.title?.trim() || (url ? new URL(url).hostname : "") || `Tab ${tabId}`).slice(0, 300);
+          comparisonMeta.set(tabId, { key, title, url });
+          const st = tabStatus.get(tabId);
+          if (!page?.text || !st) {
+            if (key) comparisonStatus.set(tabId, "unavailable");
+            unavailableLabels.push(comparisonLabel(key, title));
+          } else if (!st.send) {
+            if (key) comparisonStatus.set(tabId, Boolean(page.truncated) || st.prior !== st.digest ? "partial" : "included");
+          }
+        }
+        if (unavailableLabels.length) unavailableNote = `Unavailable (could not read; do not cite or guess): ${unavailableLabels.join(", ")}.\n\n`;
+        const candidateWebKeys = tabDocuments.flatMap(t => {
+          const meta = comparisonMeta.get(t.tabId);
+          const st = tabStatus.get(t.tabId);
+          return meta?.key && st ? [meta.key] : [];
+        });
+        comparisonInstruction = buildComparisonInstruction(candidateWebKeys, activeDocs.length, pendingCitation.length > 0);
+      }
+      let shares = new Map<string, number>();
+      if (eligible.length > 1) {
+        const eligibleTabs = tabDocuments.filter(t => tabStatus.get(t.tabId)?.send).map(t => t.tabId);
+        const unreadTabs = isComparison ? [] : tabDocuments.filter(t => !t.doc && !unreadablePdfs.has(t.tabId) && !tabStatus.has(t.tabId)).map(t => t.tabId);
+        const tabIntro = eligibleTabs.length ? `The text of the user's browser tab${eligibleTabs.length > 1 ? "s" : ""} (id ${eligibleTabs.join(", ")}) is included below; answer from it.\n\n` : "";
+        const unreadHint = unreadTabs.length ? `The user attached browser tab ids: ${unreadTabs.join(", ")}. Read them with the get_page_text tool of the aisp_browser MCP server; these ids are tabs in the user's own browser, which no other browser tool can see.\n\n` : "";
+        const overhead = chars(guide) + pendingCitation.length +
+          handoffNote.length + styleNote.length + pageHint.length + comparisonInstruction.length + tabIntro.length + unreadHint.length + unavailableNote.length +
+          notes.reduce((n, s) => n + s.length + 2, 0) + msg.text.length + guide.length + 1 + eligible.length;
+        remaining = Math.max(0, remaining - overhead);
+        shares = allocateSourceBudget(eligible, remaining);
+      }
+      let slack = 0;
+      const recordOmitted = (label: string) => {
+        if (!isComparison) return;
+        const prev = omittedNote.length;
+        omittedLabels.push(label);
+        omittedNote = formatOmittedNote();
+        const delta = omittedNote.length - prev;
+        if (delta > 0) slack = Math.max(0, slack - delta);
+      };
+      const capOf = (id: string) => Math.min(remaining, (shares.size ? (shares.get(id) ?? 0) : remaining) + slack);
+      for (const doc of uniqueDocuments.values()) {
+        const { docId, title } = doc.metadata, key = `doc:${docId}`;
+        if (sent.get(key) === docId) continue;
+        const docFocus = focus?.docId === docId ? focus : undefined;
+        if (docFocus && sent.get(docFocus.key) === docId) continue;
+        const cap = capOf(key);
+        const focused = docFocus ? buildFocusedDocument(doc, docFocus.range, cap) : undefined;
+        const whole = focused ? undefined : buildWholeDocument(doc, cap);
+        let blocks: ContentBlock[];
+        if (focused) blocks = focused;
+        else if (whole) blocks = [whole];
+        else {
+          blocks = buildDocumentContext(doc, msg.text, cap);
+          if (shares.size) {
+            // Shared budget: the block must stay inside its cap even with the outline/notes buildDocumentContext appends.
+            for (let m = cap, tries = 0; blockChars(blocks) > cap && m > 0 && tries++ < 3;) {
+              m = Math.max(0, m - (blockChars(blocks) - cap));
+              blocks = buildDocumentContext(doc, msg.text, m);
+            }
+            // No section excerpt (or none that fits): a compact header plus a bounded excerpt of the real text beats an outline alone.
+            if (blockChars(blocks) > cap || !blocks.some(b => b.type === "resource")) {
+              const note = `\n[Excerpt limit: only the first part of this document is included; use doc_read for the rest.]`;
+              const head = `Document ${JSON.stringify(title)} (docId=${docId}, ${doc.metadata.pages} pages). Cite [p. N].\n`;
+              const excerpt = safeSlice(doc.markdown, cap - head.length - note.length);
+              if (!excerpt) { omitted.push(title); omittedDocIds.add(docId); slack += cap; recordOmitted(JSON.stringify(title)); continue; }
+              blocks = [{ type: "resource", resource: { uri: `file:///documents/${docId}/${encodeURIComponent(title)}-excerpt.md`, mimeType: "text/markdown", text: head + excerpt + note } }];
+            }
+          }
+        }
+        if (focused) newlySent.push([docFocus!.key, docId]);
+        else if (whole) newlySent.push([key, docId]);
+        else cut.push(title);
+        if (!focused && docFocus) focus = undefined; // the excerpt did not fit: the usual path ran, so no focus notice
+        const used = shares.size ? blockChars(blocks) : chars(blocks);
+        remaining -= used; slack = Math.max(0, cap - used);
+        pdfBlocks.push(...blocks);
+      }
+
+      const otherBlocks = attachmentBlocks(otherAttachments, session.adapter);
+      if (session.cancelled) { finishCancelled(); return; }
+      // One image budget per prompt: attached images (e.g. the PDF viewer screenshot) count against it. The viewed page
+      // belongs to a PDF tab, not to an attached file.
+      const tabDocIds = new Set(tabDocuments.flatMap(t => t.doc ? [t.doc.metadata.docId] : []));
+      const viewedPage = typeof extras.pdfPage === "number" ? extras.pdfPage : undefined;
+      const pageImageBlocks = await this.awaitOrCancel(
+        buildPageImageBlocks([...uniqueDocuments.values()].map(doc => ({ doc, page: tabDocIds.has(doc.metadata.docId) ? viewedPage : undefined })),
+          msg.text, session.adapter.promptCapabilities.image, MAX_PAGE_IMAGES - otherBlocks.filter(b => b.type === "image").length),
+        turnAbort.signal,
+      );
+      if (!pageImageBlocks || session.cancelled) { finishCancelled(); return; }
+      pdfBlocks.push(...pageImageBlocks);
+
+      const hasDoc = pdfBlocks.length > 0 || hasDocNote;
+      const citationInstruction = hasDoc ? pendingCitation : "";
+      if (hasDoc && pendingCitationValue) newlySent.push(["citation", pendingCitationValue]);
+
+      const pageBlocks: ContentBlock[] = [], included: number[] = [], handled = new Set<number>();
+      for (const { tabId, page } of tabDocuments) {
+        const status = tabStatus.get(tabId);
+        if (!page?.text || !status) continue;
+        if (!status.send) { handled.add(tabId); continue; }
+        const cap = capOf(`tab:${tabId}`);
+        const text = !shares.size
+          ? (page.text.length <= cap ? page.text : page.text.slice(0, cap))
+          : fitTabText(tabId, { ...page, text: page.text }, cap);
+        if ((!shares.size && cap < 500 && page.text.length > cap) || !text) {
+          omitted.push(page.title || page.url || `Tab ${tabId}`);
+          slack += cap;
+          if (isComparison) {
+            const meta = comparisonMeta.get(tabId);
+            if (meta?.key) comparisonStatus.set(tabId, "unavailable");
+            recordOmitted(comparisonLabel(meta?.key, meta?.title ?? (page.title || `Tab ${tabId}`)));
+          }
+          continue;
+        }
+        const { text: rendered, isPartial } = formatTab(tabId, { ...page, text: page.text }, text);
+        if (isPartial) cut.push(page.title || page.url || `Tab ${tabId}`);
+        if (isComparison && comparisonMeta.get(tabId)?.key) comparisonStatus.set(tabId, isPartial ? "partial" : "included");
+        included.push(tabId); handled.add(tabId); newlySent.push([status.key, isPartial ? `${status.digest}:part:${text.length}` : status.digest]);
+        const block: ContentBlock = { type: "text", text: rendered };
+        const spent = shares.size ? rendered.length : text.length;
+        remaining -= spent; slack = Math.max(0, cap - spent);
+        pageBlocks.push(block);
+      }
+      if (isComparison && omittedLabels.length) {
+        const citableWebKeys = tabDocuments.flatMap(t => {
+          const meta = comparisonMeta.get(t.tabId);
+          const status = comparisonStatus.get(t.tabId);
+          return meta?.key && (status === "included" || status === "partial") ? [meta.key] : [];
+        });
+        const remainingPdfCount = activeDocs.filter(d => !omittedDocIds.has(d.metadata.docId)).length;
+        comparisonInstruction = buildComparisonInstruction(citableWebKeys, remainingPdfCount > 0 ? activeDocs.length : 0, pendingCitation.length > 0);
+      }
+      let comparisonSources: Record<string, ComparisonSource> | undefined;
+      if (isComparison) {
+        const sources: Record<string, ComparisonSource> = {};
+        for (const { tabId } of tabDocuments) {
+          const meta = comparisonMeta.get(tabId);
+          const status = comparisonStatus.get(tabId);
+          if (!meta?.key || !meta.url || !status) continue;
+          sources[meta.key] = { title: meta.title, url: meta.url, status };
+        }
+        if (Object.keys(sources).length) comparisonSources = sources;
+      }
+      const pageTabIds = isComparison ? [] : tabDocuments.filter(t => !t.doc && !unreadablePdfs.has(t.tabId) && !handled.has(t.tabId)).map(t => t.tabId);
+      const context = handoffNote + styleNote + pageHint + comparisonInstruction + (included.length ? `The text of the user's browser tab${included.length > 1 ? "s" : ""} (id ${included.join(", ")}) is included below; answer from it.\n\n` : "") +
         (pageTabIds.length ? `The user attached browser tab ids: ${pageTabIds.join(", ")}. Read them with the get_page_text tool of the aisp_browser MCP server; these ids are tabs in the user's own browser, which no other browser tool can see.\n\n` : "") +
-        notes.map(n => n + "\n\n").join("");
+        unavailableNote + omittedNote +
+        notes.map(n => n + "\n\n").join("") + (msg.uiHelp === true ? UI_HELP_NOTE : "");
       // Large context goes first and the question last, so the provider can cache the prefix.
       const large = pageBlocks.length > 0 || pdfBlocks.length > 0;
       prompt = large ? [...guide, { type: "text", text: citationInstruction + context }, ...pageBlocks, ...pdfBlocks, ...otherBlocks, { type: "text", text: msg.text }]
         : [...guide, { type: "text", text: citationInstruction + context + msg.text }, ...otherBlocks];
       // A Stop during the awaits above reached the agent before this prompt existed, so the agent would ignore it.
-      if (session.cancelled) { this.send({ type: "turn_done", sessionId: msg.sessionId, stopReason: "cancelled" }); return; }
+      if (session.cancelled) { finishCancelled(); return; }
+      if (cut.length || omitted.length) this.send({ type: "context_trimmed", sessionId: msg.sessionId, cut, omitted }); // the model is told in the prompt; the user is told here
+      if (focus) this.send({ type: "context_focus", sessionId: msg.sessionId, title: focus.title, label: focus.range.label, fromPage: focus.range.fromPage, toPage: focus.range.toPage });
+      if (comparisonSources) this.send({ type: "comparison_sources", sessionId: msg.sessionId, sources: comparisonSources });
       timing(`${session.adapter.provider} prompt prepared ${since(started)}`);
+      if (turnTrace) {
+        traceTiming(turnTrace.id, "context_prepared", { provider: session.adapter.provider, dtMs: performance.now() - turnTrace.receivedAt });
+        traceTiming(turnTrace.id, "provider_request", { provider: session.adapter.provider, dtMs: performance.now() - turnTrace.receivedAt });
+      }
       const result = await session.adapter.connection.agent.request("session/prompt", { sessionId: session.remoteId, prompt });
-      if (result.stopReason !== "cancelled") session.saved = true;
-      for (const [key, value] of newlySent) sent.set(key, value);
+      const confirmed = result.stopReason === "end_turn" && !session.closing;
+      if (confirmed && this.contextKey(session) === contextKey) {
+        const committed = session.sentContext && session.sentContextKey === contextKey ? session.sentContext : new Map<string, string>();
+        for (const [key, value] of newlySent) committed.set(key, value);
+        session.sentContext = committed;
+        session.sentContextKey = contextKey;
+        session.saved = true;
+        if (historyGap && session.historyGapReason === historyGap) session.historyGapReason = undefined;
+      }
       timing(`${session.adapter.provider} turn done ${since(started)}`);
       if ((result as { _meta?: unknown })._meta) {
         process.stderr.write(`[prompt_meta] ${JSON.stringify((result as { _meta?: unknown })._meta)}\n`);
       }
-      this.send({ type: "turn_done", sessionId: msg.sessionId, stopReason: result.stopReason === "cancelled" || session.closing ? "cancelled" : result.stopReason === "max_tokens" ? "max_tokens" : "end_turn" });
+      const stopReason = result.stopReason === "cancelled" || session.closing ? "cancelled" : result.stopReason === "max_tokens" ? "max_tokens" : "end_turn";
+      this.finishTurnTrace(turnTrace, stopReason, session.adapter.provider);
+      this.send({ type: "turn_done", sessionId: msg.sessionId, stopReason, ...traceField });
     } catch (error) {
       this.send({ type: "error", sessionId: msg.sessionId, message: prompt ? `${session.adapter.provider} prompt failed: ${(error as Error).message}. Start a new session if the adapter disconnected.` : (error as Error).message });
-      this.send({ type: "turn_done", sessionId: msg.sessionId, stopReason: "error" });
+      if (!turnTrace?.done) {
+        this.finishTurnTrace(turnTrace, "error", session.adapter.provider);
+        this.send({ type: "turn_done", sessionId: msg.sessionId, stopReason: "error", ...traceField });
+      }
     } finally {
-      session.busy = false; session.promptStarted = undefined; this.cancelPending(msg.sessionId);
+      session.busy = false; session.turnAbort = undefined; session.promptStarted = undefined;
+      if (session.turnTrace === turnTrace) session.turnTrace = undefined;
+      this.cancelPending(msg.sessionId);
       if (session.closing) { this.sessions.delete(msg.sessionId); await rm(session.cwd, { recursive: true, force: true }).catch(() => {}); }
     }
   }
@@ -847,12 +1330,16 @@ export class Helper {
     const u = params.update;
     // session/load replays history already shown by the panel.
     if (session.suspended) {
-      if (u.sessionUpdate === "config_option_update") session.options = configOptions(u.configOptions);
+      if (u.sessionUpdate === "config_option_update") session.options = configOptions(session, u.configOptions);
       return;
     }
     if ((u.sessionUpdate === "agent_message_chunk" || u.sessionUpdate === "agent_thought_chunk") && u.content.type === "text") {
       if (session.promptStarted !== undefined && u.sessionUpdate === "agent_message_chunk") {
         timing(`${provider} first words ${since(session.promptStarted)}`); session.promptStarted = undefined;
+      }
+      if (session.turnTrace && !session.turnTrace.firstWordsLogged && !session.turnTrace.done && u.sessionUpdate === "agent_message_chunk" && u.content.text.trim().length > 0) {
+        session.turnTrace.firstWordsLogged = true;
+        traceTiming(session.turnTrace.id, "first_words", { provider, dtMs: performance.now() - session.turnTrace.receivedAt });
       }
       let text = u.content.text;
       if (u.sessionUpdate === "agent_message_chunk" && u.messageId) {
@@ -864,7 +1351,7 @@ export class Helper {
     } else if (u.sessionUpdate === "usage_update") {
       process.stderr.write(`[usage_update] ${JSON.stringify(u)}\n`);
     } else if (u.sessionUpdate === "config_option_update") {
-      session.options = configOptions(u.configOptions);
+      session.options = configOptions(session, u.configOptions);
       this.send({ type: "session_config", sessionId, options: session.options });
     } else if (u.sessionUpdate === "tool_call" || u.sessionUpdate === "tool_call_update") {
       const title = u.title ?? session.titles.get(u.toolCallId) ?? "Browser tool";
@@ -879,7 +1366,8 @@ export class Helper {
     const [sessionId, session] = found;
     // codex-acp asks to approve a Codex MCP call with only the id of the tool_call it announced: name it from that announcement.
     const toolCall = { ...params.toolCall, title: params.toolCall.title ?? session.titles.get(params.toolCall.toolCallId) };
-    if (!session.pcAccess && !isAispBrowserToolCall(toolCall)) {
+    const pcAccess = session.pcAccess && !this.stale(session.adapter); // switched off during this answer
+    if (!pcAccess && !isAispBrowserToolCall(toolCall)) {
       const reject = params.options.find(o => o.kind === "reject_once") ?? params.options.find(o => o.kind === "reject_always");
       return reject ? { outcome: { outcome: "selected", optionId: reject.optionId } } : { outcome: { outcome: "cancelled" } };
     }
@@ -931,7 +1419,7 @@ export class Helper {
     for (const id of this.deltas.keys()) this.flushDelta(id, true);
     this.preparation.close();
     // Abort callbacks can remove adapters before the first awaited operation.
-    const adapters = [...this.adapters.values()];
+    const adapters = [...this.adapters.values(), ...this.retired];
     for (const timer of this.idleTimers.values()) clearTimeout(timer);
     this.idleTimers.clear();
     this.lifetime.abort();

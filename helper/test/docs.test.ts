@@ -1098,3 +1098,222 @@ test("config contextChars overrides the default and is validated", { timeout: 30
   await writeFile(join(dir, "ai-side-panel/config.json"), JSON.stringify({ contextChars: { codex: -1 } }));
   await assert.rejects(loadConfig(), /contextChars\.codex must be a nonnegative integer/);
 });
+
+test("stopping turn 1 keeps PDF, citation, style and web page for retry; after success turn 2 sends short notes; different chat resends", { timeout: 30_000 }, async t => {
+  const h = await docHarness(t);
+  const { sessionId } = await h.session("claude");
+  const pdf = [{ kind: "file" as const, name: "book.pdf", mimeType: "application/pdf", data: Buffer.from(await createSamplePdf(true)).toString("base64") }];
+  const page = pageOf("page body for retry " + "z".repeat(800));
+  const answerTab = async () => {
+    for (let i = 0; i < 2; i++) {
+      const call = await h.next("tool_call");
+      if (call.tool === "fetch_document") h.send({ type: "tool_result", callId: call.callId, ok: false, error: "This tab is not a PDF" });
+      else h.send({ type: "tool_result", callId: call.callId, ok: true, result: page });
+    }
+  };
+
+  h.send({ type: "prompt", sessionId, text: "inspect-cancel: first", contextTabIds: [42], attachments: pdf, instructions: "Be terse." });
+  await answerTab();
+  const cancelledPayload = JSON.parse((await h.next("text_delta")).text) as any[];
+  h.send({ type: "cancel", sessionId });
+  assert.equal((await h.next("turn_done")).stopReason, "cancelled");
+  assert.ok(cancelledPayload.some(b => b.type === "resource"));
+  assert.match(cancelledPayload[0].text, /Cite as \[p\. N\]/);
+  assert.match(cancelledPayload[0].text, /<answer-style>[\s\S]*Be terse\./);
+  assert.ok(cancelledPayload.some(b => b.text?.startsWith("<page tabId=\"42\"")));
+
+  // Retry after Stop: required evidence, citation guidance, style and page text must all appear again.
+  h.send({ type: "prompt", sessionId, text: "inspect-content: retry", contextTabIds: [42], attachments: pdf, instructions: "Be terse." });
+  await answerTab();
+  const retriedPayload = JSON.parse((await h.next("text_delta")).text) as any[];
+  assert.equal((await h.next("turn_done")).stopReason, "end_turn");
+  assert.ok(retriedPayload.some(b => b.type === "resource"));
+  assert.match(retriedPayload[0].text, /Cite as \[p\. N\]/);
+  assert.match(retriedPayload[0].text, /<answer-style>[\s\S]*Be terse\./);
+  assert.ok(retriedPayload.some(b => b.text?.startsWith("<page tabId=\"42\"")));
+  assert.doesNotMatch(retriedPayload[0].text, /was sent earlier in this chat/);
+
+  // Next unchanged turn after success uses short notes and omits repeated citation/style.
+  h.send({ type: "prompt", sessionId, text: "inspect-content: second", contextTabIds: [42], attachments: pdf, instructions: "Be terse." });
+  await answerTab();
+  const secondPayload = JSON.parse((await h.next("text_delta")).text) as any[];
+  assert.equal((await h.next("turn_done")).stopReason, "end_turn");
+  assert.equal(secondPayload.length, 1);
+  assert.match(secondPayload[0].text, /was sent earlier in this chat and has not changed/);
+  assert.doesNotMatch(secondPayload[0].text, /Cite as \[p\. N\]/);
+  assert.doesNotMatch(secondPayload[0].text, /<answer-style>/);
+
+  // A different chat receives the full context again.
+  const other = await h.session("claude");
+  h.send({ type: "prompt", sessionId: other.sessionId, text: "inspect-content: other", contextTabIds: [42], attachments: pdf, instructions: "Be terse." });
+  await answerTab();
+  const otherPayload = JSON.parse((await h.next("text_delta")).text) as any[];
+  assert.equal((await h.next("turn_done")).stopReason, "end_turn");
+  assert.ok(otherPayload.some(b => b.type === "resource"));
+  assert.match(otherPayload[0].text, /Cite as \[p\. N\]/);
+  assert.match(otherPayload[0].text, /<answer-style>[\s\S]*Be terse\./);
+  assert.ok(otherPayload.some(b => b.text?.startsWith("<page tabId=\"42\"")));
+});
+
+test("provider error and max_tokens preserve earlier committed context and resend uncommitted items", { timeout: 30_000 }, async t => {
+  const h = await docHarness(t);
+  const { sessionId } = await h.session("claude");
+  const pdfA = { kind: "file" as const, name: "a.pdf", mimeType: "application/pdf", data: Buffer.from(await createSamplePdf(true)).toString("base64") };
+  const docB = await PDFDocument.create();
+  docB.addPage().drawText("Second document unique payload beta-99.", { x: 40, y: 500, size: 12 });
+  const pdfB = { kind: "file" as const, name: "b.pdf", mimeType: "application/pdf", data: Buffer.from(await docB.save()).toString("base64") };
+
+  // Turn 1 succeeds and commits pdfA + style S1 + citation.
+  h.send({ type: "prompt", sessionId, text: "inspect-content: t1", attachments: [pdfA], instructions: "S1" });
+  await h.next("text_delta");
+  assert.equal((await h.next("turn_done")).stopReason, "end_turn");
+
+  // Turn 2 throws after dispatch: pdfB + style S2 must not be committed.
+  h.send({ type: "prompt", sessionId, text: "inspect-error: t2", attachments: [pdfA, pdfB], instructions: "S2" });
+  await h.next("text_delta");
+  await h.next("error");
+  assert.equal((await h.next("turn_done")).stopReason, "error");
+
+  // Turn 3 hits max_tokens: retention is uncertain, so pdfB + style S2 still must not be committed.
+  h.send({ type: "prompt", sessionId, text: "inspect-max-tokens: t3", attachments: [pdfA, pdfB], instructions: "S2" });
+  const maxPayload = JSON.parse((await h.next("text_delta")).text) as any[];
+  assert.equal((await h.next("turn_done")).stopReason, "max_tokens");
+  assert.ok(maxPayload.some(b => b.type === "resource" && b.resource.text.includes("beta-99")));
+  assert.match(maxPayload[0].text, /<answer-style>[\s\S]*S2/);
+
+  // Turn 4 succeeds: pdfA stays a short note while pdfB and S2 are sent in full.
+  h.send({ type: "prompt", sessionId, text: "inspect-content: t4", attachments: [pdfA, pdfB], instructions: "S2" });
+  const finalPayload = JSON.parse((await h.next("text_delta")).text) as any[];
+  assert.equal((await h.next("turn_done")).stopReason, "end_turn");
+  assert.match(finalPayload[0].text, /"a\.pdf".*was sent earlier in this chat and has not changed/);
+  assert.equal(finalPayload.filter(b => b.type === "resource").length, 1);
+  assert.match(finalPayload.find(b => b.type === "resource").resource.text, /beta-99/);
+  assert.match(finalPayload[0].text, /<answer-style>[\s\S]*S2/);
+});
+
+test("expanded context budget resends a previously truncated web page, then reuses the short note", { timeout: 30_000 }, async t => {
+  const h = await docHarness(t, "normal", { contextChars: { claude: 1_000 } });
+  const { sessionId } = await h.session("claude");
+  const fullText = "start " + "x".repeat(2_800) + " end-marker";
+  const page = pageOf(fullText);
+
+  const first = await ask(h, sessionId, 42, page);
+  assert.match(first[1].text, /\[Included the first 1000 of \d+ characters; get_page_text has the rest\.\]/);
+  const unchanged = await ask(h, sessionId, 42, page, "inspect-content: same budget");
+  assert.equal(unchanged.length, 1);
+  assert.match(unchanged[0].text, /^(?=[\s\S]*\bbeginning\b[\s\S]*\bsent earlier in this chat\b)(?=[\s\S]*\bhas not changed\b)(?=[\s\S]*\brest was not included\b)/i);
+
+  const cfgPath = join(h.dir, "ai-side-panel/config.json");
+  const cfg = JSON.parse(await readFile(cfgPath, "utf8"));
+  cfg.contextChars.claude = 10_000;
+  await writeFile(cfgPath, JSON.stringify(cfg));
+
+  const expanded = await ask(h, sessionId, 42, page, "inspect-content: expanded");
+  assert.ok(expanded.some(b => b.text?.includes("end-marker")));
+  assert.ok(!expanded.some(b => b.text?.includes("get_page_text has the rest")));
+  const afterExpand = await ask(h, sessionId, 42, page, "inspect-content: after expand");
+  assert.equal(afterExpand.length, 1);
+  assert.match(afterExpand[0].text, /was sent earlier in this chat and has not changed/);
+});
+
+test("cancelling one prompt wait during PDF conversion does not invalidate another caller's shared conversion", async (t) => {
+  const tempDir = await mkdtemp(join(tmpdir(), "cancel-shared-conv-"));
+  const origLocal = process.env.LOCALAPPDATA;
+  process.env.LOCALAPPDATA = tempDir;
+  const { Helper } = await import("../src/helper.js");
+  const events: HelperToPanel[] = [];
+  const helper = new Helper(msg => events.push(msg));
+  t.after(async () => {
+    await helper.close();
+    if (origLocal === undefined) delete process.env.LOCALAPPDATA; else process.env.LOCALAPPDATA = origLocal;
+    await rm(tempDir, { recursive: true, force: true });
+  });
+
+  const pdfBytes = await createLargePdf();
+  let resolvePrompt!: (value: unknown) => void;
+  const session = {
+    adapter: {
+      provider: "claude",
+      capabilities: { sessionCapabilities: { systemPrompt: {} } },
+      promptCapabilities: { image: true, audio: false, embeddedContext: true },
+      connection: { signal: new AbortController().signal, agent: { request: () => new Promise(r => { resolvePrompt = r; }), notify: async () => {} } },
+    },
+    remoteId: "remote-1",
+    cwd: tempDir,
+    busy: false,
+    cancelled: false,
+    suspended: false,
+    titles: new Map(),
+    options: [],
+    pcAccess: false,
+    guide: "append",
+  };
+  (helper as any).sessions.set("s1", session);
+
+  const sharedCaller = helper.preconvertDocument(pdfBytes, "shared.pdf");
+  const promptCall = helper.handle({
+    type: "prompt",
+    sessionId: "s1",
+    text: "inspect-content",
+    attachments: [{ kind: "file", name: "shared.pdf", mimeType: "application/pdf", data: Buffer.from(pdfBytes).toString("base64") }],
+  });
+  await helper.handle({ type: "cancel", sessionId: "s1" });
+  await promptCall;
+
+  assert.equal(session.busy, false);
+  assert.ok(events.some(e => e.type === "turn_done" && e.stopReason === "cancelled"));
+  const converted = await sharedCaller;
+  assert.equal(converted.metadata.pages, 50);
+  resolvePrompt?.({ stopReason: "end_turn" });
+});
+
+test("multi-PDF citation instruction lists aliases, titles and docIds, overrides bare cues, tracks delivery, and never downgrades", { timeout: 40_000 }, async (t) => {
+  const h = await docHarness(t);
+  const { sessionId } = await h.session("claude");
+  const pdfA = { kind: "file" as const, name: "alpha.pdf", mimeType: "application/pdf", data: Buffer.from(await createSamplePdf(true)).toString("base64") };
+  const docB = await PDFDocument.create();
+  docB.addPage().drawText("Second document unique payload multi-cite-2.", { x: 40, y: 500, size: 12 });
+  const pdfB = { kind: "file" as const, name: "beta.pdf", mimeType: "application/pdf", data: Buffer.from(await docB.save()).toString("base64") };
+
+  // Turn 1: single doc keeps the legacy single-source instruction.
+  h.send({ type: "prompt", sessionId, text: "inspect-content: single", attachments: [pdfA] });
+  const readyA = await h.next("document_ready");
+  const singlePayload = JSON.parse((await h.next("text_delta")).text) as any[];
+  assert.equal((await h.next("turn_done")).stopReason, "end_turn");
+  assert.match(singlePayload[0].text, /Cite as \[p\. N\] using the physical page number N from the markers/);
+
+  // Turn 2: adding pdfB upgrades to qualified alias instructions; cancel keeps it uncommitted.
+  h.send({ type: "prompt", sessionId, text: "inspect-cancel: multi", attachments: [pdfA, pdfB] });
+  const r1 = await h.next("document_ready");
+  const r2 = await h.next("document_ready");
+  const readyB = r1.docId === readyA.docId ? r2 : r1;
+  const aliasA = `d-${readyA.docId.slice(0, 12)}`;
+  const aliasB = `d-${readyB.docId.slice(0, 12)}`;
+  const cancelledMulti = JSON.parse((await h.next("text_delta")).text) as any[];
+  h.send({ type: "cancel", sessionId });
+  assert.equal((await h.next("turn_done")).stopReason, "cancelled");
+  assert.match(cancelledMulti[0].text, /Do not use bare \[p\. N\] citations/);
+  assert.match(cancelledMulti[0].text, /overrides any generic "\[p\. N\]" instruction/);
+  assert.ok(cancelledMulti[0].text.includes(`${aliasA}: "alpha.pdf" (docId=${readyA.docId})`));
+  assert.ok(cancelledMulti[0].text.includes(`${aliasB}: "beta.pdf" (docId=${readyB.docId})`));
+  assert.ok(cancelledMulti[0].text.includes(`[p. 2 | ${aliasA}]`));
+
+  // Turn 3: retry succeeds and commits the multi-PDF citation key.
+  h.send({ type: "prompt", sessionId, text: "inspect-content: multi retry", attachments: [pdfA, pdfB] });
+  const retriedMulti = JSON.parse((await h.next("text_delta")).text) as any[];
+  assert.equal((await h.next("turn_done")).stopReason, "end_turn");
+  assert.match(retriedMulti[0].text, /Do not use bare \[p\. N\] citations/);
+
+  // Turn 4: unchanged pair does not repeat the multi-PDF citation instruction.
+  h.send({ type: "prompt", sessionId, text: "inspect-content: multi unchanged", attachments: [pdfA, pdfB] });
+  const unchangedMulti = JSON.parse((await h.next("text_delta")).text) as any[];
+  assert.equal((await h.next("turn_done")).stopReason, "end_turn");
+  assert.doesNotMatch(unchangedMulti[0].text, /Do not use bare \[p\. N\] citations/);
+  assert.doesNotMatch(unchangedMulti[0].text, /Cite as \[p\. N\]/);
+
+  // Turn 5: single doc after multi-PDF must not downgrade back to bare [p. N].
+  h.send({ type: "prompt", sessionId, text: "inspect-content: back to single", attachments: [pdfA] });
+  const backToSingle = JSON.parse((await h.next("text_delta")).text) as any[];
+  assert.equal((await h.next("turn_done")).stopReason, "end_turn");
+  assert.doesNotMatch(backToSingle[0].text, /Cite as \[p\. N\]/);
+});

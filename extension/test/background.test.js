@@ -17,7 +17,7 @@ function port(name) {
   result.disconnect = () => { result.disconnected = true; result.onDisconnect.emit(); };
   return result;
 }
-function harness({ settings = {}, getSettings } = {}) {
+function harness({ settings = {}, getSettings, executeTool = async () => ({ text: "result" }) } = {}) {
   const timers = new Map(), natives = [], onConnect = event(), onChanged = event();
   let timerId = 0;
   const chrome = {
@@ -28,7 +28,7 @@ function harness({ settings = {}, getSettings } = {}) {
   };
   vm.runInNewContext(source, {
     chrome, console,
-    executeTool: async () => ({ text: "result" }),
+    executeTool,
     setTimeout: (fn, ms) => { timers.set(++timerId, { fn, ms }); return timerId; },
     clearTimeout: id => timers.delete(id),
   });
@@ -222,6 +222,24 @@ test("oversized native tool results return a small error without disconnecting h
   assert.match(reply.error, /too large/);
 });
 
+test("tool_event marks an action done only when the page confirmed it", async () => {
+  const cases = [
+    ["click", { effect: { verified: false, navigating: true } }, true],
+    ["click", { effect: { verified: false, uncertain: true } }, true],
+    ["click", { effect: { verified: false } }, true],
+    ["click", { effect: { verified: true } }, false],
+    ["navigate", { tabId: 1, status: "loading" }, true],
+    ["navigate", { tabId: 1, status: "complete" }, false],
+    ["get_page_text", { text: "x" }, false],
+  ];
+  for (const [tool, result, uncertain] of cases) {
+    const h = harness({ executeTool: async () => result }); const panel = h.connect(); await flush();
+    await h.start(panel);
+    h.natives[0].onMessage.emit({ type: "tool_call", sessionId: "chat", callId: "c", tool, args: {} }); await flush();
+    assert.equal(panel.messages.find(m => m.type === "tool_event" && m.phase === "ok").uncertain, uncertain, `${tool} ${JSON.stringify(result)}`);
+  }
+});
+
 test("reverse-order overlapping starts and session traffic go only to the requesting panel", async () => {
   const h = harness(); const first = h.connect(); const second = h.connect(); await flush();
   first.onMessage.emit({ type: "new_session", provider: "claude" });
@@ -385,4 +403,39 @@ test("external tool_call requires externalMcp enabled, and external_read broadca
   native.onMessage.emit({ type: "external_read", tool: "get_page_text", phase: "start" });
   await flush();
   assert.deepEqual(panel.messages.at(-1), { type: "external_read", tool: "get_page_text", phase: "start" });
+});
+
+test("external tool_call is refused once no panel is connected, though the helper is kept ready", async () => {
+  const ran = [];
+  const h = harness({ settings: { externalMcp: true, keepReady: "always" }, executeTool: async tool => { ran.push(tool); return {}; } });
+  const panel = h.connect(); await flush();
+  const native = h.natives[0];
+  const external = async callId => {
+    native.onMessage.emit({ type: "tool_call", callId, tool: "get_page_text", args: {} }); await flush();
+    return h.requests("tool_result").at(-1);
+  };
+  assert.equal((await external("open")).ok, true);
+
+  panel.disconnect(); await flush();
+  assert.equal(native.disconnected, false);
+  const refused = await external("closed");
+  assert.equal(refused.callId, "closed");
+  assert.equal(refused.ok, false);
+  assert.match(refused.error, /open the side panel/i);
+  assert.deepEqual(ran, ["get_page_text"]);
+
+  h.connect(); await flush();
+  assert.equal((await external("reopened")).ok, true);
+});
+
+test("external tool_call is refused when the panel closes while the setting is being read", async () => {
+  let release, slow = false;
+  const settings = { externalMcp: true, keepReady: "always" };
+  const h = harness({ getSettings: async d => { if (slow) await new Promise(r => { release = r; }); return { ...d, ...settings }; } });
+  const panel = h.connect(); await flush();
+  slow = true;
+  h.natives[0].onMessage.emit({ type: "tool_call", callId: "race", tool: "get_page_text", args: {} }); await flush();
+  const releaseCall = release; slow = false;
+  panel.disconnect(); releaseCall(); await flush();
+  assert.equal(h.requests("tool_result").at(-1).ok, false);
 });

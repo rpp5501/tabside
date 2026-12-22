@@ -629,11 +629,11 @@ test("missing adapters give actionable errors and installed=false", { timeout: 2
   h.send({ type: "hello", version: 1 }); await h.next("hello_ack");
 });
 
-test("settings message overrides pcAccess for new sessions only", { timeout: 20_000 }, async t => {
+test("settings message overrides pcAccess for new Claude sessions only", { timeout: 20_000 }, async t => {
   const h = await harness(t);
-  const s1 = await h.session();
+  const s1 = await h.session("claude");
   h.send({ type: "settings", pcAccess: true, autoAllowReadTools: false });
-  const s2 = await h.session();
+  const s2 = await h.session("claude");
 
   h.send({ type: "prompt", sessionId: s1, text: "permission-non-browser" });
   assert.deepEqual(JSON.parse((await h.next("text_delta")).text), { outcome: "selected", optionId: "deny" });
@@ -646,6 +646,86 @@ test("settings message overrides pcAccess for new sessions only", { timeout: 20_
   h.send({ type: "permission_response", requestId: req.requestId, allow: true });
   assert.deepEqual(JSON.parse((await h.next("text_delta")).text), { outcome: "selected", optionId: "allow" });
   await h.next("turn_done");
+});
+
+// Codex takes its sandbox from the environment its adapter starts with, so the switch has to reach the launch.
+const locked = (launch: any) => launch.agentMode === "read-only" && JSON.parse(launch.codexConfig).features?.shell_tool === false;
+const launches = async (h: { records: () => Promise<any[]> }) => (await h.records()).filter(r => r.method === "launch");
+const pcSwitch = (pcAccess: boolean) => ({ type: "settings", pcAccess, autoAllowReadTools: true });
+
+for (const on of [true, false]) test(`the PC access switch (${on ? "on" : "off"}) wins over config.json when Codex starts`, { timeout: 20_000 }, async t => {
+  const h = await harness(t, "normal", false, 0, !on);
+  h.send(pcSwitch(on)); await h.session();
+  assert.deepEqual((await launches(h)).map(locked), [!on]);
+});
+
+test("Codex starts locked down when nothing sets PC access", { timeout: 20_000 }, async t => {
+  const h = await harness(t); await h.session();
+  assert.deepEqual((await launches(h)).map(locked), [true]);
+});
+
+for (const on of [true, false]) test(`turning PC access ${on ? "on" : "off"} relaunches a running Codex and keeps its open chat`, { timeout: 20_000 }, async t => {
+  const h = await harness(t);
+  h.send(pcSwitch(!on)); const sessionId = await h.session();
+  h.send({ type: "prompt", sessionId, text: "first" }); await h.next("turn_done");
+  h.messages.length = 0;
+  h.send(pcSwitch(on));
+  h.send({ type: "prompt", sessionId, text: "permission-non-browser" }); // same tick: must not reach the old process
+  if (on) h.send({ type: "permission_response", requestId: (await h.next("permission_request")).requestId, allow: true });
+  assert.equal(JSON.parse((await h.next("text_delta")).text).optionId, on ? "allow" : "deny");
+  await h.next("turn_done");
+  const started = await launches(h), records = await h.records();
+  assert.deepEqual(started.map(locked), [on, !on]);
+  assert.deepEqual(records.filter(r => r.method === "session/prompt").map(r => r.pid), started.map(l => l.pid));
+  assert.equal(records.filter(r => r.method === "session/new").length, 1);
+  await until(async () => !alive(started[0].pid));
+  assert.equal(h.messages.some(m => m.type === "error"), false);
+});
+
+test("turning PC access off lets a running Codex answer finish without commands, and new chats start locked", { timeout: 20_000 }, async t => {
+  const h = await harness(t);
+  h.send(pcSwitch(true)); const running = await h.session();
+  h.send({ type: "prompt", sessionId: running, text: "late-permission-non-browser" });
+  assert.equal((await h.next("text_delta")).text, "working");
+  h.send(pcSwitch(false));
+  await h.session();
+  assert.equal(JSON.parse((await h.next("text_delta")).text).optionId, "deny");
+  assert.equal((await h.next("turn_done")).stopReason, "end_turn");
+  const [old, fresh] = await launches(h);
+  assert.deepEqual([old, fresh].map(locked), [false, true]);
+  assert.equal((await h.records()).filter(r => r.method === "session/new").at(-1).pid, fresh.pid);
+  await until(async () => !alive(old.pid));
+  assert.ok(alive(fresh.pid));
+  assert.equal(h.messages.some(m => m.type === "error" || m.type === "permission_request"), false);
+});
+
+test("a settings message that leaves PC access as it is does not relaunch Codex", { timeout: 20_000 }, async t => {
+  const h = await harness(t);
+  h.send(pcSwitch(false)); const sessionId = await h.session();
+  h.send(pcSwitch(false));
+  h.send({ type: "prompt", sessionId, text: "hi" }); await h.next("turn_done");
+  assert.equal((await launches(h)).length, 1);
+});
+
+test("a Codex chat restarted after PC access is turned off does not get its old sandbox mode back", { timeout: 20_000 }, async t => {
+  const h = await harness(t, "codex-mode");
+  h.send(pcSwitch(true)); const sessionId = await h.session();
+  assert.equal((await h.next("session_config")).options.find(o => o.id === "mode")?.currentValue, "agent");
+  h.send({ type: "set_config", sessionId, optionId: "effort", value: "high" }); await h.next("session_config");
+  h.send(pcSwitch(false));
+  h.send({ type: "prompt", sessionId, text: "hi" }); await h.next("turn_done"); // nothing stored yet, so the resume fails and it restarts
+  const options = (await h.next("session_config")).options;
+  assert.equal(options.find(o => o.id === "effort")?.currentValue, "high");
+  assert.deepEqual((await h.records()).filter(r => r.params?.configId === "mode"), []);
+});
+
+test("a locked Codex offers no sandbox mode, so a saved one cannot lift the lockdown", { timeout: 20_000 }, async t => {
+  const h = await harness(t, "codex-mode");
+  h.send(pcSwitch(false)); const sessionId = await h.session();
+  assert.deepEqual((await h.next("session_config")).options.map(o => o.id), ["model", "effort"]);
+  h.send({ type: "set_config", sessionId, optionId: "mode", value: "agent" });
+  assert.match((await h.next("error")).message, /Setting not found/);
+  assert.deepEqual((await h.records()).filter(r => r.method === "session/set_config_option"), []);
 });
 
 test("settings autoAllowReadTools auto-allows read tools without forwarding to panel", { timeout: 20_000 }, async t => {
@@ -768,3 +848,54 @@ test("assistantPrompt \"off\" (the bench's A/B baseline) sends the guide nowhere
   const withAccess = await harness(t, "normal", false, 0, true, { assistantPrompt: "replace" });
   await withAccess.session("claude"); await withAccess.next("session_config"); // with PC access: still "append"
 });
+
+test("fallback panel guide is re-sent after cancellation and omitted after confirmed delivery", { timeout: 20_000 }, async t => {
+  const h = await harness(t, "no-resume");
+  const sessionId = await h.session("gemini"); await h.next("session_config");
+  h.send({ type: "prompt", sessionId, text: "inspect-cancel: first" });
+  const first = JSON.parse((await h.next("text_delta")).text);
+  h.send({ type: "cancel", sessionId });
+  assert.equal((await h.next("turn_done")).stopReason, "cancelled");
+  assert.equal(first[0].text, `<panel-guide>\n${GUIDE}\n</panel-guide>`);
+
+  h.send({ type: "prompt", sessionId, text: "inspect-content: retry" });
+  const retry = JSON.parse((await h.next("text_delta")).text);
+  assert.equal((await h.next("turn_done")).stopReason, "end_turn");
+  assert.equal(retry[0].text, `<panel-guide>\n${GUIDE}\n</panel-guide>`);
+
+  h.send({ type: "prompt", sessionId, text: "inspect-content: next" });
+  const next = JSON.parse((await h.next("text_delta")).text);
+  assert.equal((await h.next("turn_done")).stopReason, "end_turn");
+  assert.deepEqual(next, [{ type: "text", text: "inspect-content: next" }]);
+});
+
+for (const mode of ["resume-missing", "resume-corrupt"] as const) {
+  test(`${mode} keeps chat usable, signals gap, invalidates context and sends one-time handoff`, { timeout: 20_000 }, async t => {
+    const h = await harness(t, mode);
+    h.send({ type: "resume_session", provider: "codex", remoteSessionId: `lost-${mode}` });
+    const started = await h.next("session_started");
+    await h.next("session_config");
+    const warning = await h.next("error");
+    assert.equal(warning.sessionId, started.sessionId);
+    assert.match(warning.message, mode === "resume-corrupt" ? /could not be read/i : /could not be found/i);
+
+    h.send({ type: "prompt", sessionId: started.sessionId, text: "inspect-cancel: first", instructions: "Style A" });
+    const cancelled = JSON.parse((await h.next("text_delta")).text);
+    h.send({ type: "cancel", sessionId: started.sessionId });
+    assert.equal((await h.next("turn_done")).stopReason, "cancelled");
+    assert.match(cancelled[0].text, mode === "resume-corrupt" ? /history was unreadable/i : /history was missing/i);
+    assert.match(cancelled[0].text, /<answer-style>[\s\S]*Style A/);
+
+    h.send({ type: "prompt", sessionId: started.sessionId, text: "inspect-content: retry", instructions: "Style A" });
+    const retried = JSON.parse((await h.next("text_delta")).text);
+    assert.equal((await h.next("turn_done")).stopReason, "end_turn");
+    assert.match(retried[0].text, mode === "resume-corrupt" ? /history was unreadable/i : /history was missing/i);
+    assert.match(retried[0].text, /<answer-style>[\s\S]*Style A/);
+
+    h.send({ type: "prompt", sessionId: started.sessionId, text: "inspect-content: follow-up", instructions: "Style A" });
+    const followUp = JSON.parse((await h.next("text_delta")).text);
+    assert.equal((await h.next("turn_done")).stopReason, "end_turn");
+    assert.doesNotMatch(followUp[0].text, /Earlier messages from this chat could not be restored/);
+    assert.doesNotMatch(followUp[0].text, /<answer-style>/);
+  });
+}

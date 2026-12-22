@@ -13,7 +13,7 @@ import type { McpServer, SessionConfigOption } from "@agentclientprotocol/sdk";
 
 const mode = process.argv[2];
 const log = process.argv[3];
-if (log) appendFileSync(log, JSON.stringify({ method: "launch", pid: process.pid }) + "\n");
+if (log) appendFileSync(log, JSON.stringify({ method: "launch", pid: process.pid, codexConfig: process.env.CODEX_CONFIG, agentMode: process.env.INITIAL_AGENT_MODE }) + "\n");
 if (mode === "process-tree") {
   const descendant = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore", windowsHide: true });
   if (log) appendFileSync(log, JSON.stringify({ method: "descendant", pid: descendant.pid }) + "\n");
@@ -30,6 +30,9 @@ function configOptions(): SessionConfigOption[] {
     ] },
     { id: "effort", name: "Reasoning effort", type: "select", currentValue: "low", options: [{ value: "low", name: "Low" }, { value: "high", name: "High" }] },
     { id: "toggle", name: "Toggle", type: "boolean", currentValue: false },
+    // codex-acp: the sandbox preset, which starts from INITIAL_AGENT_MODE.
+    ...(mode === "codex-mode" ? [{ id: "mode", name: "Mode", category: "mode", type: "select" as const, currentValue: process.env.INITIAL_AGENT_MODE ?? "agent",
+      options: [{ value: "read-only", name: "Read-only" }, { value: "agent", name: "Agent" }] }] : []),
   ];
 }
 const pending = new Map<number, (result: any) => void>();
@@ -93,19 +96,26 @@ async function handle(m: any): Promise<void> {
       assert.equal(m.method, mode === "load" ? "session/load" : "session/resume");
       assert.deepEqual(Object.keys(m.params).filter(k => k !== "systemPrompt").sort(), ["cwd", "mcpServers", "sessionId"]);
       assertSystemPrompt(m.params);
-      if (mode === "resume-fail") {
+      if (mode === "resume-fail" || mode === "codex-mode") {
         send({ jsonrpc: "2.0", id: m.id, error: { code: -32603, message: "Session unavailable" } }); return;
       }
       const sessionId = m.params.sessionId;
       if (mode === "slow-resume") await new Promise(resolve => setTimeout(resolve, 300));
       const dir = directories.get(sessionId) ?? m.params.cwd;
-      const options = JSON.parse(await readFile(join(dir, sessionId + ".json"), "utf8"));
+      const options = mode === "resume-missing" || mode === "resume-corrupt"
+        ? await readFile(join(dir, sessionId + ".json"), "utf8").then(s => JSON.parse(s), () => configOptions())
+        : JSON.parse(await readFile(join(dir, sessionId + ".json"), "utf8"));
       sessions.set(sessionId, m.params.mcpServers[0]); configs.set(sessionId, options);
       directories.set(sessionId, m.params.cwd);
       if (dir !== m.params.cwd) await writeFile(join(m.params.cwd, sessionId + ".json"), JSON.stringify(options));
       if (mode === "resume-config") options.find((o: SessionConfigOption) => o.id === "effort").currentValue = "high";
       if (m.method === "session/load") update(sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "old history" } });
-      result = { configOptions: options }; break;
+      result = {
+        configOptions: options,
+        ...(mode === "resume-missing" || mode === "resume-corrupt"
+          ? { _meta: { historyLost: true, reason: mode === "resume-missing" ? "missing" : "corrupt" } }
+          : {}),
+      }; break;
     }
     case "session/set_config_option": {
       assert.deepEqual(Object.keys(m.params).sort(), ["configId", "sessionId", "value"]);
@@ -143,6 +153,19 @@ async function handle(m: any): Promise<void> {
       if (text === "attachment-size") {
         update(sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: String(Buffer.from(m.params.prompt[1].resource.blob, "base64").length) } });
         result = { stopReason: "end_turn" }; break;
+      }
+      if (text.includes("inspect-cancel")) {
+        update(sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: JSON.stringify(m.params.prompt) } });
+        await new Promise<void>(resolve => cancelled.set(sessionId, resolve));
+        cancelled.delete(sessionId); result = { stopReason: "cancelled" }; break;
+      }
+      if (text.includes("inspect-error")) {
+        update(sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: JSON.stringify(m.params.prompt) } });
+        send({ jsonrpc: "2.0", id: m.id, error: { code: -32603, message: "Prompt failed" } }); return;
+      }
+      if (text.includes("inspect-max-tokens")) {
+        update(sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: JSON.stringify(m.params.prompt) } });
+        result = { stopReason: "max_tokens" }; break;
       }
       if (text.includes("inspect-content")) {
         update(sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: JSON.stringify(m.params.prompt) } });
@@ -193,7 +216,11 @@ async function handle(m: any): Promise<void> {
         const options = [{ optionId: "allow", kind: "allow_once", name: "Allow" }, { optionId: "cancel", kind: "reject_once", name: "Cancel" }];
         const permission = await call("session/request_permission", { sessionId, toolCall: { toolCallId, kind: "execute", status: "pending" }, options });
         update(sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: JSON.stringify(permission.outcome) } });
-      } else if (text === "permission-non-browser") {
+      } else if (text === "permission-non-browser" || text === "late-permission-non-browser") {
+        if (text.startsWith("late")) {
+          update(sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "working" } });
+          await new Promise(resolve => setTimeout(resolve, 500));
+        }
         const options = [
           { optionId: "allow", kind: "allow_once", name: "Allow" },
           { optionId: "deny", kind: "reject_once", name: "Reject" },
@@ -215,7 +242,7 @@ async function handle(m: any): Promise<void> {
           else if (spec.type === "http") await client.connect(new StreamableHTTPClientTransport(new URL(spec.url), { requestInit: { headers: Object.fromEntries(spec.headers.map(h => [h.name, h.value])) } }));
           else throw new Error("Unexpected SSE transport");
           const listing = await client.listTools();
-          assert.deepEqual(listing.tools.map(t => t.name), ["list_tabs", "get_page_text", "get_selection", "get_accessibility_tree", "search_history",
+          assert.deepEqual(listing.tools.map(t => t.name), ["list_tabs", "get_page_text", "find_in_page", "get_selection", "get_accessibility_tree", "search_history",
             ...(mode === "no-image" ? [] : ["screenshot"]), "highlight_elements", "doc_outline", "doc_search", "doc_read"]);
           const name = text === "mcp-invalid" ? "navigate" : text === "mcp-screenshot" ? "screenshot" : "get_page_text";
           const reply = await client.callTool({ name, arguments: { tabId: 42 } });

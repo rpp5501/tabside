@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { convertPdfToMarkdown } from "./converter.js";
+import { convertPdfToMarkdown, hasValidPageOffsets } from "./converter.js";
 import type { DocumentMetadata } from "./types.js";
 
 export function getDocsCacheDir(): string {
@@ -14,6 +14,62 @@ const inFlightConversions = new Map<
   string,
   Promise<{ metadata: DocumentMetadata; markdown: string; cacheHit: boolean }>
 >();
+
+function isLegacyPlaceholder(markdown: string, metadata: DocumentMetadata): boolean {
+  return metadata.pages === 0 || (!metadata.mathPages && markdown.includes("no text layer (scanned PDF)"));
+}
+
+function isCacheMetadata(value: unknown): value is DocumentMetadata {
+  return typeof value === "object" && value !== null;
+}
+
+async function reconvertFromCachedPdf(
+  dir: string,
+  docId: string,
+  fallbackTitle?: string,
+): Promise<{ metadata: DocumentMetadata; markdown: string } | null> {
+  if (!/^[0-9a-f]{64}$/.test(docId)) return null;
+  const key = join(dir, docId);
+  let pdfBytes: Uint8Array;
+  try {
+    pdfBytes = new Uint8Array(await readFile(join(dir, `${docId}.pdf`)));
+  } catch {
+    return null;
+  }
+  if (createHash("sha256").update(pdfBytes).digest("hex") !== docId) return null;
+
+  const existing = inFlightConversions.get(key);
+  if (existing) {
+    try {
+      const res = await existing;
+      return { metadata: res.metadata, markdown: res.markdown };
+    } catch {
+      return null;
+    }
+  }
+
+  const pending = (async () => {
+    const result = await convertPdfToMarkdown(pdfBytes, fallbackTitle, docId);
+    try {
+      await mkdir(dir, { recursive: true });
+      await Promise.all([
+        writeFile(join(dir, `${docId}.json`), JSON.stringify(result.metadata, null, 2), "utf8"),
+        writeFile(join(dir, `${docId}.md`), result.markdown, "utf8"),
+      ]);
+    } catch {
+      // Cache write errors should not discard the valid reconverted document or delete user files.
+    }
+    return { metadata: result.metadata, markdown: result.markdown, cacheHit: false };
+  })();
+  inFlightConversions.set(key, pending);
+  void pending.then(() => inFlightConversions.delete(key), () => inFlightConversions.delete(key));
+  try {
+    const res = await pending;
+    return { metadata: res.metadata, markdown: res.markdown };
+  } catch {
+    return null;
+  }
+}
 
 export function getOrConvertDocument(
   pdfBytes: Uint8Array,
@@ -34,8 +90,10 @@ export function getOrConvertDocument(
         readFile(mdPath, "utf8"),
       ]);
       const metadata = JSON.parse(jsonStr) as DocumentMetadata;
-      // Cached before scanned or equation pages were detected: convert again so those pages can be sent as images.
-      if (!metadata.mathPages) throw new Error("stale cache entry");
+      // Reconvert entries missing math detection or carrying bad page offsets (e.g. literal marker collisions).
+      if (!isCacheMetadata(metadata) || !metadata.mathPages || !hasValidPageOffsets(markdown, metadata)) {
+        throw new Error("stale cache entry");
+      }
       return { metadata, markdown, cacheHit: true };
     } catch {
       const result = await convertPdfToMarkdown(pdfBytes, fallbackTitle, sha);
@@ -73,6 +131,11 @@ export async function loadCachedDocument(
       readFile(mdPath, "utf8"),
     ]);
     const metadata = JSON.parse(jsonStr) as DocumentMetadata;
+    if (!isCacheMetadata(metadata)) return null;
+    if (!hasValidPageOffsets(markdown, metadata) && !isLegacyPlaceholder(markdown, metadata)) {
+      const title = typeof metadata.title === "string" && metadata.title ? metadata.title : undefined;
+      return await reconvertFromCachedPdf(dir, docId, title);
+    }
     return { metadata, markdown };
   } catch {
     return null;

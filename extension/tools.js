@@ -10,6 +10,7 @@ export const PROTOCOL_VERSION = 1;
 export const BROWSER_TOOL_NAMES = [
   "list_tabs",
   "get_page_text",
+  "find_in_page",
   "get_selection",
   "get_accessibility_tree",
   "search_history",
@@ -175,25 +176,62 @@ function assertScriptableTab(tab) {
   }
 }
 
+function looksLikePdfPath(pathname) {
+  let decoded = pathname;
+  try {
+    decoded = decodeURIComponent(pathname);
+  } catch {}
+  return pathname.toLowerCase().endsWith(".pdf") || decoded.toLowerCase().endsWith(".pdf");
+}
+
 /**
- * Checks if a tab is currently showing Chrome's PDF viewer.
+ * Inspects a tab's main document for PDF viewer markers or a confirmed complete ordinary HTML page.
  */
-async function isTabShowingPdfViewer(tab) {
-  if (!tab || typeof tab.id !== "number") return false;
+async function inspectTabDocument(tab) {
+  if (!tab || typeof tab.id !== "number") return { isPdf: false, isOrdinaryHtml: false, url: "" };
   try {
     const results = await chrome.scripting.executeScript({
       target: { tabId: tab.id },
       func: () => {
-        if (document.contentType === "application/pdf") return true;
-        if (document.querySelector('embed[type="application/pdf"]')) return true;
-        if (document.querySelector("pdf-viewer")) return true;
-        return false;
+        const contentType = (document.contentType || "").toLowerCase();
+        const hasEmbed = Boolean(document.querySelector("embed") || document.querySelector("object"));
+        let hasPdfEmbed = Boolean(document.querySelector('embed[type="application/pdf"]'));
+        if (!hasPdfEmbed && hasEmbed) {
+          try { hasPdfEmbed = Boolean(document.querySelector('embed[type="application/pdf" i]')); } catch {}
+        }
+        const isPdf =
+          contentType === "application/pdf" ||
+          hasPdfEmbed ||
+          Boolean(document.querySelector("pdf-viewer"));
+        const href = window.location?.href || "";
+        const docUrl = document.URL || href;
+        const isOrdinaryHtml =
+          !isPdf &&
+          !hasEmbed &&
+          contentType === "text/html" &&
+          document.readyState === "complete" &&
+          Boolean(href) &&
+          href === docUrl;
+        return { isPdf, isOrdinaryHtml, url: href };
       },
     });
-    return Boolean(results && results[0]?.result);
+    const result = results && results[0]?.result;
+    return {
+      isPdf: Boolean(result?.isPdf),
+      isOrdinaryHtml: Boolean(result?.isOrdinaryHtml),
+      url: typeof result?.url === "string" ? result.url : "",
+    };
   } catch {
-    return false;
+    return { isPdf: false, isOrdinaryHtml: false, url: "" };
   }
+}
+
+function isConfirmedHtmlDocument(tab, url, parsedUrl, docState) {
+  if (!tab || !url || !parsedUrl || !docState) return false;
+  if (tab.pendingUrl || tab.status !== "complete" || loadingTabs.has(tab.id)) return false;
+  if (parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:") return false;
+  if (looksLikePdfPath(parsedUrl.pathname)) return false;
+  return docState.isOrdinaryHtml === true && docState.url === url;
 }
 
 /**
@@ -226,9 +264,13 @@ export async function isPdfTab(tab) {
     return true;
   }
 
-  // 3. Tab showing PDF viewer in DOM
-  if (await isTabShowingPdfViewer(tab)) {
+  // 3. Inspect live DOM; skip HTTP probe only for a confirmed complete ordinary HTML document.
+  const docState = await inspectTabDocument(tab);
+  if (docState.isPdf) {
     return true;
+  }
+  if (isConfirmedHtmlDocument(tab, url, parsedUrl, docState)) {
+    return false;
   }
 
   // 4. For http/https, check Content-Type via HEAD request
@@ -328,7 +370,7 @@ export async function listTabs(args = {}) {
  * A frame whose parent can read it (same origin) returns { skip: true }: the parent already walked it.
  * Returns only the prefix needed for this page, plus the full length for frame offsets.
  */
-function extractPageTextInContent(maxChars) {
+function extractPageTextInContent(maxChars, search) {
   if (window !== top && window.frameElement) return { skip: true };
   if (
     document.contentType === "application/pdf" ||
@@ -336,6 +378,13 @@ function extractPageTextInContent(maxChars) {
     document.querySelector("pdf-viewer")
   ) {
     return { isPdf: true };
+  }
+  const searchOpts = search && typeof search === "object" ? search : null;
+  if (searchOpts) {
+    const contentType = String(document.contentType || "").toLowerCase();
+    if (contentType && contentType !== "text/html" && contentType !== "application/xhtml+xml") {
+      return { notHtml: true, contentType, url: window.location.href || "" };
+    }
   }
 
   const SKIP = new Set(["SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE", "SVG", "CANVAS", "OBJECT", "EMBED", "INPUT", "SELECT"]);
@@ -404,19 +453,120 @@ function extractPageTextInContent(maxChars) {
     walk(body, false);
   }
   const text = out.join("").replace(new RegExp(`[ ${BREAK}]*${BREAK}[ ${BREAK}]*`, "g"), "\n").trim();
+  if (searchOpts) {
+    const query = typeof searchOpts.query === "string" ? searchOpts.query : "";
+    const contextChars = Math.max(0, Math.min(400, Number(searchOpts.contextChars) || 0));
+    const maxMatches = Math.max(1, Math.min(25, Number(searchOpts.maxMatches) || 10));
+    const maxScannedChars = Math.max(0, Number.isFinite(searchOpts.maxScannedChars) ? searchOpts.maxScannedChars : text.length);
+    const caseSensitive = Boolean(searchOpts.caseSensitive);
+    const scanEnd = Math.min(text.length, maxScannedChars);
+    const scanText = scanEnd < text.length ? text.slice(0, scanEnd) : text;
+    const matches = [];
+    let hasMoreMatches = false;
+
+    if (query.length > 0 && scanEnd > 0) {
+      let haystack = scanText;
+      let needle = query;
+      let caseFoldedExact = false;
+      if (!caseSensitive) {
+        const foldedText = scanText.toLowerCase();
+        const foldedQuery = query.toLowerCase();
+        if (foldedText.length === scanText.length) {
+          haystack = foldedText;
+          needle = foldedQuery;
+          caseFoldedExact = true;
+        }
+      }
+      if (caseSensitive || caseFoldedExact) {
+        let fromIndex = 0;
+        while (fromIndex <= haystack.length - needle.length) {
+          const idx = haystack.indexOf(needle, fromIndex);
+          if (idx === -1) break;
+          if (matches.length >= maxMatches) {
+            hasMoreMatches = true;
+            break;
+          }
+          const matchEnd = idx + needle.length;
+          const snippetStart = Math.max(0, idx - contextChars);
+          const snippetEnd = Math.min(scanEnd, matchEnd + contextChars);
+          matches.push({
+            offset: idx,
+            length: needle.length,
+            snippetOffset: snippetStart,
+            snippet: scanText.slice(snippetStart, snippetEnd),
+          });
+          fromIndex = matchEnd;
+        }
+      } else {
+        // Rare Unicode case-folding length expansion (e.g. "İ" -> "i\u0307"):
+        // compare code-point-by-code-point to preserve exact UTF-16 offsets in scanText.
+        const targetLower = query.toLowerCase();
+        const qLen = targetLower.length;
+        for (let i = 0; i < scanText.length; ) {
+          let ti = 0;
+          let j = i;
+          while (ti < qLen && j < scanText.length) {
+            const cp = scanText.codePointAt(j);
+            const ch = String.fromCodePoint(cp);
+            const chLower = ch.toLowerCase();
+            if (!targetLower.startsWith(chLower, ti)) break;
+            ti += chLower.length;
+            j += ch.length;
+          }
+          if (ti === qLen) {
+            if (matches.length >= maxMatches) {
+              hasMoreMatches = true;
+              break;
+            }
+            const snippetStart = Math.max(0, i - contextChars);
+            const snippetEnd = Math.min(scanEnd, j + contextChars);
+            matches.push({
+              offset: i,
+              length: j - i,
+              snippetOffset: snippetStart,
+              snippet: scanText.slice(snippetStart, snippetEnd),
+            });
+            i = j > i ? j : i + 1;
+          } else {
+            i += scanText.codePointAt(i) > 0xffff ? 2 : 1;
+          }
+        }
+      }
+    }
+
+    return {
+      title: document.title || "",
+      url: window.location.href || "",
+      totalChars: text.length,
+      scannedChars: scanEnd,
+      scanTruncated: scanEnd < text.length,
+      matches,
+      hasMoreMatches,
+    };
+  }
   return { title: document.title || "", url: window.location.href || "", text: text.slice(0, maxChars), totalChars: text.length };
 }
 
 const PAGE_TEXT_CHUNK = 200_000; // per call, keeps one tool result a sane size for the model; the rest pages via offset
+const PAGE_TEXT_MAX_CHARS = 1_000_000; // ceiling for internal helper page reads
+
+function resolvePageTextLimit(maxChars) {
+  if (maxChars === undefined || maxChars === null) return PAGE_TEXT_CHUNK;
+  if (typeof maxChars !== "number" || !Number.isSafeInteger(maxChars) || maxChars < 0) {
+    throw new Error("Invalid argument: maxChars must be a non-negative integer");
+  }
+  return Math.min(maxChars, PAGE_TEXT_MAX_CHARS);
+}
 
 /**
- * Tool: get_page_text { tabId?, offset? }
+ * Tool: get_page_text { tabId?, offset? } (helper may attach internal maxChars up to 1,000,000)
  * Returns: { title, url, text, truncated, totalChars, nextOffset? }
  */
 export async function getPageText(args = {}) {
   if (args && typeof args !== "object") {
     throw new Error("Invalid arguments: expected an object");
   }
+  const limit = resolvePageTextLimit(args?.maxChars);
   const tab = await resolveTargetTab(args?.tabId);
 
   // Check if tab URL ends with .pdf
@@ -436,7 +586,7 @@ export async function getPageText(args = {}) {
 
   try {
     const requestedOffset = Math.max(0, args?.offset ?? 0);
-    const frames = await executeScriptOnTab(tab, extractPageTextInContent, [requestedOffset + PAGE_TEXT_CHUNK], { allFrames: true });
+    const frames = await executeScriptOnTab(tab, extractPageTextInContent, [requestedOffset + limit], { allFrames: true });
     const data = frames.find((f) => f.frameId === 0)?.result;
     if (data?.isPdf) {
       throw new Error(
@@ -452,11 +602,12 @@ export async function getPageText(args = {}) {
     }
     const totalChars = parts.reduce((sum, part) => sum + part.totalChars, 0);
     const offset = Math.min(requestedOffset, totalChars);
+    const rangeEnd = offset + limit;
     let text = "", position = 0;
     // Advance by full lengths, not clipped prefixes, to keep paging across frames exact.
     for (const part of parts) {
-      if (position >= offset + PAGE_TEXT_CHUNK) break;
-      text += part.text.slice(Math.max(0, offset - position), Math.max(0, offset + PAGE_TEXT_CHUNK - position));
+      if (position >= rangeEnd) break;
+      text += part.text.slice(Math.max(0, offset - position), Math.max(0, rangeEnd - position));
       position += part.totalChars;
     }
     const end = offset + text.length;
@@ -480,6 +631,377 @@ export async function getPageText(args = {}) {
     }
     throw err;
   }
+}
+
+const FIND_IN_PAGE_MAX_RESULT_BYTES = 8 * 1024;
+const FIND_IN_PAGE_MAX_QUERY_CHARS = 512;
+const FIND_IN_PAGE_DEFAULT_CONTEXT_CHARS = 120;
+const FIND_IN_PAGE_MAX_CONTEXT_CHARS = 400;
+const FIND_IN_PAGE_DEFAULT_MAX_MATCHES = 10;
+const FIND_IN_PAGE_MAX_MATCHES = 25;
+const FIND_IN_PAGE_DEFAULT_MAX_SCAN_CHARS = 1_500_000;
+const FIND_IN_PAGE_MAX_SCAN_CHARS = 2_000_000;
+const FIND_IN_PAGE_MAX_TITLE_CHARS = 240;
+const FIND_IN_PAGE_MAX_URL_CHARS = 512;
+const FIND_IN_PAGE_MAX_FRAME_URL_CHARS = 160;
+const FIND_IN_PAGE_MAX_FRAME_ENTRIES = 16;
+const FIND_IN_PAGE_ENCODER = new TextEncoder();
+
+function jsonByteLength(value) {
+  return FIND_IN_PAGE_ENCODER.encode(JSON.stringify(value)).byteLength;
+}
+
+function clipTextSafe(value, maxChars) {
+  if (typeof value !== "string") return "";
+  if (value.length <= maxChars) return value;
+  let end = Math.max(0, maxChars);
+  if (end > 0 && end < value.length) {
+    const prev = value.charCodeAt(end - 1);
+    const next = value.charCodeAt(end);
+    if (prev >= 0xd800 && prev <= 0xdbff && next >= 0xdc00 && next <= 0xdfff) {
+      end -= 1;
+    }
+  }
+  return value.slice(0, end);
+}
+
+function resolveBoundedInt(value, fallback, min, max, name) {
+  if (value === undefined || value === null) return fallback;
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < min) {
+    throw new Error(`Invalid argument: ${name} must be an integer >= ${min}`);
+  }
+  return Math.min(value, max);
+}
+
+function trimMatchToFit(result, match, maxBytes) {
+  const fullSnippet = match.snippet;
+  const matchLocalStart = match.offset - match.snippetOffset;
+  const matchLocalEnd = matchLocalStart + match.length;
+  let before = Math.max(0, matchLocalStart);
+  let after = Math.max(0, fullSnippet.length - matchLocalEnd);
+
+  while (true) {
+    const start = matchLocalStart - before;
+    const end = matchLocalEnd + after;
+    const candidate = {
+      ...match,
+      snippetOffset: match.snippetOffset + start,
+      snippet: fullSnippet.slice(start, end),
+    };
+    result.matches.push(candidate);
+    const fits = jsonByteLength(result) <= maxBytes;
+    result.matches.pop();
+    if (fits) return candidate;
+    if (before === 0 && after === 0) return null;
+    before = Math.floor(before / 2);
+    after = Math.floor(after / 2);
+  }
+}
+
+/**
+ * Internal aisp_browser MCP bounded, read-only literal search across an explicitly specified HTML tab.
+ * Reuses extractPageTextInContent normalization so full-page text is searched before slicing.
+ * Never published externally; callers wire it through the guarded bridge.
+ */
+export async function findInPage(args = {}) {
+  if (!args || typeof args !== "object" || Array.isArray(args)) {
+    throw new Error("Invalid arguments: expected an object");
+  }
+  if (typeof args.tabId !== "number" || !Number.isSafeInteger(args.tabId) || args.tabId < 0) {
+    throw new Error("Invalid argument: tabId must be an explicit integer");
+  }
+  if (typeof args.query !== "string") {
+    throw new Error("Invalid argument: query must be a non-empty string");
+  }
+  if (args.query.length > FIND_IN_PAGE_MAX_QUERY_CHARS) {
+    throw new Error(`Invalid argument: query must be at most ${FIND_IN_PAGE_MAX_QUERY_CHARS} characters`);
+  }
+  const query = args.query.trim();
+  if (query.length === 0) {
+    throw new Error("Invalid argument: query must be a non-empty string");
+  }
+  if (args.caseSensitive !== undefined && typeof args.caseSensitive !== "boolean") {
+    throw new Error("Invalid argument: caseSensitive must be a boolean");
+  }
+  if (args.expectedUrl !== undefined && typeof args.expectedUrl !== "string") {
+    throw new Error("Invalid argument: expectedUrl must be a string");
+  }
+
+  const caseSensitive = args.caseSensitive ?? false;
+  const contextChars = resolveBoundedInt(
+    args.contextChars,
+    FIND_IN_PAGE_DEFAULT_CONTEXT_CHARS,
+    0,
+    FIND_IN_PAGE_MAX_CONTEXT_CHARS,
+    "contextChars"
+  );
+  const maxMatches = resolveBoundedInt(
+    args.maxMatches,
+    FIND_IN_PAGE_DEFAULT_MAX_MATCHES,
+    1,
+    FIND_IN_PAGE_MAX_MATCHES,
+    "maxMatches"
+  );
+  const maxScannedChars = resolveBoundedInt(
+    args.maxScannedChars,
+    FIND_IN_PAGE_DEFAULT_MAX_SCAN_CHARS,
+    0,
+    FIND_IN_PAGE_MAX_SCAN_CHARS,
+    "maxScannedChars"
+  );
+
+  const tab = await resolveTargetTab(args.tabId);
+  const tabUrl = tab.url || tab.pendingUrl || "";
+  if (args.expectedUrl !== undefined && tabUrl !== args.expectedUrl) {
+    throw new Error(`Stale navigation: tab ${tab.id} URL changed from "${args.expectedUrl}" to "${tabUrl}".`);
+  }
+  if (tab.pendingUrl && tab.pendingUrl !== tab.url) {
+    throw new Error(`Tab ${tab.id} is navigating to "${tab.pendingUrl}". Retry after navigation completes.`);
+  }
+
+  let parsedUrl;
+  try {
+    parsedUrl = new URL(tabUrl);
+  } catch {
+    parsedUrl = null;
+  }
+  if (parsedUrl && looksLikePdfPath(parsedUrl.pathname)) {
+    throw new Error(
+      `This tab is a PDF document. Use doc_outline, doc_search, or doc_read with tabId ${tab.id} instead.`
+    );
+  }
+
+  let frames;
+  try {
+    frames = await executeScriptOnTab(
+      tab,
+      extractPageTextInContent,
+      [0, { query, contextChars, maxMatches, maxScannedChars, caseSensitive }],
+      { allFrames: true }
+    );
+  } catch (err) {
+    if (err.message.includes("doc_outline")) {
+      throw err;
+    }
+    if (await isPdfTab(tab)) {
+      throw new Error(
+        `This tab is a PDF document. Use doc_outline, doc_search, or doc_read with tabId ${tab.id} instead.`
+      );
+    }
+    throw err;
+  }
+
+  const mainFrame = frames.find((f) => f.frameId === 0);
+  const data = mainFrame?.result;
+  if (data?.isPdf) {
+    throw new Error(
+      `This tab is a PDF document. Use doc_outline, doc_search, or doc_read with tabId ${tab.id} instead.`
+    );
+  }
+  if (data?.notHtml) {
+    throw new Error(`Tab ${tab.id} is not an HTML document (${data.contentType || "unknown content type"}).`);
+  }
+  if (!data || mainFrame?.error || typeof data.totalChars !== "number") {
+    throw new Error(`Main frame unavailable on tab ${tab.id} (it may have navigated or reloaded).`);
+  }
+
+  const mainUrl = typeof data.url === "string" && data.url ? data.url : tabUrl;
+  if (tabUrl && mainUrl !== tabUrl) {
+    throw new Error(`Stale navigation: tab ${tab.id} navigated from "${tabUrl}" to "${mainUrl}" during search.`);
+  }
+  if (args.expectedUrl !== undefined && mainUrl !== args.expectedUrl) {
+    throw new Error(`Stale navigation: tab ${tab.id} URL changed from "${args.expectedUrl}" to "${mainUrl}".`);
+  }
+
+  let afterTab;
+  try {
+    afterTab = await chrome.tabs.get(tab.id);
+  } catch (err) {
+    throw new Error(`Stale navigation: tab ${tab.id} unavailable after search: ${err?.message || err}`);
+  }
+  if (!afterTab) {
+    throw new Error(`Stale navigation: tab ${tab.id} unavailable after search.`);
+  }
+  const afterUrl = afterTab.pendingUrl || afterTab.url || "";
+  if ((afterTab.pendingUrl && afterTab.pendingUrl !== mainUrl) || (afterUrl && afterUrl !== mainUrl)) {
+    throw new Error(`Stale navigation: tab ${tab.id} navigated from "${mainUrl}" to "${afterUrl}" during search.`);
+  }
+
+  const reasons = new Set();
+  const candidates = [];
+  const frameSummaries = [];
+  let totalChars = 0;
+  let scannedChars = 0;
+  let searchedFrames = 0;
+  let mergedSameOriginFrames = 0;
+  let unreadableFrames = 0;
+  let truncatedFrames = 0;
+  let truncated = false;
+
+  const collectFrame = (frameId, result, frameError, isMain) => {
+    if (!result || frameError) {
+      unreadableFrames += 1;
+      reasons.add("unreadable_frame");
+      frameSummaries.push({ frameId, status: "unreadable" });
+      return;
+    }
+    if (result.skip) {
+      mergedSameOriginFrames += 1;
+      return;
+    }
+    if (result.isPdf) {
+      unreadableFrames += 1;
+      reasons.add("pdf_frame");
+      frameSummaries.push({ frameId, url: clipTextSafe(result.url || "", FIND_IN_PAGE_MAX_FRAME_URL_CHARS), status: "pdf" });
+      return;
+    }
+    if (result.notHtml) {
+      unreadableFrames += 1;
+      reasons.add("non_html_frame");
+      frameSummaries.push({ frameId, url: clipTextSafe(result.url || "", FIND_IN_PAGE_MAX_FRAME_URL_CHARS), status: "non_html" });
+      return;
+    }
+    if (!isMain && !result.totalChars) {
+      return;
+    }
+
+    const frameUrl = typeof result.url === "string" ? result.url : "";
+    const headerLen = isMain ? 0 : `\n\n[Frame: ${frameUrl}]\n`.length;
+    const frameBaseOffset = totalChars + headerLen;
+    totalChars += headerLen + (result.totalChars || 0);
+    scannedChars += result.scannedChars || 0;
+    searchedFrames += 1;
+
+    const frameTruncated = Boolean(result.scanTruncated);
+    if (frameTruncated) {
+      truncatedFrames += 1;
+      truncated = true;
+      reasons.add("scan_limit");
+    }
+    if (result.hasMoreMatches) {
+      truncated = true;
+      reasons.add("match_limit");
+    }
+
+    const frameMatches = Array.isArray(result.matches) ? result.matches : [];
+    for (const m of frameMatches) {
+      candidates.push({
+        frameId,
+        offset: frameBaseOffset + m.offset,
+        frameOffset: m.offset,
+        length: m.length,
+        snippetOffset: frameBaseOffset + m.snippetOffset,
+        snippet: m.snippet,
+      });
+    }
+
+    frameSummaries.push({
+      frameId,
+      url: clipTextSafe(frameUrl, FIND_IN_PAGE_MAX_FRAME_URL_CHARS),
+      totalChars: result.totalChars || 0,
+      scannedChars: result.scannedChars || 0,
+      matchCount: frameMatches.length,
+      truncated: frameTruncated,
+      ...(result.hasMoreMatches ? { hasMoreMatches: true } : {}),
+    });
+  };
+
+  collectFrame(0, data, mainFrame?.error, true);
+  for (const frame of frames) {
+    if (frame.frameId === 0) continue;
+    collectFrame(frame.frameId, frame.result, frame.error, false);
+  }
+
+  const markPartial = (reason) => {
+    if (reason) reasons.add(reason);
+    result.coverage.reasons = [...reasons];
+    result.coverage.complete = false;
+    result.coverage.status = "partial";
+  };
+
+  const result = {
+    tabId: tab.id,
+    title: clipTextSafe(data.title || tab.title || "", FIND_IN_PAGE_MAX_TITLE_CHARS),
+    url: clipTextSafe(mainUrl, FIND_IN_PAGE_MAX_URL_CHARS),
+    query,
+    caseSensitive,
+    matches: [],
+    frames: [],
+    truncated,
+    coverage: {
+      status: reasons.size === 0 ? "complete" : "partial",
+      complete: reasons.size === 0,
+      totalChars,
+      scannedChars,
+      totalFrames: frames.length,
+      searchedFrames,
+      mergedSameOriginFrames,
+      unreadableFrames,
+      truncatedFrames,
+      reasons: [...reasons],
+    },
+  };
+
+  if (jsonByteLength(result) > FIND_IN_PAGE_MAX_RESULT_BYTES) {
+    result.title = clipTextSafe(result.title, 80);
+    result.url = clipTextSafe(result.url, 160);
+    result.truncated = true;
+    markPartial("result_cap");
+  }
+
+  // Reserve space for compact frame coverage evidence before filling remaining bytes with matches.
+  const orderedFrames = [
+    ...frameSummaries.filter((f) => f.frameId === 0 || f.matchCount > 0 || f.truncated || f.hasMoreMatches || f.status),
+    ...frameSummaries.filter((f) => f.frameId !== 0 && !f.matchCount && !f.truncated && !f.hasMoreMatches && !f.status),
+  ];
+  let framesOmitted = 0;
+  for (const summary of orderedFrames) {
+    if (result.frames.length >= FIND_IN_PAGE_MAX_FRAME_ENTRIES) {
+      framesOmitted += 1;
+      continue;
+    }
+    result.frames.push(summary);
+    if (jsonByteLength(result) > FIND_IN_PAGE_MAX_RESULT_BYTES - 512) {
+      result.frames.pop();
+      framesOmitted += 1;
+    }
+  }
+  if (framesOmitted > 0) {
+    result.coverage.framesOmitted = framesOmitted;
+  }
+
+  for (let i = 0; i < candidates.length; i += 1) {
+    if (result.matches.length >= maxMatches) {
+      result.truncated = true;
+      markPartial("match_limit");
+      break;
+    }
+    const candidate = candidates[i];
+    result.matches.push(candidate);
+    if (jsonByteLength(result) <= FIND_IN_PAGE_MAX_RESULT_BYTES) {
+      continue;
+    }
+    result.matches.pop();
+    result.truncated = true;
+    markPartial("result_cap");
+    const trimmed = trimMatchToFit(result, candidate, FIND_IN_PAGE_MAX_RESULT_BYTES);
+    if (trimmed) {
+      result.matches.push(trimmed);
+    }
+    break;
+  }
+
+  while (jsonByteLength(result) > FIND_IN_PAGE_MAX_RESULT_BYTES && result.matches.length > 0) {
+    result.matches.pop();
+    result.truncated = true;
+    markPartial("result_cap");
+  }
+  while (jsonByteLength(result) > FIND_IN_PAGE_MAX_RESULT_BYTES && result.frames.length > 0) {
+    result.frames.pop();
+    result.coverage.framesOmitted = (result.coverage.framesOmitted || 0) + 1;
+  }
+
+  return result;
 }
 
 /**
@@ -526,8 +1048,9 @@ export async function getSelection(args = {}) {
  * Content script function for get_accessibility_tree.
  * Returns a compact list of meaningful/interactive elements:
  * role, accessible name, value/state, and a ref that stays the same across reads of this document. Capped size.
+ * Optional filter { role, name } is applied before the element cap.
  */
-function extractAccessibilityTreeInContent(maxElements = 500) {
+function extractAccessibilityTreeInContent(maxElements = 500, filter = null) {
   // Refs live only in the extension's isolated world, never in the page's DOM: a page can neither read them nor put one on a decoy.
   const refs = (globalThis.__aispRefs ??= new Map()); // ref -> WeakRef(element)
   const refOf = (globalThis.__aispRefOf ??= new WeakMap()); // element -> ref
@@ -777,20 +1300,28 @@ function extractAccessibilityTreeInContent(maxElements = 500) {
   const seen = (globalThis.__aispSeen ??= {});
   globalThis.__aispDescribe = (el) => ({ role: getRole(el), name: getAccessibleName(el), secret: isSecretField(el) });
 
-  const results = [];
-  for (const el of candidates) {
-    if (results.length >= maxElements) break;
-    if (!isVisible(el)) continue;
+  const normFilter = (s) => String(s ?? "").replace(/\s+/g, " ").trim().toLowerCase();
+  const roleFilter = typeof filter?.role === "string" ? filter.role.trim().toLowerCase() : "";
+  const nameFilter = typeof filter?.name === "string" ? normFilter(filter.name) : "";
 
+  const results = [];
+  let more = false;
+  for (const el of candidates) {
     const role = getRole(el);
     if (!role || role === "generic") continue;
+    if (roleFilter && role !== roleFilter) continue;
+    if (!isVisible(el)) continue;
 
     const name = getAccessibleName(el);
-    const { value, state } = getValueAndState(el, role);
 
     // Skip uninformative structural wrappers lacking an accessible name
     if (!name && (role === "group" || role === "form")) continue;
+    if (nameFilter && !normFilter(name).includes(nameFilter)) continue;
 
+    // One match past the cap is enough to say there are more; counting them all would read every element of a huge page.
+    if (results.length >= maxElements) { more = true; break; }
+
+    const { value, state } = getValueAndState(el, role);
     const ref = getOrAssignRef(el);
 
     const item = {
@@ -811,19 +1342,35 @@ function extractAccessibilityTreeInContent(maxElements = 500) {
     results.push(item);
   }
 
+  if (more) {
+    results.push({
+      role: "note",
+      name: `Showing the first ${maxElements} matching elements; there are more. Call again with role and/or name to narrow it.`,
+    });
+  }
+
   return results;
 }
 
 /**
- * Tool: get_accessibility_tree { tabId? }
- * Returns: compact list of meaningful/interactive elements.
+ * Tool: get_accessibility_tree { tabId?, role?, name? }
+ * Returns: compact list of meaningful/interactive elements (with a trailing note entry when capped).
  */
 export async function getAccessibilityTree(args = {}) {
   if (args && typeof args !== "object") {
     throw new Error("Invalid arguments: expected an object");
   }
+  if (args?.role !== undefined && typeof args.role !== "string") {
+    throw new Error("Invalid argument: role must be a string");
+  }
+  if (args?.name !== undefined && typeof args.name !== "string") {
+    throw new Error("Invalid argument: name must be a string");
+  }
   const tab = await resolveTargetTab(args?.tabId);
-  const tree = await executeScriptOnTab(tab, extractAccessibilityTreeInContent, [500]);
+  const filter = args?.role !== undefined || args?.name !== undefined
+    ? { role: args?.role ?? "", name: args?.name ?? "" }
+    : null;
+  const tree = await executeScriptOnTab(tab, extractAccessibilityTreeInContent, [500, filter]);
   return Array.isArray(tree) ? await enrichWithChromeAx(tab, tree) : [];
 }
 
@@ -961,8 +1508,17 @@ export async function searchHistory(args = {}) {
 // Length alone cannot detect same-size replacements. Scope that fallback to the current load;
 // a restarted service worker also gets a fresh token rather than trusting an old helper entry.
 const pdfLoads = new Map();
-globalThis.chrome?.tabs?.onUpdated?.addListener((_tabId, change, tab) => {
-  if (change.status === "loading" && tab.url) pdfLoads.delete(tab.url);
+const loadingTabs = new Set();
+globalThis.chrome?.tabs?.onUpdated?.addListener((tabId, change, tab) => {
+  if (change?.status === "loading") {
+    loadingTabs.add(tabId);
+    if (tab?.url) pdfLoads.delete(tab.url);
+  } else if (change?.status === "complete") {
+    loadingTabs.delete(tabId);
+  }
+});
+globalThis.chrome?.tabs?.onRemoved?.addListener?.((tabId) => {
+  loadingTabs.delete(tabId);
 });
 
 /**
@@ -1003,8 +1559,10 @@ export async function fetchDocument(args = {}) {
       parsedUrl.pathname.toLowerCase().includes("pdf"));
 
   let isViewer = isViewerUrl;
+  let docState = null;
   if (!isViewer && !isPdfExtension) {
-    isViewer = await isTabShowingPdfViewer(tab);
+    docState = await inspectTabDocument(tab);
+    isViewer = docState.isPdf;
   }
 
   // Handle file:// URL
@@ -1024,6 +1582,12 @@ export async function fetchDocument(args = {}) {
 
   // Handle http: and https: URLs
   if (parsedUrl.protocol === "http:" || parsedUrl.protocol === "https:") {
+    const hasCachedPdf =
+      (Array.isArray(args?.cachedUrls) && args.cachedUrls.includes(url)) ||
+      Boolean(args?.cachedValidators && Object.prototype.hasOwnProperty.call(args.cachedValidators, url));
+    if (!isViewer && !isPdfExtension && !hasCachedPdf && isConfirmedHtmlDocument(tab, url, parsedUrl, docState)) {
+      throw new Error("This tab is not a PDF");
+    }
     const validatorOf = response => {
       const values = ["etag", "last-modified", "content-length"].map(name => response.headers.get(name));
       if (!values.some(Boolean)) return undefined;
@@ -1166,6 +1730,18 @@ function screenshotPrepInContent() {
 }
 
 /**
+ * The visible pixels of `tab` as a data URL. captureVisibleTab takes a window, not a tab, so the image is discarded when
+ * another tab or page is showing afterwards: it would be labelled, and its secret fields painted over, as the wrong page.
+ * shortcut: a switch away and back within the capture is not noticed; upgrade by listening to tabs.onActivated.
+ */
+export async function captureTab(tab) {
+  const dataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, { format: "png" });
+  const now = await chrome.tabs.get(tab.id);
+  if (!now.active || now.windowId !== tab.windowId || now.url !== tab.url) throw new Error(`Tab ${tab.id} changed while it was being captured, so the image was discarded. Try again.`);
+  return dataUrl;
+}
+
+/**
  * Tool: screenshot { tabId? }
  * Returns: { tabId, url, width, height, mimeType, data } (width x height: the viewport; data: base64)
  */
@@ -1182,7 +1758,7 @@ export async function screenshot(args = {}) {
   const page = await executeScriptOnTab(tab, screenshotPrepInContent).catch(() => null); // PDF viewer, chrome:// pages: captured as they are
   let dataUrl;
   try {
-    dataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, { format: "png" });
+    dataUrl = await captureTab(tab);
   } finally {
     if (page) await executeScriptOnTab(tab, () => globalThis.__aispGuideHide?.(false)).catch(() => {});
   }
@@ -1229,6 +1805,8 @@ export async function executeTool(tool, args = {}) {
       return await listTabs(args);
     case "get_page_text":
       return await getPageText(args);
+    case "find_in_page":
+      return await findInPage(args);
     case "get_selection":
       return await getSelection(args);
     case "get_accessibility_tree":

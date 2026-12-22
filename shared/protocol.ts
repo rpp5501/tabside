@@ -35,7 +35,8 @@ export interface PromptCapabilities { image: boolean; audio: boolean; embeddedCo
 
 // A file the user attached. data is base64 (no data: prefix). Text-like files may send text instead.
 export type Attachment =
-  | { kind: "image"; name: string; mimeType: string; data: string }
+  // auto: an automatic capture of a view (e.g. "tab:12"), not a user upload; an opaque key the helper passes on as _meta.aispAuto.
+  | { kind: "image"; name: string; mimeType: string; data: string; auto?: string }
   | { kind: "file"; name: string; mimeType: string; text: string }
   | { kind: "file"; name: string; mimeType: string; data: string }
   // A large file sent ahead in upload_part messages (Chrome caps one native message at 64 MiB); asText: decode as UTF-8 text.
@@ -49,7 +50,7 @@ export type PanelToHelper =
   | { type: "new_session"; provider: ProviderId; requestId?: string }
   | { type: "resume_session"; provider: ProviderId; remoteSessionId: string; requestId?: string } // reopen a saved chat (ACP session/resume or session/load)
   | { type: "settings"; pcAccess: boolean; autoAllowReadTools: boolean; externalMcp?: boolean; agentMode?: AgentMode } // from the Options page; sent after hello and on change
-  | { type: "prompt"; sessionId: string; text: string; contextTabIds?: number[]; attachments?: Attachment[]; instructions?: string } // instructions: answer styles on for this chat ("" = turned off)
+  | { type: "prompt"; sessionId: string; text: string; contextTabIds?: number[]; attachments?: Attachment[]; instructions?: string; traceId?: string; focusQuestion?: string; uiHelp?: boolean } // instructions: answer styles on for this chat ("" = turned off); traceId: optional opaque per-turn trace ID when panel tracing is opted in; focusQuestion: opt-in (Options), the user's own words, read to send only the asked section of a PDF for a narrow question (text also carries notes the panel adds); uiHelp: the question asks where/how something is done in an app's interface
   | { type: "upload_part"; uploadId: string; index: number; total: number; data: string } // base64 piece of a large attachment, sent before its prompt
   | { type: "set_config"; sessionId: string; optionId: string; value: string } // change model / effort / mode
   | { type: "cancel"; sessionId: string } // Stop button: abort the current turn
@@ -60,6 +61,13 @@ export type PanelToHelper =
   | { type: "tool_result"; callId: string; ok: true; result: unknown }
   | { type: "tool_result"; callId: string; ok: false; error: string };
 
+export type ComparisonSourceStatus = "included" | "partial" | "unavailable";
+export interface ComparisonSource {
+  title: string;
+  url: string;
+  status: ComparisonSourceStatus;
+}
+
 // ---- helper -> panel ----
 export type HelperToPanel =
   | { type: "hello_ack"; version: number; helperPath?: string }
@@ -69,6 +77,8 @@ export type HelperToPanel =
   | { type: "session_started"; sessionId: string; provider: ProviderId; requestId?: string; promptCapabilities: PromptCapabilities; remoteSessionId: string } // remoteSessionId: the agent's id, saved by the panel for chat history
   | { type: "document_ready"; sessionId: string; docId: string; title: string; pages: number; source: string } // a PDF (tab or attachment) was converted to Markdown and indexed
   | { type: "context_trimmed"; sessionId: string; cut: string[]; omitted: string[] } // titles of tabs/PDFs only partly included / left out of this prompt by the context budget
+  | { type: "context_focus"; sessionId: string; title: string; label: string; fromPage: number; toPage: number } // only this part of a PDF went with the prompt (focusQuestion)
+  | { type: "comparison_sources"; sessionId: string; sources: Record<string, ComparisonSource> } // keyed by w-<decimal tabId>; trusted http(s) URLs without credentials, sent ahead of the provider reply for multi-source comparisons
   | { type: "session_config"; sessionId: string; options: ConfigOption[] } // after session_started and whenever the agent changes them
   | { type: "text_delta"; sessionId: string; text: string }
   | { type: "thought_delta"; sessionId: string; text: string }
@@ -76,7 +86,7 @@ export type HelperToPanel =
   | { type: "permission_request"; requestId: string; sessionId: string; title: string; detail?: string; risk?: "low" | "irreversible" } // risk: set for action tools; irreversible shows "Can't be undone"
   | { type: "tool_call"; sessionId?: string; callId: string; tool: BrowserToolName; args: Record<string, unknown> } // extension must answer with tool_result
   | { type: "external_read"; tool: ExternalToolName; phase: "start" | "end" } // an external MCP client started or finished reading the active tab
-  | { type: "turn_done"; sessionId: string; stopReason: "end_turn" | "cancelled" | "error" | "max_tokens" } // max_tokens: cut off at the length limit
+  | { type: "turn_done"; sessionId: string; stopReason: "end_turn" | "cancelled" | "error" | "max_tokens"; traceId?: string } // max_tokens: cut off at the length limit; traceId echoed only if prompt sent one
   | { type: "error"; sessionId?: string; requestId?: string; message: string };
 
 // ---- browser tools (MCP server "browser" in the helper; executed by the extension) ----
@@ -91,6 +101,7 @@ export interface ToolSpec {
 export type BrowserToolName =
   | "list_tabs"
   | "get_page_text"
+  | "find_in_page"
   | "get_selection"
   | "get_accessibility_tree"
   | "search_history"
@@ -112,10 +123,22 @@ export const BROWSER_TOOLS: ToolSpec[] = [
     inputSchema: { type: "object", properties: {} } },
   { name: "get_page_text", phase: 1, mutating: false, description: "Readable text of a tab, including frames and collapsed sections; up to 200,000 characters per call. When the result has nextOffset, call again with offset: nextOffset for the rest.",
     inputSchema: { type: "object", properties: { tabId, offset: { type: "integer", description: "Character offset to start from; default 0" } } } },
+  // Internal aisp_browser MCP only (excluded from EXTERNAL_TOOLS): bounded literal search in an explicitly attached HTML tab.
+  { name: "find_in_page", phase: 1, mutating: false, description: "Find literal text matches inside an explicitly attached HTML tab (read-only, bounded snippets and coverage metadata). Requires an explicit tabId; use doc_search for PDFs.",
+    inputSchema: { type: "object", properties: {
+      tabId: { type: "integer", description: "Explicit Chrome tab id of an attached HTML tab (required)." },
+      query: { type: "string", description: "Non-empty literal text to find (trimmed; max 512 chars)." },
+      caseSensitive: { type: "boolean", description: "Match exact letter case; default false." },
+      contextChars: { type: "integer", description: "Characters of context around each match (0-400; default 120)." },
+      maxMatches: { type: "integer", description: "Maximum matches to return (1-25; default 10)." },
+      maxScannedChars: { type: "integer", description: "Maximum characters to scan per frame (0-2000000; default 1500000)." },
+    }, required: ["tabId", "query"] } },
   { name: "get_selection", phase: 1, mutating: false, description: "Currently selected text in a tab.",
     inputSchema: { type: "object", properties: { tabId } } },
-  { name: "get_accessibility_tree", phase: 1, mutating: false, description: "Accessibility tree of a tab, with element refs.",
-    inputSchema: { type: "object", properties: { tabId } } },
+  { name: "get_accessibility_tree", phase: 1, mutating: false, description: "Accessibility tree of a tab (up to 500 elements) with element refs; filter before the cap with optional role (exact ARIA role, case-insensitive) and name (case-insensitive substring), and when several entries match, narrow further rather than guessing.",
+    inputSchema: { type: "object", properties: { tabId,
+      role: { type: "string", description: "Optional exact ARIA role filter (case-insensitive), applied before the 500-element cap." },
+      name: { type: "string", description: "Optional accessible name substring filter (case-insensitive), applied before the 500-element cap." } } } },
   { name: "search_history", phase: 1, mutating: false, description: "Search browser history.",
     inputSchema: { type: "object", properties: { query: { type: "string" }, maxResults: { type: "integer" } }, required: ["query"] } },
   // Action tools (phase 2): offered to agents only in dry-run and act mode (agentTools below); the helper rejects them in any other mode.
@@ -123,9 +146,9 @@ export const BROWSER_TOOLS: ToolSpec[] = [
   // still has the role and name the agent last saw (or `expect`); anything else is refused. Secret fields and browser pages are always refused.
   { name: "navigate", phase: 2, mutating: true, description: "Open an http(s) page. With no tabId it opens a new background tab and attaches it to this chat; with a tabId it loads the page in that attached tab. Afterwards call get_accessibility_tree again: refs from the old page are gone.",
     inputSchema: { type: "object", properties: { url: { type: "string" }, tabId }, required: ["url"] } },
-  { name: "click", phase: 2, mutating: true, description: "Click an element by its ref from get_accessibility_tree. The user approves each click. Take one step at a time and read the tree again afterwards.",
+  { name: "click", phase: 2, mutating: true, description: "Click an element by its ref from get_accessibility_tree. The user approves each click. Take one step at a time and read the tree again afterwards. Returns an effect field reporting observed changes, navigation in progress, or an uncertain outcome (read once to verify instead of repeating).",
     inputSchema: { type: "object", properties: { ref: { type: "string" }, tabId, expect: expectSchema }, required: ["ref"] } },
-  { name: "type", phase: 2, mutating: true, description: "Set the text of a text box (or pick an option of a select) by ref. Replaces what is there. Never works on password, card or code fields. With submit: true it then submits the form (this cannot be undone).",
+  { name: "type", phase: 2, mutating: true, description: "Set the text of a text box (or pick an option of a select) by ref. Replaces what is there. Never works on password, card or code fields. With submit: true it then submits the form (this cannot be undone). Returns an effect field with valueMatches, submitted, and urlChanged (never echoing the typed value), or navigating/uncertain status.",
     inputSchema: { type: "object", properties: { ref: { type: "string" }, text: { type: "string" }, submit: { type: "boolean" }, tabId, expect: expectSchema }, required: ["ref", "text"] } },
   { name: "scroll", phase: 2, mutating: false, description: "Scroll a tab: direction up, down, top or bottom, or bring the element with this ref into view.",
     inputSchema: { type: "object", properties: { direction: { type: "string", enum: ["up", "down", "top", "bottom"] }, ref: { type: "string" }, tabId } } },

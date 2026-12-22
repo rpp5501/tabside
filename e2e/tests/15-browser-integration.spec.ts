@@ -337,3 +337,31 @@ test.describe("math is loaded lazily", () => {
     expect(r.before.math === 0 || r.before.math === 1).toBe(true);
   });
 });
+
+test("assistant find_in_page searches an attached fixture tab and denies an unattached tab", async ({ ext }) => {
+  const beta = await ext.openTab("/site/beta.html");
+  const alpha = await ext.openTab("/site/alpha.html");
+  const betaId = await ext.tabId("/site/beta.html");
+  const alphaId = await ext.tabId("/site/alpha.html");
+  const panel = await ext.openPanel({ over: alpha });
+  await panel.ready();
+  await expect(panel.chips).toHaveCount(1);
+
+  const hit = await panel.askTimed(`#mcp:find_in_page:${JSON.stringify({ tabId: alphaId, query: "E2E-MARKER-ALPHA" })}`);
+  const calls = () => ext.nm("tool_call", "out").filter(r => r.msg.tool === "find_in_page");
+  const hitCall = calls().find(r => r.msg.args.tabId === alphaId && r.msg.args.query === "E2E-MARKER-ALPHA");
+  expect(hitCall).toBeTruthy();
+  expect(hit.text).toContain("mcp-result:");
+  const result = ext.nm("tool_result", "in").find(r => r.msg.callId === hitCall!.msg.callId)!.msg; // the structured payload, not the assistant prose (the stub appends a footer after the JSON)
+  expect(result.ok).toBe(true);
+  expect(result.result).toMatchObject({ tabId: alphaId });
+  expect(result.result.matches).toEqual(expect.arrayContaining([expect.objectContaining({ snippet: expect.stringContaining("E2E-MARKER-ALPHA") })]));
+  expect(result.result.coverage).toBeTruthy();
+
+  const denied = await panel.askTimed(`#mcp:find_in_page:${JSON.stringify({ tabId: betaId, query: "E2E-MARKER-BETA" })}`);
+  expect(denied.text).toContain("mcp-error:");
+  expect(denied.text).toContain(`Tab ${betaId} is not attached to this chat`);
+  expect(denied.text).not.toContain("E2E-MARKER-BETA");
+  expect(calls().some(r => r.msg.args.tabId === betaId)).toBe(false);
+  await beta.close();
+});

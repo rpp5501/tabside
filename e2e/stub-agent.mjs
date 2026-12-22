@@ -97,13 +97,71 @@ async function prompt(sessionId, blocks) {
     update(sessionId, { sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "pondering" } });
     return (await stream(sessionId, Array.from({ length: 50 }, (_, i) => `tick${i} `), 100)) ? "end_turn" : "cancelled";
   }
+  // #progress: a step of a multi-step task, ending with the task-progress note the guide asks for (task-state.js strips it).
+  if (body.includes("#progress")) { text(sessionId, "Read plan A.\n\n```task-progress\ndone: read plan A\nopen: plan B\nnext: read plan B pricing\n```"); return "end_turn"; }
   if (body.includes("#table")) { text(sessionId, "| Task | Due | Notes |\n|---|---|---|\n| Essay, part 1 | March 5, 2027 | 5%, \"final\" |\n| =Quiz | 2027-03-09 | $x^2$ |\n| Lab | 03/04/2027 | skipped |\n\nPlain:\n\n| Name | Score |\n|---|---|\n| Ana | 9 |"); return "end_turn"; }
   if (body.includes("#md")) return (await stream(sessionId, chunked(MARKDOWN, 11), 15)) ? "end_turn" : "cancelled";
   if (body.includes("#xss")) { text(sessionId, 'x <img src=x onerror="window.__pwn=1"> <script>window.__pwn=2</script> [bad](javascript:window.__pwn=3) $\\href{javascript:window.__pwn=4}{y}$ $\\includegraphics{http://127.0.0.1:1/x.png}$ end'); return "end_turn"; }
+  if (body.includes("#cite-two-docs")) {
+    const docIds = [...new Set(
+      blocks
+        .filter(b => b.type === "resource" && typeof b.resource?.uri === "string")
+        .map(b => /^file:\/\/\/documents\/([0-9a-f]{64})(?:\/|$)/i.exec(b.resource.uri)?.[1])
+        .filter(Boolean)
+    )];
+    if (docIds.length < 2) {
+      text(sessionId, `expected at least 2 document resource URIs, got ${docIds.length}`);
+      return "end_turn";
+    }
+    const [first, second] = docIds;
+    text(sessionId, `First doc [p. 2 | d-${first.slice(0, 12)}]; second doc [p. 2 | d-${second.slice(0, 12)}]; bare ambiguity control [p. 2].`);
+    return "end_turn";
+  }
+  if (body.includes("#compare-evidence")) {
+    const pages = [...body.matchAll(/<page\s+tabId="(\d+)"([^>]*)>([\s\S]*?)<\/page>/g)].map(match => ({
+      tabId: match[1],
+      attrs: match[2],
+      content: match[3],
+    }));
+    const alpha = pages.find(p => /alpha\.html/i.test(p.attrs) || p.content.includes("E2E-MARKER-ALPHA"));
+    const beta = pages.find(p => /beta\.html/i.test(p.attrs) || p.content.includes("E2E-MARKER-BETA"));
+    const docId = blocks
+      .filter(b => b.type === "resource" && typeof b.resource?.uri === "string")
+      .map(b => /^file:\/\/\/documents\/([0-9a-f]{64})(?:\/|$)/i.exec(b.resource.uri)?.[1])
+      .find(Boolean);
+    if (!alpha || !beta) {
+      text(sessionId, `expected alpha and beta <page> blocks, got ${pages.map(p => p.tabId).join(",") || "none"}`);
+      return "end_turn";
+    }
+    const alphaAlias = `w-${alpha.tabId}`;
+    const betaAlias = `w-${beta.tabId}`;
+    const unknownAlias = `w-${pages.reduce((max, p) => Math.max(max, Number(p.tabId)), 999998) + 1}`;
+    const rows = [
+      "| Aspect | Alpha | Beta | Unknown |",
+      "|---|---|---|---|",
+      `| Evidence | [${alphaAlias}: quick brown fox] | [${betaAlias}: five dozen liquor jugs] | [${unknownAlias}: phantom phrase] |`,
+    ];
+    if (docId) rows.push("| PDF | Convex sets [p. 3] | SVM [p. 4] | — |");
+    text(sessionId, rows.join("\n"));
+    return "end_turn";
+  }
   if (body.includes("#cite")) { text(sessionId, "Convex sets are defined on [p. 3]; the SVM margin is on [p. 4]."); return "end_turn"; }
   if (body.includes("#attach")) {
     text(sessionId, "attachments: " + JSON.stringify(blocks.slice(1).map(b => b.type === "image" ? { type: "image", mime: b.mimeType, bytes: Buffer.from(b.data, "base64").length } :
       b.type === "resource" ? { type: "resource", mime: b.resource.mimeType, uri: b.resource.uri, text: b.resource.text?.slice(0, 200), bytes: b.resource.blob ? Buffer.from(b.resource.blob, "base64").length : undefined } : { type: b.type })));
+    return "end_turn";
+  }
+  // #calls:<tool>:[{json},...]: one turn calling the tool once per argument object, in order; reports which results carried a loop-guard hint.
+  if ((m = /#calls:(\w+):(\[.*\])/.exec(body))) {
+    const hints = [];
+    for (const [i, args] of JSON.parse(m[2]).entries()) {
+      update(sessionId, { sessionUpdate: "tool_call", toolCallId: `c${i}`, title: `aisp_browser: ${m[1]}`, status: "in_progress" });
+      let out;
+      try { out = (await mcpCall(sessionId, m[1], args)).content.map(c => c.text ?? "").join("\n"); } catch (e) { out = e.message; }
+      update(sessionId, { sessionUpdate: "tool_call_update", toolCallId: `c${i}`, status: "completed" });
+      if (out.includes("Loop guard")) hints.push(i + 1);
+    }
+    text(sessionId, `calls-done; loop-guard hints on calls: ${hints.join(",") || "none"}`);
     return "end_turn";
   }
   // #act:<tool>:{json}: like #mcp, but asks permission first (with the call's arguments, as a real adapter does) and acts only if allowed.

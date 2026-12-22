@@ -18,6 +18,15 @@ export function describeOutgoing({ provider, parts = [], extra = [] }) {
   return `Sending to ${to}: ${body}${read}`;
 }
 
+const clip = (s) => (s.length > 40 ? `${s.slice(0, 39)}…` : s);
+
+/** The tabs whose text goes along, all counted but at most two named: 'page text of 5 tabs ("A", "B" and 3 more)'. */
+export function tabTexts(tabs = []) {
+  const names = tabs.slice(0, 2).map((t) => JSON.stringify(clip(t.title || t.url || ""))).join(", ");
+  if (tabs.length < 2) return names && `page text of ${names}`;
+  return `page text of ${tabs.length} tabs (${names}${tabs.length > 2 ? ` and ${tabs.length - 2} more` : ""})`;
+}
+
 /** File attachments by kind: "1 image", "1 PDF", "3 files (1 image, 2 PDFs)", or "" when there are none. */
 export function fileKinds(attachments = []) {
   if (!attachments.length) return "";

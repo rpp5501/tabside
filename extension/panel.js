@@ -44,9 +44,9 @@ const jumpBtn = $("jump-latest");
 // ---- safe markdown -> DOM ----
 import { renderMarkdown, safeUrl, mathReady } from "./markdown.js";
 import { tableRows, toCsv, toIcs } from "./export.js";
-import { tabShowsVisualMedia, screenshot, executeTool } from "./tools.js";
+import { tabShowsVisualMedia, screenshot, captureTab, executeTool } from "./tools.js";
 import { frameDiff, FRAME_DIFF_THRESHOLD, FRAME_THUMB_WIDTH, FRAME_THUMB_HEIGHT } from "./frame-gate.js";
-import { describeOutgoing, fileKinds, readingLabel } from "./outgoing.js";
+import { describeOutgoing, fileKinds, readingLabel, tabTexts } from "./outgoing.js";
 import { createVoiceController } from "./voice.js";
 import { hostFromUrl, readSiteNotes, matchingSiteNotesForTabs, formatSiteNotesPromptPrefix, splitSiteLessons } from "./site-notes.js";
 import { isMemoryEnabled, readMemory, addRecentTask, formatMemoryBlock } from "./memory.js";
@@ -55,6 +55,10 @@ import { createExternalReadNotice } from "./external-notice.js";
 import { actChip } from "./act-ui.js";
 import { createRoutinesUi } from "./panel-routines.js";
 import { endTakeover } from "./act.js";
+import { CARRY_CHARS, buildTaskHandoff } from "./task-handoff.js";
+import { isTaskLike, updateTaskFromMessages, recordToolCall, recordSource, markInterrupted, markCompleted, setProgress, splitTaskProgress, formatTaskBrief, buildResumePrompt, TASK_BRIEF_MAX_CHARS } from "./task-state.js";
+import { VIEW_REUSE_NOTE, imageDigest, createViewReuse } from "./view-reuse.js";
+import { isUiHelpQuestion } from "./ui-help.js";
 
 // ---- state ----
 const state = {
@@ -79,6 +83,9 @@ const state = {
   currentChat: null,
   isReadOnly: false,
   docUrl: null,
+  docSources: {},
+  webSources: null,
+  citationVersion: 0,
   resuming: false,
   checkedFileAccess: false, // chrome.extension.isAllowedFileSchemeAccess is asked at most once per panel
   toldLocalPdf: false, // the note about selecting in a local PDF shows once per panel
@@ -94,6 +101,216 @@ const send = (msg) => {
   if (msg.type === "prompt" || msg.type === "cancel") globalThis.chrome?.runtime?.sendMessage?.({ type: msg.type === "prompt" ? "aisp_new_prompt" : "aisp_stop_marks" })?.catch?.(() => {});
   if (msg.type === "prompt") actRefresh(true);
 };
+
+// ---- opt-in per-turn tracing (browser local clock only; no page data, URLs, text, credentials, or session ids) ----
+const TURN_TRACE_KEY = "aispTurnTrace";
+const TURN_TRACE_MAX = 20;
+const TURN_TRACE_FRAME_TIMEOUT_MS = 1000;
+const turnTraceIds = [];
+const pendingFrameTraces = new Set();
+let activeTurnTrace = null;
+
+function isTurnTraceEnabled() {
+  try {
+    const v = globalThis.localStorage?.getItem?.(TURN_TRACE_KEY);
+    return v === "1" || v === "true";
+  } catch {
+    return false;
+  }
+}
+
+function newTraceId() {
+  if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID();
+  const bytes = new Uint8Array(16);
+  if (globalThis.crypto?.getRandomValues) globalThis.crypto.getRandomValues(bytes);
+  else for (let i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256);
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+const traceNow = () => (typeof globalThis.performance?.now === "function" ? globalThis.performance.now() : Date.now());
+
+function clearTraceEntries(traceId) {
+  const perf = globalThis.performance;
+  if (!perf) return;
+  const prefix = `aisp:turn:${traceId}:`;
+  try {
+    for (const phase of ["send", "queued", "dispatched", "cancel_requested", "first_visible_answer", "done"]) {
+      perf.clearMarks?.(prefix + phase);
+    }
+    for (const name of ["queue_wait", "ttfa", "total"]) {
+      perf.clearMeasures?.(prefix + name);
+    }
+  } catch {}
+}
+
+function trackTraceId(traceId) {
+  turnTraceIds.push(traceId);
+  while (turnTraceIds.length > TURN_TRACE_MAX) {
+    clearTraceEntries(turnTraceIds.shift());
+  }
+}
+
+function traceMark(traceId, phase, time, detail) {
+  try {
+    globalThis.performance?.mark?.(`aisp:turn:${traceId}:${phase}`, { startTime: time, detail });
+  } catch {}
+}
+
+function traceMeasure(traceId, name, start, end, detail) {
+  if (typeof start !== "number" || typeof end !== "number" || end < start) return;
+  try {
+    globalThis.performance?.measure?.(`aisp:turn:${traceId}:${name}`, { start, end, detail });
+  } catch {}
+}
+
+function cancelTraceFrame(trace) {
+  const caf = globalThis.cancelAnimationFrame;
+  if (trace.rafId !== null && typeof caf === "function") {
+    try { caf(trace.rafId); } catch {}
+  }
+  trace.rafId = null;
+  if (trace.frameTimer !== null) {
+    clearTimeout(trace.frameTimer);
+    trace.frameTimer = null;
+  }
+  pendingFrameTraces.delete(trace);
+}
+
+function emitTurnTrace(trace) {
+  if (trace.emitted) return;
+  trace.emitted = true;
+  cancelTraceFrame(trace);
+  if (activeTurnTrace === trace) activeTurnTrace = null;
+  const round = (v) => (typeof v === "number" && Number.isFinite(v) ? Math.round(v) : null);
+  const elapsed = (a, b) => (typeof a === "number" && typeof b === "number" && b >= a ? Math.round(b - a) : null);
+  const summary = {
+    traceId: trace.traceId,
+    clock: "browser",
+    provider: trace.provider,
+    outcome: trace.outcome ?? "unknown",
+    queued: trace.queued,
+    sawAnswer: trace.firstVisibleAt !== null,
+    ...(trace.cancelRequested ? { cancelRequested: true } : {}),
+    ...(trace.frameTimedOut ? { frameTimedOut: true } : {}),
+    ...(trace.sawDomAnswer && trace.firstVisibleAt === null ? { sawDomAnswer: true } : {}),
+    queueWaitMs: elapsed(trace.queuedAt, trace.dispatchedAt),
+    ttfaMs: elapsed(trace.sendAt, trace.firstVisibleAt),
+    totalMs: elapsed(trace.sendAt, trace.doneAt),
+    sendMs: round(trace.sendAt),
+    dispatchedMs: round(trace.dispatchedAt),
+    firstVisibleMs: round(trace.firstVisibleAt),
+    doneMs: round(trace.doneAt),
+  };
+  try { console.info("[aisp:turn_trace]", JSON.stringify(summary)); } catch {}
+}
+
+function startTurnTrace(provider) {
+  if (activeTurnTrace) finalizeTurnTrace("superseded");
+  if (!isTurnTraceEnabled()) return null;
+  const traceId = newTraceId();
+  const sendAt = traceNow();
+  const trace = {
+    traceId,
+    provider,
+    sendAt,
+    queued: false,
+    queuedAt: null,
+    dispatchedAt: null,
+    cancelRequested: false,
+    sawDomAnswer: false,
+    answerFrameStarted: false,
+    firstVisibleAt: null,
+    doneAt: null,
+    outcome: null,
+    rafId: null,
+    frameTimer: null,
+    frameTimedOut: false,
+    emitted: false,
+    answerEl: null,
+  };
+  activeTurnTrace = trace;
+  trackTraceId(traceId);
+  traceMark(traceId, "send", sendAt, { traceId, clock: "browser", phase: "send", provider });
+  return trace;
+}
+
+function markTurnQueued(trace) {
+  if (!trace || activeTurnTrace !== trace || trace.queued || trace.dispatchedAt !== null || trace.emitted) return;
+  trace.queued = true;
+  trace.queuedAt = traceNow();
+  traceMark(trace.traceId, "queued", trace.queuedAt, { traceId: trace.traceId, clock: "browser", phase: "queued", provider: trace.provider });
+}
+
+function markTurnDispatched(traceId) {
+  const trace = activeTurnTrace;
+  if (!trace || trace.traceId !== traceId || trace.dispatchedAt !== null || trace.emitted) return;
+  trace.dispatchedAt = traceNow();
+  traceMark(traceId, "dispatched", trace.dispatchedAt, { traceId, clock: "browser", phase: "dispatched", provider: trace.provider, queued: trace.queued });
+  if (trace.queuedAt !== null) {
+    traceMeasure(traceId, "queue_wait", trace.queuedAt, trace.dispatchedAt, { traceId, clock: "browser", phase: "queue_wait", provider: trace.provider });
+  }
+}
+
+function markTurnCancelRequested() {
+  const trace = activeTurnTrace;
+  if (!trace || trace.cancelRequested || trace.emitted) return;
+  trace.cancelRequested = true;
+  traceMark(trace.traceId, "cancel_requested", traceNow(), { traceId: trace.traceId, clock: "browser", phase: "cancel_requested", provider: trace.provider });
+}
+
+function scheduleTurnFirstVisible(answerEl) {
+  const trace = activeTurnTrace;
+  if (!trace || trace.answerFrameStarted || trace.emitted) return;
+  trace.answerFrameStarted = true;
+  trace.sawDomAnswer = true;
+  trace.answerEl = answerEl;
+  const raf = globalThis.requestAnimationFrame;
+  if (typeof raf !== "function") return;
+  pendingFrameTraces.add(trace);
+  trace.frameTimer = setTimeout(() => {
+    trace.frameTimer = null;
+    trace.frameTimedOut = true;
+    cancelTraceFrame(trace);
+    if (trace.doneAt !== null) emitTurnTrace(trace);
+  }, TURN_TRACE_FRAME_TIMEOUT_MS);
+  const onFrame2 = () => {
+    trace.rafId = null;
+    if (trace.emitted) return;
+    cancelTraceFrame(trace);
+    if (trace.answerEl && (trace.answerEl.isConnected === false || trace.answerEl.hidden)) {
+      if (trace.doneAt !== null) emitTurnTrace(trace);
+      return;
+    }
+    trace.firstVisibleAt = traceNow();
+    traceMark(trace.traceId, "first_visible_answer", trace.firstVisibleAt, { traceId: trace.traceId, clock: "browser", phase: "first_visible_answer", provider: trace.provider });
+    traceMeasure(trace.traceId, "ttfa", trace.sendAt, trace.firstVisibleAt, { traceId: trace.traceId, clock: "browser", phase: "ttfa", provider: trace.provider });
+    if (trace.doneAt !== null) emitTurnTrace(trace);
+  };
+  trace.rafId = raf(() => {
+    if (trace.emitted) return;
+    trace.rafId = raf(onFrame2);
+  });
+}
+
+function finalizeTurnTrace(outcome, { waitForFrame = false, expectedTraceId } = {}) {
+  const trace = activeTurnTrace;
+  if (!trace || trace.emitted) return;
+  if (expectedTraceId !== undefined && expectedTraceId !== trace.traceId) return;
+  trace.doneAt = traceNow();
+  trace.outcome = outcome;
+  activeTurnTrace = null;
+  traceMark(trace.traceId, "done", trace.doneAt, { traceId: trace.traceId, clock: "browser", phase: "done", provider: trace.provider, outcome, sawAnswer: trace.firstVisibleAt !== null });
+  traceMeasure(trace.traceId, "total", trace.sendAt, trace.doneAt, { traceId: trace.traceId, clock: "browser", phase: "total", provider: trace.provider, outcome });
+  if (waitForFrame && pendingFrameTraces.has(trace)) return;
+  emitTurnTrace(trace);
+}
+
+function flushPendingTraceFrames() {
+  for (const trace of [...pendingFrameTraces]) {
+    emitTurnTrace(trace);
+  }
+}
+// ---- end opt-in per-turn tracing ----
 const voice = createVoiceController({
   input,
   micBtn: $("mic-btn"),
@@ -540,18 +757,14 @@ function assistant() {
     e.setAttribute("role", "article");
     e.setAttribute("aria-busy", "true"); // announce once the turn is done, not per delta
     stickyScroll(() => messagesEl.append(e));
-    state.cur = { el: e, seg: null, segments: [], dirty: new Set(), allRawText: "" };
+    state.cur = { el: e, seg: null, segments: [], dirty: new Set(), allRawText: "", citationVersion: state.citationVersion };
   }
   return state.cur;
 }
 
 // ---- edit and fork: a branch is a new chat holding the earlier messages; the model gets them once, as a transcript ----
 // No provider can rewind its own session to an earlier message, so this works the same for every one of them.
-const CARRY_CHARS = 60_000;
-const transcript = (messages) => {
-  const t = messages.map((m) => `${m.role === "user" ? "User" : "Assistant"}: ${m.quote ? `[selected text: """${m.quote}"""]\n` : ""}${m.text}`).join("\n\n");
-  return t.length > CARRY_CHARS ? `[earlier messages cut]\n${t.slice(-CARRY_CHARS)}` : t;
-};
+const transcript = (messages, options = {}) => buildTaskHandoff(messages, { maxChars: CARRY_CHARS, ...options });
 // Copy, Reply, Fork, Edit and Continue share one row under the message, so they cost one line of height.
 const actionRow = (bubble) => bubble.querySelector(":scope > .msg-actions") ?? bubble.appendChild(el("div", "msg-actions"));
 function addMsgAction(bubble, label, aria, onclick) {
@@ -589,11 +802,33 @@ function addRemember(bubble, text) {
 }
 function forkChat(upTo, draft) { // messages [0, upTo) go into the branch; draft, if any, into the composer
   if (state.running || !state.currentChat) return;
-  const src = state.currentChat, kept = src.messages.slice(0, upTo).map((m) => ({ ...m }));
+  const src = state.currentChat;
+  const kept = src.messages.slice(0, upTo).map((m) => {
+    const copy = { ...m };
+    if (hasOwn(copy, "citationSources") && isPlainObject(copy.citationSources)) {
+      copy.citationSources = normalizeCitationSources(copy.citationSources);
+    }
+    if (hasOwn(copy, "webSources")) {
+      if (isPlainObject(copy.webSources)) copy.webSources = normalizeWebSources(copy.webSources);
+      else delete copy.webSources;
+    }
+    return copy;
+  });
+  const forkedDocSources = cloneDocSources(src.docSources);
+  const forkedDocUrl = src.docUrl ?? null;
+  const forkedStyles = Array.isArray(src.styles) ? [...src.styles] : src.styles;
   newChat();
-  Object.assign(state.currentChat, { title: `${src.title || "Chat"} (branch)`, messages: kept, docUrl: src.docUrl ?? null, styles: src.styles });
-  if (kept.length) state.currentChat.carry = transcript(kept);
+  Object.assign(state.currentChat, {
+    title: `${src.title || "Chat"} (branch)`,
+    messages: kept,
+    docUrl: forkedDocUrl,
+    ...(Object.keys(forkedDocSources).length ? { docSources: forkedDocSources } : {}),
+    styles: forkedStyles,
+  });
+  if (kept.length) state.currentChat.carry = transcript(src.messages, { forkBoundary: kept.length });
   state.docUrl = state.currentChat.docUrl;
+  state.docSources = cloneDocSources(forkedDocSources);
+  state.citationVersion++;
   renderStyles();
   if (kept.length) { messagesEl.replaceChildren(); renderMessages(kept); void saveCurrentChat(); }
   if (draft !== undefined) { input.value = draft; autosize(); updateSendEnabled(); input.focus(); }
@@ -602,6 +837,8 @@ function forkChat(upTo, draft) { // messages [0, upTo) go into the branch; draft
 // id can be the current provider: a retry after a failed start or a sign-in.
 function switchProvider(id) {
   voice.stopSpeaking();
+  finalizeTurnTrace("provider_switch");
+  flushPendingTraceFrames();
   const chat = state.currentChat, left = state.provider;
   closeHistory();
   $("banner").hidden = true;
@@ -614,13 +851,15 @@ function switchProvider(id) {
   state.configOptions = [];
   state.pendingConfig.clear();
   state.sessionConfigApplied = false;
+  state.webSources = null;
+  state.citationVersion++;
   state.tools.clear();
   state.perms.clear();
   state.resuming = state.autoRestore = false; // a reopen still in flight must not fall back to the provider just left
   resetFrameGate();
   setReadOnly(false);
   for (const m of chat.messages) if (m.role === "assistant") m.provider ??= left; // Save as .md names who gave each answer
-  Object.assign(chat, { provider: id, remoteSessionId: null, carry: transcript(chat.messages), updatedAt: Date.now() });
+  Object.assign(chat, { provider: id, remoteSessionId: null, carry: transcript(chat.messages, { taskBrief: taskBriefOf(chat) }), updatedAt: Date.now() });
   void saveCurrentChat();
   renderProviders();
   renderSettings();
@@ -650,6 +889,98 @@ function addContinue(bubble) {
     autosize();
   };
   actionRow(bubble).append(btn);
+}
+
+// ---- task state (task-state.js): kept per chat so an interrupted multi-step task can be resumed ----
+const taskBriefOf = (chat) => (chat?.task ? formatTaskBrief(chat.task) : undefined);
+const taskMessages = (chat) => (chat?.messages ?? []).filter((m) => !m.resume); // the resume message repeats the brief
+const RESUME_TEXT = "Resume the task from where it stopped.";
+function sendAs(text) { // sent like a typed message; the user's draft comes back after
+  const draft = input.value;
+  input.value = text;
+  void submit();
+  input.value = draft;
+  autosize();
+}
+
+// A message that starts a task, or follows one: track it; inFlight marks a turn that has not finished (restart recovery).
+function trackTaskTurn(chat) {
+  const messages = taskMessages(chat);
+  if (!chat.task && !isTaskLike(messages)) return;
+  let task = updateTaskFromMessages(chat.task, messages);
+  for (const t of [...state.chips.values()].slice(0, 3)) task = recordSource(task, { kind: "tab", id: t.id, title: t.title, url: t.url });
+  chat.task = { ...task, inFlight: true };
+}
+
+// background.js tool_event: an action is "uncertain" from its start until the page reports back.
+function recordTaskTool(m) {
+  const chat = state.currentChat;
+  if (!chat || m.sessionId !== state.sessionId || state.watchTurn) return;
+  const mutating = m.tool === "click" || m.tool === "type" || m.tool === "navigate";
+  if (!chat.task) {
+    if (!mutating || m.phase !== "start") return;
+    chat.task = { ...updateTaskFromMessages(null, taskMessages(chat)), inFlight: true };
+  }
+  const args = m.acted ? { ...m.args, role: m.acted.role, name: m.acted.name } : m.args;
+  let task = recordToolCall(chat.task, { tool: m.tool, args, phase: m.phase, callId: m.callId, uncertain: m.uncertain === true, dry: m.dry === true });
+  if (m.phase === "ok" && m.args?.docId != null) task = recordSource(task, { kind: "doc", id: m.args.docId, pages: m.args.pages });
+  chat.task = task;
+  if (mutating) void saveCurrentChat(); // a panel closed mid-action still knows the action may have happened
+}
+
+// The turn ended: keep the model's progress note (an untrusted hint) and why it stopped.
+function settleTask(m, progress) {
+  const chat = state.currentChat;
+  if (!chat || (!chat.task?.inFlight && !progress)) return false;
+  let task = chat.task ?? updateTaskFromMessages(null, taskMessages(chat));
+  if (progress) task = setProgress(task, progress);
+  else if (m.stopReason === "end_turn") { task = { ...task }; delete task.progress; } // finished: an old "next step" must not come back in a later brief
+  task = m.stopReason === "end_turn" ? markCompleted(task) : markInterrupted(task, m.disconnected ? "disconnect" : m.stopReason);
+  delete task.inFlight;
+  chat.task = task;
+  return true;
+}
+const canResume = (task) => Boolean(task?.interruption && task.interruption.reason !== "length" && (task.steps.length || task.progress?.next || task.progress?.open?.length || task.interruption.reason === "restart"));
+
+// Resume Task, unlike Continue, starts from the saved task state, not from the cut-off text: the user checks the brief first.
+function addResumeTask(bubble) {
+  continueBtn?.remove();
+  const btn = continueBtn = el("button", "msg-action msg-continue msg-resume", "Resume task");
+  btn.type = "button";
+  btn.setAttribute("aria-label", "Resume the interrupted task from its saved state");
+  btn.onclick = () => openResumeCard(btn);
+  if (bubble) return void actionRow(bubble).append(btn);
+  const note = el("div", "msg notice", "This task was interrupted. ");
+  note.append(btn);
+  messagesEl.append(note);
+}
+
+function openResumeCard(btn) {
+  const chat = state.currentChat;
+  if (!chat?.task || state.running || document.querySelector(".resume-task")) return;
+  const area = el("textarea");
+  area.value = formatTaskBrief(chat.task);
+  area.maxLength = TASK_BRIEF_MAX_CHARS;
+  area.rows = 10;
+  area.setAttribute("aria-label", "Task brief to send");
+  const go = el("button", "primary", "Resume");
+  const cancel = el("button", "", "Cancel");
+  go.type = cancel.type = "button";
+  const card = el("div", "perm resume-task", el("strong", "", "Resume this task"),
+    el("div", "note", "The assistant gets this brief. Edit anything that is wrong. Actions whose outcome is unknown are checked first, never repeated, and every new action still needs your approval."),
+    area, el("div", "row", go, cancel));
+  card.setAttribute("role", "group");
+  card.setAttribute("aria-label", "Resume task");
+  cancel.onclick = () => { card.remove(); btn.focus(); };
+  go.onclick = () => {
+    if (state.running || state.currentChat !== chat) return;
+    state.resumeBrief = buildResumePrompt({ ...chat.task, brief: area.value.trim().slice(0, TASK_BRIEF_MAX_CHARS) }); // used once, never stored
+    card.remove();
+    sendAs(RESUME_TEXT);
+    state.resumeBrief = null; // submit takes it synchronously; one it refused must not ride on a later message
+  };
+  stickyScroll(() => messagesEl.append(card));
+  area.focus();
 }
 
 // Tables in a finished answer: get the data out as CSV, or the dated rows into a calendar.
@@ -708,15 +1039,38 @@ function renderDirty() {
   renderTimer = 0;
   const cur = state.cur;
   if (!cur) return;
+  if (cur.citationVersion !== state.citationVersion) {
+    cur.citationVersion = state.citationVersion;
+    for (const seg of cur.segments) {
+      if (seg.kind !== "text") continue;
+      seg.stableLength = seg.stableNodes = 0;
+      cur.dirty.add(seg);
+    }
+  }
+  const citationCtx = currentCitationContext();
+  let sawVisibleText = false;
   stickyScroll(() => {
     for (const seg of cur.dirty) {
       if (seg.kind === "text") {
         const progress = {};
-        const fragment = renderMarkdown(seg.raw.slice(seg.stableLength), { docUrl: state.docUrl }, progress);
+        const fragment = renderMarkdown(seg.raw.slice(seg.stableLength), citationCtx, progress);
         while (seg.el.childNodes.length > seg.stableNodes) seg.el.childNodes[seg.stableNodes].remove();
         seg.el.append(fragment);
         seg.stableLength += progress.stableLength;
         seg.stableNodes += progress.stableNodes;
+        if (
+          activeTurnTrace &&
+          !activeTurnTrace.answerFrameStarted &&
+          !sawVisibleText &&
+          !state.watchTurn &&
+          cur.el.isConnected !== false &&
+          !cur.el.hidden &&
+          !seg.el.hidden &&
+          typeof seg.el.textContent === "string" &&
+          seg.el.textContent.trim().length > 0
+        ) {
+          sawVisibleText = true;
+        }
       } else {
         seg.textNode.appendData(seg.raw.slice(seg.renderedLength));
         seg.renderedLength = seg.raw.length;
@@ -724,10 +1078,12 @@ function renderDirty() {
     }
     cur.dirty.clear();
   });
+  if (sawVisibleText) scheduleTurnFirstVisible(cur.el);
 }
 
 function refreshCurrentMarkdown() {
   if (!state.cur) return;
+  state.cur.citationVersion = state.citationVersion;
   for (const seg of state.cur.segments) {
     if (seg.kind !== "text") continue;
     seg.stableLength = seg.stableNodes = 0;
@@ -817,7 +1173,7 @@ function permissionRequest(m) {
 }
 
 function turnDone(m) {
-  if (renderTimer) {
+  if (renderTimer || (state.cur && state.cur.citationVersion !== state.citationVersion)) {
     clearTimeout(renderTimer);
     renderDirty();
   }
@@ -828,19 +1184,24 @@ function turnDone(m) {
     done(m);
     state.cur?.el.remove();
     state.cur = null;
+    state.webSources = null;
     return setRunning(false);
   }
   const lessons = takeSiteLessons(state.cur);
+  const taskChanged = settleTask(m, takeTaskProgress(state.cur));
+  if (m.stopReason === "end_turn") viewReuse.confirm(); else viewReuse.drop(); // reuse only a screenshot the model surely got
   if (m.stopReason === "cancelled") addPart(el("div", "note", "Stopped."));
   if (state.cur?.allRawText && state.currentChat) {
     state.currentChat.messages.push({
       role: "assistant",
       text: state.cur.allRawText,
+      ...snapshotCitationMetadata(),
       time: Date.now(),
     });
     state.currentChat.updatedAt = Date.now();
     saveCurrentChat();
-  }
+  } else if (taskChanged) void saveCurrentChat();
+  const resumeTask = m.stopReason !== "end_turn" && state.sessionId && canResume(state.currentChat?.task);
   state.cur?.el.removeAttribute("aria-busy");
   // The session has it now. A stopped turn may never have reached the model: repeating the messages beats losing them.
   if (m.stopReason !== "error" && m.stopReason !== "cancelled" && state.currentChat?.carry) { delete state.currentChat.carry; saveCurrentChat(); }
@@ -855,11 +1216,19 @@ function turnDone(m) {
       addMsgAction(cur.el, "Fork", "Continue from here in a new branch", () => forkChat(i + 1));
     }
     // A reply that stopped early (Stop, an error, the length limit) can be picked up where it left off, as in the Claude app.
-    if (m.stopReason !== "end_turn" && state.sessionId) addContinue(cur.el);
+    if (m.stopReason !== "end_turn" && state.sessionId && !resumeTask) addContinue(cur.el);
   });
+  if (resumeTask) stickyScroll(() => addResumeTask(cur?.el));
   if (cur) void routinesUi.afterTurn(cur.el, lessons);
   state.cur = null;
+  state.webSources = null;
   setRunning(false);
+  settlePendingFrame(m);
+  const outcome = typeof m.stopReason === "string" && m.stopReason ? m.stopReason : "unknown";
+  finalizeTurnTrace(outcome, {
+    waitForFrame: outcome !== "cancelled" && outcome !== "error",
+    expectedTraceId: m.traceId,
+  });
   if (cur?.allRawText && m.stopReason !== "cancelled" && m.stopReason !== "error") {
     void voice.onReplyFinished(cur.el, cur.allRawText);
   }
@@ -873,6 +1242,17 @@ function takeSiteLessons(cur) {
   for (const seg of cur.segments) if (seg.kind === "text") seg.raw = splitSiteLessons(seg.raw).text;
   refreshCurrentMarkdown();
   return lessons;
+}
+
+// The agent's task-progress block (guide.ts) goes into the chat's task state, not the answer.
+function takeTaskProgress(cur) {
+  if (!cur?.allRawText) return null;
+  const { text, progress } = splitTaskProgress(cur.allRawText);
+  if (text === cur.allRawText) return null;
+  cur.allRawText = text;
+  for (const seg of cur.segments) if (seg.kind === "text") seg.raw = splitTaskProgress(seg.raw).text;
+  refreshCurrentMarkdown();
+  return progress;
 }
 
 const routinesUi = createRoutinesUi({
@@ -955,13 +1335,203 @@ function setReadOnly(ro) {
   }
 }
 
-function handleDocumentReady(m) {
-  if (m.source && (m.source.startsWith("http://") || m.source.startsWith("https://") || m.source.startsWith("file://"))) {
-    state.docUrl = m.source;
-    if (state.currentChat) {
-      state.currentChat.docUrl = m.source;
-      saveCurrentChat();
+const FULL_DOC_ID = /^[0-9a-f]{64}$/;
+const CITATION_ALIAS_KEY = /^d-[0-9a-f]{12}$/;
+const hasOwn = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key);
+const isPlainObject = (v) => Boolean(v) && typeof v === "object" && !Array.isArray(v);
+const docAliasOf = (docId) => `d-${docId.slice(0, 12)}`;
+
+function normalizeSourceTitle(title) {
+  return typeof title === "string" ? title.trim().slice(0, 500) : "";
+}
+
+function safeSourceUrl(raw) {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  try {
+    const u = new URL(trimmed);
+    if (u.protocol !== "http:" && u.protocol !== "https:" && u.protocol !== "file:") return null;
+    return u.href;
+  } catch {
+    return null;
+  }
+}
+
+function normalizeDocSources(raw) {
+  const out = {};
+  if (!isPlainObject(raw)) return out;
+  for (const key of Object.keys(raw)) {
+    if (!FULL_DOC_ID.test(key)) continue;
+    const entry = raw[key];
+    if (!isPlainObject(entry)) continue;
+    const url = safeSourceUrl(entry.url);
+    const title = normalizeSourceTitle(entry.title);
+    out[key] = { ...(url ? { url } : {}), ...(title ? { title } : {}) };
+  }
+  return out;
+}
+
+function normalizeCitationSources(raw) {
+  const out = {};
+  if (!isPlainObject(raw)) return out;
+  for (const key of Object.keys(raw)) {
+    if (!CITATION_ALIAS_KEY.test(key)) continue;
+    const entry = raw[key];
+    if (!isPlainObject(entry)) continue;
+    const url = safeSourceUrl(entry.url);
+    const title = normalizeSourceTitle(entry.title);
+    out[key] = { ...(url ? { url } : {}), ...(title ? { title } : {}) };
+  }
+  return out;
+}
+
+function cloneDocSources(raw) {
+  return normalizeDocSources(raw);
+}
+
+const WEB_SOURCE_KEY = /^w-(?:0|[1-9]\d*)$/;
+const WEB_SOURCE_STATUSES = new Set(["included", "partial", "unavailable"]);
+
+function isValidWebSourceKey(key) {
+  if (!WEB_SOURCE_KEY.test(key) || key.length > 18) return false;
+  return Number.isSafeInteger(Number(key.slice(2)));
+}
+
+function safeWebSourceUrl(raw) {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed || /[\u0000-\u001f\u007f]/.test(trimmed)) return null;
+  try {
+    const u = new URL(trimmed);
+    if (u.protocol !== "http:" && u.protocol !== "https:") return null;
+    if (u.username || u.password) return null;
+    return u.href;
+  } catch {
+    return null;
+  }
+}
+
+function normalizeWebSources(raw) {
+  const out = {};
+  if (!isPlainObject(raw)) return out;
+  for (const key of Object.keys(raw)) {
+    if (!isValidWebSourceKey(key)) continue;
+    const entry = raw[key];
+    if (!isPlainObject(entry)) continue;
+    if (!WEB_SOURCE_STATUSES.has(entry.status)) continue;
+    const url = safeWebSourceUrl(entry.url);
+    const title = normalizeSourceTitle(entry.title);
+    out[key] = { ...(title ? { title } : {}), ...(url ? { url } : {}), status: entry.status };
+  }
+  return out;
+}
+
+function buildCitationSources(docSources) {
+  const byAlias = new Map();
+  for (const docId of Object.keys(docSources || {})) {
+    if (!FULL_DOC_ID.test(docId)) continue;
+    const alias = docAliasOf(docId);
+    let list = byAlias.get(alias);
+    if (!list) byAlias.set(alias, list = []);
+    list.push(docSources[docId]);
+  }
+  const out = {};
+  for (const [alias, entries] of byAlias) {
+    // On prefix collision leave an empty entry so the alias stays unresolved and cannot
+    // shrink citationSources.size to 1 (which would let a bare [p. N] jump to another doc).
+    if (entries.length !== 1) {
+      out[alias] = {};
+      continue;
     }
+    const entry = entries[0];
+    const url = safeSourceUrl(entry.url);
+    const title = normalizeSourceTitle(entry.title);
+    out[alias] = { ...(url ? { url } : {}), ...(title ? { title } : {}) };
+  }
+  return out;
+}
+
+function currentCitationContext() {
+  const citationSources = buildCitationSources(state.docSources);
+  const web = state.webSources !== null ? { webSources: normalizeWebSources(state.webSources) } : {};
+  if (Object.keys(citationSources).length > 0) return { citationSources, ...web };
+  return { docUrl: state.docUrl, ...web };
+}
+
+function snapshotCitationMetadata() {
+  const citationSources = buildCitationSources(state.docSources);
+  const web = state.webSources !== null ? { webSources: normalizeWebSources(state.webSources) } : {};
+  if (Object.keys(citationSources).length > 0) return { citationSources, ...web };
+  return { docUrl: state.docUrl ?? null, ...web };
+}
+
+function messageCitationContext(msg) {
+  const web = msg && hasOwn(msg, "webSources") && isPlainObject(msg.webSources)
+    ? { webSources: normalizeWebSources(msg.webSources) }
+    : {};
+  if (msg && hasOwn(msg, "citationSources") && isPlainObject(msg.citationSources)) {
+    return { citationSources: normalizeCitationSources(msg.citationSources), ...web };
+  }
+  if (msg && hasOwn(msg, "docUrl")) {
+    return { docUrl: msg.docUrl === null ? null : safeSourceUrl(msg.docUrl), ...web };
+  }
+  return { docUrl: state.docUrl, ...web };
+}
+
+function handleComparisonSources(m) {
+  if (!state.sessionId || m.sessionId !== state.sessionId) return;
+  state.webSources = normalizeWebSources(m.sources);
+  state.citationVersion++;
+  if (state.cur) refreshCurrentMarkdown();
+}
+
+function hasSourceUrl(docSources, targetUrl) {
+  const normalized = safeSourceUrl(targetUrl);
+  if (!normalized) return false;
+  const base = normalized.split("#")[0];
+  for (const docId of Object.keys(docSources || {})) {
+    const u = safeSourceUrl(docSources[docId]?.url);
+    if (u && (u === normalized || u.split("#")[0] === base)) return true;
+  }
+  return false;
+}
+
+function handleDocumentReady(m) {
+  const safeSrcUrl = safeSourceUrl(m.source);
+  const hasDocId = typeof m.docId === "string" && FULL_DOC_ID.test(m.docId);
+  const title = normalizeSourceTitle(m.title);
+  let changed = false;
+
+  if (hasDocId) {
+    const prev = hasOwn(state.docSources, m.docId) ? state.docSources[m.docId] : null;
+    const mergedUrl = prev?.url || safeSrcUrl || null;
+    const mergedTitle = prev?.title || title || "";
+    const next = { ...(mergedUrl ? { url: mergedUrl } : {}), ...(mergedTitle ? { title: mergedTitle } : {}) };
+    if (!prev || (prev.url ?? null) !== (next.url ?? null) || (prev.title ?? "") !== (next.title ?? "")) {
+      state.docSources[m.docId] = next;
+      if (state.currentChat) state.currentChat.docSources = cloneDocSources(state.docSources);
+      changed = true;
+    }
+    const hasLegacyAssistant = Boolean(state.currentChat?.messages?.some(
+      (msg) => msg.role === "assistant" && !hasOwn(msg, "citationSources") && !hasOwn(msg, "docUrl"),
+    ));
+    if (safeSrcUrl && !state.docUrl && !hasLegacyAssistant) {
+      state.docUrl = safeSrcUrl;
+      if (state.currentChat) state.currentChat.docUrl = safeSrcUrl;
+      changed = true;
+    }
+  } else if (safeSrcUrl && !Object.keys(state.docSources).length) {
+    if (state.docUrl !== safeSrcUrl) {
+      state.docUrl = safeSrcUrl;
+      if (state.currentChat) state.currentChat.docUrl = safeSrcUrl;
+      changed = true;
+    }
+  }
+
+  if (changed) {
+    state.citationVersion++;
+    if (state.currentChat) saveCurrentChat();
   }
   stickyScroll(() => {
     messagesEl.querySelector(".empty")?.remove();
@@ -1014,8 +1584,12 @@ async function openOrFocusTab(targetUrl) {
 function stopTurn() {
   voice.stopSpeaking();
   if (routinesUi.playing) return routinesUi.stop();
-  if (state.queued) return dropQueued();
-  if (state.sessionId) send({ type: "cancel", sessionId: state.sessionId });
+  if (state.queued) return dropQueued("cancelled");
+  clearPendingFrame();
+  if (state.sessionId) {
+    markTurnCancelRequested();
+    send({ type: "cancel", sessionId: state.sessionId });
+  }
 }
 $("stop").onclick = stopTurn;
 // Esc twice within a second stops the AI from anywhere in the panel (the composer already stops on one Esc), as it does in a tab the AI is driving.
@@ -1205,7 +1779,29 @@ async function importChats(file) {
     const chats = await loadAllChats(), have = new Set(chats.map((c) => c.id));
     const isMessage = (m) => (m?.role === "user" || m?.role === "assistant") && typeof m.text === "string";
     const fresh = parsed.filter((c) => typeof c?.id === "string" && !have.has(c.id) && PROVIDERS.some((p) => p.id === c.provider) && Array.isArray(c.messages) && c.messages.every(isMessage))
-      .map((c) => ({ ...c, remoteSessionId: null, docUrl: (c.docUrl && safeUrl(c.docUrl)) || null })); // no agent holds these sessions
+      .map((c) => {
+        const sanitized = { ...c, remoteSessionId: null, docUrl: (c.docUrl && safeUrl(c.docUrl)) || null }; // no agent holds these sessions
+        delete sanitized.webSources;
+        const docSources = normalizeDocSources(c.docSources);
+        if (Object.keys(docSources).length) sanitized.docSources = docSources;
+        else delete sanitized.docSources;
+        sanitized.messages = c.messages.map((m) => {
+          const msg = { ...m };
+          if (hasOwn(msg, "citationSources")) {
+            if (isPlainObject(msg.citationSources)) msg.citationSources = normalizeCitationSources(msg.citationSources);
+            else delete msg.citationSources;
+          }
+          if (hasOwn(msg, "webSources")) {
+            if (isPlainObject(msg.webSources)) msg.webSources = normalizeWebSources(msg.webSources);
+            else delete msg.webSources;
+          }
+          if (hasOwn(msg, "docUrl")) {
+            msg.docUrl = msg.docUrl === null ? null : (safeSourceUrl(msg.docUrl) || null);
+          }
+          return msg;
+        });
+        return sanitized;
+      });
     await saveAllChats([...chats, ...fresh]);
     const kept = new Set((await loadAllChats()).map((c) => c.id)); // saving swallows a full store, and pruning can drop the oldest
     note.textContent = `Imported ${fresh.filter((c) => kept.has(c.id)).length} of ${parsed.length} chats.`;
@@ -1221,6 +1817,8 @@ async function openChat(chat) {
   voice.stopSpeaking();
   clearTimeout(renderTimer);
   renderTimer = 0;
+  finalizeTurnTrace("chat_switched");
+  flushPendingTraceFrames();
   closeHistory();
   if (state.sessionId) send({ type: "close_session", sessionId: state.sessionId });
   state.queued = null;
@@ -1237,7 +1835,10 @@ async function openChat(chat) {
   state.configOptions = [];
   state.pendingConfig.clear();
   state.sessionConfigApplied = false;
-  state.docUrl = chat.docUrl || null;
+  state.docUrl = safeSourceUrl(chat.docUrl) || null;
+  state.docSources = normalizeDocSources(chat.docSources);
+  state.webSources = null;
+  state.citationVersion++;
   state.resuming = true;
   resetFrameGate();
   setReadOnly(false);
@@ -1263,7 +1864,7 @@ async function openChat(chat) {
     if (chat.remoteSessionId) {
       send({ type: "resume_session", provider: chat.provider, remoteSessionId: chat.remoteSessionId });
     } else {
-      if (chat.messages?.length) chat.carry ??= transcript(chat.messages); // nothing to resume: the new session gets them once
+      if (chat.messages?.length) chat.carry ??= transcript(chat.messages, { taskBrief: taskBriefOf(chat) }); // nothing to resume: the new session gets them once
       send({ type: "new_session", provider: chat.provider });
     }
   } catch (error) {
@@ -1274,6 +1875,14 @@ async function openChat(chat) {
   // Re-render messages
   messagesEl.replaceChildren();
   renderMessages(chat.messages || []);
+  viewReuse.drop();
+  if (chat.task?.inFlight) { // the panel closed or reloaded mid-turn
+    const task = markInterrupted(chat.task, "restart");
+    delete task.inFlight;
+    chat.task = task;
+    void saveCurrentChat();
+  }
+  if (canResume(chat.task)) addResumeTask(chat.messages.at(-1)?.role === "assistant" ? [...messagesEl.querySelectorAll(".msg.assistant")].at(-1) : null);
   if (!chat.messages?.length) {
     setEmpty("No messages in this chat.");
   } else {
@@ -1292,7 +1901,7 @@ function renderMessages(messages) {
       bubble.setAttribute("aria-label", "Assistant");
       bubble.setAttribute("role", "article");
       const mdDiv = el("div", "md");
-      mdDiv.append(renderMarkdown(msg.text, { docUrl: state.docUrl }));
+      mdDiv.append(renderMarkdown(msg.text, messageCitationContext(msg)));
       bubble.append(mdDiv);
       if (msg.text) { addCopyAnswer(bubble, msg.text); voice.addReadAloud(bubble, msg.text); addReply(bubble, msg.text); }
       addTableActions(bubble);
@@ -1319,6 +1928,8 @@ function newChat() {
   clearTimeout(renderTimer);
   renderTimer = 0;
   const early = !state.currentChat && state.queued; // sent while the panel still said "Connecting…"
+  if (!early) finalizeTurnTrace("chat_reset");
+  flushPendingTraceFrames();
   closeHistory();
   $("banner").hidden = true;
   if (state.sessionId) send({ type: "close_session", sessionId: state.sessionId });
@@ -1333,6 +1944,9 @@ function newChat() {
   state.pendingConfig.clear();
   state.sessionConfigApplied = false;
   state.docUrl = null;
+  state.docSources = {};
+  state.webSources = null;
+  state.citationVersion++;
   state.resuming = false;
   resetFrameGate();
   setReadOnly(false);
@@ -1419,7 +2033,7 @@ function onMessage(m) {
         } else {
           showError("No providers found. Install Claude, Codex or Gemini and check the helper setup.");
           state.sessionPending = false;
-          dropQueued();
+          dropQueued("no_providers");
           setEmpty("");
         }
       }
@@ -1432,7 +2046,7 @@ function onMessage(m) {
     case "sign_in_required":
       if (m.provider !== state.provider) break;
       if (!state.sessionId) state.sessionPending = false;
-      dropQueued();
+      dropQueued("sign_in_required");
       updateSendEnabled();
       if (m.url && safeUrl(m.url)) {
         openUrl(safeUrl(m.url));
@@ -1475,6 +2089,9 @@ function onMessage(m) {
     case "document_ready":
       handleDocumentReady(m);
       break;
+    case "comparison_sources":
+      handleComparisonSources(m);
+      break;
     case "page_selection": // text highlighted on a tab (selection.js): one in this chat, or the one being viewed
       if (state.chips.has(m.tabId) || m.tabId === shownTabId) void showSelection(m.tabId, m.text);
       break;
@@ -1482,6 +2099,7 @@ function onMessage(m) {
       externalReadNotice?.handle(m);
       break;
     case "context_trimmed": {
+      viewReuse.invalidate({ chatId: state.currentChat?.id }); // an earlier screenshot may be gone with the trimmed turns
       const q = (l) => l.map((t) => `"${t}"`).join(", ");
       const parts = [m.cut.length && `Truncated: only part of ${q(m.cut)} fit`, m.omitted.length && `Omitted: ${q(m.omitted)} did not fit`].filter(Boolean);
       const note = el("div", "msg notice", `${parts.join("; ")}; the assistant can read the rest on demand.`);
@@ -1501,6 +2119,29 @@ function onMessage(m) {
     case "tool_status":
       toolStatus(m);
       break;
+    case "tool_event": // background.js: a browser tool call started or finished
+      recordTaskTool(m);
+      break;
+    case "context_focus": { // helper.ts: only the asked section of a PDF went with this question (focusQuestion)
+      if (m.sessionId !== state.sessionId) break;
+      const pages = m.fromPage === m.toPage ? `page ${m.fromPage}` : `pages ${m.fromPage}–${m.toPage}`;
+      const note = el("div", "msg notice", `Sent only ${m.label} (${pages}) of "${m.title}". `);
+      const whole = el("button", "msg-action", "Use whole document");
+      whole.type = "button";
+      whole.setAttribute("aria-label", "Ask again with the whole document");
+      whole.onclick = () => {
+        const last = taskMessages(state.currentChat).filter((x) => x.role === "user").at(-1);
+        if (state.running || !last?.text) return;
+        whole.disabled = true;
+        state.wholeDocOnce = true;
+        sendAs(last.text);
+        state.wholeDocOnce = false;
+      };
+      note.append(whole);
+      note.setAttribute("role", "status");
+      stickyScroll(() => messagesEl.append(note));
+      break;
+    }
     case "tool_done": // background.js: a finished browser tool call, kept to offer saving the steps as a routine
       routinesUi.record(m);
       break;
@@ -1511,6 +2152,7 @@ function onMessage(m) {
       turnDone(m);
       break;
     case "error":
+      viewReuse.invalidate({ chatId: state.currentChat?.id }); // e.g. earlier history could not be read: no screenshot to point back to
       // The chat restored on reopen can still be live in another panel (OPEN_CHAT_KEY is shared): nobody asked for it
       // here, so start a fresh chat instead of leaving the panel stuck on "Starting session…".
       if (state.autoRestore && /another panel/i.test(m.message || "")) { newChat(); break; }
@@ -1518,12 +2160,12 @@ function onMessage(m) {
       // new session that gets the saved messages once, as a branch does.
       if (state.resuming && /could not reopen this chat/i.test(m.message || "") && state.currentChat?.messages?.length) { // helper.ts resumeSession
         state.resuming = false;
-        state.currentChat.carry ??= transcript(state.currentChat.messages);
+        state.currentChat.carry ??= transcript(state.currentChat.messages, { taskBrief: taskBriefOf(state.currentChat) });
         send({ type: "new_session", provider: state.currentChat.provider });
         break;
       }
       showError(m.message);
-      if (!state.sessionId) { state.sessionPending = false; dropQueued(); updateSendEnabled(); }
+      if (!state.sessionId) { state.sessionPending = false; dropQueued("session_error"); updateSendEnabled(); }
       // The turn cannot finish (session or helper gone): give the composer back instead of a stuck Stop button.
       else if (state.running && (!m.sessionId || /disconnect|Session not found|start a new|prompt failed/i.test(m.message))) turnDone({ stopReason: "error" });
       if (state.resuming) {
@@ -1534,7 +2176,7 @@ function onMessage(m) {
       if (state.pendingConfig.size > 0) {
         state.pendingConfig.clear();
         renderSettings();
-        dropQueued(); // the prompt was waiting on this setting: return it to the composer to retry
+        dropQueued("config_error"); // the prompt was waiting on this setting: return it to the composer to retry
       }
       break;
     // tool_call is handled by the background and never reaches the panel.
@@ -1544,7 +2186,10 @@ port.onMessage.addListener(onMessage);
 const RECONNECT_KEY = "reconnects", DRAFT_KEY = "draft";
 port.onDisconnect.addListener(async () => {
   void globalThis.chrome?.runtime?.lastError;
-  turnDone({ stopReason: "error" }); // expire permission cards and clear aria-busy, not just the Stop button
+  clearPendingFrame();
+  finalizeTurnTrace("disconnected");
+  flushPendingTraceFrames();
+  turnDone({ stopReason: "error", disconnected: true }); // expire permission cards and clear aria-busy, not just the Stop button
   externalReadNotice?.reset();
   state.disconnected = true; // the port is dead: keep further prompts in the composer
   voice.setDisabled(true);
@@ -2363,9 +3008,64 @@ if (attachBtn && fileInput) {
 let localScreenStream = null;
 let localVideo = null;
 let isSharingScreen = false;
-// Thumbnail of the last screen frame sent in this chat; null means the next frame is always attached.
+let shareStartGen = 0;
+let activeShareTabId = null;
+// ---- screen-frame delivery gate ----
+// Thumbnail of the last screen frame confirmed delivered on a retained end_turn in this chat/share; null sends the next frame.
 let lastFrameThumb = null;
-function resetFrameGate() { lastFrameThumb = null; }
+let frameGateGen = 0;
+let pendingFrame = null; // { gen, chat, sessionId, traceId, thumb, queuedMsg, dispatched }
+function clearPendingFrame() { pendingFrame = null; }
+function resetFrameGate() { frameGateGen++; lastFrameThumb = null; pendingFrame = null; }
+function stagePendingFrame(frame) {
+  if (!frame || frame.gen !== frameGateGen || frame.chat !== state.currentChat || !isSharingScreen) return false;
+  pendingFrame = {
+    gen: frame.gen,
+    chat: frame.chat,
+    sessionId: null,
+    traceId: frame.traceId ?? null,
+    thumb: frame.thumb ?? null,
+    queuedMsg: frame.queuedMsg,
+    dispatched: false,
+  };
+  return true;
+}
+function markPendingFrameDispatched(queuedMsg, sessionId, strippedImages) {
+  if (!pendingFrame || pendingFrame.queuedMsg !== queuedMsg) return;
+  if (strippedImages || pendingFrame.gen !== frameGateGen || pendingFrame.chat !== state.currentChat || !isSharingScreen) {
+    pendingFrame = null;
+    return;
+  }
+  pendingFrame.queuedMsg = null;
+  pendingFrame.sessionId = sessionId;
+  pendingFrame.dispatched = true;
+}
+function settlePendingFrame(m) {
+  const pf = pendingFrame;
+  if (!pf || !pf.dispatched) return false;
+  if (m.sessionId !== undefined && pf.sessionId !== m.sessionId) return false;
+  const isEndTurn = m.stopReason === "end_turn";
+  if (isEndTurn) {
+    if ((pf.traceId !== null || m.traceId !== undefined) && m.traceId !== pf.traceId) return false;
+  } else if (m.traceId !== undefined && m.traceId !== pf.traceId) {
+    return false;
+  }
+  pendingFrame = null;
+  if (
+    isEndTurn &&
+    !state.watchTurn &&
+    !state.disconnected &&
+    pf.gen === frameGateGen &&
+    pf.chat === state.currentChat &&
+    pf.sessionId === state.sessionId &&
+    isSharingScreen
+  ) {
+    lastFrameThumb = pf.thumb;
+    return true;
+  }
+  return false;
+}
+// ---- end screen-frame delivery gate ----
 const SCREEN_UNCHANGED_NOTE = "Shared screen unchanged since the last image.";
 
 function updateShareCapabilities() {
@@ -2396,6 +3096,7 @@ function updateShareCapabilities() {
 
 function setSharingScreenActive(active) {
   isSharingScreen = active;
+  if (!active) activeShareTabId = null;
   resetFrameGate(); // the first message of every share starts with a frame
   const bar = $("sharing-bar");
   if (bar) bar.hidden = !active;
@@ -2408,11 +3109,17 @@ async function startScreenShare() {
     stopScreenShare();
     return;
   }
+  const startGen = ++shareStartGen;
+  activeShareTabId = null;
   try {
     if (!navigator.mediaDevices?.getDisplayMedia) {
       throw new Error("getDisplayMedia not available in this context");
     }
     const stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
+    if (startGen !== shareStartGen) {
+      stream.getTracks().forEach((t) => t.stop());
+      return;
+    }
     localScreenStream = stream;
     if (!localVideo) {
       localVideo = document.createElement("video");
@@ -2421,12 +3128,19 @@ async function startScreenShare() {
     }
     localVideo.srcObject = stream;
     await localVideo.play().catch(() => {});
+    if (startGen !== shareStartGen || localScreenStream !== stream) {
+      stream.getTracks().forEach((t) => t.stop());
+      return;
+    }
     const track = stream.getVideoTracks()[0];
     if (track) {
-      track.addEventListener("ended", () => stopScreenShare());
+      track.addEventListener("ended", () => {
+        if (localScreenStream === stream) stopScreenShare();
+      });
     }
     setSharingScreenActive(true);
   } catch (err) {
+    if (startGen !== shareStartGen) return;
     // Dismissing Chrome's picker is a choice, not a failure: no fallback tab, no error.
     if (err?.name === "NotAllowedError" && /by user/i.test(err.message)) return setSharingScreenActive(false);
     console.warn("Direct getDisplayMedia failed, falling back to share.html:", err);
@@ -2434,13 +3148,19 @@ async function startScreenShare() {
       try {
         // Active only once share.html reports it (screen_share_status); closing that tab ends it.
         const shareTab = await chrome.tabs.create({ url: chrome.runtime.getURL("share.html") });
+        if (startGen !== shareStartGen) return;
+        activeShareTabId = shareTab.id;
         const closed = (tabId) => {
           if (tabId !== shareTab.id) return;
           chrome.tabs.onRemoved.removeListener(closed);
-          setSharingScreenActive(false);
+          if (activeShareTabId === shareTab.id) {
+            activeShareTabId = null;
+            setSharingScreenActive(false);
+          }
         };
         chrome.tabs.onRemoved.addListener(closed);
       } catch (fbErr) {
+        if (startGen !== shareStartGen) return;
         showError(`Failed to share screen: ${err.message || err}`);
         setSharingScreenActive(false);
       }
@@ -2452,6 +3172,8 @@ async function startScreenShare() {
 }
 
 function stopScreenShare() {
+  shareStartGen++;
+  activeShareTabId = null;
   if (localScreenStream) {
     localScreenStream.getTracks().forEach((t) => t.stop());
     localScreenStream = null;
@@ -2564,10 +3286,17 @@ async function submit() {
   if (watching) { input.value = ""; autosize(); closeMention(); return void watchUi().then((w) => w.start(watching[1])).catch(() => {}); }
   voice.stopSpeaking();
   const text = input.value.trim();
+  const resume = state.resumeBrief; // Resume task: the brief the user checked goes instead of the visible text
+  const wholeDoc = state.wholeDocOnce; // "Use whole document": this question goes without section focus
+  state.resumeBrief = null;
+  state.wholeDocOnce = false;
   const hasAtts = state.attachments.length > 0;
   if ((!text && !hasAtts && !isSharingScreen) || state.running || (!state.sessionId && !state.sessionPending)) return;
 
   const rawAtts = [...state.attachments];
+  const trace = startTurnTrace(state.provider);
+  const captureGen = frameGateGen;
+  const captureChat = state.currentChat;
   continueBtn?.remove(); continueBtn = null;
   input.value = "";
   autosize();
@@ -2579,25 +3308,26 @@ async function submit() {
     try {
       processed = await processAttachments(rawAtts);
     } catch (e) {
+      if (trace && activeTurnTrace === trace) finalizeTurnTrace("attachment_error");
       showError(`Failed to process attachment: ${e?.message || e}`);
       return;
     }
   }
   const fileAtts = processed.slice(); // before the screen frame and the active view are added
 
-  let screenSent = false, screenUnchanged = false;
-  if (isSharingScreen) {
+  let screenSent = false, screenUnchanged = false, stagedFrame = null;
+  if (isSharingScreen && captureGen === frameGateGen) {
     try {
       const frame = await captureScreenFrame();
-      if (frame) {
-        // Only a frame whose screen differs from the last one sent in this chat is worth sending.
+      if (frame && isSharingScreen && captureGen === frameGateGen) {
+        // Only a frame whose screen differs from the last confirmed frame in this chat is worth sending.
         const diff = lastFrameThumb && frame.thumb ? frameDiff(frame.thumb, lastFrameThumb) : Infinity;
         if (diff < FRAME_DIFF_THRESHOLD) {
           screenUnchanged = true;
         } else {
           processed.push(frame.attachment);
           screenSent = true;
-          lastFrameThumb = frame.thumb ?? null;
+          stagedFrame = { gen: captureGen, chat: captureChat, thumb: frame.thumb ?? null };
         }
       }
     } catch (e) {
@@ -2605,11 +3335,14 @@ async function submit() {
     }
   }
 
-  const view = isSharingScreen ? null : await captureActiveView();
+  const uiHelp = isUiHelpQuestion(text);
+  const view = isSharingScreen ? null : await captureActiveView({ uiHelp });
+  if (state.currentChat !== captureChat) return;
   if (view?.attachment) processed.push(view.attachment);
 
   const isNewChatFirstTurn = !state.currentChat ? true : (!state.currentChat.messages.some((m) => m.role === "user") && !state.currentChat.carry);
   if (!state.siteNotesLoaded) await refreshSiteNotes();
+  if (state.currentChat !== captureChat) return;
   const notesToSend = activeSiteNotes();
   state.skippedSiteNotes.clear();
   renderSiteNotes();
@@ -2618,19 +3351,26 @@ async function submit() {
     memoryBlock = formatMemoryBlock(await readMemory());
     if (text) await addRecentTask(text, { enabled: true });
   }
+  if (state.currentChat !== captureChat) return;
 
   const quote = state.selection?.text;
 
   // What this message takes with it, shown above the composer while the turn runs.
   const outgoingParts = [];
   if (text) outgoingParts.push("your message");
-  for (const tab of [...state.chips.values()].slice(0, 3)) outgoingParts.push(`page text of ${JSON.stringify(tab.title ?? "")}`);
+  if (state.chips.size) outgoingParts.push(tabTexts([...state.chips.values()]));
   if (quote) outgoingParts.push("the quoted passage");
   const files = fileKinds(fileAtts);
   if (files) outgoingParts.push(files);
   if (screenSent) outgoingParts.push("1 screen image");
   else if (screenUnchanged) outgoingParts.push("screen unchanged");
   if (view?.attachment) outgoingParts.push("a screenshot of the page you are viewing");
+  else if (view?.reused) outgoingParts.push("page view unchanged (screenshot not sent again)");
+  if (resume) outgoingParts.push("the task brief");
+  if (notesToSend.length) outgoingParts.push(`${notesToSend.length} site note${notesToSend.length > 1 ? "s" : ""}`);
+  if (memoryBlock) outgoingParts.push("your saved memory");
+  if (state.currentChat?.carry) outgoingParts.push("the earlier conversation");
+  if (chatStyles().length) outgoingParts.push("your answer style");
   if (state.currentChat) {
     const isFirstUserMsg = !state.currentChat.messages.some((m) => m.role === "user");
     if (isFirstUserMsg && text) {
@@ -2641,8 +3381,10 @@ async function submit() {
       text,
       attachments: processed.map((a) => ({ name: a.name, kind: a.kind })),
       ...(quote ? { quote } : {}),
+      ...(resume ? { resume: true } : {}),
       time: Date.now(),
     });
+    trackTaskTurn(state.currentChat);
     state.currentChat.updatedAt = Date.now();
     saveCurrentChat();
   }
@@ -2651,7 +3393,12 @@ async function submit() {
   showOutgoing(state.provider, outgoingParts);
   setRunning(true);
 
-  const msg = { type: "prompt", text: view?.attachment ? `${text}\n\n(${view.note})` : text };
+  const body = resume ?? text;
+  const msg = { type: "prompt", text: view?.attachment || view?.reused ? `${body}\n\n(${view.note})` : body };
+  if (resume) msg.typed = text;
+  if (uiHelp) msg.uiHelp = true; // helper.ts: docs first, then what the screenshot shows
+  if (state.focusSections && !wholeDoc && text) msg.focusQuestion = text; // the user's words: msg.text also has the notes added here
+  if (trace && activeTurnTrace === trace) msg.traceId = trace.traceId;
   if (state.selection) { // used once, then cleared
     const tab = state.chips.get(state.selection.tabId);
     msg.typed = text; // what goes back into the composer if the prompt cannot be sent
@@ -2682,21 +3429,30 @@ async function submit() {
   // "" once a chat has had styles tells the helper they were turned off.
   if (state.currentChat?.styles) msg.instructions = chatStyles().map((id) => STYLE_TEXT.get(id).instructions).join("\n\n");
   state.queued = msg;
+  if (stagedFrame) stagePendingFrame({ ...stagedFrame, traceId: msg.traceId ?? null, queuedMsg: msg });
   flushQueued();
+  if (trace && state.queued === msg) markTurnQueued(trace);
 }
 
 // Typing can start before the session (and the saved model choice) is ready; the prompt waits here until it is.
 function flushQueued() {
   if (!state.queued || !state.sessionId || state.pendingConfig.size > 0) return;
+  const queued = state.queued;
+  let strippedImages = false;
   // Queued before the session reported its capabilities: one image this provider can't take would fail the whole prompt.
-  if (!state.promptCapabilities?.image && state.queued.attachments?.some((a) => a.kind === "image")) {
-    const lost = state.queued.attachments.filter((a) => a.kind === "image" && !isViewName(a.name)).map((a) => a.name);
-    state.queued.attachments = state.queued.attachments.filter((a) => a.kind !== "image");
-    state.queued.text = stripViewNote(state.queued.text);
-    if (!state.queued.attachments.length) delete state.queued.attachments;
+  if (!state.promptCapabilities?.image && queued.attachments?.some((a) => a.kind === "image")) {
+    strippedImages = true;
+    const lost = queued.attachments.filter((a) => a.kind === "image" && !isViewName(a.name)).map((a) => a.name);
+    queued.attachments = queued.attachments.filter((a) => a.kind !== "image");
+    queued.text = stripViewNote(queued.text);
+    viewReuse.drop(); // the staged screenshot never went
+    if (!queued.attachments.length) delete queued.attachments;
     if (lost.length) imagesLeftOut(lost);
   }
-  send({ ...state.queued, sessionId: state.sessionId });
+  markPendingFrameDispatched(queued, state.sessionId, strippedImages);
+  const outgoingMsg = { ...queued, sessionId: state.sessionId };
+  if (outgoingMsg.traceId) markTurnDispatched(outgoingMsg.traceId);
+  send(outgoingMsg);
   state.queued = null;
 }
 
@@ -2709,10 +3465,14 @@ function dropPendingImages() {
   if (images.length) imagesLeftOut(images.map((a) => a.file.name));
 }
 
-function dropQueued() {
+function dropQueued(reason = "dropped") {
   if (!state.queued) return;
-  if (!input.value) { input.value = state.queued.typed ?? state.queued.text; autosize(); }
+  const dropped = state.queued;
+  if (!input.value) { input.value = dropped.typed ?? dropped.text; autosize(); }
   state.queued = null;
+  if (pendingFrame?.queuedMsg === dropped) clearPendingFrame();
+  viewReuse.drop();
+  finalizeTurnTrace(reason);
   setRunning(false);
 }
 
@@ -2732,15 +3492,17 @@ const pdfPageOf = (url) => {
   return page ? Number(page[1]) : null;
 };
 // Returns { page, note, attachment? }: a PDF's page number rides along even when this provider takes no images.
-async function captureActiveView() {
+const viewReuse = createViewReuse(); // an unchanged view is not sent twice in one chat session (view-reuse.js)
+async function captureActiveView({ uiHelp = false } = {}) {
   const chip = state.chips.get(state.autoTabId);
   if (isMock || !chip) return null;
   try {
     const tab = await chrome.tabs.get(chip.id);
     const url = new URL(tab.url);
     if (!tab.active) return null;
-    const isPdf = /\.pdf$/i.test(url.pathname) || tab.url === state.docUrl;
-    if (!isPdf && (state.promptCapabilities?.image === false || !(await tabShowsVisualMedia(tab)))) return null;
+    const isPdf = /\.pdf$/i.test(url.pathname) || tab.url === state.docUrl || hasSourceUrl(state.docSources, tab.url);
+    // A question about the page's UI gets the one view screenshot too: docs answer it, the screenshot says what is visible.
+    if (!isPdf && (state.promptCapabilities?.image === false || !(uiHelp || await tabShowsVisualMedia(tab)))) return null;
     const page = isPdf ? pdfPageOf(tab.url) : null;
     const [name, note] = isPdf ? [PDF_VIEW_NAME, PDF_VIEW_NOTE] : [PAGE_VIEW_NAME, PAGE_VIEW_NOTE];
     // A file:// PDF is invisible to captureVisibleTab until "Allow access to file URLs" is on: say so once per panel.
@@ -2752,7 +3514,10 @@ async function captureActiveView() {
     }
     if (state.promptCapabilities?.image === false) return { page };
     const shot = await screenshot({ tabId: tab.id }); // as the screenshot tool: without our boxes, secret fields painted over
-    return { page, note, attachment: { kind: "image", name: `${name}.${shot.mimeType === "image/png" ? "png" : "jpg"}`, mimeType: shot.mimeType, data: shot.data } };
+    const seen = { chatId: state.currentChat?.id, sessionId: state.sessionId, provider: state.provider, tabId: tab.id, url: tab.url, mimeType: shot.mimeType, digest: await imageDigest(shot.data), bytes: shot.data.length };
+    if (seen.chatId && seen.sessionId && viewReuse.isReusable(seen)) return { page, note: VIEW_REUSE_NOTE, reused: true };
+    viewReuse.stage(seen); // confirmed when the turn ends normally (turnDone)
+    return { page, note, attachment: { kind: "image", name: `${name}.${shot.mimeType === "image/png" ? "png" : "jpg"}`, mimeType: shot.mimeType, data: shot.data, auto: `tab:${tab.id}` } };
   } catch {
     return null; // e.g. file:// without "Allow access to file URLs"
   }
@@ -2886,7 +3651,7 @@ async function selectArea() {
     } catch {
       picked = undefined; // script not allowed on this page: use the whole view
     }
-    const dataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, { format: "png" });
+    const dataUrl = await captureTab(await chrome.tabs.get(tab.id)); // read again: drawing the boxes took a while
     const shot = await (await fetch(dataUrl)).blob();
     const blobs = picked ? await cropRects(shot, picked) : [shot];
     await addFiles(blobs.map((b, i) => new File([b], !picked ? "page-view.png" : blobs.length > 1 ? `page-selection-${i + 1}.png` : "page-selection.png", { type: "image/png" })));
@@ -2923,7 +3688,7 @@ if (!isMock && chrome.storage?.session) {
 
 // Closing the side panel ends its chat's agent session (the chat stays in History and can be reopened);
 // otherwise every reopen would leave the previous session's process running.
-addEventListener("pagehide", () => { voice.dispose(); if (state.sessionId) send({ type: "close_session", sessionId: state.sessionId }); });
+addEventListener("pagehide", () => { clearPendingFrame(); finalizeTurnTrace("pagehide"); flushPendingTraceFrames(); voice.dispose(); if (state.sessionId) send({ type: "close_session", sessionId: state.sessionId }); });
 
 // ---- start ----
 renderProviders();
@@ -2935,10 +3700,12 @@ updateSendEnabled();
 updateShareCapabilities();
 void refreshSiteNotes();
 void refreshMemoryEnabled();
+if (!isMock) chrome.storage?.sync?.get({ focusSections: false }).then((s) => { state.focusSections = s.focusSections === true; }, () => {});
 if (!isMock && globalThis.chrome?.storage?.onChanged) {
   chrome.storage.onChanged.addListener((changes, areaName) => {
     if (areaName !== "sync") return;
     if (Object.keys(changes).some((k) => k.startsWith("sitenote:"))) void refreshSiteNotes();
+    if ("focusSections" in changes) state.focusSections = changes.focusSections.newValue === true;
     if ("memoryEnabled" in changes) {
       state.memoryEnabled = Boolean(changes.memoryEnabled.newValue);
       updateRememberButtons();

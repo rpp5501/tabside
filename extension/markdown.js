@@ -45,7 +45,7 @@ function renderMath(tex, displayMode) {
 // 6. bold **...**
 // 7. italic *...*
 // 8. strikethrough ~~...~~
-// 9. citation [p. N] / [pp. N-M]
+// 9. citation [p. N] / [pp. N-M] / [p. N | d-<12hex>] / [pp. N–M | d-<12hex>]
 // 10. link [text](url)
 //
 // The rules are the ones the single INLINE regex used to express, but a failure
@@ -56,7 +56,156 @@ const SPACE = /\s/;
 const DIGIT = /\d/;
 const ESCAPABLE = /[!-/:-@[-`{-~]/; // ASCII punctuation
 const WORD = /[*\w]/;
-const CITATION = /\[(pp?\.\s*\d+(?:\s*[\u2013\u2014\-]\s*\d+)?)\](?!\()/y;
+const CITATION = /\[(pp?\.\s*\d+(?:\s*[\u2013\u2014\-]\s*\d+)?)(?:\s*\\?\|\s*(d-[0-9a-fA-F]{12}))?\](?!\()/y;
+const CITATION_ALIAS_KEY = /^d-[0-9a-f]{12}$/;
+const MAX_CITATION_PAGE = 1_000_000;
+const WEB_CITATION = /\[(w-(?:0|[1-9]\d*)):\s*([^\[\]\r\n]{1,240})\](?!\()/y;
+const WEB_SOURCE_KEY = /^w-(?:0|[1-9]\d*)$/;
+const WEB_SOURCE_STATUSES = new Set(["included", "partial", "unavailable"]);
+const MAX_WEB_QUOTE_LEN = 240;
+
+function isValidWebSourceKey(key) {
+  if (!WEB_SOURCE_KEY.test(key) || key.length > 18) return false;
+  return Number.isSafeInteger(Number(key.slice(2)));
+}
+
+function safeWebSourceUrl(s) {
+  if (typeof s !== "string") return null;
+  const trimmed = s.trim();
+  if (!trimmed || /[\u0000-\u001f\u007f]/.test(trimmed)) return null;
+  try {
+    const u = new URL(trimmed);
+    if (u.protocol !== "http:" && u.protocol !== "https:") return null;
+    if (u.username || u.password) return null;
+    return u.href;
+  } catch {
+    return null;
+  }
+}
+
+function normalizeWebQuote(raw) {
+  if (typeof raw !== "string") return "";
+  return raw.replace(/\s+/g, " ").trim().slice(0, MAX_WEB_QUOTE_LEN);
+}
+
+function encodeTextFragment(phrase) {
+  return encodeURIComponent(phrase).replace(/-/g, "%2D");
+}
+
+function safeWebCitationUrl(s, quote) {
+  const base = safeWebSourceUrl(s);
+  const phrase = normalizeWebQuote(quote);
+  if (!base || !phrase) return null;
+  try {
+    const u = new URL(base);
+    u.hash = `:~:text=${encodeTextFragment(phrase)}`;
+    return u.href;
+  } catch {
+    return null;
+  }
+}
+
+function getWebCitationContext(ctx) {
+  if (!ctx || typeof ctx !== "object" || ctx.webSources === undefined) return null;
+  const sources = new Map();
+  const raw = ctx.webSources;
+  if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+    for (const key of Object.keys(raw)) {
+      if (!isValidWebSourceKey(key)) continue;
+      const entry = raw[key];
+      if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+      const status = WEB_SOURCE_STATUSES.has(entry.status) ? entry.status : null;
+      const title = typeof entry.title === "string" ? entry.title.trim().slice(0, 500) : "";
+      const url = status === "included" || status === "partial" ? safeWebSourceUrl(entry.url) : null;
+      sources.set(key, { id: key, title, url, status });
+    }
+  }
+  return sources;
+}
+
+function resolveWebCitation(sourceId, quote, sources) {
+  if (!isValidWebSourceKey(sourceId)) return { sourceId, source: null, targetUrl: null };
+  const source = sources.get(sourceId) ?? null;
+  const targetUrl = source && (source.status === "included" || source.status === "partial") && source.url
+    ? safeWebCitationUrl(source.url, quote)
+    : null;
+  return { sourceId, source, targetUrl };
+}
+
+function parseCitationPage(label) {
+  const nums = label.match(/\d+/g);
+  if (!nums || !nums.length) return null;
+  let first = null;
+  for (const raw of nums) {
+    const trimmed = raw.replace(/^0+/, "");
+    if (!trimmed || trimmed.length > 7) return null;
+    const value = Number(trimmed);
+    if (!Number.isSafeInteger(value) || value < 1 || value > MAX_CITATION_PAGE) return null;
+    if (first === null) first = String(value);
+  }
+  return first;
+}
+
+function safeCitationUrl(s, pageNum) {
+  if (typeof s !== "string") return null;
+  const trimmed = s.trim();
+  if (!trimmed) return null;
+  try {
+    const u = new URL(trimmed);
+    if (u.protocol !== "http:" && u.protocol !== "https:" && u.protocol !== "file:") return null;
+    u.hash = `page=${pageNum}`;
+    return u.href;
+  } catch {
+    return null;
+  }
+}
+
+function getCitationContext(ctx) {
+  if (typeof ctx === "string") return { docUrl: ctx, hasExplicitSources: false, sources: null };
+  if (!ctx || typeof ctx !== "object") return { docUrl: null, hasExplicitSources: false, sources: null };
+  const docUrl = typeof ctx.docUrl === "string" ? ctx.docUrl : null;
+  if (ctx.citationSources === undefined) return { docUrl, hasExplicitSources: false, sources: null };
+  const sources = new Map();
+  const raw = ctx.citationSources;
+  if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+    for (const key of Object.keys(raw)) {
+      if (!CITATION_ALIAS_KEY.test(key)) continue;
+      const entry = raw[key];
+      if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+      sources.set(key, {
+        id: key,
+        url: typeof entry.url === "string" ? entry.url : null,
+        title: typeof entry.title === "string" ? entry.title.trim() : "",
+      });
+    }
+  }
+  return { docUrl, hasExplicitSources: true, sources };
+}
+
+function resolveCitation(pageLabel, rawAlias, info) {
+  const pageNum = parseCitationPage(pageLabel);
+  let source = null;
+  let url = null;
+  let ambiguous = false;
+
+  if (rawAlias) {
+    const alias = rawAlias.toLowerCase();
+    source = info.hasExplicitSources ? (info.sources.get(alias) ?? null) : null;
+    url = source?.url ?? null;
+  } else if (info.hasExplicitSources) {
+    if (info.sources.size === 1) {
+      source = info.sources.values().next().value;
+      url = source.url;
+    } else if (info.sources.size > 1) {
+      ambiguous = true;
+    }
+  } else {
+    url = info.docUrl;
+  }
+
+  const targetUrl = pageNum && url ? safeCitationUrl(url, pageNum) : null;
+  return { pageNum, source, targetUrl, ambiguous };
+}
 const DELIMITER = /[`\\$*~\[]/;
 // `[^x\n]` token bodies only stop at a newline; `.` bodies stop at any line terminator.
 const NEWLINE = /\n/;
@@ -114,6 +263,8 @@ export function inline(parent, text, ctx) {
   };
   let last = 0;
   let i = 0;
+  let citationCtx = null;
+  let webCtx;
   const append = node => { parent.append(text.slice(last, i)); parent.append(node); };
   while (i < n) {
     const c = text[i];
@@ -175,43 +326,86 @@ export function inline(parent, text, ctx) {
       CITATION.lastIndex = i;
       const cite = CITATION.exec(text);
       if (cite) {
-        const citText = cite[0];
-        const pageMatch = cite[1].match(/\d+/);
-        const pageNum = pageMatch ? pageMatch[0] : "1";
-        const docUrl = typeof ctx === "string" ? ctx : ctx?.docUrl;
-        if (docUrl) {
+        const citText = cite[2] ? cite[0].replace("\\|", "|") : cite[0];
+        if (!citationCtx) citationCtx = getCitationContext(ctx);
+        const { pageNum, source, targetUrl, ambiguous } = resolveCitation(cite[1], cite[2], citationCtx);
+        if (targetUrl) {
           const a = el("a", "citation link citation-link");
-          const targetUrl = `${docUrl.split("#")[0]}#page=${pageNum}`;
           a.href = targetUrl;
           a.dataset.page = pageNum;
           a.dataset.url = targetUrl;
+          if (source?.id) a.dataset.source = source.id;
+          if (source?.title) a.setAttribute("title", source.title);
           a.target = "_blank";
           a.rel = "noopener noreferrer";
           a.textContent = citText;
           append(a);
         } else {
           const badge = el("span", "citation badge citation-badge");
+          if (source?.id) badge.dataset.source = source.id;
+          if (source?.title) badge.setAttribute("title", source.title);
+          else if (ambiguous) badge.setAttribute("title", "Ambiguous citation");
           badge.textContent = citText;
           append(badge);
         }
-        i = last = i + citText.length;
+        i = last = i + cite[0].length;
         handled = true;
       } else {
-        const close = nextCloser("bracket", NEWLINE, isBracketClose, i + 1);
-        if (close >= i + 2 && text[close + 1] === "(") {
-          const end = linkEnd(text, close + 2);
-          if (end >= 0) {
-            const href = safeUrl(text.slice(close + 2, end));
-            if (href) {
-              const a = el("a");
-              a.href = href;
+        WEB_CITATION.lastIndex = i;
+        const webCite = WEB_CITATION.exec(text);
+        const webQuote = webCite ? normalizeWebQuote(webCite[2]) : "";
+        if (webCite && webQuote) {
+          if (webCtx === undefined) webCtx = getWebCitationContext(ctx);
+          if (webCtx) {
+            const citText = webCite[0];
+            const { sourceId, source, targetUrl } = resolveWebCitation(webCite[1], webQuote, webCtx);
+            if (targetUrl) {
+              const sourceLabel = source.title || sourceId;
+              const statusNote = source.status === "partial" ? " (partial)" : "";
+              const title = `${sourceLabel}${statusNote}: "${webQuote}"`;
+              const a = el("a", "citation link citation-link web-citation");
+              a.href = targetUrl;
+              a.dataset.source = sourceId;
+              a.dataset.url = targetUrl;
+              if (source.status === "partial") a.dataset.status = "partial";
+              a.setAttribute("title", title);
+              a.setAttribute("aria-label", `Source ${title}`);
               a.target = "_blank";
               a.rel = "noopener noreferrer";
+              a.textContent = `[${sourceId}]`;
               append(a);
-              inline(a, text.slice(i + 1, close), ctx);
-            } else append(text.slice(i + 1, close));
-            i = last = end + 1;
+            } else {
+              const sourceLabel = source?.title || "Source unavailable";
+              const reason = !source ? "missing" : source.status === "unavailable" ? "unavailable" : source.status === null ? "unsupported" : "unlinked";
+              const title = `${sourceLabel} (${reason}): "${webQuote}"`;
+              const badge = el("span", "citation badge citation-badge web-citation");
+              badge.dataset.source = sourceId;
+              if (source?.status) badge.dataset.status = source.status;
+              badge.setAttribute("title", title);
+              badge.textContent = "Source unavailable";
+              append(badge);
+            }
+            i = last = i + citText.length;
             handled = true;
+          }
+        }
+        if (!handled) {
+          const close = nextCloser("bracket", NEWLINE, isBracketClose, i + 1);
+          if (close >= i + 2 && text[close + 1] === "(") {
+            const end = linkEnd(text, close + 2);
+            if (end >= 0) {
+              const href = safeUrl(text.slice(close + 2, end));
+              if (href) {
+                const a = el("a");
+                a.href = href;
+                a.target = "_blank";
+                a.rel = "noopener noreferrer";
+                append(a);
+                inline(a, text.slice(i + 1, close), ctx);
+              } else append(text.slice(i + 1, close));
+              i = last = end + 1;
+              handled = true;
+            }
           }
         }
       }
@@ -265,6 +459,15 @@ function splitTableRow(rowStr) {
     } else if (ch === "`") {
       inCode = !inCode;
       cur += ch;
+    } else if (ch === "[" && !inCode) {
+      CITATION.lastIndex = idx;
+      const cite = CITATION.exec(s);
+      if (cite) {
+        cur += cite[0];
+        idx += cite[0].length - 1;
+      } else {
+        cur += ch;
+      }
     } else if (ch === "|" && !inCode) {
       cells.push(cur.trim());
       cur = "";

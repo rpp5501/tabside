@@ -6,13 +6,17 @@ import { createHash } from "node:crypto";
 import { createDocument, serialize } from "./dom-harness.js";
 import { renderMarkdown, safeUrl, mathReady } from "../markdown.js";
 import { frameDiff, FRAME_DIFF_THRESHOLD, FRAME_THUMB_WIDTH, FRAME_THUMB_HEIGHT } from "../frame-gate.js";
-import { describeOutgoing, fileKinds, readingLabel } from "../outgoing.js";
+import { describeOutgoing, fileKinds, readingLabel, tabTexts } from "../outgoing.js";
 import { createVoiceController } from "../voice.js";
 import { tableRows, toCsv, toIcs } from "../export.js";
 import { hostFromUrl, readSiteNotes, matchingSiteNotesForTabs, formatSiteNotesPromptPrefix, splitSiteLessons } from "../site-notes.js";
 import { createRoutinesUi } from "../panel-routines.js";
 import { isMemoryEnabled, readMemory, addRecentTask, formatMemoryBlock } from "../memory.js";
 import { createExternalReadNotice } from "../external-notice.js";
+import { CARRY_CHARS, buildTaskHandoff } from "../task-handoff.js";
+import * as taskState from "../task-state.js";
+import { VIEW_REUSE_NOTE, imageDigest, createViewReuse } from "../view-reuse.js";
+import { isUiHelpQuestion } from "../ui-help.js";
 await mathReady;
 
 const source = (await readFile(new URL("../panel.js", import.meta.url), "utf8")).replace(/^import .*$/gm, "");
@@ -48,9 +52,9 @@ async function harness({ saved = {}, sync, get, set, render = renderMarkdown, po
       },
     },
   };
-  const api = await vm.runInNewContext(`(async () => { ${source}\nreturn { state, onMessage, appendDelta, renderDirty, turnDone, newChat, openChat, prewarm, flushQueued, handleDocumentReady, importChats, saveConfigs, getSavedConfigs, setRunning, transcript, chatMarkdown, submit, flushConfig: () => configQueue, watchPdf, setSharingScreenActive, setLocalVideo: (v) => { localVideo = v; }, frameGate: () => lastFrameThumb, refreshSiteNotes, renderChips, routinesUi }; })()`, {
-    chrome, document, console, renderMarkdown: render, tableRows, toCsv, toIcs, safeUrl, mathReady, createVoiceController, createExternalReadNotice, tabShowsVisualMedia: async () => false, URLSearchParams, Blob,
-    frameDiff, FRAME_DIFF_THRESHOLD, FRAME_THUMB_WIDTH, FRAME_THUMB_HEIGHT, describeOutgoing, fileKinds, readingLabel,
+  const api = await vm.runInNewContext(`(async () => { ${source}\nreturn { state, onMessage, appendDelta, renderDirty, turnDone, newChat, openChat, forkChat, prewarm, flushQueued, handleDocumentReady, importChats, saveConfigs, getSavedConfigs, setRunning, transcript, chatMarkdown, submit, flushConfig: () => configQueue, watchPdf, setSharingScreenActive, setLocalVideo: (v) => { localVideo = v; }, frameGate: () => lastFrameThumb, refreshSiteNotes, renderChips, routinesUi }; })()`, {
+    chrome, document, console, renderMarkdown: render, tableRows, toCsv, toIcs, safeUrl, mathReady, createVoiceController, createExternalReadNotice, tabShowsVisualMedia: async () => false, URL, URLSearchParams, Blob,
+    frameDiff, FRAME_DIFF_THRESHOLD, FRAME_THUMB_WIDTH, FRAME_THUMB_HEIGHT, describeOutgoing, fileKinds, readingLabel, tabTexts,
     hostFromUrl,
     readSiteNotes: () => readSiteNotes(chrome.storage.sync),
     matchingSiteNotesForTabs,
@@ -60,6 +64,8 @@ async function harness({ saved = {}, sync, get, set, render = renderMarkdown, po
     readMemory: () => readMemory(chrome.storage.local),
     addRecentTask: (text, opts) => addRecentTask(text, { ...opts, local: chrome.storage.local, sync: chrome.storage.sync }),
     formatMemoryBlock,
+    CARRY_CHARS, buildTaskHandoff,
+    ...taskState, VIEW_REUSE_NOTE, imageDigest, createViewReuse, isUiHelpQuestion,
     createSiteNoteEditor: () => ({ open() {}, close() {} }),
     openRememberForm: () => {},
     actChip: () => () => {},
@@ -721,6 +727,32 @@ test("the outgoing line names the provider and the page, adds what a browser too
   assert.equal(line.hidden, true);
 });
 
+test("the outgoing line counts every tab and says when site notes, memory and earlier messages go too", async () => {
+  const h = await harness({ saved: { memory: { preferences: ["Answer in French"], recent: [] } }, sync: { memoryEnabled: true } });
+  h.state.started = true;
+  await h.openChat({ id: "c1", provider: "claude", remoteSessionId: "r1", messages: [] });
+  h.onMessage({ type: "session_started", provider: "claude", sessionId: "s1", remoteSessionId: "r1", promptCapabilities: { image: true } });
+  h.state.siteNotesLoaded = true;
+  h.state.siteNotes = [{ host: "a.test", note: "Use metric units" }];
+  for (let i = 1; i <= 5; i++) h.state.chips.set(i, { id: i, title: `Tab ${i}`, url: `https://${i === 1 ? "a" : "b"}.test/${i}` });
+  const line = h.document.getElementById("outgoing"), input = h.document.getElementById("input");
+  input.value = "compare";
+  await h.submit();
+  const sent = h.sent.at(-1);
+  assert.equal(sent.contextTabIds.length, 5);
+  assert.match(sent.text, /Answer in French/);
+  assert.match(sent.text, /Use metric units/);
+  assert.equal(line.textContent, 'Sending to Anthropic (Claude): your message, page text of 5 tabs ("Tab 1", "Tab 2" and 3 more), 1 site note, your saved memory');
+  h.onMessage({ type: "turn_done", sessionId: "s1", stopReason: "end_turn" });
+
+  h.state.chips.clear();
+  h.state.currentChat.carry = "User: earlier";
+  input.value = "go on";
+  await h.submit();
+  assert.match(h.sent.at(-1).text, /<earlier-conversation>/);
+  assert.equal(line.textContent, "Sending to Anthropic (Claude): your message, the earlier conversation");
+});
+
 // A fake 2D canvas for the screen-frame path: every getImageData call yields one flat RGBA colour.
 function fakeCanvas(color) {
   return {
@@ -752,8 +784,9 @@ test("a screen frame goes only when the shared screen changed, with a note when 
   assert.equal(h.sent.at(-1).attachments.length, 1);
   assert.equal(h.sent.at(-1).attachments[0].name, "screen.jpg");
   assert.equal(line.textContent, "Sending to Anthropic (Claude): your message, 1 screen image");
+  assert.equal(h.frameGate(), null);
+  h.onMessage({ type: "turn_done", sessionId: "s1", stopReason: "end_turn" });
   assert.equal(h.frameGate().length, 576);
-  h.turnDone({ stopReason: "end_turn" });
 
   // Same screen: no image, a note in the prompt instead.
   input.value = "and now?";
@@ -761,7 +794,7 @@ test("a screen frame goes only when the shared screen changed, with a note when 
   assert.equal(h.sent.at(-1).attachments, undefined);
   assert.equal(h.sent.at(-1).text, "and now?\n\n(Shared screen unchanged since the last image.)");
   assert.equal(line.textContent, "Sending to Anthropic (Claude): your message, screen unchanged");
-  h.turnDone({ stopReason: "end_turn" });
+  h.onMessage({ type: "turn_done", sessionId: "s1", stopReason: "end_turn" });
 
   // The screen changed: attached again.
   color = [200, 200, 200];
@@ -769,7 +802,7 @@ test("a screen frame goes only when the shared screen changed, with a note when 
   await h.submit();
   assert.equal(h.sent.at(-1).attachments.length, 1);
   assert.equal(h.sent.at(-1).text, "and now?");
-  h.turnDone({ stopReason: "end_turn" });
+  h.onMessage({ type: "turn_done", sessionId: "s1", stopReason: "end_turn" });
 
   // Switching provider forgets the last frame.
   pill(h, "ChatGPT").onclick();
@@ -777,7 +810,7 @@ test("a screen frame goes only when the shared screen changed, with a note when 
   input.value = "same screen, new provider";
   await h.submit();
   assert.equal(h.sent.at(-1).attachments.length, 1);
-  h.turnDone({ stopReason: "end_turn" });
+  h.onMessage({ type: "turn_done", sessionId: "s2", stopReason: "end_turn" });
 
   // A new chat forgets it too.
   h.newChat();
@@ -785,19 +818,19 @@ test("a screen frame goes only when the shared screen changed, with a note when 
   input.value = "same screen, new chat";
   await h.submit();
   assert.equal(h.sent.at(-1).attachments.length, 1);
-  h.turnDone({ stopReason: "end_turn" });
+  h.onMessage({ type: "turn_done", sessionId: "s3", stopReason: "end_turn" });
 
   // Stopping and starting the share does as well.
   input.value = "screen before restart";
   await h.submit();
   assert.equal(h.sent.at(-1).attachments, undefined);
-  h.turnDone({ stopReason: "end_turn" });
+  h.onMessage({ type: "turn_done", sessionId: "s3", stopReason: "end_turn" });
   h.setSharingScreenActive(false);
   h.setSharingScreenActive(true);
   input.value = "screen after restart";
   await h.submit();
   assert.equal(h.sent.at(-1).attachments.length, 1);
-  h.turnDone({ stopReason: "end_turn" });
+  h.onMessage({ type: "turn_done", sessionId: "s3", stopReason: "end_turn" });
 });
 
 test("site notes show a chip, inject once per matching host, and can be skipped for one message", async () => {
@@ -1012,4 +1045,333 @@ test("a step whose element is gone hands the rest of the routine to the AI as a 
   const sent = h.sent.find((m) => m.type === "prompt")?.text ?? h.state.queued?.text;
   assert.match(sent, /^Continue this routine from step 2 of 2 on https:\/\/mail\.example\.com\/compose:\n2\. Click the button "Send" on mail\.example\.com\/compose\nStep 2 stopped here: the button "Send" was not found\.$/m);
   assert.match(h.document.getElementById("messages").textContent, /Step 2 could not be done: the button "Send" was not found\. The AI takes over from here\./);
+});
+
+const DOC_A = "a1b2c3d4e5f6" + "0".repeat(52);
+const DOC_A_COLLIDE = "a1b2c3d4e5f6" + "1".repeat(52);
+const DOC_B = "001122334455" + "2".repeat(52);
+const DOC_C = "ffeeddccbbaa" + "3".repeat(52);
+const ALIAS_A = `d-${DOC_A.slice(0, 12)}`;
+const ALIAS_B = `d-${DOC_B.slice(0, 12)}`;
+const ALIAS_C = `d-${DOC_C.slice(0, 12)}`;
+
+test("multi-PDF citations snapshot per assistant message, keep attachments unlinked, and persist across reopen", async () => {
+  const h = await harness();
+  h.newChat();
+  h.state.sessionId = "s1";
+
+  // Turn 1: single PDF A (https) -> bare [p. 2] resolves to A.
+  h.onMessage({ type: "document_ready", sessionId: "s1", docId: DOC_A, title: "Alpha PDF", pages: 10, source: "https://example.com/alpha.pdf" });
+  h.onMessage({ type: "text_delta", sessionId: "s1", text: "First [p. 2]." });
+  h.onMessage({ type: "turn_done", sessionId: "s1", stopReason: "end_turn" });
+
+  // Turn 2: add PDF B (file://) and attachment C (filename must never link); refresh mid-stream.
+  h.onMessage({ type: "text_delta", sessionId: "s1", text: `Compare [p. 2 | ${ALIAS_A}], [p. 2 | ${ALIAS_B}], [p. 2 | ${ALIAS_C}], and [p. 2].` });
+  h.renderDirty();
+  h.onMessage({ type: "document_ready", sessionId: "s1", docId: DOC_B, title: "Beta PDF", pages: 8, source: "file:///C:/docs/beta.pdf" });
+  h.onMessage({ type: "document_ready", sessionId: "s1", docId: DOC_C, title: "Notes Attachment", pages: 4, source: "notes.pdf" });
+  // Same docId A arriving later as an attachment name keeps its trusted URL.
+  h.onMessage({ type: "document_ready", sessionId: "s1", docId: DOC_A, title: "alpha-copy.pdf", pages: 10, source: "alpha-copy.pdf" });
+  h.onMessage({ type: "turn_done", sessionId: "s1", stopReason: "end_turn" });
+
+  const chat = h.state.currentChat;
+  assert.equal(Object.keys(chat.docSources).length, 3);
+  assert.equal(chat.docSources[DOC_A].url, "https://example.com/alpha.pdf");
+  assert.equal(chat.docSources[DOC_C].url, undefined);
+
+  // Reopen the saved chat from a fresh harness copy.
+  const reopened = await harness();
+  await reopened.openChat(structuredClone(chat));
+  const articles = reopened.document.getElementById("messages").querySelectorAll(".assistant");
+  assert.equal(articles.length, 2);
+
+  // Earlier unqualified [p. 2] stays bound to Alpha PDF instead of jumping or turning ambiguous.
+  const t1Links = articles[0].querySelectorAll(".citation-link");
+  assert.equal(t1Links.length, 1);
+  assert.equal(t1Links[0].href, "https://example.com/alpha.pdf#page=2");
+
+  // Multi-PDF turn links Alpha and Beta, leaves attachment C and bare [p. 2] unlinked.
+  const t2Links = articles[1].querySelectorAll(".citation-link");
+  assert.deepEqual(t2Links.map((a) => a.href), ["https://example.com/alpha.pdf#page=2", "file:///C:/docs/beta.pdf#page=2"]);
+  const t2Badges = articles[1].querySelectorAll(".citation-badge");
+  assert.equal(t2Badges.length, 2);
+  assert.equal(t2Badges[0].dataset.source, ALIAS_C);
+  assert.equal(t2Badges[0].attributes.get("title"), "Notes Attachment");
+  assert.equal(t2Badges[1].attributes.get("title"), "Ambiguous citation");
+});
+
+test("12-hex docId prefix collision stays unresolved and prevents bare citations from hitting a third doc", async () => {
+  const h = await harness();
+  h.newChat();
+  h.state.sessionId = "s1";
+  h.onMessage({ type: "document_ready", sessionId: "s1", docId: DOC_A, title: "Alpha 1", pages: 5, source: "https://example.com/a1.pdf" });
+  h.onMessage({ type: "document_ready", sessionId: "s1", docId: DOC_A_COLLIDE, title: "Alpha 2", pages: 5, source: "https://example.com/a2.pdf" });
+  h.onMessage({ type: "document_ready", sessionId: "s1", docId: DOC_B, title: "Beta", pages: 5, source: "https://example.com/b.pdf" });
+  h.onMessage({ type: "text_delta", sessionId: "s1", text: `[p. 2 | ${ALIAS_A}] [p. 2 | ${ALIAS_B}] [p. 2]` });
+  h.onMessage({ type: "turn_done", sessionId: "s1", stopReason: "end_turn" });
+
+  const links = h.document.getElementById("messages").querySelectorAll(".citation-link");
+  assert.deepEqual(links.map((a) => a.href), ["https://example.com/b.pdf#page=2"]);
+  const badges = h.document.getElementById("messages").querySelectorAll(".citation-badge");
+  assert.equal(badges.length, 2);
+  assert.equal(badges[0].textContent, `[p. 2 | ${ALIAS_A}]`);
+  assert.equal(badges[0].attributes.get("title"), undefined);
+  assert.equal(badges[1].textContent, "[p. 2]");
+  assert.equal(badges[1].attributes.get("title"), "Ambiguous citation");
+});
+
+test("citations survive fork and provider switch, isolate chats, and drop late document_ready from old sessions", async () => {
+  const h = await harness();
+  h.newChat();
+  h.state.sessionId = "s1";
+  h.onMessage({ type: "document_ready", sessionId: "s1", docId: DOC_A, title: "Alpha", pages: 5, source: "https://example.com/a.pdf" });
+  h.onMessage({ type: "text_delta", sessionId: "s1", text: "Turn 1 [p. 2]." });
+  h.onMessage({ type: "turn_done", sessionId: "s1", stopReason: "end_turn" });
+  const parentChat = h.state.currentChat;
+
+  // Fork after Turn 1 and add Doc B only in the branch.
+  h.forkChat(1);
+  h.state.sessionId = "s2";
+  // Late document_ready from parent session s1 must be ignored.
+  h.onMessage({ type: "document_ready", sessionId: "s1", docId: DOC_C, title: "Stale", pages: 2, source: "https://example.com/stale.pdf" });
+  assert.equal(h.state.docSources[DOC_C], undefined);
+
+  h.onMessage({ type: "document_ready", sessionId: "s2", docId: DOC_B, title: "Beta", pages: 5, source: "https://example.com/b.pdf" });
+  assert.equal(parentChat.docSources[DOC_B], undefined);
+
+  // Switch provider inside the branch: sources and snapshots stay intact.
+  pill(h, "Gemini").onclick();
+  assert.ok(h.state.docSources[DOC_A] && h.state.docSources[DOC_B]);
+  assert.equal(h.state.currentChat.messages[0].citationSources[ALIAS_B], undefined);
+  assert.equal(h.state.currentChat.messages[0].citationSources[ALIAS_A].url, "https://example.com/a.pdf");
+
+  // Starting a brand-new chat clears sources completely.
+  h.newChat();
+  assert.equal(Object.keys(h.state.docSources).length, 0);
+  assert.equal(h.state.docUrl, null);
+});
+
+test("importChats sanitizes docSources, message citationSources, and message docUrl", async () => {
+  const saved = { chats: [] };
+  const h = await harness({ saved });
+  await h.importChats({ text: async () => JSON.stringify([{
+    id: "imp-1",
+    provider: "claude",
+    docUrl: "file:///C:/legacy.pdf",
+    docSources: {
+      [DOC_A]: { url: "https://example.com/a.pdf", title: " Alpha " },
+      [DOC_B]: { url: "javascript:alert(1)", title: "Bad" },
+      "short-key": { url: "https://evil.example/x.pdf", title: "Skip" },
+    },
+    messages: [
+      {
+        role: "assistant",
+        text: "See [p. 2].",
+        citationSources: {
+          [ALIAS_A]: { url: "file:///C:/a.pdf", title: "A" },
+          [ALIAS_B]: { url: "data:text/html,x", title: "B" },
+          "d-AABBCCDDEEFF": { url: "https://evil.example/upper.pdf", title: "Upper" },
+        },
+      },
+      { role: "assistant", text: "Empty [p. 2].", citationSources: {} },
+      { role: "assistant", text: "Legacy [p. 2].", docUrl: "javascript:alert(1)" },
+    ],
+  }]) });
+  const c = saved.chats[0];
+  assert.equal(c.docUrl, null); // legacy docUrl import keeps safeUrl (http/https only)
+  assert.deepEqual(plain(c.docSources), {
+    [DOC_A]: { url: "https://example.com/a.pdf", title: "Alpha" },
+    [DOC_B]: { title: "Bad" },
+  });
+  assert.deepEqual(plain(c.messages[0].citationSources), {
+    [ALIAS_A]: { url: "file:///C:/a.pdf", title: "A" },
+    [ALIAS_B]: { title: "B" },
+  });
+  assert.deepEqual(plain(c.messages[1].citationSources), {});
+  assert.equal(c.messages[2].docUrl, null);
+});
+
+test("comparison_sources binds to active session only, refreshes stream, isolates turns, and survives reload and fork", async () => {
+  const h = await harness();
+  h.newChat();
+  // Before session_started, missing sessionId, and wrong sessionId are ignored.
+  h.onMessage({ type: "comparison_sources", sessionId: null, sources: { "w-42": { title: "Early", url: "https://early.example", status: "included" } } });
+  assert.equal(h.state.webSources, null);
+  h.state.sessionId = "s1";
+  h.onMessage({ type: "comparison_sources", sources: { "w-42": { title: "Missing", url: "https://missing.example", status: "included" } } });
+  assert.equal(h.state.webSources, null);
+  h.onMessage({ type: "comparison_sources", sessionId: "other", sources: { "w-42": { title: "Other", url: "https://other.example", status: "included" } } });
+  assert.equal(h.state.webSources, null);
+
+  // Stream blocks ahead of comparison_sources, then verify refresh re-renders retained blocks.
+  h.onMessage({ type: "text_delta", sessionId: "s1", text: "Acme $10 [w-42: ten-dollars] [w-43: nope]\n\nSecond\n\nThird\n\nFourth" });
+  h.renderDirty();
+  assert.equal(h.document.getElementById("messages").querySelectorAll(".web-citation").length, 0);
+
+  h.onMessage({
+    type: "comparison_sources",
+    sessionId: "s1",
+    sources: {
+      "w-42": { title: "Acme", url: "https://acme.example/pricing", status: "included", text: "SECRET_PAGE_TEXT", pageText: "MORE_SECRET" },
+      "w-43": { title: "Blocked", url: "https://blocked.example/p", status: "unavailable" },
+      "w-44": { title: "Creds", url: "https://u:p@creds.example/", status: "included" },
+      "w-45": { title: "Local", url: "file:///C:/local.html", status: "included" },
+      "w-46": { title: "Bad", url: "https://bad.example/", status: "bogus" },
+      "w-042": { title: "Pad", url: "https://pad.example/", status: "included" },
+    },
+  });
+  const t1Links = h.document.getElementById("messages").querySelectorAll(".citation-link");
+  assert.equal(t1Links.length, 1);
+  assert.equal(t1Links[0].href, "https://acme.example/pricing#:~:text=ten%2Ddollars");
+  const t1Badges = h.document.getElementById("messages").querySelectorAll(".citation-badge");
+  assert.equal(t1Badges.length, 1);
+  assert.equal(t1Badges[0].dataset.source, "w-43");
+
+  h.onMessage({ type: "turn_done", sessionId: "s1", stopReason: "end_turn" });
+  assert.equal(h.state.webSources, null);
+  assert.deepEqual(plain(h.state.currentChat.messages[0].webSources), {
+    "w-42": { title: "Acme", url: "https://acme.example/pricing", status: "included" },
+    "w-43": { title: "Blocked", url: "https://blocked.example/p", status: "unavailable" },
+    "w-44": { title: "Creds", status: "included" },
+    "w-45": { title: "Local", status: "included" },
+  });
+
+  // Turn 2 without comparison_sources must not inherit Turn 1's webSources.
+  h.onMessage({ type: "text_delta", sessionId: "s1", text: "Follow-up [w-42: ten-dollars]" });
+  h.onMessage({ type: "turn_done", sessionId: "s1", stopReason: "end_turn" });
+  assert.equal(h.state.currentChat.messages[1].webSources, undefined);
+  assert.equal(h.document.getElementById("messages").querySelectorAll(".assistant")[1].querySelectorAll(".citation-link").length, 0);
+
+  // Turn 3 mixes PDF and a fresh comparison_sources map without mutating Turn 1.
+  h.onMessage({ type: "document_ready", sessionId: "s1", docId: DOC_A, title: "Alpha PDF", pages: 5, source: "https://example.com/a.pdf" });
+  h.onMessage({ type: "comparison_sources", sessionId: "s1", sources: { "w-42": { title: "Acme New", url: "https://acme.example/new", status: "partial" } } });
+  h.onMessage({ type: "text_delta", sessionId: "s1", text: `Mix [p. 2 | ${ALIAS_A}] and [w-42: new-price].` });
+  h.onMessage({ type: "turn_done", sessionId: "s1", stopReason: "end_turn" });
+
+  // Reload from saved copy preserves each turn's independent snapshot.
+  const reopened = await harness();
+  await reopened.openChat(structuredClone(h.state.currentChat));
+  const articles = reopened.document.getElementById("messages").querySelectorAll(".assistant");
+  assert.equal(articles.length, 3);
+  assert.deepEqual(articles[0].querySelectorAll(".citation-link").map((a) => a.href), ["https://acme.example/pricing#:~:text=ten%2Ddollars"]);
+  assert.equal(articles[1].querySelectorAll(".citation-link").length, 0);
+  assert.deepEqual(articles[2].querySelectorAll(".citation-link").map((a) => a.href), [
+    "https://example.com/a.pdf#page=2",
+    "https://acme.example/new#:~:text=new%2Dprice",
+  ]);
+
+  // Fork clones message snapshots independently and starts without active webSources.
+  const parentChat = reopened.state.currentChat;
+  reopened.forkChat(1);
+  assert.equal(reopened.state.webSources, null);
+  reopened.state.currentChat.messages[0].webSources["w-42"].title = "Mutated";
+  assert.equal(parentChat.messages[0].webSources["w-42"].title, "Acme");
+  assert.deepEqual(reopened.document.getElementById("messages").querySelectorAll(".citation-link").map((a) => a.href), ["https://acme.example/pricing#:~:text=ten%2Ddollars"]);
+
+  // Switching provider clears any in-flight webSources from the old session.
+  reopened.state.sessionId = "s2";
+  reopened.onMessage({ type: "comparison_sources", sessionId: "s2", sources: { "w-42": { title: "Temp", url: "https://temp.example", status: "included" } } });
+  assert.ok(reopened.state.webSources["w-42"]);
+  pill(reopened, "Gemini").onclick();
+  assert.equal(reopened.state.webSources, null);
+});
+
+test("importChats strips root webSources and sanitizes message webSources", async () => {
+  const saved = { chats: [] };
+  const h = await harness({ saved });
+  await h.importChats({ text: async () => JSON.stringify([{
+    id: "imp-web-1",
+    provider: "claude",
+    webSources: { "w-42": { title: "Root", url: "https://root.example", status: "included" } },
+    messages: [
+      {
+        role: "assistant",
+        text: "Compare [w-42: ok].",
+        webSources: {
+          "w-42": { title: " Valid ", url: "https://valid.example/a", status: "included", text: "SECRET" },
+          "w-43": { title: "Creds", url: "https://user:pass@evil.example/", status: "included" },
+          "w-44": { title: "File", url: "file:///C:/x", status: "partial" },
+          "w-45": { title: "BadStatus", url: "https://x.example", status: "ok" },
+          "w-09": { title: "Pad", url: "https://pad.example", status: "included" },
+        },
+      },
+      { role: "assistant", text: "Bad shape", webSources: ["not-an-object"] },
+    ],
+  }]) });
+  const c = saved.chats[0];
+  assert.equal(c.webSources, undefined);
+  assert.deepEqual(plain(c.messages[0].webSources), {
+    "w-42": { title: "Valid", url: "https://valid.example/a", status: "included" },
+    "w-43": { title: "Creds", status: "included" },
+    "w-44": { title: "File", status: "partial" },
+  });
+  assert.equal(c.messages[1].webSources, undefined);
+});
+
+test("an action the AI starts makes the chat a task and stays uncertain until the page reports back", async () => {
+  const h = await liveChat();
+  const chat = h.state.currentChat;
+  h.setRunning(true);
+  h.onMessage({ type: "tool_event", sessionId: "other", callId: "x", tool: "click", args: { tabId: 3, ref: 1 }, phase: "start" });
+  assert.equal(chat.task, undefined); // another session's call is not this chat's
+  h.onMessage({ type: "tool_event", sessionId: "s1", callId: "c1", tool: "click", args: { tabId: 3, ref: 7 }, phase: "start" });
+  assert.equal(chat.task.steps[0].status, "uncertain");
+  assert.equal(chat.task.inFlight, true);
+  await new Promise(r => setTimeout(r, 0));
+  assert.ok(h.writes.some(w => w.chats?.[0]?.task?.steps?.[0]?.status === "uncertain")); // saved before the outcome is known
+  h.onMessage({ type: "tool_event", sessionId: "s1", callId: "c1", tool: "click", args: { tabId: 3, ref: 7 }, phase: "ok", acted: { role: "button", name: "Send" }, uncertain: true });
+  assert.equal(chat.task.steps[0].status, "uncertain"); // dispatched, but the page could not confirm it
+  assert.match(chat.task.steps[0].target, /button "Send"/);
+
+  h.turnDone({ stopReason: "cancelled" });
+  assert.equal(chat.task.inFlight, undefined);
+  assert.equal(chat.task.interruption.reason, "stopped");
+  const buttons = h.document.getElementById("messages").querySelectorAll(".msg-continue").map(b => b.textContent);
+  assert.ok(buttons.includes("Resume task"));
+  assert.ok(!buttons.includes("Continue")); // continuing the cut-off text could repeat the click
+
+  const gemini = pill(h, "Gemini");
+  gemini.onclick();
+  assert.match(chat.carry, /## Task state/);
+  assert.match(chat.carry, /Uncertain actions[^\n]*\n- click tab 3 button "Send"/);
+});
+
+test("a task turn the panel never saw finish is offered as Resume task when the chat reopens", async () => {
+  const h = await harness();
+  h.state.started = true;
+  const task = { ...taskState.updateTaskFromMessages(null, [{ role: "user", text: "Compare the two plans" }]), inFlight: true };
+  await h.openChat({ id: "c2", provider: "claude", remoteSessionId: "r2", title: "t", messages: [{ role: "user", text: "Compare the two plans" }], task });
+  assert.equal(h.state.currentChat.task.interruption.reason, "restart");
+  assert.equal(h.state.currentChat.task.inFlight, undefined);
+  assert.match(shown(h), /This task was interrupted/);
+  assert.match(shown(h), /Resume task/);
+});
+
+test("an ordinary stopped answer still offers Continue, not Resume task", async () => {
+  const h = await liveChat();
+  h.setRunning(true);
+  h.appendDelta("text", "some text");
+  h.turnDone({ stopReason: "cancelled" });
+  const buttons = h.document.getElementById("messages").querySelectorAll(".msg-continue").map(b => b.textContent);
+  assert.ok(buttons.includes("Continue"));
+  assert.ok(!buttons.includes("Resume task"));
+});
+
+test("a dry-run click is not kept as a step, and a finished task drops its old next step", async () => {
+  const h = await liveChat();
+  const chat = h.state.currentChat;
+  h.setRunning(true);
+  h.onMessage({ type: "tool_event", sessionId: "s1", callId: "d1", tool: "click", args: { tabId: 3, ref: 7 }, phase: "start" });
+  h.onMessage({ type: "tool_event", sessionId: "s1", callId: "d1", tool: "click", args: { tabId: 3, ref: 7 }, phase: "ok", dry: true });
+  assert.equal(chat.task.steps.length, 0);
+  h.appendDelta("text", "Read plan A.\n\n```task-progress\nnext: send the email\n```");
+  h.turnDone({ stopReason: "cancelled" });
+  assert.equal(chat.task.progress.next, "send the email");
+
+  h.setRunning(true);
+  chat.task.inFlight = true; // as submit() marks a task turn
+  h.appendDelta("text", "Sent.");
+  h.turnDone({ stopReason: "end_turn" });
+  assert.deepEqual({ ...chat.task.progress }, { done: [], open: [], next: "" });
+  assert.equal(chat.task.interruption, null);
 });
