@@ -8,15 +8,17 @@ are excluded. Without bookmarks, the next heading of the same or higher numeric
 depth bounds the range.
 
 Resolved excerpts are embedded Markdown resources, with their original physical
-page markers and printed labels, sharing a 40,000-character budget per prompt.
+page markers and printed labels, sharing one character budget per prompt with web page
+text. The budget depends on the provider (`contextBudget` in `providers.ts`). A
+document that fits is included whole.
 Missing or unspecified references get a compact outline (at most 6,000 characters
 per document). Excerpts ask the agent to answer directly and cite `[p. N]`.
 
 `Helper.preconvertDocument(bytes, title)` converts attachments as soon as a
 prompt arrives, overlapping with session resume. PDF tabs go through
 `BrowserBridge.tabDocId`, the same per-tab cache the doc tools use, so a tab is
-fetched and converted once per session; ordinary tabs keep `get_page_text`
-instructions. Cache lookup and conversion share a pending promise by document hash.
+fetched and converted once per session; the text of ordinary tabs is read up
+front and included too. Cache lookup and conversion share a pending promise by document hash.
 
 PDF attachments accept up to 100 MB, matching the existing tab fetch limit;
 other attachments keep their 20 MB limit. Native input frames keep their 300 MB

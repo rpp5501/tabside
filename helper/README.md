@@ -1,4 +1,19 @@
-# Phase-1 helper
+# Helper
+
+The local program that runs the AI adapters for the side panel. How it works is in the wiki: [Helper](../docs/wiki/Helper.md), [Protocol](../docs/wiki/Protocol.md) and [Documents and context](../docs/wiki/Documents-and-context.md).
+
+| Files in `src` | Purpose |
+| --- | --- |
+| `index.ts`, `nm.ts` | Entry points and native-message framing |
+| `helper.ts` | Sessions, prompts, permissions |
+| `acp.ts`, `providers.ts` | Starting adapters, `config.json`, provider list |
+| `browser-mcp.ts`, `external-mcp.ts` | Browser tools for the AI and for terminal agents |
+| `openai-acp.ts` | Adapter for NVIDIA and OpenRouter |
+| `guide.ts` | The answer guide sent to every provider |
+| `prepare-gemini.ts`, `pyi.ts` | Unpacked cache of the Gemini adapter |
+| `docs/` | [PDF engine](src/docs/README.md) |
+
+## Details
 
 Use Node 22+ (required by the bundled Claude adapter). From the repository root:
 
@@ -20,7 +35,9 @@ script from their installed package manifests: `claude-agent-acp` 0.93.0 and
 Login status starts as `unknown`
 and changes after authentication or session creation. Claude uses the existing
 Claude Code CLI login; Gemini and Codex use ACP interactive authentication.
-Provider credentials are neither managed nor passed by the helper.
+The helper does not handle the logins of these three. The NVIDIA and OpenRouter
+adapters each get their own API key (`NVIDIA_API_KEY`, `OPENROUTER_API_KEY`) from
+the user's environment.
 
 Configure `%LOCALAPPDATA%\ai-side-panel\config.json`:
 
@@ -39,8 +56,8 @@ Configure `%LOCALAPPDATA%\ai-side-panel\config.json`:
 
 `providers.claude`, `providers.codex`, and `providers.gemini` accept the same
 `command`/`args` override. Commands can be absolute paths or found on PATH;
-do not include shell expressions or credentials. The helper inherits only OS
-and runtime paths into adapter processes, with no provider API-key environment.
+do not include shell expressions or credentials. The helper passes only OS
+and runtime paths to adapter processes, plus the API key for NVIDIA and OpenRouter.
 
 Every provider gets the same answer guide (`src/guide.ts`): how replies should
 read in a Markdown/LaTeX chat panel rather than a terminal. It goes as an ACP
@@ -91,7 +108,8 @@ named `aisp_browser`; HTTP uses `/mcp/<helperSessionId>` with an Authorization
 Bearer header containing a random per-run token, checked with a timing-safe
 comparison. For stdio, the adapter gets `AI_SIDE_PANEL_PORT`,
 `AI_SIDE_PANEL_TOKEN`, and `AI_SIDE_PANEL_SESSION` in the MCP server's environment.
-Each valid Phase-1 call becomes a panel `tool_call`. A missing panel response
+Each valid browser call becomes a `tool_call` that the extension answers. Actions
+need Dry run or Act mode, and in Act mode the user's Allow. A missing panel response
 becomes an MCP error after 60 seconds. Cancellation and disconnect release
 pending calls and permission requests. Session working directories are temporary
 and retained during idle suspension, then removed at normal shutdown or an

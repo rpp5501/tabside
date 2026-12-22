@@ -18,10 +18,10 @@ Let terminal coding agents such as Claude Code or Codex read your currently acti
    codex mcp add aisp-browser -- node "<abs path>\dist\helper\src\index.js" --external-mcp
    ```
 
-4. Keep the AI Side Panel open in Chrome when you want an agent to read the active tab. Closing the side panel stops the helper and removes its local discovery file (`%LOCALAPPDATA%\ai-side-panel\external-mcp.json`).
+4. Keep the AI Side Panel open in Chrome when you want an agent to read the active tab. After the last panel closes, the helper keeps running for the time set under **Keep the AI ready after closing the panel** (1 minute by default), and an agent can still read the active tab until then. When the helper stops, it removes its local discovery file (`%LOCALAPPDATA%\ai-side-panel\external-mcp.json`).
 
 ## What external agents can access
 
 - **Read-only, active tab only:** `get_current_tab`, `get_page_text`, `get_selection`, `get_accessibility_tree`, `screenshot`, `doc_outline`, `doc_search`, and `doc_read`.
 - **Blocked:** `list_tabs`, `search_history`, `highlight_elements`, and all mutating actions (`navigate`, `click`, `type`, `scroll`).
-- **Privacy & visibility:** Password, payment, and one-time-code fields remain masked. Whenever an external agent reads the active tab, the side panel shows a notice (`A coding agent read this tab (<tool>)`) while the call runs and for 5 seconds afterward. You can turn access off at any time in Options.
+- **Privacy & visibility:** Password, payment, and one-time-code fields remain masked. Whenever an external agent reads the active tab, an open side panel shows a notice (`A coding agent read this tab (<tool>)`) while the call runs and for 5 seconds afterward. You can turn access off at any time in Options.

@@ -1,0 +1,303 @@
+{
+  "schema_version": 1,
+  "diagram_type": "sequence",
+  "meta": {
+    "title": "One question about a web page",
+    "locale": "en",
+    "output": "one-question.html",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/rpp5501/ai-side-panel",
+      "revision": "0b107608f863414e293794d7ec98c78576fe7e9c"
+    }
+  },
+  "participants": [
+    {
+      "id": "panel",
+      "type": "frontend",
+      "label": "Side panel",
+      "sublabel": "Builds the prompt",
+      "sources": [
+        {
+          "path": "extension/panel.js",
+          "line": 2561,
+          "end_line": 2686
+        }
+      ]
+    },
+    {
+      "id": "worker",
+      "type": "backend",
+      "label": "Service worker",
+      "sublabel": "Checks ownership",
+      "sources": [
+        {
+          "path": "extension/background.js",
+          "line": 399,
+          "end_line": 422
+        }
+      ]
+    },
+    {
+      "id": "page",
+      "type": "external",
+      "label": "Web page",
+      "sublabel": "Shared tab",
+      "sources": [
+        {
+          "path": "extension/tools.js",
+          "line": 416,
+          "end_line": 471
+        }
+      ]
+    },
+    {
+      "id": "helper",
+      "type": "backend",
+      "label": "Helper",
+      "sublabel": "Packs the context",
+      "sources": [
+        {
+          "path": "helper/src/helper.ts",
+          "line": 664,
+          "end_line": 837
+        }
+      ]
+    },
+    {
+      "id": "adapter",
+      "type": "backend",
+      "label": "AI adapter",
+      "sublabel": "Runs the model",
+      "sources": [
+        {
+          "path": "helper/src/acp.ts",
+          "line": 139,
+          "end_line": 153
+        }
+      ]
+    }
+  ],
+  "messages": [
+    {
+      "id": "m1",
+      "from": "panel",
+      "to": "worker",
+      "label": "Prompt and tab ids",
+      "variant": "emphasis",
+      "y": 180,
+      "citations": [
+        {
+          "path": "extension/panel.js",
+          "line": 2676,
+          "end_line": 2685
+        },
+        {
+          "path": "extension/panel.js",
+          "line": 2699
+        }
+      ]
+    },
+    {
+      "id": "m2",
+      "from": "worker",
+      "to": "helper",
+      "label": "Only for the owning panel",
+      "variant": "security",
+      "y": 212,
+      "citations": [
+        {
+          "path": "extension/background.js",
+          "line": 407,
+          "end_line": 417
+        }
+      ]
+    },
+    {
+      "id": "m3",
+      "from": "helper",
+      "to": "worker",
+      "label": "get_page_text",
+      "variant": "default",
+      "y": 244,
+      "citations": [
+        {
+          "path": "helper/src/helper.ts",
+          "line": 734,
+          "end_line": 735
+        },
+        {
+          "path": "helper/src/browser-mcp.ts",
+          "line": 240,
+          "end_line": 250
+        }
+      ]
+    },
+    {
+      "id": "m4",
+      "from": "worker",
+      "to": "page",
+      "label": "Extract text",
+      "variant": "default",
+      "y": 276,
+      "citations": [
+        {
+          "path": "extension/background.js",
+          "line": 319
+        },
+        {
+          "path": "extension/tools.js",
+          "line": 439
+        }
+      ]
+    },
+    {
+      "id": "m5",
+      "from": "page",
+      "to": "worker",
+      "label": "Text of every frame",
+      "variant": "return",
+      "y": 308,
+      "citations": [
+        {
+          "path": "extension/tools.js",
+          "line": 446,
+          "end_line": 471
+        }
+      ]
+    },
+    {
+      "id": "m6",
+      "from": "worker",
+      "to": "helper",
+      "label": "tool_result",
+      "variant": "return",
+      "y": 340,
+      "citations": [
+        {
+          "path": "extension/background.js",
+          "line": 320
+        }
+      ]
+    },
+    {
+      "id": "m7",
+      "from": "helper",
+      "to": "adapter",
+      "label": "Page first, question last",
+      "variant": "emphasis",
+      "y": 372,
+      "citations": [
+        {
+          "path": "helper/src/helper.ts",
+          "line": 815,
+          "end_line": 822
+        }
+      ]
+    },
+    {
+      "id": "m8",
+      "from": "adapter",
+      "to": "helper",
+      "label": "Answer chunks",
+      "variant": "return",
+      "y": 404,
+      "citations": [
+        {
+          "path": "helper/src/helper.ts",
+          "line": 853,
+          "end_line": 863
+        }
+      ]
+    },
+    {
+      "id": "m9",
+      "from": "helper",
+      "to": "worker",
+      "label": "text_delta, 30 ms batches",
+      "variant": "return",
+      "y": 436,
+      "citations": [
+        {
+          "path": "helper/src/helper.ts",
+          "line": 220,
+          "end_line": 231
+        }
+      ]
+    },
+    {
+      "id": "m10",
+      "from": "worker",
+      "to": "panel",
+      "label": "To the owning panel",
+      "variant": "return",
+      "y": 468,
+      "citations": [
+        {
+          "path": "extension/background.js",
+          "line": 335,
+          "end_line": 340
+        }
+      ]
+    },
+    {
+      "id": "m11",
+      "from": "adapter",
+      "to": "helper",
+      "label": "Stop reason",
+      "variant": "return",
+      "y": 500,
+      "citations": [
+        {
+          "path": "helper/src/helper.ts",
+          "line": 822,
+          "end_line": 824
+        }
+      ]
+    },
+    {
+      "id": "m12",
+      "from": "helper",
+      "to": "worker",
+      "label": "turn_done",
+      "variant": "return",
+      "y": 532,
+      "citations": [
+        {
+          "path": "helper/src/helper.ts",
+          "line": 829
+        }
+      ]
+    },
+    {
+      "id": "m13",
+      "from": "worker",
+      "to": "panel",
+      "label": "turn_done, chat is saved",
+      "variant": "return",
+      "y": 564,
+      "citations": [
+        {
+          "path": "extension/background.js",
+          "line": 335,
+          "end_line": 343
+        },
+        {
+          "path": "extension/panel.js",
+          "line": 835,
+          "end_line": 843
+        }
+      ]
+    }
+  ],
+  "cards": [
+    {
+      "dot": "amber",
+      "title": "Second question, same page",
+      "items": [
+        "Unchanged page text is replaced by a one-line note.",
+        "If the page cannot be read, the question still goes out."
+      ]
+    }
+  ]
+}

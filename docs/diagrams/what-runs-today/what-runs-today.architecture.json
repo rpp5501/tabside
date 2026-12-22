@@ -1,0 +1,395 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "What runs when the side panel is open",
+    "locale": "en",
+    "output": "what-runs-today.html",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/rpp5501/ai-side-panel",
+      "revision": "0b107608f863414e293794d7ec98c78576fe7e9c"
+    }
+  },
+  "layout": {
+    "mode": "auto"
+  },
+  "components": [
+    {
+      "id": "panel",
+      "type": "frontend",
+      "label": "Side panel",
+      "sublabel": "Chat, Allow cards, history",
+      "sources": [
+        {
+          "path": "extension/panel.js",
+          "line": 26,
+          "end_line": 30
+        }
+      ]
+    },
+    {
+      "id": "worker",
+      "type": "backend",
+      "label": "Service worker",
+      "sublabel": "Routes messages, runs tools",
+      "sources": [
+        {
+          "path": "extension/background.js",
+          "line": 28,
+          "end_line": 42
+        },
+        {
+          "path": "extension/background.js",
+          "line": 303,
+          "end_line": 333
+        }
+      ]
+    },
+    {
+      "id": "page",
+      "type": "external",
+      "label": "Web page",
+      "sublabel": "In a tab the user shared",
+      "sources": [
+        {
+          "path": "extension/tools.js",
+          "line": 275,
+          "end_line": 301
+        }
+      ]
+    },
+    {
+      "id": "helper",
+      "type": "backend",
+      "label": "Helper",
+      "sublabel": "Sessions and permissions",
+      "sources": [
+        {
+          "path": "helper/src/helper.ts",
+          "line": 182,
+          "end_line": 209
+        }
+      ]
+    },
+    {
+      "id": "bridge",
+      "type": "backend",
+      "label": "Browser MCP server",
+      "sublabel": "Loopback, random port",
+      "sources": [
+        {
+          "path": "helper/src/browser-mcp.ts",
+          "line": 78,
+          "end_line": 130
+        },
+        {
+          "path": "helper/src/browser-mcp.ts",
+          "line": 413,
+          "end_line": 421
+        }
+      ]
+    },
+    {
+      "id": "docs",
+      "type": "backend",
+      "label": "Document engine",
+      "sublabel": "PDF to Markdown, search",
+      "sources": [
+        {
+          "path": "helper/src/docs/engine.ts",
+          "line": 16,
+          "end_line": 45
+        }
+      ]
+    },
+    {
+      "id": "cache",
+      "type": "database",
+      "label": "Document cache",
+      "sublabel": "Local app data folder",
+      "sources": [
+        {
+          "path": "helper/src/docs/cache.ts",
+          "line": 8,
+          "end_line": 11
+        }
+      ]
+    },
+    {
+      "id": "adapter",
+      "type": "backend",
+      "label": "CLI adapter",
+      "sublabel": "Claude, Codex or Gemini",
+      "sources": [
+        {
+          "path": "helper/src/acp.ts",
+          "line": 86,
+          "end_line": 127
+        },
+        {
+          "path": "helper/src/providers.ts",
+          "line": 63,
+          "end_line": 74
+        }
+      ]
+    },
+    {
+      "id": "api",
+      "type": "backend",
+      "label": "API adapter",
+      "sublabel": "NVIDIA, OpenRouter; no tools",
+      "sources": [
+        {
+          "path": "helper/src/openai-acp.ts",
+          "line": 1,
+          "end_line": 4
+        },
+        {
+          "path": "helper/src/providers.ts",
+          "line": 47,
+          "end_line": 53
+        }
+      ]
+    },
+    {
+      "id": "vendor",
+      "type": "external",
+      "label": "AI provider",
+      "sublabel": "Receives the prompt",
+      "sources": [
+        {
+          "path": "extension/outgoing.js",
+          "line": 1,
+          "end_line": 8
+        }
+      ]
+    },
+    {
+      "id": "agent",
+      "type": "external",
+      "label": "Terminal agent",
+      "sublabel": "Claude Code or Codex",
+      "sources": [
+        {
+          "path": "helper/src/external-mcp.ts",
+          "line": 169,
+          "end_line": 186
+        }
+      ]
+    }
+  ],
+  "boundaries": [
+    {
+      "kind": "region",
+      "label": "Chrome extension",
+      "wraps": [
+        "panel",
+        "worker"
+      ]
+    },
+    {
+      "kind": "region",
+      "label": "Helper process",
+      "wraps": [
+        "helper",
+        "bridge",
+        "docs"
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "id": "panel-worker",
+      "from": "panel",
+      "to": "worker",
+      "label": "Prompt, Allow or Deny",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "extension/panel.js",
+          "line": 91,
+          "end_line": 96
+        },
+        {
+          "path": "extension/background.js",
+          "line": 424,
+          "end_line": 448
+        }
+      ]
+    },
+    {
+      "id": "worker-helper",
+      "from": "worker",
+      "to": "helper",
+      "label": "Native messaging",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "extension/background.js",
+          "line": 348,
+          "end_line": 360
+        }
+      ]
+    },
+    {
+      "id": "worker-page",
+      "from": "worker",
+      "to": "page",
+      "label": "Read or act",
+      "citations": [
+        {
+          "path": "extension/background.js",
+          "line": 319,
+          "end_line": 320
+        },
+        {
+          "path": "extension/tools.js",
+          "line": 1219,
+          "end_line": 1247
+        }
+      ]
+    },
+    {
+      "id": "helper-adapter",
+      "from": "helper",
+      "to": "adapter",
+      "label": "ACP over stdio",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "helper/src/acp.ts",
+          "line": 57,
+          "end_line": 60
+        },
+        {
+          "path": "helper/src/helper.ts",
+          "line": 822
+        }
+      ]
+    },
+    {
+      "id": "adapter-vendor",
+      "from": "adapter",
+      "to": "vendor",
+      "label": "User's own login",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "helper/src/providers.ts",
+          "line": 97,
+          "end_line": 106
+        }
+      ]
+    },
+    {
+      "id": "adapter-bridge",
+      "from": "adapter",
+      "to": "bridge",
+      "label": "Tool calls",
+      "citations": [
+        {
+          "path": "helper/src/helper.ts",
+          "line": 408,
+          "end_line": 414
+        }
+      ]
+    },
+    {
+      "id": "bridge-worker",
+      "from": "bridge",
+      "to": "worker",
+      "label": "tool_call",
+      "citations": [
+        {
+          "path": "helper/src/browser-mcp.ts",
+          "line": 278,
+          "end_line": 293
+        }
+      ]
+    },
+    {
+      "id": "bridge-docs",
+      "from": "bridge",
+      "to": "docs",
+      "label": "doc_ tools",
+      "citations": [
+        {
+          "path": "helper/src/browser-mcp.ts",
+          "line": 252,
+          "end_line": 276
+        }
+      ]
+    },
+    {
+      "id": "docs-cache",
+      "from": "docs",
+      "to": "cache",
+      "label": "Store by hash",
+      "citations": [
+        {
+          "path": "helper/src/docs/cache.ts",
+          "line": 41,
+          "end_line": 48
+        }
+      ]
+    },
+    {
+      "id": "helper-api",
+      "from": "helper",
+      "to": "api",
+      "label": "If a key is set",
+      "variant": "dashed",
+      "citations": [
+        {
+          "path": "helper/src/providers.ts",
+          "line": 66,
+          "end_line": 67
+        }
+      ]
+    },
+    {
+      "id": "api-vendor",
+      "from": "api",
+      "to": "vendor",
+      "label": "HTTPS",
+      "variant": "dashed",
+      "citations": [
+        {
+          "path": "helper/src/openai-acp.ts",
+          "line": 60,
+          "end_line": 65
+        }
+      ]
+    },
+    {
+      "id": "agent-bridge",
+      "from": "agent",
+      "to": "bridge",
+      "label": "Read-only, off by default",
+      "variant": "dashed",
+      "citations": [
+        {
+          "path": "helper/src/browser-mcp.ts",
+          "line": 304,
+          "end_line": 321
+        },
+        {
+          "path": "extension/background.js",
+          "line": 45,
+          "end_line": 51
+        }
+      ]
+    }
+  ],
+  "cards": [
+    {
+      "dot": "amber",
+      "title": "Solid and dashed",
+      "items": [
+        "Solid lines run in every chat with a CLI provider.",
+        "Dashed lines need an API key or an Options setting."
+      ]
+    }
+  ]
+}

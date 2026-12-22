@@ -1,0 +1,359 @@
+{
+  "schema_version": 2,
+  "diagram_type": "workflow",
+  "meta": {
+    "title": "What happens before the AI clicks",
+    "locale": "en",
+    "output": "before-the-ai-clicks.html",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/rpp5501/ai-side-panel",
+      "revision": "0b107608f863414e293794d7ec98c78576fe7e9c"
+    }
+  },
+  "layout": {
+    "mode": "auto"
+  },
+  "lanes": [
+    {
+      "id": "helper",
+      "label": "Helper"
+    },
+    {
+      "id": "ext",
+      "label": "Extension"
+    },
+    {
+      "id": "user",
+      "label": "User"
+    },
+    {
+      "id": "EX",
+      "label": "Nothing is clicked",
+      "variant": "exception"
+    }
+  ],
+  "mainPath": [
+    "ask",
+    "describe",
+    "card",
+    "grant",
+    "recheck",
+    "click"
+  ],
+  "nodes": [
+    {
+      "id": "ask",
+      "type": "backend",
+      "label": "Permission request",
+      "sublabel": "Checks the mode",
+      "sources": [
+        {
+          "path": "helper/src/helper.ts",
+          "line": 876,
+          "end_line": 908
+        }
+      ],
+      "lane": "helper"
+    },
+    {
+      "id": "describe",
+      "type": "security",
+      "label": "Check the target",
+      "sublabel": "Field, site, visibility",
+      "sources": [
+        {
+          "path": "extension/act.js",
+          "line": 179,
+          "end_line": 202
+        },
+        {
+          "path": "extension/act.js",
+          "line": 56,
+          "end_line": 79
+        }
+      ],
+      "lane": "ext"
+    },
+    {
+      "id": "card",
+      "type": "frontend",
+      "label": "Allow card",
+      "sublabel": "Shows what and where",
+      "sources": [
+        {
+          "path": "extension/panel.js",
+          "line": 786,
+          "end_line": 817
+        }
+      ],
+      "lane": "user"
+    },
+    {
+      "id": "grant",
+      "type": "security",
+      "label": "One-use grant",
+      "sublabel": "Covers one call",
+      "sources": [
+        {
+          "path": "helper/src/browser-mcp.ts",
+          "line": 149,
+          "end_line": 165
+        },
+        {
+          "path": "helper/src/browser-mcp.ts",
+          "line": 377,
+          "end_line": 384
+        }
+      ],
+      "lane": "helper"
+    },
+    {
+      "id": "recheck",
+      "type": "security",
+      "label": "Check again",
+      "sublabel": "Same role and name",
+      "sources": [
+        {
+          "path": "extension/act.js",
+          "line": 205,
+          "end_line": 231
+        },
+        {
+          "path": "extension/act.js",
+          "line": 56,
+          "end_line": 79
+        }
+      ],
+      "lane": "ext"
+    },
+    {
+      "id": "click",
+      "type": "backend",
+      "label": "Click",
+      "sublabel": "Synthetic DOM event",
+      "sources": [
+        {
+          "path": "extension/act.js",
+          "line": 88,
+          "end_line": 93
+        }
+      ],
+      "lane": "ext"
+    },
+    {
+      "id": "dry",
+      "type": "backend",
+      "label": "Marked only",
+      "sublabel": "Dry run",
+      "sources": [
+        {
+          "path": "extension/act.js",
+          "line": 233,
+          "end_line": 237
+        }
+      ],
+      "lane": "EX"
+    },
+    {
+      "id": "refused",
+      "type": "security",
+      "label": "Refused",
+      "sublabel": "No card is shown",
+      "sources": [
+        {
+          "path": "extension/act.js",
+          "line": 199,
+          "end_line": 201
+        },
+        {
+          "path": "helper/src/helper.ts",
+          "line": 902,
+          "end_line": 904
+        }
+      ],
+      "lane": "EX"
+    },
+    {
+      "id": "denied",
+      "type": "security",
+      "label": "Denied",
+      "sublabel": "The AI gets no grant",
+      "sources": [
+        {
+          "path": "helper/src/helper.ts",
+          "line": 911,
+          "end_line": 916
+        }
+      ],
+      "lane": "EX"
+    },
+    {
+      "id": "stale",
+      "type": "security",
+      "label": "Stopped",
+      "sublabel": "Page changed or user took over",
+      "sources": [
+        {
+          "path": "extension/act.js",
+          "line": 54,
+          "end_line": 68
+        },
+        {
+          "path": "extension/act.js",
+          "line": 174,
+          "end_line": 176
+        }
+      ],
+      "lane": "EX"
+    }
+  ],
+  "edges": [
+    {
+      "id": "ask-describe",
+      "from": "ask",
+      "to": "describe",
+      "label": "Act mode",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "helper/src/helper.ts",
+          "line": 897,
+          "end_line": 901
+        }
+      ]
+    },
+    {
+      "id": "describe-card",
+      "from": "describe",
+      "to": "card",
+      "label": "Allowed target",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "helper/src/helper.ts",
+          "line": 905
+        }
+      ]
+    },
+    {
+      "id": "card-grant",
+      "from": "card",
+      "to": "grant",
+      "label": "Allow",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "helper/src/helper.ts",
+          "line": 911,
+          "end_line": 915
+        }
+      ]
+    },
+    {
+      "id": "grant-recheck",
+      "from": "grant",
+      "to": "recheck",
+      "label": "Tool call",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "helper/src/browser-mcp.ts",
+          "line": 408,
+          "end_line": 410
+        }
+      ]
+    },
+    {
+      "id": "recheck-click",
+      "from": "recheck",
+      "to": "click",
+      "label": "Unchanged",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "extension/act.js",
+          "line": 238,
+          "end_line": 239
+        }
+      ]
+    },
+    {
+      "id": "ask-dry",
+      "from": "ask",
+      "to": "dry",
+      "label": "Dry run mode",
+      "variant": "dashed",
+      "citations": [
+        {
+          "path": "helper/src/helper.ts",
+          "line": 894,
+          "end_line": 896
+        },
+        {
+          "path": "helper/src/browser-mcp.ts",
+          "line": 380
+        }
+      ]
+    },
+    {
+      "id": "describe-refused",
+      "from": "describe",
+      "to": "refused",
+      "label": "Secret field or blocked site",
+      "variant": "security",
+      "role": "error",
+      "citations": [
+        {
+          "path": "extension/act.js",
+          "line": 167,
+          "end_line": 172
+        },
+        {
+          "path": "extension/act-gate.js",
+          "line": 54,
+          "end_line": 61
+        }
+      ]
+    },
+    {
+      "id": "card-denied",
+      "from": "card",
+      "to": "denied",
+      "label": "Deny",
+      "variant": "security",
+      "role": "error",
+      "citations": [
+        {
+          "path": "helper/src/helper.ts",
+          "line": 911,
+          "end_line": 915
+        }
+      ]
+    },
+    {
+      "id": "recheck-stale",
+      "from": "recheck",
+      "to": "stale",
+      "label": "Changed",
+      "variant": "security",
+      "role": "error",
+      "citations": [
+        {
+          "path": "extension/act.js",
+          "line": 60,
+          "end_line": 72
+        }
+      ]
+    }
+  ],
+  "cards": [
+    {
+      "dot": "rose",
+      "title": "Look only and Guide",
+      "items": [
+        "The click tool is not offered, and a call to it is rejected."
+      ]
+    }
+  ]
+}

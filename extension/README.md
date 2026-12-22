@@ -1,0 +1,27 @@
+# Extension
+
+The Chrome extension: plain JavaScript modules, no build step. How it works is in the wiki: [Side panel](../docs/wiki/Side-panel.md) and [Browser tools and safety](../docs/wiki/Browser-tools-and-safety.md).
+
+| Files | Purpose |
+| --- | --- |
+| `background.js` | Service worker: connects to the helper, routes messages, runs browser tools |
+| `panel.js`, `panel.html`, `panel.css` | The side panel |
+| `tools.js` | Reading tools: page text, elements, screenshot, history, PDF download |
+| `act.js`, `act-gate.js`, `act-ui.js` | Clicking and typing, the rules that allow it, and its status chip |
+| `ax-chrome.js` | Optional names from Chrome's accessibility tree |
+| `selection.js` | Content script that reports selected text |
+| `markdown.js`, `vendor/` | Rendering answers and math |
+| `voice.js`, `mic.*` | Dictation and reading aloud |
+| `share.*`, `frame-gate.js` | Screen sharing |
+| `watch.js`, `watch-panel.js` | Watch this tab |
+| `skills.js`, `routines.js`, `panel-routines.js` | Saved prompts and replayable steps |
+| `memory.js`, `site-notes.js`, `panel-site-memory.js` | Memory and notes per site |
+| `export.js`, `outgoing.js`, `external-notice.js` | Table export, the "Sending to" line, the external-read notice |
+| `options*.js`, `external-mcp-options.js`, `options.html` | The Options page |
+| `mock-helper.js` | Fake helper for opening `panel.html?mock=1` without the extension |
+
+```powershell
+npm.cmd run test:extension
+```
+
+After a change, press Reload on `chrome://extensions`.
