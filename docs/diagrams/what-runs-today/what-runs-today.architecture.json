@@ -8,7 +8,7 @@
     "quality_profile": "showcase",
     "repository": {
       "url": "https://github.com/rpp5501/ai-side-panel",
-      "revision": "0b107608f863414e293794d7ec98c78576fe7e9c"
+      "revision": "e585770dadfd82f840171fff5a0bbc911deecd11"
     }
   },
   "layout": {
@@ -42,7 +42,7 @@
         {
           "path": "extension/background.js",
           "line": 303,
-          "end_line": 333
+          "end_line": 349
         }
       ]
     },
@@ -54,8 +54,8 @@
       "sources": [
         {
           "path": "extension/tools.js",
-          "line": 275,
-          "end_line": 301
+          "line": 317,
+          "end_line": 343
         }
       ]
     },
@@ -67,8 +67,8 @@
       "sources": [
         {
           "path": "helper/src/helper.ts",
-          "line": 182,
-          "end_line": 209
+          "line": 276,
+          "end_line": 304
         }
       ]
     },
@@ -80,13 +80,13 @@
       "sources": [
         {
           "path": "helper/src/browser-mcp.ts",
-          "line": 78,
-          "end_line": 130
+          "line": 152,
+          "end_line": 218
         },
         {
           "path": "helper/src/browser-mcp.ts",
-          "line": 413,
-          "end_line": 421
+          "line": 629,
+          "end_line": 637
         }
       ]
     },
@@ -125,7 +125,7 @@
         {
           "path": "helper/src/acp.ts",
           "line": 86,
-          "end_line": 127
+          "end_line": 128
         },
         {
           "path": "helper/src/providers.ts",
@@ -208,13 +208,13 @@
       "citations": [
         {
           "path": "extension/panel.js",
-          "line": 91,
-          "end_line": 96
+          "line": 98,
+          "end_line": 103
         },
         {
           "path": "extension/background.js",
-          "line": 424,
-          "end_line": 448
+          "line": 440,
+          "end_line": 464
         }
       ]
     },
@@ -227,8 +227,8 @@
       "citations": [
         {
           "path": "extension/background.js",
-          "line": 348,
-          "end_line": 360
+          "line": 364,
+          "end_line": 376
         }
       ]
     },
@@ -240,13 +240,13 @@
       "citations": [
         {
           "path": "extension/background.js",
-          "line": 319,
-          "end_line": 320
+          "line": 324,
+          "end_line": 325
         },
         {
           "path": "extension/tools.js",
-          "line": 1219,
-          "end_line": 1247
+          "line": 1795,
+          "end_line": 1825
         }
       ]
     },
@@ -264,7 +264,7 @@
         },
         {
           "path": "helper/src/helper.ts",
-          "line": 822
+          "line": 1291
         }
       ]
     },
@@ -290,8 +290,8 @@
       "citations": [
         {
           "path": "helper/src/helper.ts",
-          "line": 408,
-          "end_line": 414
+          "line": 548,
+          "end_line": 554
         }
       ]
     },
@@ -303,8 +303,8 @@
       "citations": [
         {
           "path": "helper/src/browser-mcp.ts",
-          "line": 278,
-          "end_line": 293
+          "line": 452,
+          "end_line": 474
         }
       ]
     },
@@ -316,8 +316,8 @@
       "citations": [
         {
           "path": "helper/src/browser-mcp.ts",
-          "line": 252,
-          "end_line": 276
+          "line": 426,
+          "end_line": 450
         }
       ]
     },
@@ -329,8 +329,8 @@
       "citations": [
         {
           "path": "helper/src/docs/cache.ts",
-          "line": 41,
-          "end_line": 48
+          "line": 99,
+          "end_line": 106
         }
       ]
     },
@@ -357,8 +357,8 @@
       "citations": [
         {
           "path": "helper/src/openai-acp.ts",
-          "line": 60,
-          "end_line": 65
+          "line": 174,
+          "end_line": 180
         }
       ]
     },
@@ -371,8 +371,8 @@
       "citations": [
         {
           "path": "helper/src/browser-mcp.ts",
-          "line": 304,
-          "end_line": 321
+          "line": 497,
+          "end_line": 514
         },
         {
           "path": "extension/background.js",

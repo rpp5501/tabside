@@ -9,6 +9,8 @@ The local program that runs the AI adapters for the side panel. How it works is 
 | `acp.ts`, `providers.ts` | Starting adapters, `config.json`, provider list |
 | `browser-mcp.ts`, `external-mcp.ts` | Browser tools for the AI and for terminal agents |
 | `openai-acp.ts` | Adapter for NVIDIA and OpenRouter |
+| `loop-guard.ts` | Hints for a model that repeats itself |
+| `image-pruning.ts` | Experiment, off by default: drops old automatic screenshots |
 | `guide.ts` | The answer guide sent to every provider |
 | `prepare-gemini.ts`, `pyi.ts` | Unpacked cache of the Gemini adapter |
 | `docs/` | [PDF engine](src/docs/README.md) |

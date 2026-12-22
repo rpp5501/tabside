@@ -1,6 +1,6 @@
 # Disagreements
 
-Verified against `main` @ `0b10760`
+Verified against `main` @ `e585770`
 
 This page lists places where code, docs, settings and plans contradict each other. The code is right about what happens, not always about what should happen.
 
@@ -10,15 +10,11 @@ These need a change to code or settings text, or a person's decision.
 
 | # | One source says | Another source says | Effect |
 | --- | --- | --- | --- |
-| 1 | Options offers a switch for file and command access, for all providers ([options.html:31](https://github.com/rpp5501/ai-side-panel/blob/0b107608f863414e293794d7ec98c78576fe7e9c/extension/options.html#L31)) | Codex gets its lockdown when it starts, from `config.json` ([acp.ts:103](https://github.com/rpp5501/ai-side-panel/blob/0b107608f863414e293794d7ec98c78576fe7e9c/helper/src/acp.ts#L103)) ([providers.ts:107-120](https://github.com/rpp5501/ai-side-panel/blob/0b107608f863414e293794d7ec98c78576fe7e9c/helper/src/providers.ts#L107-L120)). The switch reaches only the session ([helper.ts:294](https://github.com/rpp5501/ai-side-panel/blob/0b107608f863414e293794d7ec98c78576fe7e9c/helper/src/helper.ts#L294)) ([helper.ts:482](https://github.com/rpp5501/ai-side-panel/blob/0b107608f863414e293794d7ec98c78576fe7e9c/helper/src/helper.ts#L482)) | The switch does not give ChatGPT PC access. With `pcAccess: true` in `config.json`, turning the switch off does not restore ChatGPT's lockdown, though the helper still rejects the permission requests it receives |
-| 2 | Options: external access "works only while the side panel is open" ([options.html:146](https://github.com/rpp5501/ai-side-panel/blob/0b107608f863414e293794d7ec98c78576fe7e9c/extension/options.html#L146)) | The helper runs on for 1 minute, 15 minutes or always ([background.js:165-181](https://github.com/rpp5501/ai-side-panel/blob/0b107608f863414e293794d7ec98c78576fe7e9c/extension/background.js#L165-L181)), and an external read checks only the setting ([background.js:311-319](https://github.com/rpp5501/ai-side-panel/blob/0b107608f863414e293794d7ec98c78576fe7e9c/extension/background.js#L311-L319)) | A terminal agent can read the active tab after the panel closes. No notice appears, because no panel is there to show it |
-| 3 | The line above the composer says what leaves the computer ([panel.js:900-909](https://github.com/rpp5501/ai-side-panel/blob/0b107608f863414e293794d7ec98c78576fe7e9c/extension/panel.js#L900-L909)) | It names at most 3 tabs ([panel.js:2627](https://github.com/rpp5501/ai-side-panel/blob/0b107608f863414e293794d7ec98c78576fe7e9c/extension/panel.js#L2627)), but up to 10 are sent ([panel.js:2676-2679](https://github.com/rpp5501/ai-side-panel/blob/0b107608f863414e293794d7ec98c78576fe7e9c/extension/panel.js#L2676-L2679)). Site notes, memory and earlier messages are sent without being listed ([panel.js:2663-2674](https://github.com/rpp5501/ai-side-panel/blob/0b107608f863414e293794d7ec98c78576fe7e9c/extension/panel.js#L2663-L2674)) | The user sees less than what is sent |
-| 4 | An error tells the user to install Node 20+ ([acp.ts:92-94](https://github.com/rpp5501/ai-side-panel/blob/0b107608f863414e293794d7ec98c78576fe7e9c/helper/src/acp.ts#L92-L94)) | The Claude adapter 0.93.0 declares Node 22 or newer | Node 20 is not enough |
-| 5 | The API adapter has no tools ([openai-acp.ts:4](https://github.com/rpp5501/ai-side-panel/blob/0b107608f863414e293794d7ec98c78576fe7e9c/helper/src/openai-acp.ts#L4)) | When a page is cut, the prompt tells every model to call `get_page_text` for the rest ([helper.ts:797](https://github.com/rpp5501/ai-side-panel/blob/0b107608f863414e293794d7ec98c78576fe7e9c/helper/src/helper.ts#L797)) ([helper.ts:813](https://github.com/rpp5501/ai-side-panel/blob/0b107608f863414e293794d7ec98c78576fe7e9c/helper/src/helper.ts#L813)) | NVIDIA and OpenRouter models are told to use a tool they do not have |
-| 6 | The manifest names Claude, ChatGPT and Gemini ([manifest.json:5](https://github.com/rpp5501/ai-side-panel/blob/0b107608f863414e293794d7ec98c78576fe7e9c/extension/manifest.json#L5)) | The panel has five providers ([panel.js:7-13](https://github.com/rpp5501/ai-side-panel/blob/0b107608f863414e293794d7ec98c78576fe7e9c/extension/panel.js#L7-L13)) | Wording only |
-| 7 | The panel labels a `find_in_page` tool ([outgoing.js:50](https://github.com/rpp5501/ai-side-panel/blob/0b107608f863414e293794d7ec98c78576fe7e9c/extension/outgoing.js#L50)) | No such tool exists ([protocol.ts:91-104](https://github.com/rpp5501/ai-side-panel/blob/0b107608f863414e293794d7ec98c78576fe7e9c/shared/protocol.ts#L91-L104)) | Dead entry |
-| 8 | A comment points to `agentTools` "below" ([protocol.ts:121](https://github.com/rpp5501/ai-side-panel/blob/0b107608f863414e293794d7ec98c78576fe7e9c/shared/protocol.ts#L121)) | The function there is `browserToolsForMode` ([protocol.ts:156-162](https://github.com/rpp5501/ai-side-panel/blob/0b107608f863414e293794d7ec98c78576fe7e9c/shared/protocol.ts#L156-L162)) | Misleading comment |
-| 9 | A comment says `installed` means "found on PATH" ([protocol.ts:19](https://github.com/rpp5501/ai-side-panel/blob/0b107608f863414e293794d7ec98c78576fe7e9c/shared/protocol.ts#L19)) | Claude and Codex come from `node_modules` ([providers.ts:68-73](https://github.com/rpp5501/ai-side-panel/blob/0b107608f863414e293794d7ec98c78576fe7e9c/helper/src/providers.ts#L68-L73)) | Misleading comment |
+| 1 | An error tells the user to install Node 20+ ([acp.ts:93-95](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/helper/src/acp.ts#L93-L95)) | The Claude adapter 0.93.0 declares Node 22 or newer | Node 20 is not enough |
+| 2 | The API adapter has no tools ([openai-acp.ts:4](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/helper/src/openai-acp.ts#L4)) | When a page is cut, the prompt tells every model to call `get_page_text` for the rest ([helper.ts:258-260](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/helper/src/helper.ts#L258-L260)) ([helper.ts:1274](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/helper/src/helper.ts#L1274)) | NVIDIA and OpenRouter models are told to use a tool they do not have |
+| 3 | The manifest names Claude, ChatGPT and Gemini ([manifest.json:5](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/extension/manifest.json#L5)) | The panel has five providers ([panel.js:7-13](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/extension/panel.js#L7-L13)) | Wording only |
+| 4 | A comment points to `agentTools` "below" ([protocol.ts:144](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/shared/protocol.ts#L144)) | The function there is `browserToolsForMode` ([protocol.ts:179-185](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/shared/protocol.ts#L179-L185)) | Misleading comment |
+| 5 | A comment says `installed` means "found on PATH" ([protocol.ts:19](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/shared/protocol.ts#L19)) | Claude and Codex come from `node_modules` ([providers.ts:68-73](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/helper/src/providers.ts#L68-L73)) | Misleading comment |
 
 ## Plan against code
 
@@ -26,27 +22,31 @@ These need a change to code or settings text, or a person's decision.
 
 | Plan | Code |
 | --- | --- |
-| Actions through `chrome.debugger` ([PLAN.md:34](https://github.com/rpp5501/ai-side-panel/blob/0b107608f863414e293794d7ec98c78576fe7e9c/PLAN.md#L34)) | Synthetic page events ([act.js:4-5](https://github.com/rpp5501/ai-side-panel/blob/0b107608f863414e293794d7ec98c78576fe7e9c/extension/act.js#L4-L5)) |
-| Actions only in a dedicated coloured tab group ([PLAN.md:34](https://github.com/rpp5501/ai-side-panel/blob/0b107608f863414e293794d7ec98c78576fe7e9c/PLAN.md#L34)) | Any tab shared with the chat; there is no tab group code |
-| A blocklist of sensitive domains ([PLAN.md:35](https://github.com/rpp5501/ai-side-panel/blob/0b107608f863414e293794d7ec98c78576fe7e9c/PLAN.md#L35)) | Only the lists the user types ([act-gate.js:44-51](https://github.com/rpp5501/ai-side-panel/blob/0b107608f863414e293794d7ec98c78576fe7e9c/extension/act-gate.js#L44-L51)) |
-| One on/off switch for acting ([PLAN.md:36](https://github.com/rpp5501/ai-side-panel/blob/0b107608f863414e293794d7ec98c78576fe7e9c/PLAN.md#L36)) | Four modes ([act-gate.js:5-13](https://github.com/rpp5501/ai-side-panel/blob/0b107608f863414e293794d7ec98c78576fe7e9c/extension/act-gate.js#L5-L13)) |
-| `ai` address-bar keyword and tab grouping ([PLAN.md:40](https://github.com/rpp5501/ai-side-panel/blob/0b107608f863414e293794d7ec98c78576fe7e9c/PLAN.md#L40)) | Not in the code |
+| Actions through `chrome.debugger` ([PLAN.md:34](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/PLAN.md#L34)) | Synthetic page events ([act.js:4-5](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/extension/act.js#L4-L5)) |
+| Actions only in a dedicated coloured tab group ([PLAN.md:34](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/PLAN.md#L34)) | Any tab shared with the chat; there is no tab group code |
+| A blocklist of sensitive domains ([PLAN.md:35](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/PLAN.md#L35)) | Only the lists the user types ([act-gate.js:44-51](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/extension/act-gate.js#L44-L51)) |
+| One on/off switch for acting ([PLAN.md:36](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/PLAN.md#L36)) | Four modes ([act-gate.js:5-13](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/extension/act-gate.js#L5-L13)) |
+| `ai` address-bar keyword and tab grouping ([PLAN.md:40](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/PLAN.md#L40)) | Not in the code |
 
-## Work that is not on main
+## Fixed in code
 
-| What | State on 2026-12-21 |
+These were open when this page was first written.
+
+| Was | Now |
 | --- | --- |
-| `main` on this computer | 16 commits ahead of GitHub. Until it is pushed, the code links in this wiki give 404 on GitHub |
-| `codex/panel-wave5` @ `a51698c` | 42 commits ahead of `main`, not merged. `PROPOSED` from the point of view of these pages |
+| The PC access switch did not reach ChatGPT, and turning it off did not restore the lockdown | The switch wins over `config.json`, and a change replaces the ChatGPT adapter ([acp.ts:89](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/helper/src/acp.ts#L89)) ([helper.ts:473-492](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/helper/src/helper.ts#L473-L492)) |
+| A terminal agent could read the active tab after the panel closed | Refused when no panel is open ([background.js:315-321](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/extension/background.js#L315-L321)) |
+| The "Sending to" line named at most 3 tabs and left out notes, memory and earlier messages | All are listed ([panel.js:3358-3373](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/extension/panel.js#L3358-L3373)) |
+| The panel labelled a `find_in_page` tool that did not exist | The tool exists ([protocol.ts:126-135](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/shared/protocol.ts#L126-L135)) |
 
 ## Installed against main
 
 Checked on the development computer on 2026-12-21, read-only:
 
-- The browsers are registered to run the helper in the main checkout. Its build dates from 2026-12-18, about 37 minutes after the commit above.
+- The browsers are registered to run the helper in the main checkout. Its build dates from 2026-12-18, so it has none of the Wave 5 code until `npm.cmd run build` is run there.
 - The registration file is from 2026-11-16 and allows only the extension ID `dlhcbacpkmahabfloeklkdeaabgfjneb`. The key on `main` gives `cbobhdegaecakgiibjdikmebcjlgbipn`. An extension built from `main` would be refused by this helper until the install script is run again.
 
-## Fixed with this wiki
+## Fixed in the docs
 
 | Document | Was | Now |
 | --- | --- | --- |
@@ -59,7 +59,8 @@ Checked on the development computer on 2026-12-21, read-only:
 
 ## Not verified
 
-- Whether Claude's `auto` mode, the first-run default ([panel.js:243-244](https://github.com/rpp5501/ai-side-panel/blob/0b107608f863414e293794d7ec98c78576fe7e9c/extension/panel.js#L243-L244)), always asks before a click. If it does not ask, the helper refuses the click ([browser-mcp.ts:377-384](https://github.com/rpp5501/ai-side-panel/blob/0b107608f863414e293794d7ec98c78576fe7e9c/helper/src/browser-mcp.ts#L377-L384)), so the risk is a failed action, not an unapproved one.
-- The manifest allows Chrome 114 ([manifest.json:7](https://github.com/rpp5501/ai-side-panel/blob/0b107608f863414e293794d7ec98c78576fe7e9c/extension/manifest.json#L7)). Opening the panel from the right-click menu uses `chrome.sidePanel.open` ([background.js:24](https://github.com/rpp5501/ai-side-panel/blob/0b107608f863414e293794d7ec98c78576fe7e9c/extension/background.js#L24)), which to our knowledge arrived in Chrome 116.
+- Whether Claude's `auto` mode, the first-run default ([panel.js:460-461](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/extension/panel.js#L460-L461)), always asks before a click. If it does not ask, the helper refuses the click ([browser-mcp.ts:590-597](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/helper/src/browser-mcp.ts#L590-L597)), so the risk is a failed action, not an unapproved one.
+- The manifest allows Chrome 114 ([manifest.json:7](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/extension/manifest.json#L7)). Opening the panel from the right-click menu uses `chrome.sidePanel.open` ([background.js:24](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/extension/background.js#L24)), which to our knowledge arrived in Chrome 116.
 - Sign-in, answers and speed with real accounts. Nothing here was run against a real provider.
+- Switching PC access with a real ChatGPT account. The tests use a stand-in for Codex.
 - macOS and Linux. The install scripts are for Windows only.

@@ -12,11 +12,11 @@ Dashed parts are optional: two providers that need an API key, and read-only acc
 
 - Questions about web pages, PDFs, selected text, images and a shared screen
 - Page citations for PDFs, and page images for scans and formulas
+- Comparing tabs and PDFs in a table, with a source for each cell
+- Resuming a task that was interrupted, from a record you can edit
 - Switching provider in the middle of a chat, forking, saved history
 - Pointing at things on the page. Clicking and typing are off by default, and each action needs your approval
 - Watching a tab for a condition, saved prompts, notes per site, optional memory, voice
-
-Newer work is on a branch and not included here. See [Disagreements](docs/wiki/Disagreements.md#work-that-is-not-on-main).
 
 ## Start
 

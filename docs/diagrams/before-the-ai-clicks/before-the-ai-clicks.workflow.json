@@ -8,7 +8,7 @@
     "quality_profile": "showcase",
     "repository": {
       "url": "https://github.com/rpp5501/ai-side-panel",
-      "revision": "0b107608f863414e293794d7ec98c78576fe7e9c"
+      "revision": "e585770dadfd82f840171fff5a0bbc911deecd11"
     }
   },
   "layout": {
@@ -50,8 +50,8 @@
       "sources": [
         {
           "path": "helper/src/helper.ts",
-          "line": 876,
-          "end_line": 908
+          "line": 1363,
+          "end_line": 1396
         }
       ],
       "lane": "helper"
@@ -60,17 +60,17 @@
       "id": "describe",
       "type": "security",
       "label": "Check the target",
-      "sublabel": "Field, site, visibility",
+      "sublabel": "Site, field, not covered",
       "sources": [
         {
           "path": "extension/act.js",
-          "line": 179,
-          "end_line": 202
+          "line": 526,
+          "end_line": 549
         },
         {
           "path": "extension/act.js",
-          "line": 56,
-          "end_line": 79
+          "line": 229,
+          "end_line": 302
         }
       ],
       "lane": "ext"
@@ -83,8 +83,8 @@
       "sources": [
         {
           "path": "extension/panel.js",
-          "line": 786,
-          "end_line": 817
+          "line": 1142,
+          "end_line": 1173
         }
       ],
       "lane": "user"
@@ -97,13 +97,13 @@
       "sources": [
         {
           "path": "helper/src/browser-mcp.ts",
-          "line": 149,
-          "end_line": 165
+          "line": 241,
+          "end_line": 257
         },
         {
           "path": "helper/src/browser-mcp.ts",
-          "line": 377,
-          "end_line": 384
+          "line": 590,
+          "end_line": 597
         }
       ],
       "lane": "helper"
@@ -116,13 +116,13 @@
       "sources": [
         {
           "path": "extension/act.js",
-          "line": 205,
-          "end_line": 231
+          "line": 552,
+          "end_line": 578
         },
         {
           "path": "extension/act.js",
-          "line": 56,
-          "end_line": 79
+          "line": 229,
+          "end_line": 302
         }
       ],
       "lane": "ext"
@@ -135,8 +135,8 @@
       "sources": [
         {
           "path": "extension/act.js",
-          "line": 88,
-          "end_line": 93
+          "line": 362,
+          "end_line": 368
         }
       ],
       "lane": "ext"
@@ -149,8 +149,8 @@
       "sources": [
         {
           "path": "extension/act.js",
-          "line": 233,
-          "end_line": 237
+          "line": 580,
+          "end_line": 584
         }
       ],
       "lane": "EX"
@@ -163,13 +163,13 @@
       "sources": [
         {
           "path": "extension/act.js",
-          "line": 199,
-          "end_line": 201
+          "line": 546,
+          "end_line": 548
         },
         {
           "path": "helper/src/helper.ts",
-          "line": 902,
-          "end_line": 904
+          "line": 1390,
+          "end_line": 1392
         }
       ],
       "lane": "EX"
@@ -182,8 +182,8 @@
       "sources": [
         {
           "path": "helper/src/helper.ts",
-          "line": 911,
-          "end_line": 916
+          "line": 1399,
+          "end_line": 1404
         }
       ],
       "lane": "EX"
@@ -192,17 +192,17 @@
       "id": "stale",
       "type": "security",
       "label": "Stopped",
-      "sublabel": "Page changed or user took over",
+      "sublabel": "Changed, covered or taken over",
       "sources": [
         {
           "path": "extension/act.js",
-          "line": 54,
-          "end_line": 68
+          "line": 226,
+          "end_line": 240
         },
         {
           "path": "extension/act.js",
-          "line": 174,
-          "end_line": 176
+          "line": 521,
+          "end_line": 523
         }
       ],
       "lane": "EX"
@@ -218,8 +218,8 @@
       "citations": [
         {
           "path": "helper/src/helper.ts",
-          "line": 897,
-          "end_line": 901
+          "line": 1385,
+          "end_line": 1389
         }
       ]
     },
@@ -232,7 +232,7 @@
       "citations": [
         {
           "path": "helper/src/helper.ts",
-          "line": 905
+          "line": 1393
         }
       ]
     },
@@ -245,8 +245,8 @@
       "citations": [
         {
           "path": "helper/src/helper.ts",
-          "line": 911,
-          "end_line": 915
+          "line": 1399,
+          "end_line": 1403
         }
       ]
     },
@@ -259,8 +259,8 @@
       "citations": [
         {
           "path": "helper/src/browser-mcp.ts",
-          "line": 408,
-          "end_line": 410
+          "line": 624,
+          "end_line": 626
         }
       ]
     },
@@ -273,8 +273,8 @@
       "citations": [
         {
           "path": "extension/act.js",
-          "line": 238,
-          "end_line": 239
+          "line": 597,
+          "end_line": 609
         }
       ]
     },
@@ -287,12 +287,12 @@
       "citations": [
         {
           "path": "helper/src/helper.ts",
-          "line": 894,
-          "end_line": 896
+          "line": 1382,
+          "end_line": 1384
         },
         {
           "path": "helper/src/browser-mcp.ts",
-          "line": 380
+          "line": 593
         }
       ]
     },
@@ -306,8 +306,8 @@
       "citations": [
         {
           "path": "extension/act.js",
-          "line": 167,
-          "end_line": 172
+          "line": 514,
+          "end_line": 519
         },
         {
           "path": "extension/act-gate.js",
@@ -326,8 +326,8 @@
       "citations": [
         {
           "path": "helper/src/helper.ts",
-          "line": 911,
-          "end_line": 915
+          "line": 1399,
+          "end_line": 1403
         }
       ]
     },
@@ -335,14 +335,19 @@
       "id": "recheck-stale",
       "from": "recheck",
       "to": "stale",
-      "label": "Changed",
+      "label": "Changed or covered",
       "variant": "security",
       "role": "error",
       "citations": [
         {
           "path": "extension/act.js",
-          "line": 60,
-          "end_line": 72
+          "line": 232,
+          "end_line": 243
+        },
+        {
+          "path": "extension/act.js",
+          "line": 252,
+          "end_line": 295
         }
       ]
     }
@@ -353,6 +358,13 @@
       "title": "Look only and Guide",
       "items": [
         "The click tool is not offered, and a call to it is rejected."
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "After the click",
+      "items": [
+        "The AI is told what visibly changed, or that nothing did."
       ]
     }
   ]

@@ -1,6 +1,6 @@
 # AI Side Panel wiki
 
-Verified against `main` @ `0b10760`
+Verified against `main` @ `e585770`
 
 This page says how the wiki is organised and which source wins when two disagree. For a first start, go to [Running and troubleshooting](Running-and-troubleshooting.md).
 
@@ -29,6 +29,6 @@ This page says how the wiki is organised and which source wins when two disagree
 - `ESTIMATE`: a guess with a reason.
 - `PROPOSED`: planned, not in the code.
 
-## What is not on main yet
+## What these pages cover
 
-`codex/panel-wave5` @ `a51698c` is 42 commits ahead of `main` and contains all of it. It adds resumable tasks, focused PDF sections, loop detection, action verification and source-specific PDF citations. None of that is described here as working. See [Disagreements](Disagreements.md#work-that-is-not-on-main).
+Only the commit above. It includes the panel work called Wave 1 to Wave 5 (`codex/panel-wave5` @ `b7c7c97`): resumable tasks, focused PDF sections, loop hints, checked actions and citations that name their source. Other local branches were not compared.
