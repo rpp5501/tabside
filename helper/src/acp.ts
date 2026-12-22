@@ -3,7 +3,7 @@ import { Readable, Writable } from "node:stream";
 import { rm } from "node:fs/promises";
 import { ClientApp, ndJsonStream, type AgentCapabilities, type ClientConnection, type RequestPermissionRequest, type RequestPermissionResponse, type SessionNotification } from "@agentclientprotocol/sdk";
 import type { PromptCapabilities, ProviderId } from "../../shared/protocol.js";
-import { adapterEnvironment, loadConfig, providerCommand, resolveCommand } from "./providers.js";
+import { adapterEnvironment, installedCliEnv, loadConfig, providerCommand, resolveCommand } from "./providers.js";
 import { since, timing } from "./timing.js";
 import { cacheKey, cachedHome, harvest, harvestSync, invalidateCache, isPyInstallerOnefile, makeStaging, pyiCacheRoot, pyiEnv, sweepStages } from "./pyi.js";
 
@@ -31,6 +31,10 @@ export class Adapter {
   private urlTimer?: NodeJS.Timeout;
   private killing = false;
   private treeStopped?: Promise<void>;
+  /** Runs the user's own newer Claude Code or Codex instead of the bundled one. */
+  installedCli = false;
+  /** Providers whose installed copy failed to start: they keep the bundled one until the helper restarts. */
+  static readonly bundledOnly = new Set<ProviderId>();
   /** Called synchronously from the process exit hook, after the process tree is killed. */
   onExit?: () => void;
 
@@ -109,6 +113,16 @@ export class Adapter {
     let key: string | undefined;
     const root = pyiCacheRoot();
     try { if (provider === "gemini" && process.platform === "win32" && !shell && config.pyiCache !== false && isPyInstallerOnefile(executable)) key = cacheKey(executable); } catch { /* normal launch */ }
+    const cli = config.providers?.[provider] || Adapter.bundledOnly.has(provider) ? undefined : await installedCliEnv(provider);
+    signal.throwIfAborted();
+    if (cli) {
+      try {
+        const adapter = await start(spawnAdapter({ ...baseEnv, ...cli }), adapterInitTimeout(provider));
+        adapter.installedCli = true;
+        timing(`${provider} runs the installed CLI ${Object.values(cli)[0]}`);
+        return adapter;
+      } catch (error) { signal.throwIfAborted(); Adapter.bundledOnly.add(provider); timing(`${provider} installed CLI failed (${(error as Error).message}); using the bundled one`); }
+    }
     if (!key) return start(spawnAdapter(baseEnv), adapterInitTimeout(provider));
     const home = cachedHome(key, root);
     if (home) {

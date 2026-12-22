@@ -2,7 +2,9 @@ import { access, readFile, stat } from "node:fs/promises";
 import { constants, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { delimiter, dirname, isAbsolute, join, resolve } from "node:path";
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
+import { homedir } from "node:os";
+import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 import type { ProviderId, ProviderStatus, SignInState } from "../../shared/protocol.js";
 import { GUIDE } from "./guide.js";
@@ -94,6 +96,43 @@ export async function providerStatuses(states: Map<ProviderId, SignInState>): Pr
   }));
 }
 
+// The MCP servers in the user's ~/.codex/config.toml: [mcp_servers.name], [mcp_servers."a name"] and their sub-tables.
+export function codexServerNames(path = join(homedir(), ".codex", "config.toml")): string[] {
+  let toml: string;
+  try { toml = readFileSync(path, "utf8"); }
+  catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return []; throw error; }
+  return [...new Set([...toml.matchAll(/^\s*\[\s*mcp_servers\s*\.\s*(?:"([^"]+)"|'([^']+)'|([\w-]+))/gm)].map(m => m[1] ?? m[2] ?? m[3]))];
+}
+
+const versionParts = (text: string) => /(\d+)\.(\d+)\.(\d+)/.exec(text)?.slice(1).map(Number);
+// Newer, but the same major version: the adapter was not written for the next one.
+export function newerCli(installed: string, bundled: string): boolean {
+  const a = versionParts(installed), b = versionParts(bundled);
+  if (!a || !b || a[0] !== b[0]) return false;
+  return a[1] !== b[1] ? a[1] > b[1] : a[2] > b[2];
+}
+
+// The model list comes from the Claude Code or Codex program the adapter runs. The user's own copy updates more often than
+// this package, so when it is newer the adapter runs that one and new models appear without a panel update.
+export async function installedCliEnv(provider: ProviderId): Promise<NodeJS.ProcessEnv | undefined> {
+  if (provider !== "claude" && provider !== "codex") return undefined;
+  try {
+    const require = createRequire(import.meta.url);
+    const manifest = (name: string) => JSON.parse(readFileSync(join(dirname(require.resolve("@agentclientprotocol/claude-agent-acp/package.json")), "..", "..", name, "package.json"), "utf8"));
+    const bundled: string = provider === "claude" ? manifest("@anthropic-ai/claude-agent-sdk").claudeCodeVersion : manifest("@openai/codex").version;
+    const suffix = process.platform === "win32" ? ".exe" : "";
+    let path = await resolveCommand(provider + suffix);
+    if (!path && provider === "codex" && process.platform === "win32") {
+      // npm installs a codex.cmd shim; the program itself sits in the platform package below it.
+      const shim = await resolveCommand("codex.cmd");
+      if (shim) path = await resolveCommand(join(dirname(shim), "node_modules/@openai/codex/node_modules/@openai/codex-win32-x64/vendor/x86_64-pc-windows-msvc/bin/codex.exe"));
+    }
+    if (!path) return undefined;
+    const { stdout } = await promisify(execFile)(path, ["--version"], { windowsHide: true, timeout: 5000 });
+    return newerCli(stdout, bundled) ? { [provider === "claude" ? "CLAUDE_CODE_EXECUTABLE" : "CODEX_PATH"]: path } : undefined;
+  } catch { return undefined; } // no usable copy: the bundled one runs
+}
+
 // Only runtime and OS paths are inherited; provider credentials belong to the adapters.
 export function adapterEnvironment(pcAccess = true, provider?: ProviderId, guide = true): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
@@ -112,8 +151,9 @@ export function adapterEnvironment(pcAccess = true, provider?: ProviderId, guide
       ...panel,
       approval_policy: "never",
       sandbox_mode: "read-only",
-      mcp_servers: {},
-      features: { plugins: false, shell_tool: false, unified_exec: false },
+      // Codex merges this with the user's config.toml, so each of their servers has to be turned off by name.
+      mcp_servers: Object.fromEntries(codexServerNames().map(name => [name, { enabled: false }])),
+      features: { apps: false, plugins: false, shell_tool: false, unified_exec: false },
       // Without this every panel chat lists the user's coding skills (~30k characters), and Codex announces using them.
       skills: { include_instructions: false, bundled: { enabled: false } },
     });

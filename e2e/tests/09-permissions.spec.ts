@@ -31,6 +31,7 @@ test.describe("defaults: PC access off, read-only browser tools auto-allowed", (
     await expect(panel.page.locator(".perm").last().locator(".note")).toHaveText("Denied");
     expect(await outcome(await panel.answer())).toBe("cancelled"); // the helper reports a denial to the agent as a cancelled request
     expect(ext.agent("session/new")[0].params._meta?.claudeCode?.options?.disallowedTools).toContain("Bash"); // PC access off: lean Claude session
+    expect(ext.agent("session/new")[0].params._meta?.claudeCode?.options?.tools).toEqual(["WebSearch"]); // an allowlist: tools a newer Claude Code adds stay out
   });
 
   test("Stop while a permission is pending cancels it at the agent and expires the card", async ({ ext }) => {

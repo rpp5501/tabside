@@ -32,8 +32,15 @@ helper's in-process Streamable HTTP server. `--mcp` is the separate stdio MCP
 fallback, launched by adapters without HTTP support.
 
 Claude and Codex launch directly with the helper's Node executable and the bin
-script from their installed package manifests: `claude-agent-acp` 0.93.0 and
-`codex-acp` 2.2.2. There is no npx or shell in these default launches.
+script from their installed package manifests: `claude-agent-acp` 0.119.2 and
+`codex-acp` 2.17.0. There is no npx or shell in these default launches.
+
+The model list comes from the Claude Code or Codex program that the adapter
+runs. When the user's own `claude` or `codex` on `PATH` is newer than the bundled
+one (same major version), the adapter runs that copy, so new models appear once it
+updates. The choice is made when the adapter starts. If that copy does not
+start, the helper uses the bundled one until it restarts. `config.json` provider
+overrides turn this off for that provider.
 Login status starts as `unknown`
 and changes after authentication or session creation. Claude uses the existing
 Claude Code CLI login; Gemini and Codex use ACP interactive authentication.

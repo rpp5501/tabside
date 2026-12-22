@@ -5,7 +5,7 @@ import { createRequire } from "node:module";
 import { dirname, resolve } from "node:path";
 import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { adapterEnvironment, loadConfig, providerCommand } from "../src/providers.js";
+import { adapterEnvironment, codexServerNames, loadConfig, newerCli, providerCommand } from "../src/providers.js";
 import { GUIDE } from "../src/guide.js";
 import { adapterInitTimeout } from "../src/acp.js";
 import { isAispBrowserToolCall, isReadOnlyAispBrowserToolCall, READ_ONLY_AISP_TOOLS } from "../src/helper.js";
@@ -59,6 +59,7 @@ test("adapterEnvironment disables codex shell tools when pcAccess is false", () 
   assert.equal(config.features?.shell_tool, false);
   assert.equal(config.features?.unified_exec, false);
   assert.equal(config.features?.plugins, false);
+  assert.equal(config.features?.apps, false, "the user's ChatGPT connectors stay out of the panel");
   assert.deepEqual(config.skills, { include_instructions: false, bundled: { enabled: false } });
   assert.equal(config.developer_instructions, GUIDE);
 
@@ -69,6 +70,24 @@ test("adapterEnvironment disables codex shell tools when pcAccess is false", () 
   const off = JSON.parse(adapterEnvironment(false, "codex", false).CODEX_CONFIG!);
   assert.equal(off.developer_instructions, undefined);
   assert.equal(off.skills.include_instructions, false);
+});
+
+test("codexServerNames finds every MCP server in the user's Codex config, so each can be turned off", async () => {
+  const dir = await mkdtemp(resolve(tmpdir(), "codex-config-test-"));
+  try {
+    assert.deepEqual(codexServerNames(resolve(dir, "missing.toml")), []);
+    await writeFile(resolve(dir, "config.toml"), '[mcp_servers.node_repl]\r\ncommand = "x"\r\n[mcp_servers.node_repl.env]\r\n [ mcp_servers."my server" ]\r\n[mcp_servers.a-b]\r\n# [mcp_servers.off]\r\n[plugins."p"]\r\n');
+    assert.deepEqual(codexServerNames(resolve(dir, "config.toml")), ["node_repl", "my server", "a-b"]);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test("newerCli takes the user's own CLI only when it is newer within the same major version", () => {
+  assert.equal(newerCli("2.1.360 (Claude Code)", "2.1.355"), true);
+  assert.equal(newerCli("codex-cli 0.180.0", "0.179.5"), true);
+  assert.equal(newerCli("2.1.353 (Claude Code)", "2.1.355"), false);
+  assert.equal(newerCli("2.1.355", "2.1.355"), false);
+  assert.equal(newerCli("3.0.0", "2.1.355"), false);
+  assert.equal(newerCli("unknown", "2.1.355"), false);
 });
 
 test("Claude loads MCP tools directly without ToolSearch in either access mode", () => {

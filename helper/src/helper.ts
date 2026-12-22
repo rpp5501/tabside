@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ContentBlock, McpServer, NewSessionRequest, RequestPermissionRequest, RequestPermissionResponse, ResumeSessionResponse, LoadSessionResponse, SessionConfigOption, SessionNotification } from "@agentclientprotocol/sdk";
 import { ACTION_TOOLS, AGENT_MODES, PROTOCOL_VERSION, type AgentMode, type ComparisonSource, type ConfigOption, type PanelToHelper, type HelperToPanel, type ProviderId, type SignInState, type Attachment } from "../../shared/protocol.js";
-import type { Adapter } from "./acp.js";
+import { Adapter } from "./acp.js";
 import type { BrowserBridge } from "./browser-mcp.js";
 import { contextBudget, loadConfig, PROVIDER_IDS, providerStatuses, type Config } from "./providers.js";
 import { buildDocumentContext, buildFocusedDocument, buildPageImageBlocks, buildWholeDocument, focusCoverageKey, MAX_PAGE_IMAGES, selectFocusedRange, type FocusedRange } from "./docs/context.js";
@@ -63,6 +63,14 @@ const LEAN_DISALLOWED_TOOLS = [
   "WebFetch", "Computer", "Task", "Agent", "RunAgent",
   "Glob", "Grep", "EnterWorktree", "ExitWorktree",
 ];
+// PC access off. `tools` is an allowlist: a newer Claude Code can bring built-in tools the list above does not name
+// (scheduling, messaging other sessions). The panel's own browser tools come over MCP and are not affected.
+const LEAN_CLAUDE_META = { claudeCode: { options: {
+  settingSources: [], strictMcpConfig: true,
+  skills: [], plugins: [],
+  tools: ["WebSearch"],
+  disallowedTools: LEAN_DISALLOWED_TOOLS,
+} } };
 
 function configOptions(session: Session, options: SessionConfigOption[] | null | undefined): ConfigOption[] {
   // Codex's "Mode" is its sandbox preset: without PC access it is not offered, or the panel's saved choice would lift the lockdown.
@@ -596,11 +604,7 @@ export class Helper {
         const request = {
           sessionId: session.remoteId, cwd: session.cwd, mcpServers: this.mcpServers(id, adapter), ...systemPrompt(adapter, session.guide),
           ...(!session.pcAccess && session.adapter.provider === "claude" ? {
-            _meta: { claudeCode: { options: {
-              settingSources: [], strictMcpConfig: true,
-              skills: [], plugins: [],
-              disallowedTools: LEAN_DISALLOWED_TOOLS,
-            } } },
+            _meta: LEAN_CLAUDE_META,
           } : {}),
         };
         const previousKey = this.contextKey(session);
@@ -673,11 +677,7 @@ export class Helper {
     try {
       const request: NewSessionRequest = { cwd, mcpServers: this.mcpServers(id, adapter), ...systemPrompt(adapter, session.guide) };
       if (!pcAccess && provider === "claude") {
-        (request as NewSessionRequest & { _meta?: unknown })._meta = { claudeCode: { options: {
-          settingSources: [], strictMcpConfig: true,
-          skills: [], plugins: [],
-          disallowedTools: LEAN_DISALLOWED_TOOLS,
-        } } };
+        (request as NewSessionRequest & { _meta?: unknown })._meta = LEAN_CLAUDE_META;
       }
       const started = performance.now();
       const reply = await adapter.connection.agent.request("session/new", request);
@@ -692,6 +692,13 @@ export class Helper {
       this.sessions.delete(id); this.cancelPending(id, true); await rm(cwd, { recursive: true, force: true });
       if ((error as { code?: number }).code === -32000) {
         this.states.set(provider, "signed_out"); this.send({ type: "sign_in_required", ...correlation, provider });
+      } else if (adapter.installedCli && !this.closing && !Adapter.bundledOnly.has(provider)) {
+        // The user's own newer CLI does not work with this adapter: fall back to the bundled one, once.
+        Adapter.bundledOnly.add(provider);
+        timing(`${provider} installed CLI failed (${(error as Error).message}); using the bundled one`);
+        if (this.adapters.get(provider) !== undefined) this.adapters.delete(provider);
+        this.retire(adapter);
+        return this.newSession(provider, correlation);
       } else throw error;
     }
   }
@@ -742,11 +749,7 @@ export class Helper {
       const request = {
         sessionId: remoteSessionId, cwd, mcpServers: this.mcpServers(id, adapter), ...systemPrompt(adapter, session.guide),
         ...(!session.pcAccess && session.adapter.provider === "claude" ? {
-          _meta: { claudeCode: { options: {
-            settingSources: [], strictMcpConfig: true,
-            skills: [], plugins: [],
-            disallowedTools: LEAN_DISALLOWED_TOOLS,
-          } } },
+          _meta: LEAN_CLAUDE_META,
         } : {}),
       };
       const reply = adapter.capabilities.sessionCapabilities?.resume != null
