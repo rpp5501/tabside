@@ -8,7 +8,6 @@ The Chrome extension: plain JavaScript modules, no build step. How it works is i
 | `panel.js`, `panel.html`, `panel.css` | The side panel |
 | `tools.js` | Reading tools: page text, elements, screenshot, history, PDF download |
 | `act.js`, `act-gate.js`, `act-ui.js` | Clicking and typing, the rules that allow it, and its status chip |
-| `ax-chrome.js` | Optional names from Chrome's accessibility tree |
 | `selection.js` | Content script that reports selected text |
 | `markdown.js`, `vendor/` | Rendering answers and math |
 | `voice.js`, `mic.*` | Dictation and reading aloud |

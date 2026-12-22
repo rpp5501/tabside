@@ -68,7 +68,6 @@ Password, card and code fields are painted black in screenshots ([tools.js:1705-
 ## Known limits
 
 - Clicks and typing are synthetic events. Sites that insist on real input ignore them ([act.js:4-5](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/extension/act.js#L4-L5)).
-- `chromeAx` is an optional setting that reads names from Chrome's own accessibility tree. It needs the `debugger` permission and works only in Dry run and Act ([ax-chrome.js:41-50](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/extension/ax-chrome.js#L41-L50)).
 
 ## Terminal agents (external MCP)
 

@@ -14,7 +14,6 @@ export const DEFAULT_SETTINGS = {
   memoryEnabled: false,
   externalMcp: false,
   agentMode: "guide",
-  chromeAx: false,
   focusSections: false, // send only the section a narrow PDF question names (helper selectFocusedRange)
   siteAllow: "", // acting site lists, one site per line (act-gate.js parseSiteList)
   siteDeny: "",
@@ -121,8 +120,6 @@ export async function loadSettings() {
   if (externalMcpEl) {
     externalMcpEl.checked = Boolean(settings.externalMcp);
   }
-  const chromeAxEl = document.getElementById("chromeAx");
-  if (chromeAxEl) chromeAxEl.checked = Boolean(settings.chromeAx);
   const focusSectionsEl = document.getElementById("focusSections");
   if (focusSectionsEl) focusSectionsEl.checked = Boolean(settings.focusSections);
 
@@ -159,7 +156,6 @@ export async function saveSettings() {
     memoryEnabled: memoryEnabledEl ? memoryEnabledEl.checked : DEFAULT_SETTINGS.memoryEnabled,
     externalMcp: externalMcpEl ? externalMcpEl.checked : DEFAULT_SETTINGS.externalMcp,
     agentMode: document.querySelector('input[name="agentMode"]:checked')?.value || DEFAULT_SETTINGS.agentMode,
-    chromeAx: document.getElementById("chromeAx")?.checked ?? DEFAULT_SETTINGS.chromeAx,
     focusSections: document.getElementById("focusSections")?.checked ?? DEFAULT_SETTINGS.focusSections,
     siteAllow: document.getElementById("siteAllow")?.value ?? "",
     siteDeny: document.getElementById("siteDeny")?.value ?? "",
@@ -184,14 +180,6 @@ function init() {
       saveSettings();
     });
   }
-
-  // Asked from the click itself: Chrome only shows the permission prompt for a user gesture.
-  document.getElementById("chromeAx")?.addEventListener("change", async (e) => {
-    if (!e.target.checked) return;
-    e.stopPropagation();
-    e.target.checked = await chrome.permissions.request({ permissions: ["debugger"] }).catch(() => false);
-    saveSettings();
-  });
 
   loadSettings();
   globalThis.speechSynthesis?.addEventListener?.("voiceschanged", () => populateVoices(selectedVoiceURI));
