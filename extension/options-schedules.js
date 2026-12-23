@@ -107,8 +107,8 @@ export async function initSchedules(root) {
   form.append(label("Name", name), label("Prompt", prompt), label("Page address (optional)", url),
     label("AI provider", provider), label("Repeat", repeat), daily, hourly, actions);
   root.classList.add("settings-section", "schedules");
-  root.append(element("h2", "Scheduled prompts", "section-title"),
-    element("p", "Each run uses your AI plan and runs only while the browser is open.", "setting-hint"),
+  root.append(element("h3", "Scheduled prompts", "card-title"),
+    element("p", "Each run uses your AI plan and runs only while the browser is open. The AI gets only your prompt and the page you name, and cannot act on pages. ChatGPT and Gemini can still search the web on their own.", "setting-hint"),
     list, form, error);
   edit();
 
@@ -134,7 +134,7 @@ export async function initSchedules(root) {
     }
     const next = s.enabled ? "Next run " + new Date(s.nextRun).toLocaleString() : "Paused";
     const last = s.runs[0];
-    row.append(element("h3", s.name), element("p", `${PROVIDERS[s.provider]} · ${next}`, "setting-hint"),
+    row.append(element("h4", s.name), element("p", `${PROVIDERS[s.provider]} · ${next}`, "setting-hint"),
       element("p", last ? "Last run " + last.status + (last.error ? " · " + last.error : "") : "No runs yet", "setting-hint"), controls);
     controls.append(runButton("Run now", s.name), button(s.enabled ? "Pause" : "Resume", async () => {
       await store.enable(s.id, !s.enabled);

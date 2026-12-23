@@ -4,6 +4,7 @@ import { readRoutines, deleteRoutine } from "./routines.js";
 import { VOICE_DEFAULTS, sortVoices, formatVoiceLabel } from "./voice.js";
 import { initSiteNotesOptions, initMemoryOptions } from "./options-site-memory.js";
 import { initExternalMcpOptions } from "./external-mcp-options.js";
+import { initSchedules } from "./options-schedules.js";
 
 export const DEFAULT_SETTINGS = {
   pcAccess: false,
@@ -302,7 +303,7 @@ function init() {
 
   globalThis.speechSynthesis?.addEventListener?.("voiceschanged", () => populateVoices(selectedVoiceURI));
   // Lists render late and push groups down, so go to the linked group again once they have.
-  Promise.allSettled([loadSettings(), initSkills(), initSiteNotesOptions(), initMemoryOptions(), initExternalMcpOptions()])
+  Promise.allSettled([loadSettings(), initSkills(), initSiteNotesOptions(), initMemoryOptions(), initExternalMcpOptions(), initSchedules(document.getElementById("schedules-root"))])
     .then(() => { if (location.hash) document.getElementById(location.hash.slice(1))?.scrollIntoView(); });
 }
 

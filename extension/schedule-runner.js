@@ -8,7 +8,7 @@ async function pageAttachment(url, { tabs, getPageText }, signal) {
   const target = new URL(url);
   const check = address => {
     const actual = address && new URL(address);
-    if (!actual || actual.protocol !== target.protocol || actual.origin !== target.origin) throw new Error("The page opened on a different site.");
+    if (!actual || actual.protocol !== target.protocol || actual.origin !== target.origin) throw new Error(`The page opened on a different site (${actual?.origin ?? "unknown"}).`);
   };
   if (!["http:", "https:"].includes(target.protocol) || target.username || target.password) throw new Error("Use an http or https page address.");
   const tab = await tabs.create({ url: target.href, active: false });

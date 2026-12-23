@@ -1,5 +1,6 @@
+// The panel's names for them (panel.js PROVIDERS).
 export const PROVIDERS = {
-  claude: "Claude", codex: "Codex", gemini: "Gemini", nvidia: "NVIDIA", openrouter: "OpenRouter",
+  claude: "Claude", codex: "ChatGPT", gemini: "Gemini", nvidia: "Step 5 (NIM)", openrouter: "DeepSeek V4.1 Flash",
 };
 
 function validate(s) {

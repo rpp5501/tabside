@@ -1,6 +1,6 @@
-.schedules { margin-top: 24px; overflow-wrap: anywhere; }
+.schedules { overflow-wrap: anywhere; }
 .schedules article, .schedules form { border-top: 1px solid var(--section-border); margin-top: 16px; padding-top: 16px; }
-.schedules h3 { font-size: 0.95rem; }
+.schedules h4 { font-size: 0.95rem; }
 .schedules .skill-actions { margin-top: 8px; flex-wrap: wrap; }
 .schedules .select-input { display: block; margin-top: 4px; cursor: auto; }
 .schedules [hidden] { display: none; }
