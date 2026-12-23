@@ -325,6 +325,7 @@ export class Helper {
   // session that still has those pages, so they go as one-line notes instead of again in full.
   private sentByRemote = new Map<string, Map<string, string>>();
   private signIns = new Map<ProviderId, { requestId?: string }>();
+  private signInsDone = new Map<ProviderId, number>();
 
   constructor(private write: (msg: HelperToPanel) => void) {}
 
@@ -446,7 +447,10 @@ export class Helper {
           try { await adapter.authenticate(); }
           finally { this.signIns.delete(value.provider); }
           // Claude's existing login can only be confirmed by session/new.
-          if (value.provider !== "claude") this.states.set(value.provider, "signed_in");
+          if (value.provider !== "claude") {
+            this.states.set(value.provider, "signed_in");
+            this.signInsDone.set(value.provider, (this.signInsDone.get(value.provider) ?? 0) + 1);
+          }
           else if (this.states.get("claude") === "signed_out") this.send({ type: "error", ...correlation, message: "Sign in with the installed Claude Code CLI, then start a new session." });
           await this.providers(); break;
         }
@@ -706,6 +710,7 @@ export class Helper {
     if (unattended && pcAccess) { await rm(cwd, { recursive: true, force: true }); throw new Error("Scheduled prompts do not run while the AI may use files and commands on this computer."); }
     const session: Session = { adapter, remoteId: "", cwd, busy: false, cancelled: false, suspended: false, titles: new Map(), options: [], pcAccess, unattended, guide: guideMode(config, pcAccess) };
     this.sessions.set(id, session);
+    const signInsDone = this.signInsDone.get(provider);
     try {
       const request: NewSessionRequest = { cwd, mcpServers: this.mcpServers(id, adapter), ...systemPrompt(adapter, session.guide) };
       if (!pcAccess && provider === "claude") {
@@ -723,6 +728,8 @@ export class Helper {
     } catch (error) {
       this.sessions.delete(id); this.cancelPending(id, true); await rm(cwd, { recursive: true, force: true });
       if ((error as { code?: number }).code === -32000) {
+        // A sign-in finished while this request was out: the refusal is out of date, so ask again.
+        if (this.signInsDone.get(provider) !== signInsDone) return this.newSession(provider, correlation, unattended);
         this.states.set(provider, "signed_out"); this.send({ type: "sign_in_required", ...correlation, provider });
       } else if (adapter.installedCli && !this.closing && !Adapter.bundledOnly.has(provider)) {
         // The user's own newer CLI does not work with this adapter: fall back to the bundled one, once.
