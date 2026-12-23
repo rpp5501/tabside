@@ -1,5 +1,5 @@
 // Feature 5: history - open an old chat (resume), search, rename, delete; the active tab is re-added as a context chip on open.
-import { test, expect, knownBug, metric, type Ext, type Panel } from "../fixtures";
+import { test, expect, knownBug, metric, type Ext, type Panel, savedChats } from "../fixtures";
 
 async function twoChats(ext: Ext, panel: Panel) {
   await panel.ready();
@@ -38,7 +38,7 @@ test("opening an old chat resumes the agent session (session/resume), restores t
   expect(a.text).toContain("follow up");
   expect(ext.agent("session/prompt").at(-1)!.params.sessionId).toBe(claudeRemote);
   // The follow-up was appended to the same stored chat, not to a new one.
-  const chats = () => ext.sw.evaluate(async () => (await chrome.storage.local.get("chats")).chats as any[]);
+  const chats = () => savedChats(ext.sw);
   await expect.poll(async () => (await chats()).find(c => c.remoteSessionId === claudeRemote).messages.map((m: any) => m.role)).toEqual(["user", "assistant", "user", "assistant"]); // saved just after the answer
   expect(await chats()).toHaveLength(2);
 });
@@ -83,7 +83,7 @@ test("search, rename and delete", async ({ ext }) => {
   panel.page.once("dialog", d => d.accept());
   await panel.press(item(panel, "Renamed chat").locator(".history-delete-btn"));
   await expect(panel.page.locator("#history-list .history-item")).toHaveCount(1);
-  expect((await ext.sw.evaluate(async () => (await chrome.storage.local.get("chats")).chats)).map((c: any) => c.title)).toEqual(["history two: ask codex"]);
+  expect((await savedChats(ext.sw)).map((c: any) => c.title)).toEqual(["history two: ask codex"]);
   expect(ext.agent("session/new")).toHaveLength(sessionsBefore);
 
   // Declining the confirmation keeps the chat.
@@ -148,7 +148,7 @@ test("a chat with messages but no agent session reopens in a new session that ge
   await panel.press(panel.page.locator("#new-chat"));
   await panel.ready();
   // As saved by a panel closed before the session started: a prompt was waiting on "Connecting…".
-  await ext.sw.evaluate(async () => { const { chats } = await chrome.storage.local.get("chats"); for (const c of chats) c.remoteSessionId = null; await chrome.storage.local.set({ chats }); });
+  await ext.sw.evaluate(async chats => chrome.storage.local.set(Object.fromEntries(chats.map(c => [`savedChat:${c.id}`, { ...c, remoteSessionId: null }]))), await savedChats(ext.sw));
   await openHistory(panel);
   await panel.press(item(panel, "no session behind it").locator(".history-item-main"));
   await panel.ready();

@@ -1,5 +1,5 @@
 // Feature 2: new session, provider switching (claude <-> codex <-> gemini), closing abandoned sessions, history saved per chat.
-import { test, expect, metric, type ProviderId } from "../fixtures";
+import { test, expect, metric, type ProviderId, savedChats } from "../fixtures";
 
 const remoteIds = (ext: any) => ext.nm("session_started", "out").map((r: any) => r.msg.remoteSessionId as string);
 
@@ -103,7 +103,7 @@ test("history is saved per chat with provider and first prompt as title; clickin
   await expect(items.nth(1)).toContainText("chat two about codex");
   await expect(items.nth(2)).toContainText("chat one about claude");
   await expect(items.nth(2).locator(".history-item-meta")).toContainText("Claude");
-  const stored = await ext.sw.evaluate(async () => (await chrome.storage.local.get("chats")).chats);
+  const stored = await savedChats(ext.sw);
   expect(stored.map((c: any) => [c.provider, c.messages.map((m: any) => m.role)])).toEqual([
     ["codex", ["user", "assistant"]], ["codex", ["user", "assistant"]], ["claude", ["user", "assistant"]]]);
   expect(stored.every((c: any) => c.remoteSessionId)).toBe(true);

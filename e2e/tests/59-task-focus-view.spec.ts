@@ -1,10 +1,10 @@
 // Wave 4: resumable task state (Resume task, not Continue, for an interrupted task), opt-in section focus for a narrow
 // PDF question, an unchanged page view not sent twice, and the UI-help note with one look at the page.
-import { test, expect, type Ext, type Panel } from "../fixtures";
+import { test, expect, type Ext, type Panel, savedChats } from "../fixtures";
 
 const images = (ext: Ext) => ext.prompts().at(-1)!.blocks.filter((b: any) => b.type === "image");
 const resourceText = (ext: Ext) => ext.prompts().at(-1)!.blocks.filter((b: any) => b.type === "resource").map((b: any) => b.resource.text ?? "").join("\n");
-const savedChat = (panel: Panel) => panel.page.evaluate(async () => (await chrome.storage.local.get("chats")).chats[0]);
+const savedChat = async (panel: Panel) => (await savedChats(panel.page))[0];
 const RESUME = "Resume the interrupted task from its saved state";
 
 test("a stopped task offers Resume task instead of Continue; the user checks the brief and it is sent once", async ({ ext }) => {

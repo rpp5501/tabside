@@ -5,7 +5,7 @@
 // Answers go to bench/results/extension-<provider>[@<variant>].jsonl (one line per case and sample, newest run last).
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { test, expect, REAL, ROOT, type Ext, type Panel, type ProviderId } from "../fixtures";
+import { test, expect, REAL, ROOT, type Ext, type Panel, type ProviderId, savedChats } from "../fixtures";
 // @ts-ignore: plain ESM module shared with the capture server
 import { CASES } from "../../bench/quality/cases.mjs";
 // @ts-ignore
@@ -82,16 +82,15 @@ const answerText = (panel: Panel) => panel.page.evaluate(() => {
  * The answer as the model wrote it (Markdown and LaTeX), from the chat the panel saves at the end of the turn. Judges read
  * this: the rendered text above turns typeset math into one symbol per line.
  */
-const rawAnswer = (panel: Panel) => panel.page.evaluate(async () => {
+const rawAnswer = async (panel: Panel) => {
   for (let i = 0; i < 20; i++) { // the panel saves the chat just after the turn ends
-    const { chats = [] } = await chrome.storage.local.get("chats");
-    const chat = chats.reduce((a: any, c: any) => ((c.updatedAt ?? 0) > (a?.updatedAt ?? 0) ? c : a), null);
+    const [chat] = await savedChats(panel.page); // newest first
     const lastMessage = chat?.messages?.at(-1);
     if (lastMessage?.role === "assistant") return String(lastMessage.text ?? "");
     await new Promise((r) => setTimeout(r, 100));
   }
   return "";
-});
+};
 
 async function openCaseTabs(ext: Ext, c: any) {
   const pages = [];

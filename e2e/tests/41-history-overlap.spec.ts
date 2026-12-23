@@ -1,5 +1,5 @@
 // Same saved transcript and stub adapter before/after; no live inference or artificial delays.
-import { test, expect, metric } from "../fixtures";
+import { test, expect, metric, savedChats } from "../fixtures";
 
 for (let sample = 1; sample <= 3; sample++) test(`large history resumes with all evidence and saved settings / sample ${sample}`, async ({ ext }) => {
   const panel = await ext.openPanel();
@@ -14,14 +14,13 @@ for (let sample = 1; sample <= 3; sample++) test(`large history resumes with all
       `- **Fact ${n}.${i}**: original evidence with a [source](https://example.test/${n}/${i}) and exact value ${n * 120 + i}.`).join("\n") +
       `\n\nRead [p. 2].\n\n\`\`\`js\nconst result = ${n};\n\`\`\`\n\nEND_EVIDENCE_${n}`, time: n * 2 + 1 },
   ]).flat();
-  await ext.sw.evaluate(async ({ remote, messages }) => {
-    const { chats } = await chrome.storage.local.get("chats");
-    const saved = chats.find((c: any) => c.remoteSessionId === remote);
+  const saved = (await savedChats(ext.sw)).find(c => c.remoteSessionId === remote);
+  await ext.sw.evaluate(async ({ saved, messages }) => {
     saved.title = "large evidence history";
     saved.messages = messages;
     saved.docUrl = "file:///C:/synthetic-paper.pdf";
-    await chrome.storage.local.set({ chats, "config:claude:model": "claude-large", "config:claude:effort": "high" });
-  }, { remote, messages });
+    await chrome.storage.local.set({ [`savedChat:${saved.id}`]: saved, "config:claude:model": "claude-large", "config:claude:effort": "high" });
+  }, { saved, messages });
   await panel.press(panel.page.locator("#history-btn"));
   await expect(panel.page.locator("#history-view")).toBeVisible();
   await panel.page.evaluate(() => {
@@ -63,7 +62,7 @@ for (let sample = 1; sample <= 3; sample++) test(`large history resumes with all
   expect(prompt.text).toBe("Continue with all original evidence.");
   expect(prompt.contextTabIds).toHaveLength(1);
   expect(ext.agent("session/prompt").at(-1)!.params.sessionId).toBe(remote);
-  const stored = await ext.sw.evaluate(async remote => (await chrome.storage.local.get("chats")).chats.find((c: any) => c.remoteSessionId === remote), remote);
+  const stored = (await savedChats(ext.sw)).find(c => c.remoteSessionId === remote);
   expect(stored.messages.slice(0, messages.length)).toEqual(messages);
   expect(panel.errors).toEqual([]);
 });

@@ -75,7 +75,7 @@ test("waits for saved model and effort, ignores mode, sends only framed text, sa
   h.send({ type: "text_delta", text: "items" });
   h.send({ type: "turn_done", stopReason: "end_turn" });
   const result = await run;
-  const [chat] = h.data.chats;
+  const chat = h.data[`savedChat:${h.data.chatIndex.chats[0].id}`];
   assert.deepEqual(result, { status: "completed", chatId: chat.id });
   assert.equal(chat.title, "Scheduled: News");
   assert.equal(chat.remoteSessionId, "remote");
@@ -147,7 +147,7 @@ test("ten minutes cancels the session and a late reply is ignored", async t => {
   h.send({ type: "text_delta", text: "late" });
   h.send({ type: "turn_done" });
   await flush();
-  assert.equal(h.data.chats, undefined);
+  assert.deepEqual(Object.keys(h.data), []);
 });
 
 test("sign-in is never attempted and chat storage failures remain failures", async () => {
@@ -165,7 +165,7 @@ test("sign-in is never attempted and chat storage failures remain failures", asy
   full.send({ type: "text_delta", text: "Answer" });
   full.send({ type: "turn_done", stopReason: "end_turn" });
   assert.deepEqual(await second, { status: "failed", error: "Cannot read chats" });
-  assert.equal(full.data.chats, undefined);
+  assert.deepEqual(Object.keys(full.data), []);
 });
 
 test("unreadable permissions fail closed and cancelling a stalled read removes the tab", async () => {

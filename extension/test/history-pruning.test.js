@@ -1,10 +1,18 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { pruneChats } from "../chat-store.js";
+import { entryOf, pruneEntries } from "../chat-store.js";
 
 const MAX_BYTES = 8 * 1024 * 1024;
 const byteSize = value => new Blob([JSON.stringify(value)]).size;
 const chat = (id, updatedAt, text = "") => ({ id, updatedAt, messages: [{ role: "assistant", text }] });
+
+// The store prunes index entries; apply its choice to whole chats so it can be compared with the oracle.
+function pruneChats(chats) {
+  const entries = chats.map(chat => ({ ...entryOf(chat), chat }));
+  pruneEntries(entries);
+  chats.splice(0, chats.length, ...entries.map(e => e.chat));
+  return chats;
+}
 
 // Keep the original algorithm as an independent retention oracle.
 function baselinePrune(chats) {

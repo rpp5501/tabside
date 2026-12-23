@@ -59,7 +59,7 @@ import { CARRY_CHARS, buildTaskHandoff } from "./task-handoff.js";
 import { isTaskLike, updateTaskFromMessages, recordToolCall, recordSource, markInterrupted, markCompleted, setProgress, splitTaskProgress, formatTaskBrief, buildResumePrompt, TASK_BRIEF_MAX_CHARS } from "./task-state.js";
 import { VIEW_REUSE_NOTE, imageDigest, createViewReuse } from "./view-reuse.js";
 import { isUiHelpQuestion } from "./ui-help.js";
-import { putChat, readChats, removeChat, updateChats } from "./chat-store.js";
+import { addChats, patchChat, putChat, readChat, readChats, removeChat } from "./chat-store.js";
 
 // ---- state ----
 const state = {
@@ -337,12 +337,19 @@ const voice = createVoiceController({
 const OPEN_CHAT_KEY = "openChat"; // id of the chat that was open when the panel closed; New chat clears it
 const RESTORE_MS = 30 * 60_000; // reopening the panel within this long of the chat's last activity resumes it
 const chatStorage = isMock ? {
-  get([key]) {
-    const raw = localStorage.getItem(key);
-    return raw === null ? {} : { [key]: JSON.parse(raw) };
+  get(keys) { // null: every chat record
+    const found = {};
+    for (const key of keys ?? Object.keys(localStorage).filter((k) => k.startsWith("savedChat:"))) {
+      const raw = localStorage.getItem(key);
+      if (raw !== null) found[key] = JSON.parse(raw);
+    }
+    return found;
   },
   set(values) {
     for (const [key, value] of Object.entries(values)) localStorage.setItem(key, JSON.stringify(value));
+  },
+  async remove(keys) {
+    for (const key of keys) localStorage.removeItem(key);
   },
 } : chrome.storage?.local;
 const pendingChatDeletes = new Map();
@@ -1850,14 +1857,11 @@ async function renameChat(id, newTitle) {
   const trimmed = newTitle.trim().slice(0, 60);
   if (!trimmed) return;
   try {
-    const chats = await updateChats((chats) => {
-      const chat = chats.find((c) => c.id === id);
-      if (chat) {
-        chat.title = trimmed;
-        chat.updatedAt = Date.now();
-      }
+    const saved = await patchChat(id, (chat) => {
+      chat.title = trimmed;
+      chat.updatedAt = Date.now();
     }, chatStorage);
-    if (state.currentChat?.id === id && chats.some((c) => c.id === id)) {
+    if (saved && state.currentChat?.id === id) {
       state.currentChat.title = trimmed;
     }
   } catch {
@@ -1916,17 +1920,8 @@ async function importChats(file) {
         });
         return sanitized;
       });
-    const added = new Set();
-    const saved = await updateChats((chats) => {
-      const have = new Set(chats.map((c) => c.id));
-      for (const chat of candidates) {
-        if (have.has(chat.id)) continue;
-        have.add(chat.id);
-        added.add(chat.id);
-        chats.push(chat);
-      }
-    }, chatStorage);
-    note.textContent = `Imported ${saved.filter((c) => added.has(c.id)).length} of ${parsed.length} chats.`;
+    const added = await addChats(candidates, chatStorage);
+    note.textContent = `Imported ${added.length} of ${parsed.length} chats.`;
   } catch {
     note.textContent = "Could not import that file. No chats changed.";
   }
@@ -2060,7 +2055,7 @@ async function restoreOrNew() {
   let chat;
   try {
     const id = localStorage.getItem(OPEN_CHAT_KEY);
-    chat = id && (await readChats(chatStorage)).find((c) => c.id === id);
+    chat = id && await readChat(id, chatStorage);
   } catch {
     newChat({ keepOpenChat: true });
     showError("Could not reopen the last chat. Try again from History.");
@@ -2473,7 +2468,7 @@ async function tabActivated(tab) {
   if (own && own.id !== state.currentChat?.id) {
     let chat;
     try {
-      chat = (await readChats(chatStorage)).find((c) => c.id === own.id);
+      chat = await readChat(own.id, chatStorage);
     } catch {
       if (shownTabId === tab.id) {
         shownTabId = left;

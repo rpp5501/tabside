@@ -1,6 +1,6 @@
 // Verified browser actions and scoped accessibility lookups: filtering past the 500 cap, obstruction refusal,
 // effect evidence, inert clicks, secret-free type verification, and dry-run obstruction reporting.
-import { test, expect, type Ext, type Panel } from "../fixtures";
+import { test, expect, type Ext, type Panel, savedChats } from "../fixtures";
 
 type TreeEntry = { ref?: string; role: string; name: string };
 const setup = (agentMode: string) => ({ setup: { flags: {}, config: {}, sync: { agentMode }, noHost: false, args: [] } });
@@ -125,7 +125,7 @@ test.describe("verified actions and scoped lookups (act mode)", () => {
     expect(navRes.effect.navigating === true || (navRes.effect.urlChanged === true && navRes.effect.newPath === "/site/alpha.html")).toBe(true);
     expect(JSON.stringify(navRes.effect)).not.toContain("secret-query");
     // Until the page has loaded and been read, the saved task must not call these actions done.
-    const steps = await panel.page.evaluate(async () => (await chrome.storage.local.get("chats")).chats[0].task.steps) as { kind: string; tool: string; status: string }[];
+    const steps = (await savedChats(panel.page))[0].task.steps as { kind: string; tool: string; status: string }[];
     expect(steps.filter(s => s.kind === "action").slice(-3).map(s => [s.tool, s.status])).toEqual([["type", "uncertain"], ["click", "uncertain"], ["click", navRes.effect.verified ? "done" : "uncertain"]]);
     expect(panel.errors).toEqual([]);
   });

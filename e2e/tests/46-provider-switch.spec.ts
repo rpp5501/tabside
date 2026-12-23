@@ -1,12 +1,12 @@
 // Switching AI inside a chat: same messages on screen, same History entry; the next provider gets the conversation once,
 // as a transcript in its first prompt. Real extension, real helper, stub agents.
 import { rmSync } from "node:fs";
-import { test, expect, type Ext, type Panel, type ProviderId } from "../fixtures";
+import { test, expect, type Ext, type Panel, type ProviderId, savedChats } from "../fixtures";
 
 const setup = (flags: Partial<Record<ProviderId, string>>) => ({ setup: { flags, config: {}, sync: {}, noHost: false, args: [] } });
 /** The text of every prompt that reached `provider`, oldest first. */
 const prompts = (ext: Ext, provider: ProviderId) => ext.agent("session/prompt").filter(r => r.provider === provider).map(r => r.params.prompt.map((b: any) => b.text ?? "").join("\n") as string);
-const stored = (ext: Ext) => ext.sw.evaluate(async () => (await chrome.storage.local.get("chats")).chats) as Promise<any[]>;
+const stored = (ext: Ext) => savedChats(ext.sw);
 const remotes = (ext: Ext, provider: ProviderId) => ext.nm("session_started", "out").filter(r => r.msg.provider === provider).map(r => r.msg.remoteSessionId as string);
 const closed = (ext: Ext) => ext.agent("session/close").map(r => r.params.sessionId as string);
 const item = (panel: Panel, text: string) => panel.page.locator("#history-list .history-item", { hasText: text });
