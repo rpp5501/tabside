@@ -1352,7 +1352,10 @@ export class Helper {
       }
       this.send({ type: u.sessionUpdate === "agent_message_chunk" ? "text_delta" : "thought_delta", sessionId, text });
     } else if (u.sessionUpdate === "usage_update") {
-      process.stderr.write(`[usage_update] ${JSON.stringify(u)}\n`);
+      const { used, size } = u;
+      if (Number.isFinite(used) && used >= 0 && Number.isFinite(size) && size > 0) {
+        this.send({ type: "context_usage", sessionId, used, size });
+      }
     } else if (u.sessionUpdate === "config_option_update") {
       session.options = configOptions(session, u.configOptions);
       this.send({ type: "session_config", sessionId, options: session.options });

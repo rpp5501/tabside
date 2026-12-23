@@ -494,6 +494,32 @@ function renderSummary() {
   text.textContent = modelName ? `${label} · ${modelName}` : label;
   $("controls-dot").className = `dot ${state.status[state.provider]?.signIn ?? "unknown"}`;
 }
+function resetSessionControls() {
+  clearRetry();
+  $("context-usage").hidden = true;
+  $("context-offer").hidden = true;
+}
+function showContextUsage({ used, size }) {
+  if (!state.sessionId || !Number.isFinite(used) || used < 0 || !Number.isFinite(size) || size <= 0) return;
+  const percent = Math.min(100, Math.round(100 * (used / size)));
+  const meter = $("context-usage");
+  meter.textContent = `${percent}% full`;
+  meter.setAttribute("aria-valuenow", String(percent));
+  meter.setAttribute("aria-label", `This chat uses ${percent}% of the AI's memory for one conversation`);
+  meter.hidden = false;
+  const chat = state.currentChat;
+  if (used / size >= 0.8 && chat && !chat.contextOfferShown) {
+    chat.contextOfferShown = true;
+    $("context-offer").hidden = false;
+    void saveCurrentChat();
+  }
+}
+$("fresh-chat").onclick = async () => {
+  const chat = state.currentChat, sessionId = state.sessionId;
+  if ($("context-offer").hidden || !chat || state.running) return;
+  await saveCurrentChat();
+  if (chat === state.currentChat && sessionId === state.sessionId) forkChat(chat.messages.length);
+};
 $("controls-toggle")?.addEventListener("click", () => setCollapsed(!document.body.classList.contains("controls-collapsed")));
 
 // ---- zoom: trackpad pinch (Chrome sends it as wheel + ctrlKey), Ctrl +/-/0; the side panel has no browser zoom of its own ----
@@ -837,7 +863,8 @@ function forkChat(upTo, draft) { // messages [0, upTo) go into the branch; draft
 }
 // Another provider takes over the open chat: the view and its History entry stay, a new session gets the messages once.
 // id can be the current provider: a retry after a failed start or a sign-in.
-function switchProvider(id) {
+function switchProvider(id, retryBoundary) {
+  resetSessionControls();
   voice.stopSpeaking();
   finalizeTurnTrace("provider_switch");
   flushPendingTraceFrames();
@@ -861,7 +888,8 @@ function switchProvider(id) {
   resetFrameGate();
   setReadOnly(false);
   for (const m of chat.messages) if (m.role === "assistant") m.provider ??= left; // Save as .md names who gave each answer
-  Object.assign(chat, { provider: id, remoteSessionId: null, carry: transcript(chat.messages, { taskBrief: taskBriefOf(chat) }), updatedAt: Date.now() });
+  const carry = retryBoundary === undefined ? transcript(chat.messages, { taskBrief: taskBriefOf(chat) }) : transcript(chat.messages.slice(0, retryBoundary));
+  Object.assign(chat, { provider: id, remoteSessionId: null, carry, updatedAt: Date.now() });
   void saveCurrentChat();
   renderProviders();
   renderSettings();
@@ -876,6 +904,82 @@ function switchProvider(id) {
   input.focus(); // the pressed button was just replaced
 }
 
+let retryTurn = null;
+let retryButtons = [];
+function removeRetryButtons() {
+  for (const button of retryButtons) button.remove();
+  retryButtons = [];
+}
+function clearRetry() {
+  removeRetryButtons();
+  retryTurn = null;
+}
+const retryProviders = () => PROVIDERS.filter(p => p.id !== state.provider && state.status[p.id]?.installed && state.status[p.id].signIn !== "signed_out").slice(0, 3);
+function offerRetry() {
+  const providers = retryProviders();
+  removeRetryButtons();
+  if (!providers.length) return clearRetry();
+  retryTurn.bubble ??= assistant().el;
+  for (const provider of providers) {
+    const button = el("button", "msg-action msg-retry", `Try with ${provider.label}`);
+    button.type = "button";
+    button.onclick = () => retryButtons.includes(button) && retryWith(provider.id);
+    retryButtons.push(button);
+    actionRow(retryTurn.bubble).append(button);
+  }
+}
+// A PDF viewer rewrites #page=N while the user scrolls; that is still the same page to ask about.
+const withoutPdfPage = (url) => String(url ?? "").replace(/#(?:[^#]*&)?page=\d+.*$/i, "");
+async function retryWith(id) {
+  const turn = retryTurn;
+  if (!turn || state.running || state.disconnected) return;
+  removeRetryButtons();
+  turn.bubble = null;
+  const msg = { ...turn.prompt };
+  if (turn.missingView) {
+    clearRetry();
+    return showError("The earlier screen image is no longer available. Attach it again to retry.");
+  }
+  if (msg.tabs?.length) {
+    const tabs = await queryTabs({}).catch(() => []);
+    if (retryTurn !== turn) return;
+    if (!msg.tabs.every(page => tabs.some(tab => tab.id === page.id && withoutPdfPage(tab.url) === withoutPdfPage(page.url)))) {
+      clearRetry();
+      return showError("A page from this question changed or closed. Choose the pages and ask again.");
+    }
+  }
+  try {
+    // The first prompt consumed large uploads. Send fresh parts from the original files.
+    if (msg.attachments?.some(a => a.uploadId)) {
+      msg.attachments = [...msg.attachments];
+      for (const [i, attachment] of msg.attachments.entries()) {
+        if (retryTurn !== turn) return;
+        if (attachment.uploadId) [msg.attachments[i]] = await processAttachments([turn.files[i]]);
+      }
+    }
+  } catch {
+    if (retryTurn === turn) {
+      clearRetry();
+      showError("The attachment is no longer available. Attach it again to retry.");
+    }
+    return;
+  }
+  if (retryTurn !== turn || state.disconnected || !retryProviders().some(p => p.id === id)) return;
+  continueBtn?.remove();
+  continueBtn = null;
+  switchProvider(id, turn.index);
+  retryTurn = turn;
+  turn.replaying = true;
+  const carry = state.currentChat.carry;
+  if (carry) msg.text = withCarry(carry, msg.text);
+  const trace = startTurnTrace(id);
+  if (trace) msg.traceId = trace.traceId;
+  showOutgoing(id, carry ? [...turn.parts, "the earlier conversation"] : turn.parts);
+  setRunning(true);
+  state.queued = msg;
+  if (trace) markTurnQueued(trace);
+}
+const withCarry = (carry, text) => `<earlier-conversation>\nThis chat continues an earlier conversation. Its messages so far, oldest first:\n${carry}\n</earlier-conversation>\n\n${text}`;
 const CONTINUE_PROMPT = "Continue exactly where your last reply stopped, without repeating any of it.";
 let continueBtn = null; // only the latest stopped reply can be continued
 function addContinue(bubble) {
@@ -919,6 +1023,7 @@ function recordTaskTool(m) {
   const chat = state.currentChat;
   if (!chat || m.sessionId !== state.sessionId || state.watchTurn) return;
   const mutating = m.tool === "click" || m.tool === "type" || m.tool === "navigate";
+  if (mutating || m.tool === "scroll" || m.uncertain) clearRetry();
   if (!chat.task) {
     if (!mutating || m.phase !== "start") return;
     chat.task = { ...updateTaskFromMessages(null, taskMessages(chat)), inFlight: true };
@@ -1204,6 +1309,15 @@ function turnDone(m) {
     saveCurrentChat();
   } else if (taskChanged) void saveCurrentChat();
   const resumeTask = m.stopReason !== "end_turn" && state.sessionId && canResume(state.currentChat?.task);
+  if (state.running && retryTurn) {
+    const failed = m.stopReason === "error" || !state.cur?.allRawText.trim();
+    const steps = state.currentChat?.task?.steps;
+    const uncertain = Array.isArray(steps) && steps.some(step => step?.status === "uncertain");
+    if (failed && !m.disconnected && m.stopReason !== "cancelled" && !uncertain) {
+      if (!state.cur?.allRawText.trim()) addPart(el("div", "note", "No answer received."));
+      offerRetry();
+    } else clearRetry();
+  }
   state.cur?.el.removeAttribute("aria-busy");
   // The session has it now. A stopped turn may never have reached the model: repeating the messages beats losing them.
   if (m.stopReason !== "error" && m.stopReason !== "cancelled" && state.currentChat?.carry) { delete state.currentChat.carry; saveCurrentChat(); }
@@ -1271,6 +1385,7 @@ const routinesUi = createRoutinesUi({
 
 function setRunning(r) {
   state.running = r;
+  $("fresh-chat").disabled = r;
   actRefresh();
   if (!r) hideOutgoing();
   $("send").hidden = r;
@@ -1584,6 +1699,7 @@ async function openOrFocusTab(targetUrl) {
 
 // Stop and Escape share this: cancel the running turn (or drop a still-queued prompt).
 function stopTurn() {
+  clearRetry();
   voice.stopSpeaking();
   if (routinesUi.playing) return routinesUi.stop();
   if (state.queued) return dropQueued("cancelled");
@@ -1816,6 +1932,7 @@ $("history-import").onclick = () => $("history-file").click();
 $("history-file").onchange = (e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void importChats(f); };
 
 async function openChat(chat) {
+  resetSessionControls();
   voice.stopSpeaking();
   clearTimeout(renderTimer);
   renderTimer = 0;
@@ -1930,6 +2047,9 @@ function newChat() {
   clearTimeout(renderTimer);
   renderTimer = 0;
   const early = !state.currentChat && state.queued; // sent while the panel still said "Connecting…"
+  const earlyRetry = early && retryTurn;
+  resetSessionControls();
+  if (earlyRetry) retryTurn = earlyRetry;
   if (!early) finalizeTurnTrace("chat_reset");
   flushPendingTraceFrames();
   closeHistory();
@@ -2026,6 +2146,7 @@ function onMessage(m) {
       break;
     case "providers": {
       state.status = Object.fromEntries(m.providers.map((p) => [p.id, p]));
+      if (retryTurn?.bubble) offerRetry();
       const cur = state.status[state.provider];
       if (!state.started) {
         if (cur && !cur.installed) state.provider = m.providers.find((p) => p.installed)?.id ?? state.provider;
@@ -2111,6 +2232,9 @@ function onMessage(m) {
     }
     case "session_config":
       configQueue = configQueue.then(() => handleSessionConfig(m)).catch(err => console.error("Could not apply session settings:", err));
+      break;
+    case "context_usage":
+      if (m.sessionId === state.sessionId) showContextUsage(m);
       break;
     case "text_delta":
       appendDelta("text", m.text);
@@ -3330,6 +3454,7 @@ async function submit() {
   if ((!text && !hasAtts && !isSharingScreen) || state.running || (!state.sessionId && !state.sessionPending)) return;
 
   const rawAtts = [...state.attachments];
+  clearRetry();
   const trace = startTurnTrace(state.provider);
   const captureGen = frameGateGen;
   const captureChat = state.currentChat;
@@ -3451,10 +3576,6 @@ async function submit() {
     msg.typed ??= text;
     msg.text = `${memoryBlock}\n\n${msg.text}`;
   }
-  if (state.currentChat?.carry) { // a branch: the model hasn't seen the earlier messages yet
-    msg.typed ??= text;
-    msg.text = `<earlier-conversation>\nThis chat continues an earlier conversation. Its messages so far, oldest first:\n${state.currentChat.carry}\n</earlier-conversation>\n\n${msg.text}`;
-  }
   if (view?.page) msg.pdfPage = view.page;
   if (state.chips.size) {
     msg.contextTabIds = [...state.chips.keys()];
@@ -3464,6 +3585,17 @@ async function submit() {
   if (screenUnchanged) msg.text = `${msg.text}\n\n(${SCREEN_UNCHANGED_NOTE})`;
   // "" once a chat has had styles tells the helper they were turned off.
   if (state.currentChat?.styles) msg.instructions = chatStyles().map((id) => STYLE_TEXT.get(id).instructions).join("\n\n");
+  const prompt = { ...msg, typed: text };
+  delete prompt.traceId;
+  retryTurn = {
+    prompt, index: state.currentChat ? state.currentChat.messages.length - 1 : 0,
+    files: rawAtts, parts: outgoingParts.filter(p => p !== "the earlier conversation"),
+    missingView: view?.reused || screenUnchanged,
+  };
+  if (state.currentChat?.carry) {
+    msg.typed ??= text;
+    msg.text = withCarry(state.currentChat.carry, msg.text);
+  }
   state.queued = msg;
   if (stagedFrame) stagePendingFrame({ ...stagedFrame, traceId: msg.traceId ?? null, queuedMsg: msg });
   flushQueued();
@@ -3477,6 +3609,10 @@ function flushQueued() {
   let strippedImages = false;
   // Queued before the session reported its capabilities: one image this provider can't take would fail the whole prompt.
   if (!state.promptCapabilities?.image && queued.attachments?.some((a) => a.kind === "image")) {
+    if (retryTurn?.replaying) {
+      showError("This AI cannot use the attached image. Choose an AI that accepts images.");
+      return dropQueued("unsupported_image");
+    }
     strippedImages = true;
     const lost = queued.attachments.filter((a) => a.kind === "image" && !isViewName(a.name)).map((a) => a.name);
     queued.attachments = queued.attachments.filter((a) => a.kind !== "image");
@@ -3487,6 +3623,10 @@ function flushQueued() {
   }
   markPendingFrameDispatched(queued, state.sessionId, strippedImages);
   const outgoingMsg = { ...queued, sessionId: state.sessionId };
+  if (retryTurn?.replaying && state.currentChat?.task) {
+    state.currentChat.task.inFlight = true;
+    void saveCurrentChat();
+  }
   if (outgoingMsg.traceId) markTurnDispatched(outgoingMsg.traceId);
   send(outgoingMsg);
   state.queued = null;
@@ -3504,6 +3644,7 @@ function dropPendingImages() {
 function dropQueued(reason = "dropped") {
   if (!state.queued) return;
   const dropped = state.queued;
+  clearRetry();
   if (!input.value) { input.value = dropped.typed ?? dropped.text; autosize(); }
   state.queued = null;
   if (pendingFrame?.queuedMsg === dropped) clearPendingFrame();
