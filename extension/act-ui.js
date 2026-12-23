@@ -8,9 +8,19 @@ if (badge) {
     badge.textContent = MODE_INFO[mode].label;
     badge.dataset.mode = mode;
     badge.title = MODE_INFO[mode].hint;
-    badge.setAttribute("aria-label", `AI mode: ${MODE_INFO[mode].label}. ${MODE_INFO[mode].hint}`);
+    badge.setAttribute("aria-label", `AI mode: ${MODE_INFO[mode].label}. ${MODE_INFO[mode].hint} Open permission settings.`);
   };
   show();
+  // openOptionsPage() cannot take the #permissions hash.
+  const open = () => globalThis.chrome?.tabs?.create({ url: chrome.runtime.getURL("options.html#permissions") });
+  badge.setAttribute("role", "button");
+  badge.style.cursor = "pointer";
+  badge.addEventListener("click", open);
+  badge.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter" && e.key !== " ") return;
+    e.preventDefault();
+    open();
+  });
   const storage = globalThis.chrome?.storage?.sync || globalThis.chrome?.storage?.local;
   storage?.get({ agentMode: "guide" }).then((s) => show(s.agentMode), () => {});
   globalThis.chrome?.storage?.onChanged?.addListener((changes) => { if (changes.agentMode) show(changes.agentMode.newValue); });

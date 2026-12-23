@@ -7,37 +7,33 @@
   <link rel="stylesheet" href="options.css">
 </head>
 <body>
+  <nav class="side-menu" aria-label="Settings groups">
+    <ul>
+      <li><a href="#ai-speed">AI and speed</a></li>
+      <li><a href="#permissions">Permissions</a></li>
+      <li><a href="#content">Your content</a></li>
+      <li><a href="#voice-watch">Voice and Watch</a></li>
+      <li><a href="#data">Data and advanced</a></li>
+    </ul>
+  </nav>
   <main class="container">
     <header class="header">
       <h1 class="title">AI Side Panel Settings</h1>
-      <div id="status" class="status-badge" aria-live="polite"></div>
+      <div id="status" class="status-badge" role="status" aria-live="polite"></div>
     </header>
 
-    <form id="settings-form" class="settings-form" novalidate>
-      <section class="settings-section">
-        <h2 class="section-title">Permissions & Privacy</h2>
-        
-        <div class="setting-item setting-checkbox">
-          <input type="checkbox" id="autoAllowReadTools" name="autoAllowReadTools" class="checkbox-input">
-          <div class="setting-content">
-            <label for="autoAllowReadTools" class="setting-label">Allow reading pages, PDFs and shared screens without asking</label>
-            <p class="setting-hint">When enabled, read-only tools won't ask for permission on each query.</p>
-          </div>
-        </div>
+    <div class="search">
+      <label for="settings-search" class="setting-label">Search settings</label>
+      <input type="search" id="settings-search" class="select-input" autocomplete="off">
+      <p id="search-empty" class="setting-hint" role="status"></p>
+    </div>
 
-        <div class="setting-item setting-checkbox">
-          <input type="checkbox" id="pcAccess" name="pcAccess" class="checkbox-input">
-          <div class="setting-content">
-            <label for="pcAccess" class="setting-label">Allow the AI to use files and run commands on this computer (not recommended)</label>
-            <p class="setting-hint">Allows agents with shell/file access to execute local commands outside the browser. ChatGPT follows a change from your next message; other providers follow it in new chats.</p>
-          </div>
-        </div>
-      </section>
-
-      <section class="settings-section">
-        <h2 class="section-title">Performance</h2>
-
-        <div class="setting-item setting-select">
+    <div id="settings-form" class="settings-form">
+        <section class="group" id="ai-speed" aria-labelledby="ai-speed-title">
+          <h2 class="group-title" id="ai-speed-title">AI and speed</h2>
+          <section class="settings-section card">
+            <h3 class="card-title">Performance</h3>
+        <div class="setting setting-item setting-select">
           <div class="setting-content">
             <label for="keepReady" class="setting-label">Keep the AI ready after closing the panel</label>
             <p class="setting-hint">Faster next open vs. memory.</p>
@@ -49,132 +45,21 @@
           </select>
         </div>
 
-        <div class="setting-item setting-checkbox">
+        <div class="setting setting-item setting-checkbox">
           <input type="checkbox" id="focusSections" name="focusSections" class="checkbox-input">
           <div class="setting-content">
             <label for="focusSections" class="setting-label">Send only the asked section of a PDF for narrow questions</label>
             <p class="setting-hint">For questions like "summarize 7.1", only that section goes to the AI, which is faster and uses fewer tokens. The chat says what was sent and offers the whole document.</p>
           </div>
         </div>
-      </section>
+          </section>
+        </section>
 
-      <section class="settings-section">
-        <h2 class="section-title">Watch this tab</h2>
-
-        <div class="setting-item setting-select">
-          <div class="setting-content">
-            <label for="watchInterval" class="setting-label">How often to check a watched tab</label>
-            <p class="setting-hint">Only checks while the panel is open, and the AI is asked only when the page has changed.</p>
-          </div>
-          <select id="watchInterval" name="watchInterval" class="select-input">
-            <option value="30">30 seconds</option>
-            <option value="60">1 minute (default)</option>
-            <option value="120">2 minutes</option>
-            <option value="300">5 minutes</option>
-            <option value="600">10 minutes</option>
-            <option value="1800">30 minutes</option>
-          </select>
-        </div>
-      </section>
-
-      <section class="settings-section">
-        <h2 class="section-title">Voice</h2>
-
-        <div class="setting-item setting-checkbox">
-          <input type="checkbox" id="readAloud" name="readAloud" class="checkbox-input">
-          <div class="setting-content">
-            <label for="readAloud" class="setting-label">Read replies aloud</label>
-            <p class="setting-hint">Automatically read finished assistant replies using your browser's speech synthesis.</p>
-          </div>
-        </div>
-
-        <div class="setting-item setting-select">
-          <div class="setting-content">
-            <label for="voiceURI" class="setting-label">Voice</label>
-            <p class="setting-hint">Local voices run on your device.</p>
-          </div>
-          <select id="voiceURI" name="voiceURI" class="select-input">
-            <option value="">Automatic (prefer local)</option>
-          </select>
-        </div>
-
-        <div class="setting-item setting-select">
-          <div class="setting-content">
-            <label for="voiceRate" class="setting-label">Speaking rate</label>
-            <p class="setting-hint">Playback speed for spoken replies.</p>
-          </div>
-          <select id="voiceRate" name="voiceRate" class="select-input">
-            <option value="0.75">0.75×</option>
-            <option value="0.9">0.9×</option>
-            <option value="1">1× (default)</option>
-            <option value="1.1">1.1×</option>
-            <option value="1.25">1.25×</option>
-            <option value="1.5">1.5×</option>
-            <option value="1.75">1.75×</option>
-            <option value="2">2×</option>
-          </select>
-        </div>
-
-        <div class="setting-item setting-checkbox">
-          <input type="checkbox" id="sendAfterSpeaking" name="sendAfterSpeaking" class="checkbox-input">
-          <div class="setting-content">
-            <label for="sendAfterSpeaking" class="setting-label">Send after speaking</label>
-            <p class="setting-hint">Automatically send your message when push-to-talk finishes. Off by default so you can review it first.</p>
-          </div>
-        </div>
-
-        <div class="setting-item setting-checkbox">
-          <input type="checkbox" id="cloudSpeechConsent" name="cloudSpeechConsent" class="checkbox-input">
-          <div class="setting-content">
-            <label for="cloudSpeechConsent" class="setting-label">Allow cloud speech recognition</label>
-            <p class="setting-hint">When on-device dictation isn't available, Chrome sends audio to Google's speech service.</p>
-          </div>
-        </div>
-      </section>
-
-      <section class="settings-section">
-        <h2 class="section-title">Memory</h2>
-
-        <div class="setting-item setting-checkbox">
-          <input type="checkbox" id="memoryEnabled" name="memoryEnabled" class="checkbox-input">
-          <div class="setting-content">
-            <label for="memoryEnabled" class="setting-label">Remember my preferences and recent tasks across chats</label>
-            <p class="setting-hint">Memory stays on this computer and is sent to the chosen AI with the first message of each new chat.</p>
-          </div>
-        </div>
-      </section>
-
-      <section class="settings-section" aria-labelledby="external-mcp-title">
-        <h2 class="section-title" id="external-mcp-title">External Coding Agents (MCP)</h2>
-
-        <div class="setting-item setting-checkbox">
-          <input type="checkbox" id="externalMcp" name="externalMcp" class="checkbox-input">
-          <div class="setting-content">
-            <label for="externalMcp" class="setting-label">Let coding agents on this computer read your current tab (MCP)</label>
-            <p class="setting-hint">Read-only access to the active tab. Works only while the side panel is open.</p>
-          </div>
-        </div>
-
-        <div class="mcp-setup" id="external-mcp-setup">
-          <div class="mcp-command-group">
-            <span class="mcp-command-label" id="claude-mcp-label">Claude Code</span>
-            <div class="mcp-command-row">
-              <code id="claude-mcp-cmd" class="mcp-command-code" aria-labelledby="claude-mcp-label"></code>
-              <button type="button" id="copy-claude-mcp" class="mcp-copy-btn" aria-label="Copy Claude Code MCP command">Copy</button>
-            </div>
-          </div>
-          <div class="mcp-command-group">
-            <span class="mcp-command-label" id="codex-mcp-label">Codex</span>
-            <div class="mcp-command-row">
-              <code id="codex-mcp-cmd" class="mcp-command-code" aria-labelledby="codex-mcp-label"></code>
-              <button type="button" id="copy-codex-mcp" class="mcp-copy-btn" aria-label="Copy Codex MCP command">Copy</button>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <section class="settings-section" aria-labelledby="mode-title">
-        <h2 class="section-title" id="mode-title">What the AI may do in your tabs</h2>
+        <section class="group" id="permissions" aria-labelledby="permissions-title">
+          <h2 class="group-title" id="permissions-title">Permissions</h2>
+      <section class="settings-section card mode-card" aria-labelledby="mode-title">
+        <h3 class="card-title" id="mode-title">What the AI may do in your tabs</h3>
+        <div class="setting">
         <p class="setting-hint">Applies to tabs you share with the chat. Guide is the default. In Act mode you approve every step, and pressing Esc twice, or clicking in the page yourself, stops the AI.</p>
         <fieldset class="mode-group">
           <legend class="sr-only">AI mode</legend>
@@ -207,17 +92,42 @@
             </div>
           </div>
         </fieldset>
+        </div>
+        <div class="setting">
         <label for="siteAllow" class="setting-label">Only act on these sites</label>
         <p class="setting-hint">One per line. A site includes its subdomains. Leave empty to allow any site.</p>
         <textarea id="siteAllow" class="select-input" rows="3" placeholder="example.com"></textarea>
+        </div>
+        <div class="setting">
         <label for="siteDeny" class="setting-label">Never act on these sites</label>
         <p class="setting-hint">One per line. This wins over the list above. Lines starting with # are notes.</p>
         <textarea id="siteDeny" class="select-input" rows="3" placeholder="mybank.com"></textarea>
+        </div>
       </section>
-    </form>
+          <section class="settings-section card">
+            <h3 class="card-title">Without asking</h3>
+        <div class="setting setting-item setting-checkbox">
+          <input type="checkbox" id="autoAllowReadTools" name="autoAllowReadTools" class="checkbox-input">
+          <div class="setting-content">
+            <label for="autoAllowReadTools" class="setting-label">Allow reading pages, PDFs and shared screens without asking</label>
+            <p class="setting-hint">When enabled, read-only tools won't ask for permission on each query.</p>
+          </div>
+        </div>
 
-    <section class="settings-section skills" aria-labelledby="skills-title">
-      <h2 class="section-title" id="skills-title">Skills</h2>
+        <div class="setting setting-item setting-checkbox">
+          <input type="checkbox" id="pcAccess" name="pcAccess" class="checkbox-input">
+          <div class="setting-content">
+            <label for="pcAccess" class="setting-label">Allow the AI to use files and run commands on this computer (not recommended)</label>
+            <p class="setting-hint">Allows agents with shell/file access to execute local commands outside the browser. ChatGPT follows a change from your next message; other providers follow it in new chats.</p>
+          </div>
+        </div>
+          </section>
+        </section>
+
+        <section class="group" id="content" aria-labelledby="content-title">
+          <h2 class="group-title" id="content-title">Your content</h2>
+    <section class="settings-section card skills" aria-labelledby="skills-title">
+      <h3 class="card-title" id="skills-title">Skills and routines</h3>
       <p class="setting-hint">Saved prompts. Type / in the panel to pick one. Use {selection} to insert text typed before the slash. Routines (steps you saved after the AI acted in a tab) are listed here too.</p>
       <ul id="skills-list" class="skills-list"></ul>
       <form id="skill-form" class="skill-form">
@@ -232,9 +142,9 @@
         <p id="skill-error" class="skill-error" role="alert" hidden></p>
       </form>
     </section>
-
-    <section class="settings-section site-notes" aria-labelledby="site-notes-title">
-      <h2 class="section-title" id="site-notes-title">Site notes</h2>
+          <section id="schedules" class="card" hidden><div id="schedules-root"></div></section>
+    <section class="settings-section card site-notes" aria-labelledby="site-notes-title">
+      <h3 class="card-title" id="site-notes-title">Site notes</h3>
       <p class="setting-hint">Standing instructions for one website, sent only while a matching tab is in the chat. Subdomains match parent hosts (for example, example.edu matches canvas.example.edu).</p>
       <ul id="site-notes-list" class="skills-list"></ul>
       <form id="site-note-form" class="skill-form" novalidate>
@@ -249,11 +159,17 @@
         <p id="site-note-error" class="skill-error" role="alert" hidden></p>
       </form>
     </section>
-
-    <section class="settings-section memory" aria-labelledby="memory-title">
-      <h2 class="section-title" id="memory-title">Saved memory</h2>
-      <p class="setting-hint">Memory stays on this computer and is sent to the chosen AI with the first message of each new chat. Up to 12 preferences and 12 recent tasks (200 characters each).</p>
-      <h3 class="memory-subtitle">Preferences</h3>
+    <section class="settings-section card memory" aria-labelledby="memory-title">
+      <h3 class="card-title" id="memory-title">Memory</h3>
+        <div class="setting-item setting-checkbox">
+          <input type="checkbox" id="memoryEnabled" name="memoryEnabled" class="checkbox-input">
+          <div class="setting-content">
+            <label for="memoryEnabled" class="setting-label">Remember my preferences and recent tasks across chats</label>
+            <p class="setting-hint">Memory stays on this computer and is sent to the chosen AI with the first message of each new chat.</p>
+          </div>
+        </div>
+      <p class="setting-hint">Up to 12 preferences and 12 recent tasks (200 characters each).</p>
+      <h4 class="memory-subtitle">Preferences</h4>
       <ul id="memory-prefs-list" class="skills-list"></ul>
       <form id="memory-pref-form" class="skill-form" novalidate>
         <label for="memory-pref-input" class="setting-label">Add preference</label>
@@ -263,13 +179,131 @@
         </div>
         <p id="memory-error" class="skill-error" role="alert" hidden></p>
       </form>
-      <h3 class="memory-subtitle">Recent tasks</h3>
+      <h4 class="memory-subtitle">Recent tasks</h4>
       <ul id="memory-recent-list" class="skills-list"></ul>
       <div class="memory-clear-row">
         <button type="button" id="memory-clear">Clear all</button>
         <span id="memory-clear-confirm" class="memory-clear-confirm" hidden>Clear all preferences and recent tasks? <button type="button" id="memory-clear-confirm-btn" class="danger-btn">Confirm clear</button> <button type="button" id="memory-clear-cancel">Cancel</button></span>
       </div>
     </section>
+        </section>
+
+        <section class="group" id="voice-watch" aria-labelledby="voice-watch-title">
+          <h2 class="group-title" id="voice-watch-title">Voice and Watch</h2>
+          <section class="settings-section card">
+            <h3 class="card-title">Voice</h3>
+        <div class="setting setting-item setting-checkbox">
+          <input type="checkbox" id="readAloud" name="readAloud" class="checkbox-input">
+          <div class="setting-content">
+            <label for="readAloud" class="setting-label">Read replies aloud</label>
+            <p class="setting-hint">Automatically read finished assistant replies using your browser's speech synthesis.</p>
+          </div>
+        </div>
+
+        <div class="setting setting-item setting-select">
+          <div class="setting-content">
+            <label for="voiceURI" class="setting-label">Voice</label>
+            <p class="setting-hint">Local voices run on your device.</p>
+          </div>
+          <select id="voiceURI" name="voiceURI" class="select-input">
+            <option value="">Automatic (prefer local)</option>
+          </select>
+        </div>
+
+        <div class="setting setting-item setting-select">
+          <div class="setting-content">
+            <label for="voiceRate" class="setting-label">Speaking rate</label>
+            <p class="setting-hint">Playback speed for spoken replies.</p>
+          </div>
+          <select id="voiceRate" name="voiceRate" class="select-input">
+            <option value="0.75">0.75×</option>
+            <option value="0.9">0.9×</option>
+            <option value="1">1× (default)</option>
+            <option value="1.1">1.1×</option>
+            <option value="1.25">1.25×</option>
+            <option value="1.5">1.5×</option>
+            <option value="1.75">1.75×</option>
+            <option value="2">2×</option>
+          </select>
+        </div>
+
+        <div class="setting setting-item setting-checkbox">
+          <input type="checkbox" id="sendAfterSpeaking" name="sendAfterSpeaking" class="checkbox-input">
+          <div class="setting-content">
+            <label for="sendAfterSpeaking" class="setting-label">Send after speaking</label>
+            <p class="setting-hint">Automatically send your message when push-to-talk finishes. Off by default so you can review it first.</p>
+          </div>
+        </div>
+
+        <div class="setting setting-item setting-checkbox">
+          <input type="checkbox" id="cloudSpeechConsent" name="cloudSpeechConsent" class="checkbox-input">
+          <div class="setting-content">
+            <label for="cloudSpeechConsent" class="setting-label">Allow cloud speech recognition</label>
+            <p class="setting-hint">When on-device dictation isn't available, Chrome sends audio to Google's speech service.</p>
+          </div>
+        </div>
+          </section>
+          <section class="settings-section card">
+            <h3 class="card-title">Watch this tab</h3>
+        <div class="setting setting-item setting-select">
+          <div class="setting-content">
+            <label for="watchInterval" class="setting-label">How often to check a watched tab</label>
+            <p class="setting-hint">Only checks while the panel is open, and the AI is asked only when the page has changed.</p>
+          </div>
+          <select id="watchInterval" name="watchInterval" class="select-input">
+            <option value="30">30 seconds</option>
+            <option value="60">1 minute (default)</option>
+            <option value="120">2 minutes</option>
+            <option value="300">5 minutes</option>
+            <option value="600">10 minutes</option>
+            <option value="1800">30 minutes</option>
+          </select>
+        </div>
+          </section>
+        </section>
+
+        <section class="group" id="data" aria-labelledby="data-title">
+          <h2 class="group-title" id="data-title">Data and advanced</h2>
+          <section class="settings-section card">
+            <h3 class="card-title">Chats</h3>
+            <p class="setting-hint">To back up or import chats, open History in the side panel. Back up and Import are there.</p>
+          </section>
+      <section class="settings-section card" aria-labelledby="external-mcp-title">
+        <h3 class="card-title" id="external-mcp-title">External Coding Agents (MCP)</h3>
+
+        <div class="setting-item setting-checkbox">
+          <input type="checkbox" id="externalMcp" name="externalMcp" class="checkbox-input">
+          <div class="setting-content">
+            <label for="externalMcp" class="setting-label">Let coding agents on this computer read your current tab (MCP)</label>
+            <p class="setting-hint">Read-only access to the active tab. Works only while the side panel is open.</p>
+          </div>
+        </div>
+
+        <div class="mcp-setup" id="external-mcp-setup">
+          <div class="mcp-command-group">
+            <span class="mcp-command-label" id="claude-mcp-label">Claude Code</span>
+            <div class="mcp-command-row">
+              <code id="claude-mcp-cmd" class="mcp-command-code" aria-labelledby="claude-mcp-label"></code>
+              <button type="button" id="copy-claude-mcp" class="mcp-copy-btn" aria-label="Copy Claude Code MCP command">Copy</button>
+            </div>
+          </div>
+          <div class="mcp-command-group">
+            <span class="mcp-command-label" id="codex-mcp-label">Codex</span>
+            <div class="mcp-command-row">
+              <code id="codex-mcp-cmd" class="mcp-command-code" aria-labelledby="codex-mcp-label"></code>
+              <button type="button" id="copy-codex-mcp" class="mcp-copy-btn" aria-label="Copy Codex MCP command">Copy</button>
+            </div>
+          </div>
+        </div>
+      </section>
+          <section class="settings-section card helper-card">
+            <h3 class="card-title">Helper status</h3>
+            <p class="setting-hint">The helper is the small program on this computer that runs your AI tools. Checking starts it.</p>
+            <p id="helper-status" class="helper-status" role="status">Not checked yet.</p>
+            <button type="button" id="helper-check">Check</button>
+          </section>
+        </section>
+    </div>
   </main>
   <script type="module" src="options.js"></script>
 </body>
