@@ -7,14 +7,20 @@ const MAX_BYTES = 8 * 1024 * 1024;
 
 const localStore = () => globalThis.chrome?.storage?.local;
 
+// Drops the oldest scheduled answer nobody replied to; only without one, the oldest chat. Never the newest.
+function dropOldest(chats) {
+  const i = chats.findLastIndex((c) => c.scheduled && c.messages.length <= 2);
+  return chats.splice(i > 0 ? i : chats.length - 1, 1)[0];
+}
+
 /** Newest first, at most 200 chats and 8 MB; the newest chat is always kept. Changes and returns the same array. */
 export function pruneChats(chats) {
   chats.sort((a, b) => (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0));
-  if (chats.length > MAX_CHATS) chats.length = MAX_CHATS;
+  while (chats.length > MAX_CHATS) dropOldest(chats);
   let bytes = chats.length > 1 ? new Blob([JSON.stringify(chats)]).size : 0;
   while (chats.length > 1 && bytes > MAX_BYTES) {
     // JSON array entries are separated by one ASCII comma; keep the brackets.
-    bytes -= new Blob([JSON.stringify(chats.pop())]).size + 1;
+    bytes -= new Blob([JSON.stringify(dropOldest(chats))]).size + 1;
   }
   return chats;
 }

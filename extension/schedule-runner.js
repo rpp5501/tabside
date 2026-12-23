@@ -136,7 +136,7 @@ export async function runSchedule(schedule, deps) {
     const updatedAt = Date.now();
     const chat = {
       id: schedule.runs[0].chatId, provider, remoteSessionId, title: `Scheduled: ${name}`,
-      createdAt, updatedAt, docUrl: null,
+      createdAt, updatedAt, docUrl: null, scheduled: true,
       messages: [
         { role: "user", text: prompt, attachments: attachments.map(({ name, kind }) => ({ name, kind })), time: createdAt },
         { role: "assistant", text, time: updatedAt },

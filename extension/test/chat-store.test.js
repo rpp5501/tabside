@@ -56,3 +56,15 @@ test("a chat deleted in one window is not saved back by another, but a pruned on
   await putChat(chat("a", 6), s, null);
   assert.deepEqual(ids(s), ["a", "pruned", "b"]);
 });
+
+test("scheduled answers make room for each other and never push out the user's own chats", async () => {
+  const mine = Array.from({ length: 150 }, (_, i) => chat(`mine${i}`, i + 1));
+  const replied = { ...chat("replied", 500), scheduled: true, messages: Array(4).fill({ role: "user", text: "x" }) };
+  const s = store({ chats: [...mine, replied] });
+  for (let i = 1; i <= 120; i++) await updateChats(add({ ...chat(`run${i}`, 1000 + i), scheduled: true }), s, null);
+  const kept = ids(s);
+  assert.equal(kept.length, 200);
+  assert.equal(kept.filter((id) => id.startsWith("mine")).length, 150);
+  assert.ok(kept.includes("replied"));
+  assert.deepEqual([kept[0], kept.includes("run71"), kept.includes("run72")], ["run120", false, true]);
+});
