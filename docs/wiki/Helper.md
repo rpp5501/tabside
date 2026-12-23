@@ -1,12 +1,12 @@
 # Helper
 
-Verified against `main` @ `e585770`
+Verified against `claude/project-thread-201znr` @ `f075060`
 
 This page covers the Node process that runs the AI adapters: providers, sessions, permissions, idling and its files. How it fills a prompt is on [Documents and context](Documents-and-context.md).
 
 ## Entry points
 
-`dist/helper/src/index.js` has four modes ([index.ts:1-15](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/helper/src/index.ts#L1-L15)):
+`dist/helper/src/index.js` has four modes ([index.ts:1-15](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/index.ts#L1-L15)):
 
 | Argument | Purpose |
 | --- | --- |
@@ -25,55 +25,58 @@ This page covers the Node process that runs the AI adapters: providers, sessions
 | `nvidia` | Step 5 (NIM) | `openai-acp.js` | `NVIDIA_API_KEY` is set |
 | `openrouter` | DeepSeek V4.1 Flash | `openai-acp.js` | `OPENROUTER_API_KEY` is set |
 
-Sources: ([providers.ts:49-76](https://github.com/rpp5501/ai-side-panel/blob/b6e2234df7579c74babcdcfb8bcdf3025da07e2c/helper/src/providers.ts#L49-L76)) ([panel.js:7-13](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/extension/panel.js#L7-L13)). A key can come from the environment or, on Windows, from the user's registry environment ([providers.ts:56-62](https://github.com/rpp5501/ai-side-panel/blob/b6e2234df7579c74babcdcfb8bcdf3025da07e2c/helper/src/providers.ts#L56-L62)).
+Sources: ([providers.ts:49-75](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/providers.ts#L49-L75)) ([panel.js:7-13](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/extension/panel.js#L7-L13)). A key can come from the environment or, on Windows, from the user's registry environment ([providers.ts:56-62](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/providers.ts#L56-L62)).
 
-An adapter gets a short list of operating system variables. The two API providers also get their own key ([providers.ts:164-173](https://github.com/rpp5501/ai-side-panel/blob/aed7b95ea7b1e93b1576d45f9e59c1c11693cba3/helper/src/providers.ts#L164-L173)).
+An adapter gets a short list of operating system variables. The two API providers also get their own key ([providers.ts:175-184](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/providers.ts#L175-L184)).
 
-`openai-acp.js` has no tools. It answers from the text and images in the prompt, and keeps its chats on disk for 30 days ([openai-acp.ts:1-4](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/helper/src/openai-acp.ts#L1-L4)) ([openai-acp.ts:32-49](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/helper/src/openai-acp.ts#L32-L49)).
+`openai-acp.js` has no tools. It answers from the text and images in the prompt, and keeps its chats on disk for 30 days ([openai-acp.ts:1-4](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/openai-acp.ts#L1-L4)) ([openai-acp.ts:32-49](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/openai-acp.ts#L32-L49)).
 
 ## Sessions
 
-- A new session gets an empty temporary folder as its working directory ([helper.ts:668-678](https://github.com/rpp5501/ai-side-panel/blob/b6e2234df7579c74babcdcfb8bcdf3025da07e2c/helper/src/helper.ts#L668-L678)).
-- Reopening a chat uses the adapter's `session/resume`, or `session/load` where resume is missing ([helper.ts:755-757](https://github.com/rpp5501/ai-side-panel/blob/b6e2234df7579c74babcdcfb8bcdf3025da07e2c/helper/src/helper.ts#L755-L757)).
-- A session that never finished a turn is replaced by a new one, because the agent stored nothing ([helper.ts:642-666](https://github.com/rpp5501/ai-side-panel/blob/b6e2234df7579c74babcdcfb8bcdf3025da07e2c/helper/src/helper.ts#L642-L666)).
-- What a chat has already sent is recorded only when a turn ends normally. After Stop or an error, the next question sends the pages again ([helper.ts:1295-1303](https://github.com/rpp5501/ai-side-panel/blob/b6e2234df7579c74babcdcfb8bcdf3025da07e2c/helper/src/helper.ts#L1295-L1303)).
-- If an API provider's saved chat is missing or damaged, the user is told, and the model is told once ([helper.ts:574-589](https://github.com/rpp5501/ai-side-panel/blob/b6e2234df7579c74babcdcfb8bcdf3025da07e2c/helper/src/helper.ts#L574-L589)) ([openai-acp.ts:235-259](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/helper/src/openai-acp.ts#L235-L259)).
-- Closing a chat cancels its running turn first, so an old answer cannot stream into a reopened chat ([helper.ts:810-841](https://github.com/rpp5501/ai-side-panel/blob/b6e2234df7579c74babcdcfb8bcdf3025da07e2c/helper/src/helper.ts#L810-L841)).
+- A new session gets an empty temporary folder as its working directory ([helper.ts:694-706](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/helper.ts#L694-L706)).
+- Reopening a chat uses the adapter's `session/resume`, or `session/load` where resume is missing ([helper.ts:785-787](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/helper.ts#L785-L787)).
+- When a stopped adapter starts again, a chat that never got a message gets a new agent session instead of a resume. So does one whose first turn never finished, if the agent cannot find it ([helper.ts:631-681](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/helper.ts#L631-L681)).
+- What a chat has already sent is recorded only when a turn ends normally. After Stop or an error, the next question sends the pages again ([helper.ts:1336-1344](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/helper.ts#L1336-L1344)).
+- If an API provider's saved chat is missing or damaged, the user is told, and the model is told once ([helper.ts:592-607](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/helper.ts#L592-L607)) ([openai-acp.ts:243-267](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/openai-acp.ts#L243-L267)).
+- The API adapters keep no settings, so after such a restart the helper sets the chat's choices (Reasoning) again ([helper.ts:683-692](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/helper.ts#L683-L692)).
+- Closing a chat cancels its running turn first, so an old answer cannot stream into a reopened chat ([helper.ts:840-871](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/helper.ts#L840-L871)).
 
-All providers get the same answer guide. Adapters that accept a system prompt get it there, Codex gets it as developer instructions, and any other adapter gets it in the first turn ([helper.ts:17-25](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/helper/src/helper.ts#L17-L25)) ([providers.ts:175-178](https://github.com/rpp5501/ai-side-panel/blob/aed7b95ea7b1e93b1576d45f9e59c1c11693cba3/helper/src/providers.ts#L175-L178)).
+All providers get the same answer guide. Adapters that accept a system prompt get it there, Codex gets it as developer instructions, and any other adapter gets it in the first turn ([helper.ts:17-27](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/helper.ts#L17-L27)) ([providers.ts:186-189](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/providers.ts#L186-L189)).
 
 ## Which models are offered
 
-The list comes from the Claude Code or Codex program that the adapter runs, not from this project. When the adapter starts, the helper compares the user's own `claude` or `codex` on `PATH` with the bundled one and runs the newest, if the major version is the same. For Codex it also checks the copy inside the ChatGPT desktop app, which the Microsoft Store updates, and the copy that Codex's background service updates itself ([providers.ts:107-162](https://github.com/rpp5501/ai-side-panel/blob/aed7b95ea7b1e93b1576d45f9e59c1c11693cba3/helper/src/providers.ts#L107-L162)). New models therefore appear once that program updates and the adapter restarts.
+The list comes from the Claude Code or Codex program that the adapter runs, not from this project. When the adapter starts, the helper compares the user's own `claude` or `codex` on `PATH` with the bundled one and runs the newest, if the major version is the same. For Codex it also checks the copy inside the ChatGPT desktop app, which the Microsoft Store updates, and the copy that Codex's background service updates itself ([providers.ts:118-173](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/providers.ts#L118-L173)). New models therefore appear once that program updates and the adapter restarts.
 
-If the user's copy does not start, the helper uses the bundled one until it restarts itself ([acp.ts:116-125](https://github.com/rpp5501/ai-side-panel/blob/b6e2234df7579c74babcdcfb8bcdf3025da07e2c/helper/src/acp.ts#L116-L125)) ([helper.ts:695-703](https://github.com/rpp5501/ai-side-panel/blob/b6e2234df7579c74babcdcfb8bcdf3025da07e2c/helper/src/helper.ts#L695-L703)). A provider override in `config.json` skips all of this.
+If the user's copy does not start, the helper uses the bundled one until it restarts itself ([acp.ts:122-131](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/acp.ts#L122-L131)) ([helper.ts:723-731](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/helper.ts#L723-L731)). A provider override in `config.json` skips all of this.
 
 ## Permissions
 
-The helper answers the adapter's permission requests in this order ([helper.ts:1366-1410](https://github.com/rpp5501/ai-side-panel/blob/b6e2234df7579c74babcdcfb8bcdf3025da07e2c/helper/src/helper.ts#L1366-L1410)):
+The helper answers the adapter's permission requests in this order ([helper.ts:1410-1454](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/helper.ts#L1410-L1454)):
 
 1. With PC access off, anything that is not one of this project's browser tools is rejected.
 2. Reading tools are allowed without asking, unless the user turned that off.
 3. Dry run actions are allowed, because they change nothing. Scrolling is allowed in Act mode.
 4. Other actions in Act mode show an Allow card.
 
-A tool is recognised only by the name the adapter supplies, never by the model's own arguments ([helper.ts:148-158](https://github.com/rpp5501/ai-side-panel/blob/b6e2234df7579c74babcdcfb8bcdf3025da07e2c/helper/src/helper.ts#L148-L158)).
+A tool is recognised only by the name the adapter supplies, never by the model's own arguments ([helper.ts:156-166](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/helper.ts#L156-L166)).
 
 With PC access off, each provider also starts with less:
 
-- **Claude** gets one built-in tool, web search, from an allowlist. A tool that a newer Claude Code adds stays out ([helper.ts:66-73](https://github.com/rpp5501/ai-side-panel/blob/b6e2234df7579c74babcdcfb8bcdf3025da07e2c/helper/src/helper.ts#L66-L73)).
-- **ChatGPT** starts with its shell, plugins and ChatGPT apps off, in a read-only sandbox ([providers.ts:175-188](https://github.com/rpp5501/ai-side-panel/blob/aed7b95ea7b1e93b1576d45f9e59c1c11693cba3/helper/src/providers.ts#L175-L188)). Codex merges the panel's settings with the user's `config.toml`, so each MCP server found there is turned off by name ([providers.ts:98-105](https://github.com/rpp5501/ai-side-panel/blob/b6e2234df7579c74babcdcfb8bcdf3025da07e2c/helper/src/providers.ts#L98-L105)).
+- **Claude** gets one built-in tool, web search, from an allowlist. A tool that a newer Claude Code adds stays out. A scheduled prompt gets none ([helper.ts:81](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/helper.ts#L81)) ([helper.ts:73-80](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/helper.ts#L73-L80)).
+- **ChatGPT** starts with its shell, plugins and ChatGPT apps off, in a read-only sandbox ([providers.ts:186-199](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/providers.ts#L186-L199)). Codex merges the panel's settings with the user's `config.toml`, so each MCP server found there is turned off by name. Servers written as one inline table (`mcp_servers = { … }`) are not found, so they stay on; `codex mcp add` does not write that form ([providers.ts:97-116](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/providers.ts#L97-L116)).
 
-The Options switch wins over `config.json` ([acp.ts:93](https://github.com/rpp5501/ai-side-panel/blob/b6e2234df7579c74babcdcfb8bcdf3025da07e2c/helper/src/acp.ts#L93)). When it changes:
+A scheduled prompt is refused while PC access is on ([helper.ts:701-702](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/helper.ts#L701-L702)).
 
-- **ChatGPT:** its adapter reads these settings only when it starts, so the helper replaces it. Open chats move to the new one with their next message, and a running answer finishes on the old one ([helper.ts:481-500](https://github.com/rpp5501/ai-side-panel/blob/b6e2234df7579c74babcdcfb8bcdf3025da07e2c/helper/src/helper.ts#L481-L500)). Commands Codex runs without asking are not stopped until that answer ends.
+The Options switch wins over `config.json` ([acp.ts:95](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/acp.ts#L95)). When it changes:
+
+- **ChatGPT:** its adapter reads these settings only when it starts, so the helper replaces it. Open chats move to the new one with their next message, and a running answer finishes on the old one ([helper.ts:498-517](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/helper.ts#L498-L517)). Commands Codex runs without asking are not stopped until that answer ends.
 - **Claude and Gemini:** open chats keep the setting they started with.
 
-While access is off, the panel is not offered Codex's Mode, because that is its sandbox setting ([helper.ts:75-82](https://github.com/rpp5501/ai-side-panel/blob/b6e2234df7579c74babcdcfb8bcdf3025da07e2c/helper/src/helper.ts#L75-L82)).
+While access is off, the panel is not offered Codex's Mode, because that is its sandbox setting ([helper.ts:83-90](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/helper.ts#L83-L90)).
 
 ## Loop hints
 
-When a model repeats itself within one turn, the helper adds a hint to the tool result. It never blocks a call ([loop-guard.ts:134-221](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/helper/src/loop-guard.ts#L134-L221)).
+When a model repeats itself within one turn, the helper adds a hint to the tool result. It never blocks a call ([loop-guard.ts:134-221](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/loop-guard.ts#L134-L221)).
 
 | Trigger | Count in one turn |
 | --- | --- |
@@ -89,14 +92,14 @@ Two timers are easy to confuse:
 
 | Timer | Default | Set by | Effect |
 | --- | --- | --- | --- |
-| Adapter idle | 60 s, Gemini 600 s, or the "Keep the AI ready" time if that is longer | Options: 1 minute, 15 minutes, Always. `idleSeconds` in `config.json` wins over it; `0` disables the timer | Stops one adapter and suspends its chats. The next message resumes a chat; one that never got a message starts a new session instead |
-| Helper idle | 1 minute after the last panel closes | Options: 1 minute, 15 minutes, Always | Disconnects the helper ([background.js:72-83](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/extension/background.js#L72-L83)) ([background.js:165-181](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/extension/background.js#L165-L181)) |
+| Adapter idle | 60 s, Gemini 600 s, or the "Keep the AI ready" time if that is longer | Options: 1 minute, 15 minutes, Always. `idleSeconds` in `config.json` wins over it; `0` disables the timer | Stops one adapter and suspends its chats. The next message brings a chat back ([helper.ts:547-572](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/helper.ts#L547-L572)) ([helper.ts:29-30](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/helper.ts#L29-L30)) |
+| Helper idle | 1 minute after the last panel closes, and never during an answer or a scheduled prompt | Options: 1 minute, 15 minutes, Always | Disconnects the helper ([background.js:77-88](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/extension/background.js#L77-L88)) ([background.js:173-189](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/extension/background.js#L173-L189)) |
 
-An adapter that supports neither resume nor load stays up while it has a chat ([helper.ts:533-540](https://github.com/rpp5501/ai-side-panel/blob/b6e2234df7579c74babcdcfb8bcdf3025da07e2c/helper/src/helper.ts#L533-L540)).
+An adapter that supports neither resume nor load stays up while it has a chat ([helper.ts:550-558](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/helper.ts#L550-L558)).
 
 ## Gemini start-up
 
-The Gemini adapter is a one-file program that unpacks about 320 MB on each launch. The helper unpacks it once into a cache and reuses that ([pyi.ts:1-3](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/helper/src/pyi.ts#L1-L3)) ([acp.ts:112-141](https://github.com/rpp5501/ai-side-panel/blob/b6e2234df7579c74babcdcfb8bcdf3025da07e2c/helper/src/acp.ts#L112-L141)). A low-priority process prepares the cache after 1.5 idle seconds and pauses while the helper is busy ([prepare-gemini.ts:20-61](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/helper/src/prepare-gemini.ts#L20-L61)). Timings are in [Gemini startup](../gemini-startup.md).
+The Gemini adapter is a one-file program that unpacks about 320 MB on each launch. The helper unpacks it once into a cache and reuses that ([pyi.ts:1-3](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/pyi.ts#L1-L3)) ([acp.ts:118-147](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/acp.ts#L118-L147)). A low-priority process prepares the cache after 1.5 idle seconds and pauses while the helper is busy ([prepare-gemini.ts:20-61](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/prepare-gemini.ts#L20-L61)). Timings are in [Gemini startup](../gemini-startup.md).
 
 ## Files
 
@@ -105,16 +108,16 @@ Everything is under `%LOCALAPPDATA%\ai-side-panel`:
 | Path | Content |
 | --- | --- |
 | `config.json` | Optional settings, below |
-| `com.aisidepanel.helper.json` | Native host manifest, written by the installer ([install-native-host.ps1:13-30](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/scripts/install-native-host.ps1#L13-L30)) |
-| `docs\` | Converted PDFs ([cache.ts:8-11](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/helper/src/docs/cache.ts#L8-L11)) |
-| `pyi-cache\` | Unpacked Gemini adapter ([pyi.ts:103](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/helper/src/pyi.ts#L103)) |
-| `nim-sessions\` | Chats of the two API providers ([openai-acp.ts:32-38](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/helper/src/openai-acp.ts#L32-L38)) |
-| `external-mcp.json` | Port and token for terminal agents, only while that is on ([external-mcp.ts:18-20](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/helper/src/external-mcp.ts#L18-L20)) |
-| `timing.log` | Latency log with turn traces. Above 1 MB it is renamed to `timing.log.old` at start, replacing the older one |
+| `com.aisidepanel.helper.json` | Native host manifest, written by the installer ([install-native-host.ps1:13-30](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/scripts/install-native-host.ps1#L13-L30)) |
+| `docs\` | Converted PDFs ([cache.ts:8-11](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/docs/cache.ts#L8-L11)) |
+| `pyi-cache\` | Unpacked Gemini adapter ([pyi.ts:103](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/pyi.ts#L103)) |
+| `nim-sessions\` | Chats of the two API providers ([openai-acp.ts:32-38](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/openai-acp.ts#L32-L38)) |
+| `external-mcp.json` | Port and token for terminal agents, only while that is on ([external-mcp.ts:18-20](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/external-mcp.ts#L18-L20)) |
+| `timing.log` | Latency log with turn traces. Above 1 MB it is renamed to `timing.log.old` at start, replacing the older one ([timing.ts:4-12](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/timing.ts#L4-L12)) |
 
 ### config.json
 
-A missing file means defaults. An invalid one is an error ([providers.ts:21-47](https://github.com/rpp5501/ai-side-panel/blob/b6e2234df7579c74babcdcfb8bcdf3025da07e2c/helper/src/providers.ts#L21-L47)).
+A missing file means defaults. An invalid one is an error ([providers.ts:21-47](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/providers.ts#L21-L47)).
 
 | Field | Meaning | Default |
 | --- | --- | --- |

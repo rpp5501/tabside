@@ -8,7 +8,7 @@
     "quality_profile": "showcase",
     "repository": {
       "url": "https://github.com/rpp5501/ai-side-panel",
-      "revision": "e585770dadfd82f840171fff5a0bbc911deecd11"
+      "revision": "f0750606a6f91dfb4acb25cd0a4cf77e243a54ed"
     }
   },
   "participants": [
@@ -20,8 +20,8 @@
       "sources": [
         {
           "path": "extension/panel.js",
-          "line": 3283,
-          "end_line": 3435
+          "line": 3566,
+          "end_line": 3741
         }
       ]
     },
@@ -33,8 +33,8 @@
       "sources": [
         {
           "path": "extension/background.js",
-          "line": 415,
-          "end_line": 438
+          "line": 440,
+          "end_line": 463
         }
       ]
     },
@@ -46,8 +46,8 @@
       "sources": [
         {
           "path": "extension/tools.js",
-          "line": 565,
-          "end_line": 634
+          "line": 564,
+          "end_line": 635
         }
       ]
     },
@@ -59,8 +59,8 @@
       "sources": [
         {
           "path": "helper/src/helper.ts",
-          "line": 890,
-          "end_line": 1320
+          "line": 923,
+          "end_line": 1364
         }
       ]
     },
@@ -72,8 +72,8 @@
       "sources": [
         {
           "path": "helper/src/acp.ts",
-          "line": 140,
-          "end_line": 154
+          "line": 160,
+          "end_line": 174
         }
       ]
     }
@@ -89,12 +89,12 @@
       "citations": [
         {
           "path": "extension/panel.js",
-          "line": 3423,
-          "end_line": 3431
+          "line": 3718,
+          "end_line": 3737
         },
         {
           "path": "extension/panel.js",
-          "line": 3455
+          "line": 3780
         }
       ]
     },
@@ -108,8 +108,8 @@
       "citations": [
         {
           "path": "extension/background.js",
-          "line": 423,
-          "end_line": 433
+          "line": 448,
+          "end_line": 458
         }
       ]
     },
@@ -123,8 +123,8 @@
       "citations": [
         {
           "path": "helper/src/helper.ts",
-          "line": 973,
-          "end_line": 974
+          "line": 1008,
+          "end_line": 1009
         },
         {
           "path": "helper/src/browser-mcp.ts",
@@ -143,11 +143,11 @@
       "citations": [
         {
           "path": "extension/background.js",
-          "line": 324
+          "line": 349
         },
         {
           "path": "extension/tools.js",
-          "line": 589
+          "line": 588
         }
       ]
     },
@@ -161,8 +161,8 @@
       "citations": [
         {
           "path": "extension/tools.js",
-          "line": 596,
-          "end_line": 622
+          "line": 595,
+          "end_line": 623
         }
       ]
     },
@@ -176,7 +176,7 @@
       "citations": [
         {
           "path": "extension/background.js",
-          "line": 325
+          "line": 350
         }
       ]
     },
@@ -190,8 +190,8 @@
       "citations": [
         {
           "path": "helper/src/helper.ts",
-          "line": 1277,
-          "end_line": 1291
+          "line": 1320,
+          "end_line": 1335
         }
       ]
     },
@@ -205,8 +205,8 @@
       "citations": [
         {
           "path": "helper/src/helper.ts",
-          "line": 1336,
-          "end_line": 1350
+          "line": 1380,
+          "end_line": 1394
         }
       ]
     },
@@ -220,8 +220,8 @@
       "citations": [
         {
           "path": "helper/src/helper.ts",
-          "line": 315,
-          "end_line": 326
+          "line": 334,
+          "end_line": 345
         }
       ]
     },
@@ -235,8 +235,8 @@
       "citations": [
         {
           "path": "extension/background.js",
-          "line": 351,
-          "end_line": 356
+          "line": 376,
+          "end_line": 381
         }
       ]
     },
@@ -250,8 +250,8 @@
       "citations": [
         {
           "path": "helper/src/helper.ts",
-          "line": 1291,
-          "end_line": 1300
+          "line": 1335,
+          "end_line": 1344
         }
       ]
     },
@@ -265,7 +265,7 @@
       "citations": [
         {
           "path": "helper/src/helper.ts",
-          "line": 1305
+          "line": 1349
         }
       ]
     },
@@ -279,13 +279,13 @@
       "citations": [
         {
           "path": "extension/background.js",
-          "line": 351,
-          "end_line": 359
+          "line": 376,
+          "end_line": 384
         },
         {
           "path": "extension/panel.js",
-          "line": 1194,
-          "end_line": 1203
+          "line": 1285,
+          "end_line": 1294
         }
       ]
     }
