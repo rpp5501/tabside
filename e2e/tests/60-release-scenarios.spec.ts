@@ -1,8 +1,8 @@
 // Wave 5 release scenarios that a stub can decide (Long-tasks.md, "Release test for the whole task"): the routing and
 // persistence half of each same-chat sequence. Which hotel wins, conflicting PDFs and the study plan need live trials.
-import { test, expect, type Ext, type Panel } from "../fixtures";
+import { test, expect, type Ext, type Panel, savedChats } from "../fixtures";
 
-const savedChat = (panel: Panel) => panel.page.evaluate(async () => (await chrome.storage.local.get("chats")).chats[0]);
+const savedChat = async (panel: Panel) => (await savedChats(panel.page))[0];
 const lastResult = (ext: Ext, tool: string) => {
   const call = ext.nm("tool_call", "out").filter(r => r.msg.tool === tool).at(-1)!;
   return ext.nm("tool_result", "in").find(r => r.msg.callId === call.msg.callId)!.msg;

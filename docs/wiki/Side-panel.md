@@ -6,7 +6,7 @@ This page covers the chat: history, tabs, provider switching and the features ar
 
 ## Chats and history
 
-- Chats are stored in `chrome.storage.local`, at most 200 chats or 8 MB. The oldest are dropped first ([panel.js:333-351](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/extension/panel.js#L333-L351)).
+- Chats are stored in `chrome.storage.local`, one record per chat plus a small index, at most 200 chats or 8 MB. Scheduled answers nobody replied to are dropped first, then the oldest chats. The earlier format (one list) is converted on first use and kept for 14 days, so the previous version still works. After that the previous version shows an empty history, although the chats are still stored: make a backup before going back ([panel.js:333-351](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/extension/panel.js#L333-L351)).
 - Every save reads the stored list first, one window at a time. A failed read or a full store shows a message and leaves the stored chats alone. A chat deleted in one window is not saved back by another.
 - **Back up** in History saves all chats to a file. **Import** reads one.
 - Reopening the panel within 30 minutes of the last activity reopens that chat ([panel.js:334-336](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/extension/panel.js#L334-L336)) ([panel.js:1917-1924](https://github.com/rpp5501/ai-side-panel/blob/aed7b95ea7b1e93b1576d45f9e59c1c11693cba3/extension/panel.js#L1917-L1924)).

@@ -1,5 +1,5 @@
 // Session ownership, abandoned work and independent panels: races missing from the sequential feature tests.
-import { test, expect } from "../fixtures";
+import { test, expect, savedChats } from "../fixtures";
 
 test.describe("overlapping startup", () => {
   test.use({ setup: { flags: { claude: "delay-new=2500" }, config: {}, sync: {}, noHost: false, args: [] } });
@@ -97,7 +97,7 @@ test("separate panels keep their live model choices, context dismissal and messa
   await expect(first.messages).not.toContainText("second independent question");
   await expect(second.messages).not.toContainText("first independent question");
   await expect.poll(async () => {
-    const chats = await ext.sw.evaluate(() => chrome.storage.local.get("chats").then(values => values.chats));
+    const chats = await savedChats(ext.sw);
     return chats.filter((chat: any) => chat.messages.some((message: any) => message.role === "user")).map((chat: any) => chat.title).sort();
   }).toEqual(["first independent question", "second independent question"]);
 });

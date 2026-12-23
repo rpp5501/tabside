@@ -4,7 +4,7 @@
 import { executeTool, getPageText } from "./tools.js";
 import { scheduleStore } from "./schedules.js";
 import { runSchedule, RUN_LIMIT_MS } from "./schedule-runner.js";
-import { readChats } from "./chat-store.js";
+import { chatIds } from "./chat-store.js";
 
 export const HOST_NAME = "com.aisidepanel.helper";
 export const PROTOCOL_VERSION = 1;
@@ -533,7 +533,7 @@ async function armNextRun() {
 async function processSchedules(id, lastRun) {
   if (!id) refreshQueued = false;
   if (needsRecovery) {
-    const saved = new Set((await readChats(chrome.storage.local).catch(() => [])).map(c => c.id));
+    const saved = new Set(await chatIds(chrome.storage.local).catch(() => []));
     if (await schedules.recover(saved)) await chrome.action.setBadgeText({ text: "!" });
     needsRecovery = false;
   }

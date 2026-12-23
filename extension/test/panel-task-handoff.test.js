@@ -468,7 +468,11 @@ async function bootPanel(caseName, savedChat) {
     await flush();
   };
 
-  const readChats = async () => (await localStore.get(["chats"])).chats || [];
+  const readChats = async () => {
+    const keys = ((await localStore.get(["chatIndex"])).chatIndex?.chats || []).map((c) => `savedChat:${c.id}`);
+    const stored = await localStore.get(keys);
+    return keys.map((k) => stored[k]);
+  };
 
   const cleanup = () => {
     winEvents.dispatchEvent({ type: "pagehide" });

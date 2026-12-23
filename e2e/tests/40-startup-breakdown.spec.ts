@@ -6,7 +6,7 @@
 // hover/focus prewarming of switch targets, synthetic delays, or production changes.
 // Ext.openPanel opens panel.html in a background tab: includes the real helper +
 // stub IPC, excludes Chrome's toolbar/side-panel animation and real vendor latency.
-import { test, expect, metric, PROVIDER_LABEL, type Ext, type Panel, type ProviderId } from "../fixtures";
+import { test, expect, metric, PROVIDER_LABEL, type Ext, type Panel, type ProviderId, savedChats } from "../fixtures";
 
 const PROVIDERS: ProviderId[] = ["claude", "codex", "gemini", "nvidia", "openrouter"];
 const SAMPLES = 3;
@@ -197,11 +197,10 @@ test.describe("bounded startup/provider switch benchmark: local UI overhead with
         const seed = `startup history seed ${source} ${target} ${sample}`;
         await panel.ask(seed);
         expect(await panel.answer(DEADLINE)).toContain(seed);
-        await ext.until("seed chat persisted before close", () => panel.page.evaluate(async text => {
-          const id = localStorage.getItem("openChat");
-          const { chats } = await (globalThis as any).chrome.storage.local.get("chats");
-          return Boolean(chats?.some((chat: any) => chat.id === id && chat.messages?.some((m: any) => m.role === "assistant" && m.text?.includes(text))));
-        }, seed), DEADLINE);
+        await ext.until("seed chat persisted before close", async () => {
+          const id = await panel.page.evaluate(() => localStorage.getItem("openChat"));
+          return (await savedChats(panel.page)).some(chat => chat.id === id && chat.messages?.some((m: any) => m.role === "assistant" && m.text?.includes(seed)));
+        }, DEADLINE);
         const original = ext.nm("session_started", "out")[0].msg;
         const closeBaseline = ext.nm().length;
         await panel.page.close(); // pagehide sends close_session; closure is untimed

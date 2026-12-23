@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 import vm from "node:vm";
 import { scheduleStore } from "../schedules.js";
 import { runSchedule, RUN_LIMIT_MS } from "../schedule-runner.js";
-import { readChats } from "../chat-store.js";
+import { chatIds } from "../chat-store.js";
 
 const source = (await readFile(new URL("../background.js", import.meta.url), "utf8"))
   .replace(/^import .*$/gm, "")
@@ -42,7 +42,7 @@ function harness({ settings = {}, getSettings, executeTool = async () => ({ text
   };
   vm.runInNewContext(source, {
     chrome, console,
-    executeTool, getPageText: executeTool, runSchedule, RUN_LIMIT_MS, readChats,
+    executeTool, getPageText: executeTool, runSchedule, RUN_LIMIT_MS, chatIds,
     scheduleStore: storage => scheduleStore(storage, { request: (_, fn) => fn() }),
     setTimeout: (fn, ms) => { timers.set(++timerId, { fn, ms }); return timerId; },
     clearTimeout: id => timers.delete(id),
@@ -533,9 +533,9 @@ test("duplicate alarms run once, scheduled traffic is private, all tools and app
   assert.equal(h.requests("new_session").length, 1);
   assert.equal(data.schedules[0].runs.length, 1);
   assert.equal(h.alarms.get(name).when, data.schedules[0].nextRun);
-  assert.equal(data.schedules[0].runs[0].chatId, data.chats[0].id);
+  assert.equal(data.schedules[0].runs[0].chatId, data.chatIndex.chats[0].id);
   assert.deepEqual(h.badges, ["1"]);
-  assert.deepEqual(data.scheduleNotice, { name: "News", chatId: data.chats[0].id, ok: true, error: "", more: 0 });
+  assert.deepEqual(data.scheduleNotice, { name: "News", chatId: data.chatIndex.chats[0].id, ok: true, error: "", more: 0 });
   assert.equal(h.timers.size, 0);
   await h.complete(h.requests("close_session")[0]);
   assert.equal(h.timers.size, 1);

@@ -63,6 +63,13 @@ export async function knownBug(id: string, check: () => unknown | Promise<unknow
   try { await check(); console.log(`[known-bug] ${id}: NOT reproduced (fixed?)`); }
   catch (e) { test.info().annotations.push({ type: "known-bug", description: id }); console.log(`[known-bug] ${id}: reproduced - ${String((e as Error).message).split("\n").find(l => l.trim() && !l.includes("expect(")) ?? ""}`); throw e; }
 }
+/** The saved chats, newest first, as the extension stores them; call with the service worker or an extension page. */
+export const savedChats = (target: Page | Worker): Promise<any[]> => target.evaluate(async () => {
+  const { chatIndex } = await (globalThis as any).chrome.storage.local.get("chatIndex");
+  const keys: string[] = (chatIndex?.chats ?? []).map((c: any) => `savedChat:${c.id}`);
+  const stored = await (globalThis as any).chrome.storage.local.get(keys);
+  return keys.map(key => stored[key]).filter(Boolean);
+});
 export const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
 export function pidAlive(pid: number) { try { process.kill(pid, 0); return WINDOWS || !readFileSync(`/proc/${pid}/status`, "utf8").includes("State:\tZ"); } catch { return false; } }
 export function rssMb(pid: number): number | undefined {
@@ -292,6 +299,7 @@ export class Panel {
   async history(): Promise<string[]> {
     await this.page.locator("#history-btn").click();
     await expect(this.page.locator("#history-view")).toBeVisible();
+    await expect(this.page.locator("#history-list li").first()).toBeVisible(); // the list is filled after the view shows
     return this.page.locator("#history-list .history-item-title").allInnerTexts();
   }
 }

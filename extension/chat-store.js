@@ -1,36 +1,39 @@
-// Saved chats: one list in chrome.storage.local under "chats". Every writer (panels, scheduled prompts) goes through
-// updateChats, so two windows cannot overwrite each other and a failed read can never be saved back as an empty history.
+// Saved chats in chrome.storage.local: one record per chat under "savedChat:<id>" and a small "chatIndex". Every access
+// (panels, scheduled prompts) takes one lock, so two windows cannot overwrite each other and a failed read can never be
+// saved back as an empty history. "chats" is the previous layout (one array): see load().
 
 export const CHATS_KEY = "chats";
+export const INDEX_KEY = "chatIndex";
+export const RECORD_PREFIX = "savedChat:";
 export const MAX_CHATS = 200;
 const MAX_BYTES = 8 * 1024 * 1024;
+const KEEP_COPY_MS = 14 * 24 * 60 * 60_000;
 
 const localStore = () => globalThis.chrome?.storage?.local;
+const keyOf = (id) => RECORD_PREFIX + id;
+const sizeOf = (value) => new Blob([JSON.stringify(value)]).size;
+const timeOf = (chat) => chat.updatedAt || chat.createdAt || 0;
+const newestFirst = (a, b) => b.updatedAt - a.updatedAt;
+const isChat = (chat) => !!chat && typeof chat === "object" && typeof chat.id === "string";
 
-// Drops the oldest scheduled answer nobody replied to; only without one, the oldest chat. Never the newest.
-function dropOldest(chats) {
-  const i = chats.findLastIndex((c) => c.scheduled && c.messages.length <= 2);
-  return chats.splice(i > 0 ? i : chats.length - 1, 1)[0];
-}
+/** What the index keeps of a chat: enough to order and prune without reading it. */
+export const entryOf = (chat) => ({ id: chat.id, updatedAt: timeOf(chat), bytes: sizeOf(chat), disposable: !!(chat.scheduled && chat.messages?.length <= 2) });
 
-/** Newest first, at most 200 chats and 8 MB; the newest chat is always kept. Changes and returns the same array. */
-export function pruneChats(chats) {
-  chats.sort((a, b) => (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0));
-  while (chats.length > MAX_CHATS) dropOldest(chats);
-  let bytes = chats.length > 1 ? new Blob([JSON.stringify(chats)]).size : 0;
-  while (chats.length > 1 && bytes > MAX_BYTES) {
-    // JSON array entries are separated by one ASCII comma; keep the brackets.
-    bytes -= new Blob([JSON.stringify(dropOldest(chats))]).size + 1;
+/**
+ * Newest first, at most 200 chats and 8 MB (as one JSON array); the newest is always kept. The oldest scheduled answer
+ * nobody replied to goes first; only without one, the oldest chat. Changes `entries` and returns the dropped ones.
+ */
+export function pruneEntries(entries) {
+  entries.sort(newestFirst);
+  const dropped = [];
+  let bytes = entries.reduce((sum, e) => sum + e.bytes + 1, 1); // commas and brackets
+  while (entries.length > 1 && (entries.length > MAX_CHATS || bytes > MAX_BYTES)) {
+    const i = entries.findLastIndex((e) => e.disposable);
+    const [gone] = entries.splice(i > 0 ? i : entries.length - 1, 1);
+    bytes -= gone.bytes + 1;
+    dropped.push(gone);
   }
-  return chats;
-}
-
-/** The saved chats, [] when there are none yet. Throws when they cannot be read: that is not the same as having none. */
-export async function readChats(storage = localStore()) {
-  const chats = (await storage.get([CHATS_KEY]))?.[CHATS_KEY];
-  if (chats === undefined) return [];
-  if (!Array.isArray(chats)) throw new Error("The saved chats are not readable.");
-  return chats;
+  return dropped;
 }
 
 let queue = Promise.resolve(); // for a context without navigator.locks (tests): orders the writes of this page only
@@ -41,32 +44,159 @@ export const locked = (name, run, locks = globalThis.navigator?.locks) => {
   return result;
 };
 
-/**
- * Reads the chats, lets change(chats) edit the array or return a new one, prunes and saves. One caller at a time across
- * all extension pages. Returns the saved list. Throws when reading or saving fails; what was stored then stays as it was.
- */
-export function updateChats(change, storage = localStore(), locks = globalThis.navigator?.locks) {
-  return locked("aisp-chats", async () => {
-    const chats = await readChats(storage);
-    const next = pruneChats((await change(chats)) ?? chats);
-    await storage.set({ [CHATS_KEY]: next });
-    return next;
-  }, locks);
+async function readArray(storage) {
+  const chats = (await storage.get([CHATS_KEY]))?.[CHATS_KEY];
+  if (chats === undefined) return [];
+  if (!Array.isArray(chats)) throw new Error("The saved chats are not readable.");
+  return chats;
 }
+
+/** 0 when there is no "chats" array. */
+async function arraySize(storage) {
+  if (storage.getBytesInUse) return storage.getBytesInUse(CHATS_KEY);
+  const chats = (await storage.get([CHATS_KEY]))?.[CHATS_KEY];
+  return chats === undefined ? 0 : sizeOf(chats);
+}
+
+// Takes what only the array has, or has newer. Never removes. False when it holds something that is not a chat.
+function merge(index, records, chats) {
+  const at = new Map(index.chats.map((e, i) => [e.id, i]));
+  let all = true;
+  for (const chat of chats) {
+    if (!isChat(chat)) { all = false; continue; }
+    const i = at.get(chat.id);
+    if (i !== undefined && timeOf(chat) <= index.chats[i].updatedAt) continue;
+    if (i === undefined) at.set(chat.id, index.chats.push(entryOf(chat)) - 1);
+    else index.chats[i] = entryOf(chat);
+    records[keyOf(chat.id)] = chat;
+  }
+  return all;
+}
+
+const isIndex = (index) => index?.version === 1 && Array.isArray(index.chats) && typeof index.legacyBytes === "number"
+  && index.chats.every((e) => typeof e?.id === "string" && typeof e.bytes === "number");
+
+/**
+ * The index; call only while holding the lock. The "chats" array is copied into records and stays as a copy for going back
+ * to the old version, which reads and writes only that: a changed size means it did, and is merged in. A lost index is
+ * rebuilt from the records.
+ */
+async function load(storage) {
+  let index = (await storage.get([INDEX_KEY]))?.[INDEX_KEY];
+  const lost = !isIndex(index);
+  if (lost) {
+    const records = Object.entries(await storage.get(null)).filter(([key, chat]) => isChat(chat) && key === keyOf(chat.id));
+    index = { version: 1, chats: records.map(([, chat]) => entryOf(chat)) };
+  }
+  const size = await arraySize(storage);
+  if (!lost && size === index.legacyBytes) return index;
+  const records = {};
+  if (size) merge(index, records, await readArray(storage));
+  index.chats.sort(newestFirst);
+  index.legacyBytes = size;
+  index.legacyAt = size ? Date.now() : undefined;
+  await storage.set({ ...records, [INDEX_KEY]: index });
+  return index;
+}
+
+const withIndex = (run, storage, locks) => locked("aisp-chats", async () => run(await load(storage)), locks);
+
+/**
+ * Lets edit(index, records) add to both, prunes, and saves them in one write. Pruned records and an expired "chats" copy
+ * go only after that write succeeded. Returns the saved index; throws, leaving what was stored, when anything fails.
+ */
+const write = (edit, storage, locks) => withIndex(async (index) => {
+  const records = {};
+  let expired = false;
+  if (index.legacyAt && Date.now() - index.legacyAt > KEEP_COPY_MS) {
+    // One last look: the old version can change the array without changing its size.
+    expired = merge(index, records, await readArray(storage));
+    index.legacyAt = expired ? undefined : Date.now();
+    if (expired) index.legacyBytes = 0;
+  }
+  await edit(index, records);
+  const gone = pruneEntries(index.chats).map((e) => keyOf(e.id));
+  for (const key of gone) delete records[key];
+  await storage.set({ ...records, [INDEX_KEY]: index });
+  if (expired) gone.push(CHATS_KEY);
+  if (gone.length) await storage.remove(gone).catch(() => {}); // the chat is saved; a leftover is harmless
+  return index;
+}, storage, locks);
+
+function put(index, records, chat) {
+  const i = index.chats.findIndex((e) => e.id === chat.id);
+  if (i < 0) index.chats.unshift(entryOf(chat));
+  else index.chats[i] = entryOf(chat);
+  records[keyOf(chat.id)] = chat;
+}
+
+async function readRecords(storage, ids) {
+  const stored = await storage.get(ids.map(keyOf));
+  return ids.map((id) => stored[keyOf(id)]).filter((chat) => {
+    if (chat !== undefined && !isChat(chat)) throw new Error("The saved chats are not readable.");
+    return chat !== undefined;
+  });
+}
+
+/** The saved chats, newest first, [] when there are none yet. Throws when they cannot be read: that is not the same. */
+export const readChats = (storage = localStore(), locks) =>
+  withIndex((index) => readRecords(storage, index.chats.map((e) => e.id)), storage, locks);
+
+export const readChat = (id, storage = localStore(), locks) =>
+  withIndex(async (index) => index.chats.some((e) => e.id === id) ? (await readRecords(storage, [id]))[0] : undefined, storage, locks);
+
+export const chatIds = (storage = localStore(), locks) => withIndex((index) => index.chats.map((e) => e.id), storage, locks);
 
 // Ids of deleted chats, so another window that still has one open does not save it back. A pruned chat is not in here.
 const DELETED_KEY = "deletedChats";
 const readDeleted = async (storage) => (await storage.get([DELETED_KEY]))?.[DELETED_KEY] ?? [];
 
 /** Saves one chat. Throws an error named ChatDeletedError, saving nothing, when any window deleted it. */
-export const putChat = (chat, storage = localStore(), locks) => updateChats(async (chats) => {
-  const idx = chats.findIndex((c) => c.id === chat.id);
-  if (idx >= 0) { chats[idx] = chat; return; }
-  if ((await readDeleted(storage)).includes(chat.id)) throw Object.assign(new Error("This chat was deleted."), { name: "ChatDeletedError" });
-  chats.unshift(chat);
+export const putChat = (chat, storage = localStore(), locks) => write(async (index, records) => {
+  if (!index.chats.some((e) => e.id === chat.id) && (await readDeleted(storage)).includes(chat.id)) {
+    throw Object.assign(new Error("This chat was deleted."), { name: "ChatDeletedError" });
+  }
+  put(index, records, chat);
 }, storage, locks);
 
-export const removeChat = (id, storage = localStore(), locks) => updateChats(async (chats) => {
+/** Adds the chats whose id is not saved yet and returns the ids kept. check() may throw, under the lock, to stop it. */
+export async function addChats(list, storage = localStore(), locks, check) {
+  const added = [];
+  const index = await write((index, records) => {
+    check?.();
+    const have = new Set(index.chats.map((e) => e.id));
+    for (const chat of list) {
+      if (have.has(chat.id)) continue;
+      have.add(chat.id);
+      added.push(chat.id);
+      index.chats.push(entryOf(chat));
+      records[keyOf(chat.id)] = chat;
+    }
+  }, storage, locks);
+  const kept = new Set(index.chats.map((e) => e.id));
+  return added.filter((id) => kept.has(id));
+}
+
+/** Lets change(chat) edit one saved chat and saves it. Returns it, or undefined when there is none. */
+export async function patchChat(id, change, storage = localStore(), locks) {
+  let chat;
+  await write(async (index, records) => {
+    if (!index.chats.some((e) => e.id === id)) return;
+    chat = records[keyOf(id)] ?? (await readRecords(storage, [id]))[0];
+    if (!chat) return;
+    change(chat);
+    put(index, records, chat);
+  }, storage, locks);
+  return chat;
+}
+
+export const removeChat = (id, storage = localStore(), locks) => withIndex(async (index) => {
   await storage.set({ [DELETED_KEY]: [id, ...(await readDeleted(storage)).filter((d) => d !== id)].slice(0, MAX_CHATS) });
-  return chats.filter((c) => c.id !== id);
+  if (index.legacyAt) { // a deleted chat must not stay on disk in the old array either
+    await storage.set({ [CHATS_KEY]: (await readArray(storage)).filter((c) => c?.id !== id) });
+    index.legacyBytes = await arraySize(storage);
+  }
+  index.chats = index.chats.filter((e) => e.id !== id);
+  await storage.set({ [INDEX_KEY]: index });
+  await storage.remove([keyOf(id)]);
 }, storage, locks);

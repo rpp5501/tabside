@@ -1,5 +1,5 @@
 // Feature 8: attachments - text, image, PDF (and the limits).
-import { test, expect, samplePdfBytes, metric, bigFile } from "../fixtures";
+import { test, expect, samplePdfBytes, metric, bigFile, savedChats } from "../fixtures";
 import { crc32, deflateSync } from "node:zlib";
 import { randomBytes } from "node:crypto";
 
@@ -21,7 +21,7 @@ test("a text file is sent as an embedded text resource and shown on the message"
   await expect(panel.user.last().locator(".msg-file-pill")).toContainText("notes.txt");
   await expect(panel.page.locator("#attachment-chips")).toBeHidden(); // cleared after sending
   // Attachments are stored in the history entry by name only, never as content.
-  const chats = await ext.sw.evaluate(async () => (await chrome.storage.local.get("chats")).chats);
+  const chats = await savedChats(ext.sw);
   expect(chats[0].messages[0].attachments).toEqual([{ name: "notes.txt", kind: "file" }]);
 });
 

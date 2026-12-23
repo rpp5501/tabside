@@ -12,7 +12,7 @@ import { createRoutinesUi } from "../panel-routines.js";
 import * as taskState from "../task-state.js";
 import { VIEW_REUSE_NOTE, imageDigest, createViewReuse } from "../view-reuse.js";
 import { isUiHelpQuestion } from "../ui-help.js";
-import { CHATS_KEY, readChats, updateChats } from "../chat-store.js";
+import { addChats, patchChat, putChat, readChat, readChats, removeChat } from "../chat-store.js";
 await mathReady;
 
 const source = (await readFile(new URL("../panel.js", import.meta.url), "utf8")).replace(/^import .*$/gm, "");
@@ -35,7 +35,7 @@ async function panel(extra = {}) {
       storage: { local: { get: async () => saved, set: async values => Object.assign(saved, values) } },
     },
     document, console, renderMarkdown, safeUrl, mathReady, createVoiceController, tabShowsVisualMedia: async () => false, URLSearchParams, Blob,
-    CHATS_KEY, readChats, updateChats, structuredClone, localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+    addChats, patchChat, putChat, readChat, readChats, removeChat, structuredClone, localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
     frameDiff, FRAME_DIFF_THRESHOLD, FRAME_THUMB_WIDTH, FRAME_THUMB_HEIGHT, describeOutgoing, fileKinds, readingLabel, tabTexts,
     hostFromUrl: () => "", readSiteNotes: async () => [], matchingSiteNotesForTabs: () => [], formatSiteNotesPromptPrefix: () => "",
     isMemoryEnabled: async () => false, readMemory: async () => ({}), addRecentTask: async () => {}, formatMemoryBlock: () => "",

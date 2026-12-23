@@ -17,10 +17,13 @@ import { CARRY_CHARS, buildTaskHandoff } from "../task-handoff.js";
 import * as taskState from "../task-state.js";
 import { VIEW_REUSE_NOTE, imageDigest, createViewReuse } from "../view-reuse.js";
 import { isUiHelpQuestion } from "../ui-help.js";
-import { CHATS_KEY, putChat, readChats, removeChat, updateChats } from "../chat-store.js";
+import { addChats, patchChat, putChat, readChat, readChats, removeChat } from "../chat-store.js";
 await mathReady;
 
 const source = (await readFile(new URL("../panel.js", import.meta.url), "utf8")).replace(/^import .*$/gm, "");
+const isChatKey = key => /^(chats$|chatIndex$|savedChat:|deletedChats$)/.test(key);
+/** The saved chats in the store's layout, newest first. */
+const chatsOf = saved => (saved.chatIndex?.chats ?? []).map(entry => saved[`savedChat:${entry.id}`]);
 async function harness({ session, saved = {}, sync, get, set, render = renderMarkdown, post, query, tabs = [], scripting, dom, protocol = "https:", tools, local = {} } = {}) {
   const document = createDocument();
   globalThis.document = document;
@@ -67,7 +70,10 @@ async function harness({ session, saved = {}, sync, get, set, render = renderMar
       } } : {}),
       ...(syncStorage ? { sync: syncStorage } : {}),
       local: {
+        getBytesInUse: async key => key in saved ? JSON.stringify(saved[key]).length : 0,
+        remove: async keys => { for (const key of keys) delete saved[key]; },
         get: async keys => {
+          if (keys === null) return structuredClone(get ? await get(keys) : saved);
           if (keys[0] === "lastProvider") return { lastProvider: saved.lastProvider }; // panel startup; not a settings read
           if (keys[0] === "controlsCollapsed") return {}; // panel startup (collapsed header); not a settings read
           if (keys[0] === "panelZoom") return {}; // panel startup (saved zoom); not a settings read
@@ -75,20 +81,20 @@ async function harness({ session, saved = {}, sync, get, set, render = renderMar
           if (keys[0] === "scheduleNotice") return { scheduleNotice: saved.scheduleNotice }; // panel startup; not a settings read
           reads.push(keys);
           const values = get ? await get(keys) : saved;
-          return keys[0] === CHATS_KEY ? structuredClone(values) : values;
+          return isChatKey(keys[0]) ? structuredClone(values) : values;
         },
         remove: async key => { delete saved[key]; },
         set: async values => {
           writes.push(values);
           if (set) await set(values);
-          Object.assign(saved, CHATS_KEY in values ? structuredClone(values) : values);
+          Object.assign(saved, Object.keys(values).some(isChatKey) ? structuredClone(values) : values);
         },
       },
     },
   };
   const api = await vm.runInNewContext(`(async () => { ${source}\nreturn { state, onMessage, appendDelta, renderDirty, turnDone, newChat, openChat, forkChat, prewarm, flushQueued, handleDocumentReady, importChats, saveCurrentChat, renameChat, deleteChat, renderHistoryList, restoreOrNew, tabActivated, saveConfigs, getSavedConfigs, setRunning, transcript, chatMarkdown, submit, flushConfig: () => configQueue, watchPdf, setSharingScreenActive, setLocalVideo: (v) => { localVideo = v; }, frameGate: () => lastFrameThumb, refreshSiteNotes, renderChips, routinesUi }; })()`, {
     chrome, document, console, renderMarkdown: render, tableRows, toCsv, toIcs, safeUrl, mathReady, createVoiceController, createExternalReadNotice, tabShowsVisualMedia: async () => false, URL: TestURL, URLSearchParams, Blob,
-    putChat, readChats, removeChat, updateChats, structuredClone,
+    addChats, patchChat, putChat, readChat, readChats, removeChat, structuredClone,
     localStorage: { getItem: (key) => local[key] ?? null, setItem: (key, value) => { local[key] = value; }, removeItem: (key) => { delete local[key]; } },
     crypto: { randomUUID },
     FileReader: class {
@@ -589,7 +595,7 @@ test("usage follows the active session and offers a same-provider handoff while 
   assert.equal(meter.hidden, true);
   assert.equal(offer.hidden, true);
   assert.equal(h.sent.some(m => m.type === "prompt"), false);
-  assert.ok(h.saved.chats.some(chat => chat.id === old.id && chat.messages.length === 2));
+  assert.ok(chatsOf(h.saved).some(chat => chat.id === old.id && chat.messages.length === 2));
   await h.openChat(old);
   h.onMessage(started("s2", "claude"));
   assert.equal(offer.hidden, true);
@@ -627,7 +633,7 @@ test("switching keeps the chat and its History entry; the next session gets the 
   assert.equal(h.document.getElementById("settings").hidden, true); // Claude's model menu is gone
   assert.deepEqual(plain(h.writes.find(w => "lastProvider" in w)), { lastProvider: "gemini" });
   await new Promise(r => setTimeout(r, 0));
-  assert.deepEqual(plain(h.saved.chats.map(c => [c.id, c.provider, c.remoteSessionId])), [["c1", "gemini", null]]); // reopening finds it under Gemini
+  assert.deepEqual(plain(chatsOf(h.saved).map(c => [c.id, c.provider, c.remoteSessionId])), [["c1", "gemini", null]]); // reopening finds it under Gemini
 
   h.onMessage(started("s2", "gemini"));
   assert.equal(chat.remoteSessionId, "remote-s2");
@@ -845,7 +851,7 @@ test("a full store warns once until a save succeeds", async () => {
   assert.equal(banner.hidden, true);
   full = false;
   await h.saveCurrentChat();
-  assert.deepEqual(h.saved.chats, [h.state.currentChat]);
+  assert.deepEqual(chatsOf(h.saved), [h.state.currentChat]);
   full = true;
   await h.saveCurrentChat();
   assert.equal(banner.hidden, false);
@@ -863,10 +869,10 @@ test("a save keeps its original chat and messages if the user switches chats dur
   h.state.currentChat = historyChat("next", 2);
   release.resolve();
   await saving;
-  assert.deepEqual(saved.chats, [historyChat("original", 1)]);
+  assert.deepEqual(chatsOf(saved), [historyChat("original", 1)]);
   assert.equal(local.openChat, undefined);
   await h.saveCurrentChat();
-  assert.deepEqual(saved.chats, [historyChat("next", 2), historyChat("original", 1)]);
+  assert.deepEqual(chatsOf(saved), [historyChat("next", 2), historyChat("original", 1)]);
   assert.equal(local.openChat, "next");
 });
 
@@ -875,16 +881,16 @@ for (const action of ["rename", "delete", "import"]) {
     const writing = Promise.withResolvers(), release = Promise.withResolvers();
     const saved = { chats: [historyChat("target", 1)] };
     const h = await harness({ saved, set: async (values) => {
-      if (values.chats?.some((c) => c.id === "other-window") && !saved.chats.some((c) => c.id === "other-window")) {
+      if (values["savedChat:target"]?.messages[0].text === "another window's edit" && saved["savedChat:target"].messages[0].text !== "another window's edit") {
         writing.resolve();
         await release.promise;
       }
     } });
     const otherChat = historyChat("other-window", 2);
-    const other = updateChats((chats) => {
-      chats[0].messages[0].text = "another window's edit";
-      chats.push(otherChat);
-    }, h.chrome.storage.local);
+    const other = Promise.all([
+      patchChat("target", (c) => { c.messages[0].text = "another window's edit"; }, h.chrome.storage.local),
+      putChat(otherChat, h.chrome.storage.local),
+    ]);
     await writing.promise;
     const change = {
       rename: () => h.renameChat("target", "New title"),
@@ -894,7 +900,7 @@ for (const action of ["rename", "delete", "import"]) {
     await new Promise((resolve) => setImmediate(resolve));
     release.resolve();
     await Promise.all([other, change]);
-    const byId = Object.fromEntries(saved.chats.map((c) => [c.id, c]));
+    const byId = Object.fromEntries(chatsOf(saved).map((c) => [c.id, c]));
     assert.deepEqual(byId["other-window"], otherChat);
     if (action === "delete") {
       assert.equal(byId.target, undefined);
@@ -921,7 +927,7 @@ test("deleting the open chat wins over an in-flight save and a save queued durin
   const lateSave = h.saveCurrentChat();
   release.resolve();
   await Promise.all([saving, deleting, lateSave]);
-  assert.deepEqual(saved.chats, [historyChat("keep", 1)]);
+  assert.deepEqual(chatsOf(saved), [historyChat("keep", 1)]);
   assert.notEqual(h.state.currentChat.id, "delete");
 });
 
@@ -975,9 +981,9 @@ test("Back up downloads every saved chat in a file Import can restore", async ()
   assert.equal(h.document.getElementById("history-note").textContent, "Backed up 2 chats.");
   const restored = await harness();
   await restored.importChats(blob);
-  assert.deepEqual(restored.saved.chats, chats);
+  assert.deepEqual(chatsOf(restored.saved), chats);
   assert.equal(restored.document.getElementById("history-note").textContent, "Imported 2 of 2 chats.");
-  h.saved.chats = [];
+  h.saved.chatIndex.chats = [];
   await h.document.getElementById("history-backup").onclick();
   assert.equal(h.downloads.length, 1);
   assert.match(h.document.getElementById("history-note").textContent, /no chats to back up/i);
@@ -992,12 +998,13 @@ test("import reports a failed write and counts only new chats that survive pruni
   const note = h.document.getElementById("history-note");
   await h.importChats(file);
   assert.equal(saved.chats, chats);
+  assert.equal(saved.chatIndex, undefined);
   assert.match(note.textContent, /could not import.*no chats changed/i);
   fail = false;
   await h.importChats(file);
-  assert.equal(saved.chats.length, 200);
-  assert.equal(saved.chats.filter(c => c.id === "recent").length, 1);
-  assert.equal(saved.chats.some(c => c.id === "too old"), false);
+  assert.equal(chatsOf(saved).length, 200);
+  assert.equal(chatsOf(saved).filter(c => c.id === "recent").length, 1);
+  assert.equal(chatsOf(saved).some(c => c.id === "too old"), false);
   assert.equal(note.textContent, "Imported 1 of 3 chats.");
 });
 
@@ -1010,7 +1017,7 @@ test("importing chats adds new ones, keeps existing ones, and skips anything tha
     { id: "c", provider: "nobody", messages: [] },
     { id: "d", provider: "claude", messages: [{ role: "system", text: "x" }] },
   ]) });
-  const byId = Object.fromEntries(saved.chats.map(c => [c.id, c]));
+  const byId = Object.fromEntries(chatsOf(saved).map(c => [c.id, c]));
   assert.equal(byId.a.title, "mine");
   assert.equal(byId.b.messages[0].text, "back");
   assert.equal(byId.b.remoteSessionId, null);
@@ -1026,7 +1033,7 @@ test("a file that isn't a list of chats changes nothing and says so", async () =
     await h.importChats({ text: async () => body });
     assert.match(h.document.getElementById("history-note").textContent, /^Could not import that file/);
   }
-  assert.ok(saved.chats.some(c => c.id === "a"));
+  assert.ok(chatsOf(saved).some(c => c.id === "a"));
 });
 
 // Chrome's PDF viewer for the functions watchPdf injects: they run here, against this document and the frame given.
@@ -1620,7 +1627,7 @@ test("importChats sanitizes docSources, message citationSources, and message doc
       { role: "assistant", text: "Legacy [p. 2].", docUrl: "javascript:alert(1)" },
     ],
   }]) });
-  const c = saved.chats[0];
+  const c = chatsOf(saved)[0];
   assert.equal(c.docUrl, null); // legacy docUrl import keeps safeUrl (http/https only)
   assert.deepEqual(plain(c.docSources), {
     [DOC_A]: { url: "https://example.com/a.pdf", title: "Alpha" },
@@ -1741,7 +1748,7 @@ test("importChats strips root webSources and sanitizes message webSources", asyn
       { role: "assistant", text: "Bad shape", webSources: ["not-an-object"] },
     ],
   }]) });
-  const c = saved.chats[0];
+  const c = chatsOf(saved)[0];
   assert.equal(c.webSources, undefined);
   assert.deepEqual(plain(c.messages[0].webSources), {
     "w-42": { title: "Valid", url: "https://valid.example/a", status: "included" },
@@ -1761,7 +1768,7 @@ test("an action the AI starts makes the chat a task and stays uncertain until th
   assert.equal(chat.task.steps[0].status, "uncertain");
   assert.equal(chat.task.inFlight, true);
   await new Promise(r => setTimeout(r, 0));
-  assert.ok(h.writes.some(w => w.chats?.[0]?.task?.steps?.[0]?.status === "uncertain")); // saved before the outcome is known
+  assert.ok(h.writes.some(w => Object.values(w).some(v => v?.task?.steps?.[0]?.status === "uncertain"))); // saved before the outcome is known
   h.onMessage({ type: "tool_event", sessionId: "s1", callId: "c1", tool: "click", args: { tabId: 3, ref: 7 }, phase: "ok", acted: { role: "button", name: "Send" }, uncertain: true });
   assert.equal(chat.task.steps[0].status, "uncertain"); // dispatched, but the page could not confirm it
   assert.match(chat.task.steps[0].target, /button "Send"/);
@@ -1825,7 +1832,7 @@ test("a chat deleted in another window says so instead of coming back", async ()
   h.state.currentChat = historyChat("gone", 3);
   await removeChat("gone", h.chrome.storage.local);
   await h.saveCurrentChat();
-  assert.deepEqual(saved.chats.map(c => c.id), ["keep"]);
+  assert.deepEqual(chatsOf(saved).map(c => c.id), ["keep"]);
   assert.match(h.document.getElementById("banner-text").textContent, /deleted in another window/);
 });
 

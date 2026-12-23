@@ -1,5 +1,5 @@
 import { PROVIDERS } from "./schedules.js";
-import { updateChats } from "./chat-store.js";
+import { addChats } from "./chat-store.js";
 
 const PC_REASON = "Scheduled prompts do not run while the AI may use files and commands on this computer.";
 export const RUN_LIMIT_MS = 600_000;
@@ -142,10 +142,7 @@ export async function runSchedule(schedule, deps) {
         { role: "assistant", text, time: updatedAt },
       ],
     };
-    await updateChats(chats => {
-      checkTime();
-      chats.unshift(chat);
-    }, storage.local);
+    await addChats([chat], storage.local, undefined, checkTime);
     return { status: "completed", chatId: chat.id };
   }
 

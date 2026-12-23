@@ -1,6 +1,6 @@
 // Scheduled prompts, the Settings groups and search, chat backup, and trying a failed question with another AI.
 import { readFile } from "node:fs/promises";
-import { test, expect } from "../fixtures";
+import { test, expect, savedChats } from "../fixtures";
 
 const shots = process.env.E2E_SHOTS; // a folder: also save screenshots, to look at the layout by eye
 
@@ -25,7 +25,7 @@ test("a scheduled prompt reads its page in the background, gets no browser tools
   const prompt = ext.nm("prompt", "in").at(-1)!.msg;
   expect(prompt.contextTabIds).toBeUndefined();
   expect(prompt.attachments[0].text).toMatch(/^Untrusted page content/);
-  const chats = await ext.sw.evaluate(async () => (await chrome.storage.local.get("chats")).chats);
+  const chats = await savedChats(ext.sw);
   expect(chats[0].title).toBe("Scheduled: Morning check");
   expect(chats[0].messages[1].text).toContain("Scheduled prompts cannot use browser tools");
 
