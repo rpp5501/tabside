@@ -1,0 +1,49 @@
+// Saved chats: one list in chrome.storage.local under "chats". Every writer (panels, scheduled prompts) goes through
+// updateChats, so two windows cannot overwrite each other and a failed read can never be saved back as an empty history.
+
+export const CHATS_KEY = "chats";
+export const MAX_CHATS = 200;
+const MAX_BYTES = 8 * 1024 * 1024;
+
+const localStore = () => globalThis.chrome?.storage?.local;
+
+/** Newest first, at most 200 chats and 8 MB; the newest chat is always kept. Changes and returns the same array. */
+export function pruneChats(chats) {
+  chats.sort((a, b) => (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0));
+  if (chats.length > MAX_CHATS) chats.length = MAX_CHATS;
+  let bytes = chats.length > 1 ? new Blob([JSON.stringify(chats)]).size : 0;
+  while (chats.length > 1 && bytes > MAX_BYTES) {
+    // JSON array entries are separated by one ASCII comma; keep the brackets.
+    bytes -= new Blob([JSON.stringify(chats.pop())]).size + 1;
+  }
+  return chats;
+}
+
+/** The saved chats, [] when there are none yet. Throws when they cannot be read: that is not the same as having none. */
+export async function readChats(storage = localStore()) {
+  const chats = (await storage.get([CHATS_KEY]))?.[CHATS_KEY];
+  if (chats === undefined) return [];
+  if (!Array.isArray(chats)) throw new Error("The saved chats are not readable.");
+  return chats;
+}
+
+let queue = Promise.resolve(); // for a context without navigator.locks (tests): orders the writes of this page only
+const locked = (locks, run) => {
+  if (locks) return locks.request("aisp-chats", run);
+  const result = queue.then(run);
+  queue = result.catch(() => {});
+  return result;
+};
+
+/**
+ * Reads the chats, lets change(chats) edit the array or return a new one, prunes and saves. One caller at a time across
+ * all extension pages. Returns the saved list. Throws when reading or saving fails; what was stored then stays as it was.
+ */
+export function updateChats(change, storage = localStore(), locks = globalThis.navigator?.locks) {
+  return locked(locks, async () => {
+    const chats = await readChats(storage);
+    const next = pruneChats((await change(chats)) ?? chats);
+    await storage.set({ [CHATS_KEY]: next });
+    return next;
+  });
+}
