@@ -152,7 +152,8 @@ test("page text is read by the helper and sent with the prompt: the agent needs 
   const calls = ext.nm("tool_call", "out").filter(r => r.msg.args.tabId === alphaId && r.t >= ext.nm("prompt", "in").at(-1)!.t - 5_000);
   const text = calls.find(r => r.msg.tool === "get_page_text")!, fetch = calls.find(r => r.msg.tool === "fetch_document")!;
   expect(text && fetch).toBeTruthy();
-  expect(Math.abs(text.t - fetch.t)).toBeLessThan(100);
+  // Typing may already have started the PDF check, so measure from the prompt, not between the two.
+  expect(Math.max(text.t, fetch.t) - ext.nm("prompt", "in").at(-1)!.t).toBeLessThan(100);
   expect(panel.errors).toEqual([]);
 });
 

@@ -38,9 +38,9 @@ test("opening an old chat resumes the agent session (session/resume), restores t
   expect(a.text).toContain("follow up");
   expect(ext.agent("session/prompt").at(-1)!.params.sessionId).toBe(claudeRemote);
   // The follow-up was appended to the same stored chat, not to a new one.
-  const chats = await ext.sw.evaluate(async () => (await chrome.storage.local.get("chats")).chats);
-  expect(chats).toHaveLength(2);
-  expect(chats.find((c: any) => c.remoteSessionId === claudeRemote).messages.map((m: any) => m.role)).toEqual(["user", "assistant", "user", "assistant"]);
+  const chats = () => ext.sw.evaluate(async () => (await chrome.storage.local.get("chats")).chats as any[]);
+  await expect.poll(async () => (await chats()).find(c => c.remoteSessionId === claudeRemote).messages.map((m: any) => m.role)).toEqual(["user", "assistant", "user", "assistant"]); // saved just after the answer
+  expect(await chats()).toHaveLength(2);
 });
 
 test("the active tab is added as a context chip again when a chat is opened from history, even if it was removed before", async ({ ext }) => {
