@@ -47,7 +47,7 @@ Open the panel with Alt+G. Sign-in and fixes for common problems are in [Running
 | [bench/quality](bench/quality/README.md) | Answer-quality benchmark |
 | [docs](docs/README.md) | Wiki, diagrams, decisions, reports |
 
-[PLAN.md](PLAN.md), [ROUTING.md](ROUTING.md) and `ROUTING_LOG.md` record how the project was planned and built.
+[AGENTS.md](AGENTS.md) has working notes for AI coding agents. [PLAN.md](PLAN.md), [ROUTING.md](ROUTING.md) and `ROUTING_LOG.md` record how the project was planned and built.
 
 ## Test
 
