@@ -6,6 +6,9 @@ export const PROTOCOL_VERSION = 1;
 
 export type ProviderId = "claude" | "codex" | "gemini" | "nvidia" | "openrouter";
 
+/** How long the helper keeps an idle AI process, as chosen in Options. */
+export type KeepReady = "1m" | "15m" | "always";
+
 // How far the AI may go in the user's tabs (Options > "What the AI may do"). guide is the default.
 //   read: read tools only. guide: read tools and highlight_elements. dryrun: also the action tools, which only mark what they would do.
 //   act: the action tools really run, each behind an Allow card.
@@ -49,8 +52,8 @@ export type PanelToHelper =
   | { type: "sign_in"; provider: ProviderId; requestId?: string } // run the vendor's own sign-in flow (e.g. Gemini oauth-personal)
   | { type: "new_session"; provider: ProviderId; requestId?: string }
   | { type: "resume_session"; provider: ProviderId; remoteSessionId: string; requestId?: string } // reopen a saved chat (ACP session/resume or session/load)
-  | { type: "settings"; pcAccess: boolean; autoAllowReadTools: boolean; externalMcp?: boolean; agentMode?: AgentMode } // from the Options page; sent after hello and on change
-  | { type: "prompt"; sessionId: string; text: string; contextTabIds?: number[]; attachments?: Attachment[]; instructions?: string; traceId?: string; focusQuestion?: string; uiHelp?: boolean } // instructions: answer styles on for this chat ("" = turned off); traceId: optional opaque per-turn trace ID when panel tracing is opted in; focusQuestion: opt-in (Options), the user's own words, read to send only the asked section of a PDF for a narrow question (text also carries notes the panel adds); uiHelp: the question asks where/how something is done in an app's interface
+  | { type: "settings"; pcAccess: boolean; autoAllowReadTools: boolean; externalMcp?: boolean; agentMode?: AgentMode; keepReady?: KeepReady } // from the Options page; sent after hello and on change
+  | { type: "prompt"; sessionId: string; text: string; contextTabIds?: number[]; attachments?: Attachment[]; instructions?: string; traceId?: string; focusQuestion?: string; uiHelp?: boolean } // instructions: answer styles on for this chat ("" = turned off); traceId: optional opaque per-turn trace ID unless panel tracing is turned off; focusQuestion: opt-in (Options), the user's own words, read to send only the asked section of a PDF for a narrow question (text also carries notes the panel adds); uiHelp: the question asks where/how something is done in an app's interface
   | { type: "upload_part"; uploadId: string; index: number; total: number; data: string } // base64 piece of a large attachment, sent before its prompt
   | { type: "set_config"; sessionId: string; optionId: string; value: string } // change model / effort / mode
   | { type: "cancel"; sessionId: string } // Stop button: abort the current turn

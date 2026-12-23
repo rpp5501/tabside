@@ -1172,7 +1172,7 @@ test("a screen frame goes only when the shared screen changed, with a note when 
   assert.equal(h.sent.at(-1).attachments[0].name, "screen.jpg");
   assert.equal(line.textContent, "Sending to Anthropic (Claude): your message, 1 screen image");
   assert.equal(h.frameGate(), null);
-  h.onMessage({ type: "turn_done", sessionId: "s1", stopReason: "end_turn" });
+  h.onMessage({ type: "turn_done", sessionId: "s1", stopReason: "end_turn", traceId: h.sent.at(-1).traceId }); // the helper echoes it
   assert.equal(h.frameGate().length, 576);
 
   // Same screen: no image, a note in the prompt instead.
@@ -1181,7 +1181,7 @@ test("a screen frame goes only when the shared screen changed, with a note when 
   assert.equal(h.sent.at(-1).attachments, undefined);
   assert.equal(h.sent.at(-1).text, "and now?\n\n(Shared screen unchanged since the last image.)");
   assert.equal(line.textContent, "Sending to Anthropic (Claude): your message, screen unchanged");
-  h.onMessage({ type: "turn_done", sessionId: "s1", stopReason: "end_turn" });
+  h.onMessage({ type: "turn_done", sessionId: "s1", stopReason: "end_turn", traceId: h.sent.at(-1).traceId }); // the helper echoes it
 
   // The screen changed: attached again.
   color = [200, 200, 200];
@@ -1189,7 +1189,7 @@ test("a screen frame goes only when the shared screen changed, with a note when 
   await h.submit();
   assert.equal(h.sent.at(-1).attachments.length, 1);
   assert.equal(h.sent.at(-1).text, "and now?");
-  h.onMessage({ type: "turn_done", sessionId: "s1", stopReason: "end_turn" });
+  h.onMessage({ type: "turn_done", sessionId: "s1", stopReason: "end_turn", traceId: h.sent.at(-1).traceId }); // the helper echoes it
 
   // Switching provider forgets the last frame.
   pill(h, "ChatGPT").onclick();
@@ -1197,7 +1197,7 @@ test("a screen frame goes only when the shared screen changed, with a note when 
   input.value = "same screen, new provider";
   await h.submit();
   assert.equal(h.sent.at(-1).attachments.length, 1);
-  h.onMessage({ type: "turn_done", sessionId: "s2", stopReason: "end_turn" });
+  h.onMessage({ type: "turn_done", sessionId: "s2", stopReason: "end_turn", traceId: h.sent.at(-1).traceId }); // the helper echoes it
 
   // A new chat forgets it too.
   h.newChat();
@@ -1205,19 +1205,19 @@ test("a screen frame goes only when the shared screen changed, with a note when 
   input.value = "same screen, new chat";
   await h.submit();
   assert.equal(h.sent.at(-1).attachments.length, 1);
-  h.onMessage({ type: "turn_done", sessionId: "s3", stopReason: "end_turn" });
+  h.onMessage({ type: "turn_done", sessionId: "s3", stopReason: "end_turn", traceId: h.sent.at(-1).traceId }); // the helper echoes it
 
   // Stopping and starting the share does as well.
   input.value = "screen before restart";
   await h.submit();
   assert.equal(h.sent.at(-1).attachments, undefined);
-  h.onMessage({ type: "turn_done", sessionId: "s3", stopReason: "end_turn" });
+  h.onMessage({ type: "turn_done", sessionId: "s3", stopReason: "end_turn", traceId: h.sent.at(-1).traceId }); // the helper echoes it
   h.setSharingScreenActive(false);
   h.setSharingScreenActive(true);
   input.value = "screen after restart";
   await h.submit();
   assert.equal(h.sent.at(-1).attachments.length, 1);
-  h.onMessage({ type: "turn_done", sessionId: "s3", stopReason: "end_turn" });
+  h.onMessage({ type: "turn_done", sessionId: "s3", stopReason: "end_turn", traceId: h.sent.at(-1).traceId }); // the helper echoes it
 });
 
 test("site notes show a chip, inject once per matching host, and can be skipped for one message", async () => {

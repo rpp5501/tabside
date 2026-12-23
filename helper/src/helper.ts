@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ContentBlock, McpServer, NewSessionRequest, RequestPermissionRequest, RequestPermissionResponse, ResumeSessionResponse, LoadSessionResponse, SessionConfigOption, SessionNotification } from "@agentclientprotocol/sdk";
-import { ACTION_TOOLS, AGENT_MODES, PROTOCOL_VERSION, type AgentMode, type ComparisonSource, type ConfigOption, type PanelToHelper, type HelperToPanel, type ProviderId, type SignInState, type Attachment } from "../../shared/protocol.js";
+import { ACTION_TOOLS, AGENT_MODES, PROTOCOL_VERSION, type AgentMode, type ComparisonSource, type ConfigOption, type KeepReady, type PanelToHelper, type HelperToPanel, type ProviderId, type SignInState, type Attachment } from "../../shared/protocol.js";
 import { Adapter } from "./acp.js";
 import type { BrowserBridge } from "./browser-mcp.js";
 import { contextBudget, loadConfig, PROVIDER_IDS, providerStatuses, type Config } from "./providers.js";
@@ -23,6 +23,9 @@ const systemPrompt = (adapter: Adapter, guide: GuideMode) => guide !== "off" && 
 const guided = (adapter: Adapter, guide: GuideMode) => guide === "off" || adapter.provider === "codex" || !!adapter.capabilities.sessionCapabilities?.systemPrompt;
 // Replacing drops Claude Code's tool guidance, so only without PC access, where it has no tools to guide.
 const guideMode = (config: Config, pcAccess: boolean): GuideMode => config.assistantPrompt === "replace" && pcAccess ? "append" : config.assistantPrompt;
+
+// The shortest time an idle adapter stays up for each "keep ready" choice; an older extension sends none.
+const KEEP_READY_MS: Record<KeepReady, number> = { "1m": 60_000, "15m": 900_000, always: Infinity };
 
 interface TurnTrace {
   id: string;
@@ -53,6 +56,7 @@ interface Session {
   promptStarted?: number; // set until the first reply text, for the timing log
   turnTrace?: TurnTrace; // set only when the current prompt opted into tracing
   saved?: boolean; // a turn finished, so the agent has stored the chat (Codex keeps nothing before that)
+  prompted?: boolean; // the agent session may hold history: a prompt was sent to it, or it came from saved history
   messageId?: string; // of the last reply text in this turn
 }
 
@@ -187,7 +191,7 @@ function validateMessage(value: unknown): asserts value is PanelToHelper {
     case "list_providers": valid = true; break;
     case "sign_in": case "new_session": valid = PROVIDER_IDS.includes(m.provider as ProviderId); break;
     case "resume_session": valid = PROVIDER_IDS.includes(m.provider as ProviderId) && string("remoteSessionId"); break;
-    case "settings": valid = typeof m.pcAccess === "boolean" && typeof m.autoAllowReadTools === "boolean" && (m.externalMcp === undefined || typeof m.externalMcp === "boolean") && (m.agentMode === undefined || AGENT_MODES.includes(m.agentMode as AgentMode)); break;
+    case "settings": valid = typeof m.pcAccess === "boolean" && typeof m.autoAllowReadTools === "boolean" && (m.externalMcp === undefined || typeof m.externalMcp === "boolean") && (m.agentMode === undefined || AGENT_MODES.includes(m.agentMode as AgentMode)) && (m.keepReady === undefined || Object.keys(KEEP_READY_MS).includes(m.keepReady as string)); break;
     case "prompt": valid = string("sessionId") && typeof m.text === "string" && (m.contextTabIds === undefined || (Array.isArray(m.contextTabIds) && m.contextTabIds.every(Number.isSafeInteger))) &&
       (m.instructions === undefined || (typeof m.instructions === "string" && m.instructions.length <= 20_000)); break;
     case "set_config": valid = string("sessionId") && string("optionId") && typeof m.value === "string"; break;
@@ -302,6 +306,7 @@ export class Helper {
   private externalMcp = false;
   private externalMcpQueue = Promise.resolve();
   private agentMode: AgentMode = "guide";
+  private keepReadyMs = 0;
   private removals = new Set<Promise<unknown>>();
   private resumingRemotes = new Set<string>();
   // What a closed chat had already sent, by provider:remoteId: reopening it (switching back to its tab) resumes an agent
@@ -408,6 +413,12 @@ export class Helper {
           this.runtimePcAccess = value.pcAccess;
           void this.adapters.get("codex")?.then(adapter => { if (this.stale(adapter)) this.retire(adapter); }, () => {});
           this.autoAllowReadTools = value.autoAllowReadTools;
+          const keepReadyMs = value.keepReady ? KEEP_READY_MS[value.keepReady] : 0;
+          if (keepReadyMs !== this.keepReadyMs) {
+            this.keepReadyMs = keepReadyMs;
+            // Re-time running adapters: a longer choice cancels their timers, a shorter one sets them.
+            for (const pending of this.adapters.values()) void pending.then(adapter => this.scheduleIdle(adapter), () => {});
+          }
           this.agentMode = value.agentMode ?? "guide";
           if (this.bridge) this.bridge.mode = this.agentMode;
           this.externalMcp = value.externalMcp ?? false;
@@ -537,7 +548,8 @@ export class Helper {
         [...this.sessions.values()].some(s => s.adapter === adapter)) ||
       [...this.sessions.values()].some(s => s.adapter === adapter && s.busy) ||
       [...this.permissions.values()].some(p => this.sessions.get(p.sessionId)?.adapter === adapter);
-    if ((!adapter.idleMs && !retired) || protectedAdapter()) return;
+    const idleMs = retired ? 0 : adapter.idleFixed ? adapter.idleMs : Math.max(adapter.idleMs, this.keepReadyMs);
+    if ((!adapter.idleMs && !retired) || idleMs === Infinity || protectedAdapter()) return;
     const timer = setTimeout(() => {
       this.idleTimers.delete(adapter);
       if (protectedAdapter()) return;
@@ -549,7 +561,7 @@ export class Helper {
       this.stopping.add(adapter);
       void adapter.stopped.then(() => this.stopping.delete(adapter));
       adapter.close();
-    }, retired ? 0 : adapter.idleMs);
+    }, idleMs);
     timer.unref(); this.idleTimers.set(adapter, timer);
   }
 
@@ -610,7 +622,8 @@ export class Helper {
         const previousKey = this.contextKey(session);
         session.adapter = adapter;
         const started = performance.now();
-        const reply = await (adapter.capabilities.sessionCapabilities?.resume != null ?
+        // A chat that never got a prompt has nothing to resume, and a fresh session starts about twice as fast.
+        const reply = !session.prompted ? await this.restart(id, session, request, previous) : await (adapter.capabilities.sessionCapabilities?.resume != null ?
           adapter.connection.agent.request<ResumeSessionResponse>("session/resume", request) :
           adapter.connection.agent.request<LoadSessionResponse>("session/load", request)).catch(error => {
           if (session.saved) throw error;
@@ -651,6 +664,7 @@ export class Helper {
     session.sentContext = undefined; // the new agent session has seen none of the pages
     session.sentContextKey = undefined;
     session.saved = false;
+    session.prompted = false;
     session.historyGapReason = undefined;
     let raw = reply.configOptions;
     for (const old of previous) {
@@ -713,13 +727,14 @@ export class Helper {
       const existing = [...this.sessions].find(([, session]) => !session.closing && session.adapter.provider === provider && session.remoteId === remoteSessionId);
       if (existing) {
         const [sessionId, session] = existing;
+        session.prompted = true; // reopened from saved history
         await this.resume(sessionId, session);
         if (session.sentContextKey !== this.contextKey(session)) {
           session.sentContext = undefined;
           session.sentContextKey = undefined;
         }
         this.states.set(provider, "signed_in");
-        this.send({ type: "session_started", ...correlation, sessionId, provider, promptCapabilities: session.adapter.promptCapabilities, remoteSessionId });
+        this.send({ type: "session_started", ...correlation, sessionId, provider, promptCapabilities: session.adapter.promptCapabilities, remoteSessionId: session.remoteId });
         this.send({ type: "session_config", sessionId, options: session.options });
         return;
       }
@@ -742,6 +757,7 @@ export class Helper {
         pcAccess,
         guide: guideMode(config, pcAccess),
         saved: true,
+        prompted: true,
         sentContext: priorSent ? new Map(priorSent) : undefined,
         sentContextKey: priorSent ? key : undefined,
       };
@@ -1291,6 +1307,7 @@ export class Helper {
         traceTiming(turnTrace.id, "context_prepared", { provider: session.adapter.provider, dtMs: performance.now() - turnTrace.receivedAt });
         traceTiming(turnTrace.id, "provider_request", { provider: session.adapter.provider, dtMs: performance.now() - turnTrace.receivedAt });
       }
+      session.prompted = true;
       const result = await session.adapter.connection.agent.request("session/prompt", { sessionId: session.remoteId, prompt });
       const confirmed = result.stopReason === "end_turn" && !session.closing;
       if (confirmed && this.contextKey(session) === contextKey) {

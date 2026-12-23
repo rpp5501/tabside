@@ -170,6 +170,26 @@ test("idle preferences and changes retain 15m/always choices", async () => {
   assert.equal([...h.timers.values()][0].ms, 60_000);
 });
 
+test("the keep ready choice goes to the helper at startup and on change", async () => {
+  const h = harness({ settings: { keepReady: "15m" } });
+  h.connect(); await flush();
+  assert.deepEqual(h.requests("settings").map(m => m.keepReady), ["15m"]);
+  h.settings.keepReady = "always";
+  h.onChanged.emit({ keepReady: { newValue: "always" } }, "sync"); await flush();
+  assert.equal(h.requests("settings").at(-1).keepReady, "always");
+  h.settings.keepReady = "bogus"; // the helper would refuse the whole message
+  h.onChanged.emit({ keepReady: { newValue: "bogus" } }, "sync"); await flush();
+  assert.equal(h.requests("settings").at(-1).keepReady, "1m");
+});
+
+test("a replaced agent session reaches the panel that owns the chat", async () => {
+  const h = harness(); const panel = h.connect(); await flush();
+  await h.start(panel);
+  h.natives[0].onMessage.emit({ type: "session_started", sessionId: "chat", provider: "claude", remoteSessionId: "replaced" }); await flush();
+  assert.equal(panel.messages.filter(m => m.type === "session_started").at(-1).remoteSessionId, "replaced");
+  assert.equal(h.requests("close_session").length, 0);
+});
+
 test("one remaining panel keeps helper ready and receives the existing handshake", async () => {
   const h = harness(); const first = h.connect(); await flush();
   h.natives[0].onMessage.emit({ type: "hello_ack", version: 1 }); await flush();

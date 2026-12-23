@@ -388,6 +388,8 @@ for (const mode of ["normal", "stdio"]) test(`MCP transport follows adapter capa
 for (const mode of ["normal", "load", "resume-config"]) test(`idle shutdown and transparent ${mode} restore`, { timeout: 20_000 }, async t => {
   const h = await harness(t, mode, false, 0.15);
   const sessionId = await h.session(); await h.next("session_config");
+  h.send({ type: "prompt", sessionId, text: "before idle" }); await h.next("turn_done"); // a chat with history, so it resumes
+  h.messages.length = 0;
   const original = (await h.records()).find(r => r.method === "launch").pid;
   const created = (await h.records()).find(r => r.method === "session/new");
   await until(async () => !alive(original));
@@ -407,6 +409,7 @@ for (const mode of ["normal", "load", "resume-config"]) test(`idle shutdown and 
 test("set_config resumes a suspended session and keeps its configuration", { timeout: 20_000 }, async t => {
   const h = await harness(t, "normal", false, 0.15);
   const sessionId = await h.session(); await h.next("session_config");
+  h.send({ type: "prompt", sessionId, text: "first" }); await h.next("turn_done"); // a chat with history, so it resumes
   h.send({ type: "set_config", sessionId, optionId: "model", value: "large" });
   await h.next("session_config");
   const original = (await h.records()).find(r => r.method === "launch").pid;
@@ -439,11 +442,34 @@ test("a chat with no finished turn whose resume fails restarts as a new agent se
   assert.equal(restarted.sessionId, sessionId);
   assert.equal((await h.next("text_delta")).text, "echo:after idle"); await h.next("turn_done");
   assert.equal(h.messages.some(m => m.type === "error"), false);
+  assert.equal((await h.records()).some(r => r.method === "session/resume"), false); // nothing was ever sent, so none is tried
   const records = await h.records(), fresh = records.filter(r => r.method === "session/new").at(-1);
   assert.equal(records.filter(r => r.method === "session/new").length, 2);
   assert.equal(restarted.remoteSessionId, records.find(r => r.method === "session/prompt").params.sessionId);
   assert.equal(fresh.params.cwd, records.find(r => r.method === "session/new").params.cwd);
   assert.deepEqual(records.filter(r => r.method === "session/set_config_option").at(-1).params, { sessionId: restarted.remoteSessionId, configId: "model", value: "large" });
+});
+
+test("a chat whose first turn was stopped still tries to resume before starting over", { timeout: 20_000 }, async t => {
+  const h = await harness(t, "resume-fail", false, 0.15);
+  const sessionId = await h.session();
+  h.send({ type: "prompt", sessionId, text: "wait" }); await h.next("text_delta");
+  h.send({ type: "cancel", sessionId }); await h.next("turn_done");
+  const original = (await h.records()).find(r => r.method === "launch").pid;
+  await until(async () => !alive(original));
+  h.send({ type: "prompt", sessionId, text: "again" });
+  await h.next("turn_done");
+  const methods = (await h.records()).map(r => r.method);
+  assert.equal(methods.filter(m => m === "session/resume").length, 1);
+  assert.ok(methods.indexOf("session/resume") < methods.lastIndexOf("session/new"));
+});
+
+test("config idleSeconds still stops an adapter when keep ready is always", { timeout: 20_000 }, async t => {
+  const h = await harness(t, "normal", false, 0.15);
+  h.send({ type: "settings", pcAccess: false, autoAllowReadTools: true, keepReady: "always" });
+  await h.session();
+  const original = (await h.records()).find(r => r.method === "launch").pid;
+  await until(async () => !alive(original));
 });
 
 test("failed resume of a stored chat tells the panel to start a new chat", { timeout: 20_000 }, async t => {
@@ -464,18 +490,21 @@ test("failed resume of a stored chat tells the panel to start a new chat", { tim
 test("cancel during resume stops the queued prompt", { timeout: 20_000 }, async t => {
   const h = await harness(t, "slow-resume", false, 0.15);
   const sessionId = await h.session();
+  h.send({ type: "prompt", sessionId, text: "first" }); await h.next("turn_done");
   const original = (await h.records()).find(r => r.method === "launch").pid;
   await until(async () => !alive(original));
   h.send({ type: "prompt", sessionId, text: "cancel this" });
   await until(async () => (await h.records()).some(r => r.method === "session/resume"));
   h.send({ type: "cancel", sessionId });
   assert.equal((await h.next("turn_done")).stopReason, "cancelled");
-  assert.equal((await h.records()).some(r => r.method === "session/prompt"), false);
+  assert.equal((await h.records()).filter(r => r.method === "session/prompt").length, 1);
 });
 
 test("one active session protects its provider's other sessions and they resume independently", { timeout: 20_000 }, async t => {
   const h = await harness(t, "normal", false, 0.15);
   const first = await h.session(); const second = await h.session();
+  h.send({ type: "prompt", sessionId: first, text: "earlier" }); await h.next("turn_done"); // history, so both resume
+  h.messages.length = 0;
   h.send({ type: "prompt", sessionId: second, text: "wait" }); await h.next("text_delta");
   const original = (await h.records()).find(r => r.method === "launch").pid;
   await delay(400); assert.ok(alive(original));
@@ -505,6 +534,7 @@ test("close_session closes the agent session and forgets it", { timeout: 20_000 
 test("prewarm launches a provider and wakes a suspended session without prompting", { timeout: 20_000 }, async t => {
   const h = await harness(t, "normal", false, 0.15);
   const sessionId = await h.session();
+  h.send({ type: "prompt", sessionId, text: "first" }); await h.next("turn_done");
   const original = (await h.records()).find(r => r.method === "launch").pid;
   await until(async () => !alive(original));
   h.send({ type: "prewarm", sessionId });
@@ -514,7 +544,7 @@ test("prewarm launches a provider and wakes a suspended session without promptin
   h.send({ type: "prompt", sessionId, text: "after prewarm" });
   assert.equal((await h.next("turn_done")).stopReason, "end_turn");
   const methods = (await h.records()).map(r => r.method);
-  assert.ok(methods.indexOf("session/resume") < methods.indexOf("session/prompt")); // woken before the prompt arrived
+  assert.ok(methods.indexOf("session/resume") < methods.lastIndexOf("session/prompt")); // woken before the prompt arrived
   assert.equal(h.messages.some(m => m.type === "error"), false);
 });
 
@@ -713,7 +743,7 @@ test("a Codex chat restarted after PC access is turned off does not get its old 
   assert.equal((await h.next("session_config")).options.find(o => o.id === "mode")?.currentValue, "agent");
   h.send({ type: "set_config", sessionId, optionId: "effort", value: "high" }); await h.next("session_config");
   h.send(pcSwitch(false));
-  h.send({ type: "prompt", sessionId, text: "hi" }); await h.next("turn_done"); // nothing stored yet, so the resume fails and it restarts
+  h.send({ type: "prompt", sessionId, text: "hi" }); await h.next("turn_done"); // nothing sent yet, so it restarts
   const options = (await h.next("session_config")).options;
   assert.equal(options.find(o => o.id === "effort")?.currentValue, "high");
   assert.deepEqual((await h.records()).filter(r => r.params?.configId === "mode"), []);
