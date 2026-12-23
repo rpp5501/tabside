@@ -21,7 +21,7 @@ function harness() {
     get: async () => structuredClone(data),
     set: async values => { data = structuredClone(values); },
   };
-  return { store: scheduleStore(storage, locks), data: () => data, storage };
+  return { store: scheduleStore(storage, locks), data: () => data, storage, locks };
 }
 
 test("daily follows local time through both clock changes and hourly counts elapsed hours", () => {
@@ -102,7 +102,8 @@ test("failed and malformed reads never overwrite the saved list, and failed clai
 });
 
 test("options start empty, keep the draft on save failure and send only an id on Retry", async t => {
-  const { storage, data } = harness();
+  const { storage, data, locks } = harness();
+  Object.defineProperty(globalThis.navigator, "locks", { value: locks, configurable: true }); // Node 22 has none
   const doc = createDocument();
   const root = doc.createElement("section");
   root.classList = { add() {} };
@@ -129,6 +130,7 @@ test("options start empty, keep the draft on save failure and send only an id on
   t.after(() => {
     delete globalThis.document;
     delete globalThis.chrome;
+    delete globalThis.navigator.locks;
   });
   await initSchedules(root);
   assert.equal(data().schedules, undefined);
