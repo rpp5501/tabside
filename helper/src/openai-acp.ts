@@ -107,7 +107,7 @@ function parseHistory(value: unknown): { messages: Message[]; tags: MessageTags 
   }
   return { messages, tags };
 }
-for (const name of readdirSync(historyDir)) { // chats not touched in 30 days are gone from the panel's history too
+for (const name of readdirSync(historyDir)) { // chats not touched in 30 days; the panel may keep them longer, and hands its messages to a new session on reopen
   try { if (Date.now() - statSync(join(historyDir, name)).mtimeMs > 30 * 86_400_000) rmSync(join(historyDir, name)); } catch { /* in use */ }
 }
 

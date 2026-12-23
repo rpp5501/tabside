@@ -2396,8 +2396,16 @@ function onMessage(m) {
       // new session that gets the saved messages once, as a branch does.
       if (state.resuming && /could not reopen this chat/i.test(m.message || "") && state.currentChat?.messages?.length) { // helper.ts resumeSession
         state.resuming = false;
-        state.currentChat.carry ??= transcript(state.currentChat.messages, { taskBrief: taskBriefOf(state.currentChat) });
-        send({ type: "new_session", provider: state.currentChat.provider });
+        const chat = state.currentChat, waiting = state.queued;
+        if (!chat.carry) {
+          // A question already waiting was built without the earlier messages, and is itself the last saved one.
+          chat.carry = transcript(waiting ? chat.messages.slice(0, -1) : chat.messages, { taskBrief: taskBriefOf(chat) });
+          if (waiting && chat.carry) {
+            waiting.typed ??= chat.messages.at(-1).text; // what goes back into the composer if it cannot be sent
+            waiting.text = withCarry(chat.carry, waiting.text);
+          }
+        }
+        send({ type: "new_session", provider: chat.provider });
         break;
       }
       showError(m.message);
