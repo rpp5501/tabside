@@ -21,6 +21,8 @@ type GuideMode = Config["assistantPrompt"];
 const systemPrompt = (adapter: Adapter, guide: GuideMode) => guide !== "off" && adapter.capabilities.sessionCapabilities?.systemPrompt
   ? { systemPrompt: { mode: guide === "replace" && adapter.provider === "claude" ? "override" : "append", content: [{ type: "text" as const, text: GUIDE }] } } : {};
 const guided = (adapter: Adapter, guide: GuideMode) => guide === "off" || adapter.provider === "codex" || !!adapter.capabilities.sessionCapabilities?.systemPrompt;
+// openai-acp.ts: a plain chat API, with no browser tools and no stored settings.
+const usesApiAdapter = (adapter: Adapter) => adapter.provider === "nvidia" || adapter.provider === "openrouter";
 // Replacing drops Claude Code's tool guidance, so only without PC access, where it has no tools to guide.
 const guideMode = (config: Config, pcAccess: boolean): GuideMode => config.assistantPrompt === "replace" && pcAccess ? "append" : config.assistantPrompt;
 
@@ -108,7 +110,7 @@ function attachmentBlocks(attachments: unknown, adapter: Adapter): ContentBlock[
     if (a.kind === "image") {
       if (!adapter.promptCapabilities.image) throw new Error(`${adapter.provider} does not accept images`);
       // Only openai-acp reads the tag (its opt-in pruning of superseded automatic captures); the CLI adapters get plain images.
-      const auto = typeof a.auto === "string" && /^[\w:.-]{1,64}$/.test(a.auto) && (adapter.provider === "nvidia" || adapter.provider === "openrouter") ? a.auto : undefined;
+      const auto = typeof a.auto === "string" && /^[\w:.-]{1,64}$/.test(a.auto) && usesApiAdapter(adapter) ? a.auto : undefined;
       return { type: "image", mimeType: a.mimeType, data: a.data, ...(auto ? { _meta: { aispAuto: auto } } : {}) };
     }
     if (!adapter.promptCapabilities.embeddedContext) throw new Error(`${adapter.provider} does not accept embedded files`);
@@ -258,7 +260,8 @@ function buildComparisonInstruction(webKeys: string[], pdfCount: number, multiPd
   parts.push(`For partial/unchanged ${webKeys.length ? "tabs" : "sources"}, cite only text already shown.`);
   return `${parts.join(" ")}\n\n`;
 }
-type PageText = { text: string; title?: string | null; url?: string | null; truncated?: boolean; totalChars?: number };
+// more: what the agent can do about text that was left out ("get_page_text has the rest", or nothing without tools).
+type PageText = { more: string; text: string; title?: string | null; url?: string | null; truncated?: boolean; totalChars?: number };
 const safeSlice = (text: string, n: number) => {
   if (n <= 0) return "";
   if (n < text.length) {
@@ -271,8 +274,8 @@ const formatTab = (tabId: number, page: PageText, text: string) => {
   const isPartial = text.length < page.text.length || Boolean(page.truncated);
   const knownTotal = typeof page.totalChars === "number" && page.totalChars >= page.text.length ? page.totalChars : (!page.truncated ? page.text.length : undefined);
   const more = knownTotal !== undefined && text.length < knownTotal
-    ? `\n[Included the first ${text.length} of ${knownTotal} characters; get_page_text has the rest.]`
-    : isPartial ? "\n[Truncated; get_page_text has the rest.]" : "";
+    ? `\n[Included the first ${text.length} of ${knownTotal} characters; ${page.more}.]`
+    : isPartial ? `\n[Truncated; ${page.more}.]` : "";
   return { text: `<page tabId="${tabId}" title=${JSON.stringify(page.title ?? "")} url=${JSON.stringify(page.url ?? "")}>\n${text}${more}\n</page>`, isPartial };
 };
 const fitTabText = (tabId: number, page: PageText, cap: number) => {
@@ -641,6 +644,7 @@ export class Helper {
         }
         timing(`${adapter.provider} wake suspended session ${since(started)}`);
         session.suspended = false;
+        if (usesApiAdapter(adapter)) reply.configOptions = await this.reapplyOptions(session, reply.configOptions, previous); // it forgot them
         if (reply.configOptions != null) session.options = configOptions(session, reply.configOptions);
         if (JSON.stringify(session.options) !== JSON.stringify(previous)) {
           this.send({ type: "session_config", sessionId: id, options: session.options });
@@ -669,17 +673,22 @@ export class Helper {
     session.saved = false;
     session.prompted = false;
     session.historyGapReason = undefined;
-    let raw = reply.configOptions;
-    for (const old of previous) {
-      const now = configOptions(session, raw).find(o => o.id === old.id);
-      if (now && now.currentValue !== old.currentValue && now.options.some(o => o.value === old.currentValue)) {
-        raw = (await agent.request<{ configOptions?: SessionConfigOption[] | null }>("session/set_config_option", { sessionId: session.remoteId, configId: old.id, value: old.currentValue })).configOptions ?? raw;
-      }
-    }
+    const raw = await this.reapplyOptions(session, reply.configOptions, previous);
     timing(`${session.adapter.provider} unsaved chat restarted as a new session`);
     // The panel saves the new remote id for chat history.
     this.send({ type: "session_started", sessionId: id, provider: session.adapter.provider, promptCapabilities: session.adapter.promptCapabilities, remoteSessionId: session.remoteId });
     return { configOptions: raw };
+  }
+
+  /** Sets again each option whose value the agent session lost; returns its options after that. */
+  private async reapplyOptions(session: Session, raw: SessionConfigOption[] | null | undefined, previous: ConfigOption[]): Promise<SessionConfigOption[] | null | undefined> {
+    for (const old of previous) {
+      const now = configOptions(session, raw).find(o => o.id === old.id);
+      if (now && now.currentValue !== old.currentValue && now.options.some(o => o.value === old.currentValue)) {
+        raw = (await session.adapter.connection.agent.request<{ configOptions?: SessionConfigOption[] | null }>("session/set_config_option", { sessionId: session.remoteId, configId: old.id, value: old.currentValue })).configOptions ?? raw;
+      }
+    }
+    return raw;
   }
 
   private async newSession(provider: ProviderId, correlation: { requestId?: string }, unattended?: boolean): Promise<void> {
@@ -939,7 +948,7 @@ export class Helper {
         if (typeof a.mimeType === "string" && a.mimeType.toLowerCase() === "application/pdf") return { kind: "file", name: a.name, mimeType: a.mimeType, bytes };
         if (!a.asText) return { kind: "file", name: a.name, mimeType: a.mimeType, data: bytes.toString("base64") };
         const text = bytes.toString("utf8");
-        return { kind: "file", name: a.name, mimeType: a.mimeType, text: text.length > budget ? `${text.slice(0, budget)}\n[Truncated: the first ${budget} of ${text.length} characters of ${a.name}.]` : text };
+        return { kind: "file", name: a.name, mimeType: a.mimeType, text: text.length > budget ? `${safeSlice(text, budget)}\n[Truncated: the first ${budget} of ${text.length} characters of ${a.name}.]` : text };
       }) : msg.attachments;
       const pdfAttachments: any[] = [];
       const otherAttachments: Attachment[] = [];
@@ -991,7 +1000,9 @@ export class Helper {
       for (const t of Array.isArray(extras.tabs) ? extras.tabs : []) if (t && typeof t.id === "number") tabMeta.set(t.id, t);
       const nameOf = (tabId: number) => {
         const t = tabMeta.get(tabId), file = t?.url?.split("/").pop();
-        return t?.title || (file ? decodeURIComponent(file) : "") || `tab ${tabId}`;
+        let name = file ?? "";
+        try { name = decodeURIComponent(name); } catch { /* a stray % in the address: use it as it is */ }
+        return t?.title || name || `tab ${tabId}`;
       };
       const unreadablePdfs = new Set<number>();
       const pendingTabs = [...new Set(msg.contextTabIds ?? [])].map(async tabId => {
@@ -1089,6 +1100,11 @@ export class Helper {
           pendingCitationValue = multiKey;
         }
       }
+      const toolless = usesApiAdapter(session.adapter);
+      const pageMore = toolless ? "the rest is not available, so say so if the answer needs it" : "get_page_text has the rest";
+      const unreadNote = (ids: number[]) => !ids.length ? "" : toolless
+        ? `The user attached these browser tabs, but their text could not be read, so say so instead of guessing: ${ids.map(nameOf).join(", ")}.\n\n`
+        : `The user attached browser tab ids: ${ids.join(", ")}. Read them with the get_page_text tool of the aisp_browser MCP server; these ids are tabs in the user's own browser, which no other browser tool can see.\n\n`;
       const tabStatus = new Map<number, { key: string; digest: string; prior?: string; send: boolean }>();
       const eligible: { id: string; need: number }[] = [];
       let hasDocNote = false;
@@ -1101,7 +1117,7 @@ export class Helper {
         if (range) focus = { docId, title, range, key: focusCoverageKey(docId, range) };
       }
       const focusNote = (f: NonNullable<typeof focus>) =>
-        `Only ${f.range.label} (pages ${f.range.fromPage}–${f.range.toPage}) of the document ${JSON.stringify(f.title)} (docId=${f.docId}) was sent earlier in this chat and has not changed; the rest of the document was not sent (read other pages with doc_read, or say which part is missing).`;
+        `Only ${f.range.label} (pages ${f.range.fromPage}–${f.range.toPage}) of the document ${JSON.stringify(f.title)} (docId=${f.docId}) was sent earlier in this chat and has not changed; the rest of the document was not sent (${toolless ? "" : "read other pages with doc_read, or "}say which part is missing).`;
       for (const doc of activeDocs) {
         const { docId, title } = doc.metadata, key = `doc:${docId}`;
         if (sent.get(key) === docId) {
@@ -1123,11 +1139,11 @@ export class Helper {
         const canExpand = priorPart !== undefined && Number.isFinite(priorPart) && remaining >= 500 && Math.min(page.text.length, remaining) > priorPart;
         const send = !((prior === digest || prior === `${digest}:part` || priorPart !== undefined) && !canExpand);
         tabStatus.set(tabId, { key, digest, prior, send });
-        if (send) eligible.push({ id: `tab:${tabId}`, need: formatTab(tabId, { ...page, text: page.text }, page.text).text.length });
+        if (send) eligible.push({ id: `tab:${tabId}`, need: formatTab(tabId, { ...page, text: page.text, more: pageMore }, page.text).text.length });
         else {
           const partial = Boolean(page.truncated) || prior !== digest;
           notes.push(partial
-            ? `Only the beginning of ${label} was sent earlier in this chat; that beginning has not changed, and the rest was not included (get_page_text has the rest).`
+            ? `Only the beginning of ${label} was sent earlier in this chat; that beginning has not changed, and the rest was not included (${pageMore}).`
             : `The text of ${label} was sent earlier in this chat and has not changed.`);
         }
       }
@@ -1172,7 +1188,7 @@ export class Helper {
         const eligibleTabs = tabDocuments.filter(t => tabStatus.get(t.tabId)?.send).map(t => t.tabId);
         const unreadTabs = isComparison ? [] : tabDocuments.filter(t => !t.doc && !unreadablePdfs.has(t.tabId) && !tabStatus.has(t.tabId)).map(t => t.tabId);
         const tabIntro = eligibleTabs.length ? `The text of the user's browser tab${eligibleTabs.length > 1 ? "s" : ""} (id ${eligibleTabs.join(", ")}) is included below; answer from it.\n\n` : "";
-        const unreadHint = unreadTabs.length ? `The user attached browser tab ids: ${unreadTabs.join(", ")}. Read them with the get_page_text tool of the aisp_browser MCP server; these ids are tabs in the user's own browser, which no other browser tool can see.\n\n` : "";
+        const unreadHint = unreadNote(unreadTabs);
         const overhead = chars(guide) + pendingCitation.length +
           handoffNote.length + styleNote.length + pageHint.length + comparisonInstruction.length + tabIntro.length + unreadHint.length + unavailableNote.length +
           notes.reduce((n, s) => n + s.length + 2, 0) + msg.text.length + guide.length + 1 + eligible.length;
@@ -1201,20 +1217,23 @@ export class Helper {
         if (focused) blocks = focused;
         else if (whole) blocks = [whole];
         else {
-          blocks = buildDocumentContext(doc, msg.text, cap);
-          if (shares.size) {
+          blocks = buildDocumentContext(doc, msg.text, cap, !toolless);
+          const startKey = `docstart:${docId}`, startSent = toolless && sent.get(startKey) === docId; // its first part is already in this chat
+          if (startSent) blocks.push({ type: "text", text: `The first part of ${JSON.stringify(title)} was sent earlier in this chat.` });
+          if (shares.size || toolless) { // without tools, an outline alone would leave the model with no text at all
             // Shared budget: the block must stay inside its cap even with the outline/notes buildDocumentContext appends.
             for (let m = cap, tries = 0; blockChars(blocks) > cap && m > 0 && tries++ < 3;) {
               m = Math.max(0, m - (blockChars(blocks) - cap));
-              blocks = buildDocumentContext(doc, msg.text, m);
+              blocks = buildDocumentContext(doc, msg.text, m, !toolless);
             }
             // No section excerpt (or none that fits): a compact header plus a bounded excerpt of the real text beats an outline alone.
-            if (blockChars(blocks) > cap || !blocks.some(b => b.type === "resource")) {
-              const note = `\n[Excerpt limit: only the first part of this document is included; use doc_read for the rest.]`;
+            if (!startSent && (blockChars(blocks) > cap || !blocks.some(b => b.type === "resource"))) {
+              const note = `\n[Excerpt limit: only the first part of this document is included; ${toolless ? "the user can ask about a page or section by number to include it" : "use doc_read for the rest"}.]`;
               const head = `Document ${JSON.stringify(title)} (docId=${docId}, ${doc.metadata.pages} pages). Cite [p. N].\n`;
               const excerpt = safeSlice(doc.markdown, cap - head.length - note.length);
               if (!excerpt) { omitted.push(title); omittedDocIds.add(docId); slack += cap; recordOmitted(JSON.stringify(title)); continue; }
               blocks = [{ type: "resource", resource: { uri: `file:///documents/${docId}/${encodeURIComponent(title)}-excerpt.md`, mimeType: "text/markdown", text: head + excerpt + note } }];
+              if (toolless) newlySent.push([startKey, docId]);
             }
           }
         }
@@ -1252,8 +1271,8 @@ export class Helper {
         if (!status.send) { handled.add(tabId); continue; }
         const cap = capOf(`tab:${tabId}`);
         const text = !shares.size
-          ? (page.text.length <= cap ? page.text : page.text.slice(0, cap))
-          : fitTabText(tabId, { ...page, text: page.text }, cap);
+          ? safeSlice(page.text, cap)
+          : fitTabText(tabId, { ...page, text: page.text, more: pageMore }, cap);
         if ((!shares.size && cap < 500 && page.text.length > cap) || !text) {
           omitted.push(page.title || page.url || `Tab ${tabId}`);
           slack += cap;
@@ -1264,7 +1283,7 @@ export class Helper {
           }
           continue;
         }
-        const { text: rendered, isPartial } = formatTab(tabId, { ...page, text: page.text }, text);
+        const { text: rendered, isPartial } = formatTab(tabId, { ...page, text: page.text, more: pageMore }, text);
         if (isPartial) cut.push(page.title || page.url || `Tab ${tabId}`);
         if (isComparison && comparisonMeta.get(tabId)?.key) comparisonStatus.set(tabId, isPartial ? "partial" : "included");
         included.push(tabId); handled.add(tabId); newlySent.push([status.key, isPartial ? `${status.digest}:part:${text.length}` : status.digest]);
@@ -1295,7 +1314,7 @@ export class Helper {
       }
       const pageTabIds = isComparison ? [] : tabDocuments.filter(t => !t.doc && !unreadablePdfs.has(t.tabId) && !handled.has(t.tabId)).map(t => t.tabId);
       const context = handoffNote + styleNote + pageHint + comparisonInstruction + (included.length ? `The text of the user's browser tab${included.length > 1 ? "s" : ""} (id ${included.join(", ")}) is included below; answer from it.\n\n` : "") +
-        (pageTabIds.length ? `The user attached browser tab ids: ${pageTabIds.join(", ")}. Read them with the get_page_text tool of the aisp_browser MCP server; these ids are tabs in the user's own browser, which no other browser tool can see.\n\n` : "") +
+        unreadNote(pageTabIds) +
         unavailableNote + omittedNote +
         notes.map(n => n + "\n\n").join("") + (msg.uiHelp === true ? UI_HELP_NOTE : "");
       // Large context goes first and the question last, so the provider can cache the prefix.

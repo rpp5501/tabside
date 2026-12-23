@@ -102,6 +102,10 @@ test("failed and malformed reads never overwrite the saved list, and failed clai
 });
 
 test("options start empty, keep the draft on save failure and send only an id on Retry", async t => {
+  if (!globalThis.navigator?.locks) { // Node 22 has none; browsers do
+    Object.defineProperty(globalThis.navigator, "locks", { configurable: true, value: { request: (_, run) => run() } });
+    t.after(() => { delete globalThis.navigator.locks; });
+  }
   const { storage, data } = harness();
   const doc = createDocument();
   const root = doc.createElement("section");

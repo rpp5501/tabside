@@ -140,6 +140,18 @@ function partsWithTags(prompt: PromptBlock[]): { content: Part[]; tags?: Tag[] }
   return { content, ...(hasTag ? { tags } : {}) };
 }
 
+/** The lines of a UTF-8 stream; a character may be split across chunks and the last line may lack its newline. */
+async function* linesOf(body: AsyncIterable<Uint8Array>): AsyncGenerator<string> {
+  const decoder = new TextDecoder();
+  let buffer = "";
+  for await (const chunk of body) {
+    const lines = (buffer + decoder.decode(chunk, { stream: true })).split("\n");
+    buffer = lines.pop()!;
+    yield* lines;
+  }
+  if ((buffer += decoder.decode())) yield buffer;
+}
+
 async function prompt(sessionId: string, blocks: PromptBlock[]): Promise<{ stopReason: string }> {
   const session = sessions.get(sessionId);
   if (!session) throw new Error("Unknown session");
@@ -179,22 +191,18 @@ async function prompt(sessionId: string, blocks: PromptBlock[]): Promise<{ stopR
       body: JSON.stringify({ model, messages: session.system ? [{ role: "system", content: session.system }, ...outbound] : outbound, stream: true, max_tokens: MAX_TOKENS, temperature: 0.5, top_p: 1, ...(reasoning ? { reasoning: { enabled: true, effort: session.effort ?? DEFAULT_EFFORT } } : {}), ...extra }),
     });
     if (!response.ok || !response.body) throw new Error(`${model}: HTTP ${response.status} ${(await response.text()).slice(0, 300)}`);
-    let buffer = "";
-    for await (const chunk of response.body as unknown as AsyncIterable<Uint8Array>) {
+    for await (const raw of linesOf(response.body as unknown as AsyncIterable<Uint8Array>)) {
       if (abort.signal.aborted) return { stopReason: "cancelled" };
-      buffer += Buffer.from(chunk).toString("utf8");
-      let nl: number;
-      while ((nl = buffer.indexOf("\n")) >= 0) {
-        if (abort.signal.aborted) return { stopReason: "cancelled" };
-        const line = buffer.slice(0, nl).trim(); buffer = buffer.slice(nl + 1);
-        if (!line.startsWith("data:") || line === "data: [DONE]") continue;
-        const choice = JSON.parse(line.slice(5)).choices?.[0] ?? {}, delta = choice.delta ?? {};
-        finish = choice.finish_reason ?? finish;
-        const thought = delta.reasoning_content ?? delta.reasoning; // NIM / OpenRouter field names
-        if (thought) update(sessionId, "agent_thought_chunk", thought);
-        if (Array.isArray(delta.reasoning_details)) details.push(...delta.reasoning_details);
-        if (delta.content) { answer += delta.content; update(sessionId, "agent_message_chunk", delta.content); }
-      }
+      const line = raw.trim();
+      if (!line.startsWith("data:") || line === "data: [DONE]") continue;
+      const event = JSON.parse(line.slice(5));
+      if (event.error) throw new Error(`${model}: ${event.error.message ?? JSON.stringify(event.error).slice(0, 300)}`); // sent mid-stream, after HTTP 200
+      const choice = event.choices?.[0] ?? {}, delta = choice.delta ?? {};
+      finish = choice.finish_reason ?? finish;
+      const thought = delta.reasoning_content ?? delta.reasoning; // NIM / OpenRouter field names
+      if (thought) update(sessionId, "agent_thought_chunk", thought);
+      if (Array.isArray(delta.reasoning_details)) details.push(...delta.reasoning_details);
+      if (delta.content) { answer += delta.content; update(sessionId, "agent_message_chunk", delta.content); }
     }
     if (abort.signal.aborted) return { stopReason: "cancelled" };
     if (finish !== "length") {

@@ -98,7 +98,8 @@ export class Adapter {
     signal.throwIfAborted();
     if (!command || !executable) throw new Error(provider === "gemini" ?
       "Gemini adapter not found: set geminiAcpPath in %LOCALAPPDATA%\\ai-side-panel\\config.json." :
-      `${provider === "codex" ? "Codex" : "Claude"} adapter not found: install Node 20+ or configure a provider command.`);
+      !command ? `${provider.toUpperCase()}_API_KEY is not set: set it for your user account, then try again.` :
+      `${provider === "codex" ? "Codex" : provider === "claude" ? "Claude" : provider} adapter not found: install Node 22+ or configure a provider command.`);
     // Windows cannot execute .cmd files directly. Quote every argument and reject shell metacharacters.
     const shell = process.platform === "win32" && /\.(cmd|bat)$/i.test(executable);
     const quote = (value: string) => {

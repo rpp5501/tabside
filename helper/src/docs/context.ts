@@ -143,9 +143,9 @@ export function resolveDocumentReference(doc: LoadedDoc, ref: DocumentReference)
   return undefined;
 }
 
-function capped(text: string, limit: number): string {
+function capped(text: string, limit: number, tools = true): string {
   if (text.length <= limit) return text;
-  const notice = "\n[Truncated; use doc_read for the remaining content.]";
+  const notice = tools ? "\n[Truncated; use doc_read for the remaining content.]" : "\n[Truncated.]";
   return text.slice(0, Math.max(0, limit - notice.length)) + notice.slice(0, limit);
 }
 
@@ -259,7 +259,8 @@ export function buildFocusedDocument(doc: LoadedDoc, range: FocusedRange, maxCha
   ];
 }
 
-export function buildDocumentContext(doc: LoadedDoc | undefined, text: string, maxChars = 40_000): ContentBlock[] {
+/** tools: whether the agent has the doc_* tools; without them it is not told to call one. */
+export function buildDocumentContext(doc: LoadedDoc | undefined, text: string, maxChars = 40_000, tools = true): ContentBlock[] {
   if (!doc) return [];
   const references = parseDocumentReferences(text, true);
   const blocks: ContentBlock[] = [];
@@ -272,14 +273,14 @@ export function buildDocumentContext(doc: LoadedDoc | undefined, text: string, m
     const name = `${doc.metadata.title} — ${label} (pp. ${range.fromPage}–${range.toPage}).md`;
     const start = doc.metadata.pageOffsets[range.fromPage - 1] ?? 0;
     const end = doc.metadata.pageOffsets[range.toPage] ?? doc.markdown.length;
-    const content = capped(doc.markdown.slice(start, end), remaining);
+    const content = capped(doc.markdown.slice(start, end), remaining, tools);
     remaining -= content.length;
     blocks.push({ type: "resource", resource: { uri: `file:///documents/${doc.metadata.docId}/${encodeURIComponent(name)}`, mimeType: "text/markdown", text: content } });
   }
-  if (blocks.length) blocks.unshift({ type: "text", text: "The relevant section is included; answer from it and cite [p. N]. Use doc_* tools only if something is missing." });
+  if (blocks.length) blocks.unshift({ type: "text", text: `The relevant section is included; answer from it and cite [p. N].${tools ? " Use doc_* tools only if something is missing." : ""}` });
   if (!references.length || unresolved) {
-    const header = `Document "${doc.metadata.title}" (docId=${doc.metadata.docId}, ${doc.metadata.pages} pages). ${unresolved ? "Some references were not resolved. " : ""}Read the needed range with doc_read; cite [p. N].\n`;
-    blocks.push({ type: "text", text: capped(header + outlineText(doc), 6000) });
+    const header = `Document "${doc.metadata.title}" (docId=${doc.metadata.docId}, ${doc.metadata.pages} pages). ${unresolved ? "Some references were not resolved. " : ""}${tools ? "Read the needed range with doc_read" : "The user can ask about a page or section by number to include its text"}; cite [p. N].\n`;
+    blocks.push({ type: "text", text: capped(header + outlineText(doc), 6000, tools) });
   }
   return blocks;
 }

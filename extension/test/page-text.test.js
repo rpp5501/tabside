@@ -87,13 +87,14 @@ test("paging clamps offsets and reads current DOM and URL on every call", async 
     totalChars: 7, truncated: false });
 });
 
-test("paging preserves UTF-16 offsets across a surrogate pair at the chunk boundary", async t => {
+test("paging never splits a surrogate pair at the chunk boundary", async t => {
   const prefix = "a".repeat(199_999);
   const h = harness(t, [{ frameId: 0, context: page(element("BODY", text(prefix + "😀z"))) }]);
   const first = await h.read();
   const second = await h.read(first.nextOffset);
-  assert.equal(first.text, prefix + "\ud83d");
-  assert.equal(second.text, "\ude00z");
+  assert.equal(first.text, prefix);
+  assert.equal(first.nextOffset, 199_999);
+  assert.equal(second.text, "😀z");
   assert.equal(first.totalChars, 200_002);
   assert.equal(first.text + second.text, prefix + "😀z");
   assert.equal(second.truncated, false);
@@ -194,8 +195,8 @@ test("internal maxChars preserves frame headers, UTF-16 offsets, and unreadable-
   const utf = harness(t, [{ frameId: 0, context: page(element("BODY", text(prefix + "😀z"))) }]);
   const first = await utf.read(0, 100_000);
   const second = await utf.read(first.nextOffset);
-  assert.equal(first.text, prefix + "\ud83d");
-  assert.equal(second.text, "\ude00z");
+  assert.equal(first.text, prefix);
+  assert.equal(second.text, "😀z");
   assert.equal(first.text + second.text, prefix + "😀z");
 
   const originalChrome = globalThis.chrome, originalFetch = globalThis.fetch;

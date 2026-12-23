@@ -103,6 +103,17 @@ test("openai-acp keeps coherent turn pairs across stream errors, delayed cancel/
         });
         return;
       }
+      if (last === "split-character") { // a two-byte character across chunks, and a last line without its newline
+        const bytes = Buffer.from(`data: ${JSON.stringify({ choices: [{ delta: { content: "café" } }] })}`), at = bytes.indexOf("é") + 1;
+        res.write(bytes.subarray(0, at));
+        timers.push(setTimeout(() => res.end(bytes.subarray(at)), 50));
+        return;
+      }
+      if (last === "error-event") {
+        res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: "partial" } }] })}\n\n`);
+        res.end(`data: ${JSON.stringify({ error: { code: 502, message: "Provider disconnected" }, choices: [{ delta: { content: "" }, finish_reason: "error" }] })}\n\n`);
+        return;
+      }
       if (last === "length-with-answer") {
         res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: "cut answer" } }] })}\n\n`);
         res.write(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: "length" }] })}\n\n`);
@@ -173,6 +184,13 @@ test("openai-acp keeps coherent turn pairs across stream errors, delayed cancel/
   await waitForChunk("partial");
   assert.deepEqual(readSaved(sessionId).map((m: any) => m.role), ["user", "assistant"]);
   assert.equal(readSaved(sessionId)[1].content, "ok:first");
+  // An error the API reports mid-stream reaches the user, and the partial answer is not saved as a finished one.
+  assert.match((await call("session/prompt", { sessionId, prompt: [{ type: "text", text: "error-event" }] })).error.message, /Provider disconnected/);
+  assert.equal(readSaved(sessionId).length, 2);
+
+  const other = (await call("session/new", { cwd: ".", mcpServers: [] })).result.sessionId;
+  await call("session/prompt", { sessionId: other, prompt: [{ type: "text", text: "split-character" }] });
+  assert.equal(readSaved(other)[1].content, "café");
 
   // Delayed stream cancellation drops the aborted turn from confirmed history and keeps turn 1 intact.
   const startedCancel = new Promise<void>(r => { streamStartedResolve = r; });

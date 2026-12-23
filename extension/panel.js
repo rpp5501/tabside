@@ -1730,6 +1730,7 @@ function closeHistory() {
   const view = $("history-view");
   if (!view || view.hidden) return; // newChat() calls this too: nothing to close, and focus must not move
   view.hidden = true;
+  historyChats = null;
   const btn = $("history-btn");
   btn.setAttribute("aria-expanded", "false");
   const active = document.activeElement;
@@ -1738,7 +1739,7 @@ function closeHistory() {
 
 $("history-btn").onclick = openHistory;
 $("history-close").onclick = closeHistory;
-$("history-search").addEventListener("input", () => renderHistoryList());
+$("history-search").addEventListener("input", () => renderHistoryList(true));
 // Escape closes History wherever focus is inside the panel (search, list row, …).
 window.addEventListener("keydown", (e) => {
   const view = $("history-view");
@@ -1748,12 +1749,14 @@ window.addEventListener("keydown", (e) => {
   }
 });
 
-async function renderHistoryList() {
+let historyChats = null; // the chats History shows, so typing in its search does not read them all from storage on every key
+async function renderHistoryList(searching = false) {
   const list = $("history-list");
   if (!list) return;
-  let chats;
+  let chats = searching ? historyChats : null;
   try {
-    chats = await readChats(chatStorage);
+    chats ??= await readChats(chatStorage);
+    historyChats = $("history-view")?.hidden ? null : chats;
   } catch {
     list.replaceChildren(el("li", "history-empty", "Could not read chat history. Try again."));
     return;
@@ -3557,7 +3560,16 @@ $("composer").addEventListener("submit", (e) => {
   submit();
 });
 
+// Reading attachments, the screen and the page takes a moment before the turn runs. A second Enter then keeps its text in the
+// composer instead of sending a second prompt beside the first. Another chat may send meanwhile.
+let submitting = null; // { chat } while a question is being prepared
 async function submit() {
+  if (submitting && (!submitting.chat || submitting.chat === state.currentChat)) return;
+  const mine = submitting = { chat: state.currentChat };
+  try { await prepareAndSend(); } finally { if (submitting === mine) submitting = null; }
+}
+
+async function prepareAndSend() {
   if (state.isReadOnly || state.disconnected) return;
   const watching = /^\/watch\s+(\S[\s\S]*)$/i.exec(input.value.trim()); // "/watch <condition>" starts a watch instead of asking
   if (watching) { input.value = ""; autosize(); closeMention(); return void watchUi().then((w) => w.start(watching[1])).catch(() => {}); }
@@ -3590,6 +3602,13 @@ async function submit() {
     } catch (e) {
       if (trace && activeTurnTrace === trace) finalizeTurnTrace("attachment_error");
       showError(`Failed to process attachment: ${e?.message || e}`);
+      if (!leftChat() && !input.value && !state.attachments.length) { // nothing was sent: the question and its files go back
+        input.value = text;
+        autosize();
+        state.attachments = rawAtts.map((a) => (a.thumbUrl ? { ...a, thumbUrl: URL.createObjectURL(a.file) } : a));
+        renderAttachmentChips();
+        updateSendEnabled();
+      }
       return;
     }
   }
@@ -3847,7 +3866,8 @@ function pickArea(max) {
   return new Promise((resolve) => {
     const BLUE = "#1a73e8", MIN = 5;
     const shade = document.createElement("div");
-    shade.style.cssText = "position:fixed;inset:0;z-index:2147483647;cursor:crosshair;background:rgba(0,0,0,.15);touch-action:none";
+    // user-select: a drag that selected the labels would turn a later one into a text drag, which stops the box.
+    shade.style.cssText = "position:fixed;inset:0;z-index:2147483647;cursor:crosshair;background:rgba(0,0,0,.15);touch-action:none;user-select:none";
     const doneBtn = document.createElement("button");
     doneBtn.textContent = "Done (Enter)";
     doneBtn.style.cssText = `position:fixed;top:12px;left:50%;transform:translateX(-50%);padding:6px 14px;border:0;border-radius:16px;background:${BLUE};color:#fff;font:14px system-ui;cursor:pointer`;
