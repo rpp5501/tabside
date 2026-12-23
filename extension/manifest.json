@@ -13,6 +13,7 @@
     "scripting",
     "history",
     "storage",
+    "alarms",
     "contextMenus"
   ],
   "host_permissions": [

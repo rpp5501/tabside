@@ -1,0 +1,19 @@
+.schedules { margin-top: 24px; overflow-wrap: anywhere; }
+.schedules article, .schedules form { border-top: 1px solid var(--section-border); margin-top: 16px; padding-top: 16px; }
+.schedules h3 { font-size: 0.95rem; }
+.schedules .skill-actions { margin-top: 8px; flex-wrap: wrap; }
+.schedules .select-input { display: block; margin-top: 4px; cursor: auto; }
+.schedules [hidden] { display: none; }
+.schedules button {
+  font: inherit;
+  padding: 4px 10px;
+  background: var(--card-bg);
+  color: var(--text-color);
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  cursor: pointer;
+}
+.schedules button:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.schedules button:disabled { cursor: default; opacity: 0.55; }
+.schedules summary { cursor: pointer; color: var(--focus-ring); }
+.schedules details, .schedules details p, .schedules .skill-error { margin-top: 8px; font-size: 0.9rem; }
