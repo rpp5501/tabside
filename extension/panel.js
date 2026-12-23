@@ -777,8 +777,10 @@ function addMsgAction(bubble, label, aria, onclick) {
 // Reply: the message, or the part of it selected here, goes with the next question. selection.js can't run in the panel's page.
 function addReply(bubble, text) {
   addMsgAction(bubble, "Reply", "Quote this message in your next question", () => {
-    const sel = getSelection();
+    const sel = getSelection(), row = actionRow(bubble);
+    row.style.display = "none"; // user-select: none does not always keep the button labels out of a selection's text
     const part = bubble.contains(sel.anchorNode) && bubble.contains(sel.focusNode) ? sel.toString().trim() : "";
+    row.style.display = "";
     state.selection = { reply: true, text: (part || text).slice(0, 20_000) };
     renderSelection();
     input.focus();

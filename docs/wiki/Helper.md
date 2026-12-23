@@ -44,7 +44,7 @@ All providers get the same answer guide. Adapters that accept a system prompt ge
 
 ## Which models are offered
 
-The list comes from the Claude Code or Codex program that the adapter runs, not from this project. When the adapter starts, the helper compares the user's own `claude` or `codex` on `PATH` with the bundled one and runs the newer, if the major version is the same ([providers.ts:107-137](https://github.com/rpp5501/ai-side-panel/blob/b6e2234df7579c74babcdcfb8bcdf3025da07e2c/helper/src/providers.ts#L107-L137)). New models therefore appear once that program updates and the adapter restarts.
+The list comes from the Claude Code or Codex program that the adapter runs, not from this project. When the adapter starts, the helper compares the user's own `claude` or `codex` on `PATH` with the bundled one and runs the newest, if the major version is the same. For Codex it also checks the copy inside the ChatGPT desktop app, which the Microsoft Store updates, and the copy that Codex's background service updates itself ([providers.ts:107-137](https://github.com/rpp5501/ai-side-panel/blob/b6e2234df7579c74babcdcfb8bcdf3025da07e2c/helper/src/providers.ts#L107-L137)). New models therefore appear once that program updates and the adapter restarts.
 
 If the user's copy does not start, the helper uses the bundled one until it restarts itself ([acp.ts:116-125](https://github.com/rpp5501/ai-side-panel/blob/b6e2234df7579c74babcdcfb8bcdf3025da07e2c/helper/src/acp.ts#L116-L125)) ([helper.ts:695-703](https://github.com/rpp5501/ai-side-panel/blob/b6e2234df7579c74babcdcfb8bcdf3025da07e2c/helper/src/helper.ts#L695-L703)). A provider override in `config.json` skips all of this.
 

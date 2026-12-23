@@ -5,7 +5,7 @@ import { createRequire } from "node:module";
 import { dirname, resolve } from "node:path";
 import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { adapterEnvironment, codexServerNames, loadConfig, newerCli, providerCommand } from "../src/providers.js";
+import { adapterEnvironment, codexServerNames, loadConfig, newerCli, newestCli, providerCommand } from "../src/providers.js";
 import { GUIDE } from "../src/guide.js";
 import { adapterInitTimeout } from "../src/acp.js";
 import { isAispBrowserToolCall, isReadOnlyAispBrowserToolCall, READ_ONLY_AISP_TOOLS } from "../src/helper.js";
@@ -88,6 +88,14 @@ test("newerCli takes the user's own CLI only when it is newer within the same ma
   assert.equal(newerCli("2.1.355", "2.1.355"), false);
   assert.equal(newerCli("3.0.0", "2.1.355"), false);
   assert.equal(newerCli("unknown", "2.1.355"), false);
+});
+
+test("newestCli picks the newest copy, or none when the bundled one is as new", () => {
+  const npm = { path: "npm", version: "codex-cli 0.179.0" }, app = { path: "app", version: "codex-cli 0.180.0-alpha.5" }, broken = { path: "broken", version: "" };
+  assert.equal(newestCli([npm, app, broken], "0.178.0"), "app");
+  assert.equal(newestCli([app, npm], "0.178.0"), "app");
+  assert.equal(newestCli([npm, broken], "0.179.0"), undefined);
+  assert.equal(newestCli([], "0.179.0"), undefined);
 });
 
 test("Claude loads MCP tools directly without ToolSearch in either access mode", () => {
