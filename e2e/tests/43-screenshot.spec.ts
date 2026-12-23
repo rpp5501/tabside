@@ -79,3 +79,42 @@ test("screenshot: secret fields are painted over and the guide's boxes are left 
   expect(await overlay.evaluate(e => getComputedStyle(e).visibility)).toBe("visible");
   expect(panel.errors).toEqual([]);
 });
+
+test("screenshot: a frame of another site is painted over when a secret field shows in it, and only then", async ({ ext }) => {
+  const page = await ext.openTab("/site/canvas.html");
+  const other = new URL("/site/", page.url()); other.hostname = "localhost"; // another site, as a payment provider's frame is
+  await ext.context.route(`${other.origin}/**`, route => route.continue());
+  await page.evaluate(src => {
+    // The nested one: the field sits two frames down.
+    const nested = `<body style="margin:0"><iframe src="${src}checkout.html" style="border:0;width:400px;height:380px"></iframe>`;
+    document.body.innerHTML = ["pay", "nested", "plain"].map(id => `<iframe id="${id}" style="border:0;width:400px;height:${id === "pay" ? 300 : 120}px;display:block;margin:4px"></iframe>`).join("");
+    const f = (id: string) => document.getElementById(id) as HTMLIFrameElement;
+    f("pay").src = `${src}checkout.html`; f("nested").srcdoc = nested; f("plain").src = `${src}alpha.html`;
+  }, other.href);
+  await expect(page.frameLocator("#pay").locator("#card")).toBeVisible();
+  await expect(page.frameLocator("#nested").frameLocator("iframe").locator("#card")).toBeVisible();
+  await expect(page.frameLocator("#plain").locator("h1")).toBeVisible();
+  const panel = await ext.openPanel({ over: page });
+  await panel.ready();
+  expect((await panel.askTimed("look #mcp:screenshot:{}")).text).toMatch(/mcp-result: Screenshot of tab/);
+  const black = await page.evaluate(async ({ mimeType, data }) => {
+    const bmp = await createImageBitmap(new Blob([Uint8Array.from(atob(data), c => c.charCodeAt(0))], { type: mimeType }));
+    const g = new OffscreenCanvas(bmp.width, bmp.height).getContext("2d")!;
+    g.drawImage(bmp, 0, 0);
+    const s = bmp.width / innerWidth;
+    return Object.fromEntries(["pay", "nested", "plain"].map(id => {
+      const r = document.getElementById(id)!.getBoundingClientRect();
+      const px = [0.1, 0.5, 0.9].flatMap(x => [0.1, 0.5, 0.9].map(y => g.getImageData(Math.round((r.x + r.width * x) * s), Math.round((r.y + r.height * y) * s), 1, 1).data));
+      return [id, px.every(p => p[0] < 30 && p[1] < 30 && p[2] < 30)];
+    }));
+  }, ext.agent("mcp/image").at(-1) as any);
+  expect(black).toEqual({ pay: true, nested: true, plain: false });
+
+  // A frame inside a shadow root can't be located, so there is no image rather than one with the field in it.
+  await page.evaluate(src => {
+    document.body.innerHTML = "<div></div>";
+    document.querySelector("div")!.attachShadow({ mode: "open" }).innerHTML = `<iframe src="${src}checkout.html" style="width:400px;height:300px"></iframe>`;
+  }, other.href);
+  await expect(page.frameLocator("iframe").locator("#card")).toBeVisible();
+  expect((await panel.askTimed("look #mcp:screenshot:{}")).text).toContain("mcp-error: The page shows a password, card or code field in an embedded frame");
+});

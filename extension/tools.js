@@ -1711,9 +1711,9 @@ export async function fetchDocument(args = {}) {
 const SCREENSHOT_MAX_EDGE = 2000; // as the panel's image attachments: small text stays legible at 2x device pixels
 
 /**
- * Content script function for screenshot, run just before the capture: hides the guide's boxes (the model should see the
- * page, not our overlay) and returns the viewport rects of secret fields, which are painted over in the image.
- * shortcut: top frame only, so a card field inside a payment provider's frame is not painted over; upgrade by mapping frames to their iframe rects.
+ * Content script function for screenshot, run in every frame just before the capture: hides the guide's boxes (the model
+ * should see the page, not our overlay) and returns the viewport rects of secret fields, which are painted over in the image.
+ * A frame of another site can't know where it sits, so it names its top-level frame by index and the page gives that one's rect.
  */
 function screenshotPrepInContent() {
   const hide = globalThis.__aispGuideHide;
@@ -1729,8 +1729,16 @@ function screenshotPrepInContent() {
     const x = Math.max(0, r.left), y = Math.max(0, r.top), w = Math.min(innerWidth, r.right) - x, h = Math.min(innerHeight, r.bottom) - y;
     if (w > 0 && h > 0) rects.push({ x, y, w, h });
   }
+  let outer = window;
+  while (outer !== top && outer.parent !== top) outer = outer.parent;
+  const frame = Array.from({ length: top.length }, (_, i) => top[i]).indexOf(outer); // -1 in the page itself, or inside a shadow root
+  const frames = Array.from({ length: window === top ? length : 0 }, () => null);
+  if (window === top) for (const el of document.querySelectorAll("iframe, frame, object, embed")) {
+    const i = frames.findIndex((_, n) => window[n] === el.contentWindow);
+    if (i >= 0) { const r = el.getBoundingClientRect(); frames[i] = { x: r.left, y: r.top, w: r.width, h: r.height }; }
+  }
   return new Promise((resolve) => {
-    const done = () => resolve({ vw: innerWidth, rects });
+    const done = () => resolve({ vw: innerWidth, rects, frame, frames });
     if (!hide) return done();
     requestAnimationFrame(() => requestAnimationFrame(done)); // let the hidden boxes leave the screen first
     setTimeout(done, 200); // no animation frames while the window is covered by another
@@ -1763,9 +1771,17 @@ export async function screenshot(args = {}) {
   if (!tab.active || minimized) {
     throw new Error(`Tab ${tab.id} is not visible (${minimized ? "its window is minimized" : "another tab is showing in its window"}), so it cannot be captured. Ask the user to switch to it, then try again.`);
   }
-  const page = await executeScriptOnTab(tab, screenshotPrepInContent).catch(() => null); // PDF viewer, chrome:// pages: captured as they are
+  const found = await executeScriptOnTab(tab, screenshotPrepInContent, [], { allFrames: true }).catch(() => []); // PDF viewer, chrome:// pages: captured as they are
+  const page = found.find((f) => f.frameId === 0)?.result;
+  const masks = [...(page?.rects ?? [])];
   let dataUrl;
   try {
+    // A frame that shows a secret field is painted over whole: only its place on the page is known.
+    for (const f of found) if (f.frameId !== 0 && f.result?.rects.length) {
+      const rect = page?.frames[f.result.frame];
+      if (!rect) throw new Error("The page shows a password, card or code field in an embedded frame that can't be painted over, so no screenshot was taken. Read the page text instead.");
+      masks.push(rect);
+    }
     dataUrl = await captureTab(tab);
   } finally {
     if (page) await executeScriptOnTab(tab, () => globalThis.__aispGuideHide?.(false)).catch(() => {});
@@ -1777,7 +1793,7 @@ export async function screenshot(args = {}) {
     const canvas = new OffscreenCanvas(Math.max(1, Math.round(bmp.width * k)), Math.max(1, Math.round(bmp.height * k)));
     const g = canvas.getContext("2d");
     g.drawImage(bmp, 0, 0, canvas.width, canvas.height);
-    const masks = page?.rects ?? [], s = (bmp.width / page?.vw) * k; // CSS px -> image px: one uniform factor, as panel.js cropRects
+    const s = (bmp.width / page?.vw) * k; // CSS px -> image px: one uniform factor, as panel.js cropRects
     g.fillStyle = "#000";
     for (const r of masks) g.fillRect(Math.floor(r.x * s), Math.floor(r.y * s), Math.ceil(r.w * s) + 1, Math.ceil(r.h * s) + 1);
     const png = k === 1 && !masks.length ? shot : await canvas.convertToBlob({ type: "image/png" });
