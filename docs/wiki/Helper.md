@@ -89,7 +89,7 @@ Two timers are easy to confuse:
 
 | Timer | Default | Set by | Effect |
 | --- | --- | --- | --- |
-| Adapter idle | 60 s, Gemini 600 s | `idleSeconds` in `config.json`; `0` disables it | Stops one adapter and suspends its chats ([acp.ts:14-17](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/helper/src/acp.ts#L14-L17)) ([helper.ts:530-554](https://github.com/rpp5501/ai-side-panel/blob/b6e2234df7579c74babcdcfb8bcdf3025da07e2c/helper/src/helper.ts#L530-L554)) |
+| Adapter idle | 60 s, Gemini 600 s, or the "Keep the AI ready" time if that is longer | Options: 1 minute, 15 minutes, Always. `idleSeconds` in `config.json` wins over it; `0` disables the timer | Stops one adapter and suspends its chats. The next message resumes a chat; one that never got a message starts a new session instead |
 | Helper idle | 1 minute after the last panel closes | Options: 1 minute, 15 minutes, Always | Disconnects the helper ([background.js:72-83](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/extension/background.js#L72-L83)) ([background.js:165-181](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/extension/background.js#L165-L181)) |
 
 An adapter that supports neither resume nor load stays up while it has a chat ([helper.ts:533-540](https://github.com/rpp5501/ai-side-panel/blob/b6e2234df7579c74babcdcfb8bcdf3025da07e2c/helper/src/helper.ts#L533-L540)).
@@ -110,7 +110,7 @@ Everything is under `%LOCALAPPDATA%\ai-side-panel`:
 | `pyi-cache\` | Unpacked Gemini adapter ([pyi.ts:103](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/helper/src/pyi.ts#L103)) |
 | `nim-sessions\` | Chats of the two API providers ([openai-acp.ts:32-38](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/helper/src/openai-acp.ts#L32-L38)) |
 | `external-mcp.json` | Port and token for terminal agents, only while that is on ([external-mcp.ts:18-20](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/helper/src/external-mcp.ts#L18-L20)) |
-| `timing.log` | Latency log, emptied at start above 1 MB. Also turn traces, if switched on in the panel ([timing.ts:4-12](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/helper/src/timing.ts#L4-L12)) ([timing.ts:15-47](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/helper/src/timing.ts#L15-L47)) |
+| `timing.log` | Latency log with turn traces. Above 1 MB it is renamed to `timing.log.old` at start, replacing the older one |
 
 ### config.json
 

@@ -13,6 +13,8 @@ The Chrome extension: plain JavaScript modules, no build step. How it works is i
 | `voice.js`, `mic.*` | Dictation and reading aloud |
 | `share.*`, `frame-gate.js` | Screen sharing |
 | `watch.js`, `watch-panel.js` | Watch this tab |
+| `chat-store.js` | Saved chats: the only code that writes them |
+| `schedules.js`, `schedule-runner.js` | Scheduled prompts |
 | `skills.js`, `routines.js`, `panel-routines.js` | Saved prompts and replayable steps |
 | `memory.js`, `site-notes.js`, `panel-site-memory.js` | Memory and notes per site |
 | `task-state.js`, `task-handoff.js` | Task record for Resume, and the summary given to a new provider |

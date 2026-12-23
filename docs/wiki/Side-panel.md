@@ -7,6 +7,8 @@ This page covers the chat: history, tabs, provider switching and the features ar
 ## Chats and history
 
 - Chats are stored in `chrome.storage.local`, at most 200 chats or 8 MB. The oldest are dropped first ([panel.js:333-351](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/extension/panel.js#L333-L351)).
+- Every save reads the stored list first, one window at a time. A failed read or a full store shows a message and leaves the stored chats alone. A chat deleted in one window is not saved back by another.
+- **Back up** in History saves all chats to a file. **Import** reads one.
 - Reopening the panel within 30 minutes of the last activity reopens that chat ([panel.js:334-336](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/extension/panel.js#L334-L336)) ([panel.js:1917-1924](https://github.com/rpp5501/ai-side-panel/blob/aed7b95ea7b1e93b1576d45f9e59c1c11693cba3/extension/panel.js#L1917-L1924)).
 - If the agent no longer has the chat, the panel starts a new session and sends the saved messages once, with the task state if there is one ([panel.js:2161-2168](https://github.com/rpp5501/ai-side-panel/blob/aed7b95ea7b1e93b1576d45f9e59c1c11693cba3/extension/panel.js#L2161-L2168)).
 - Closing the panel ends the agent session, not the saved chat ([panel.js:3725-3727](https://github.com/rpp5501/ai-side-panel/blob/aed7b95ea7b1e93b1576d45f9e59c1c11693cba3/extension/panel.js#L3725-L3727)).
@@ -24,6 +26,12 @@ History belongs to the extension's ID. A build with another ID starts empty. The
 The chat stays open. The new provider gets the messages once, in at most 60,000 characters. A longer chat is shortened: the original goal, the user's rules and corrections, the task state and the newest messages stay, and a note says what was left out ([task-handoff.js:266-420](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/extension/task-handoff.js#L266-L420)) ([panel.js:765-767](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/extension/panel.js#L765-L767)) ([panel.js:838-877](https://github.com/rpp5501/ai-side-panel/blob/aed7b95ea7b1e93b1576d45f9e59c1c11693cba3/extension/panel.js#L838-L877)). Fork works the same way ([panel.js:805-837](https://github.com/rpp5501/ai-side-panel/blob/aed7b95ea7b1e93b1576d45f9e59c1c11693cba3/extension/panel.js#L805-L837)). Page text is read again, not copied.
 
 Model and effort choices are saved per provider ([panel.js:410-455](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/extension/panel.js#L410-L455)). A prompt waits until the agent confirms them ([panel.js:3473-3493](https://github.com/rpp5501/ai-side-panel/blob/aed7b95ea7b1e93b1576d45f9e59c1c11693cba3/extension/panel.js#L3473-L3493)).
+
+### When a provider fails
+
+If an answer fails or comes back empty, up to three buttons offer the same question to another installed provider, with the same pages and files. They do not appear after a page action or a step of unknown outcome, and nothing is sent if a page has changed since.
+
+A meter shows how full the chat is when the provider reports it. From 80%, **Continue in a fresh chat** starts a new chat with the same provider and a summary of this one.
 
 ## What is added to a message
 
@@ -68,11 +76,23 @@ The panel rereads a tab every 30 seconds to 30 minutes (default 1 minute), for a
 | Site notes | `storage.sync`, 1,000 characters per site ([site-notes.js:1-5](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/extension/site-notes.js#L1-L5)) | The longest matching host wins ([site-notes.js:106-129](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/extension/site-notes.js#L106-L129)) |
 | Memory | `storage.local`, 12 preferences and 12 recent tasks ([memory.js:1-9](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/extension/memory.js#L1-L9)) | Off by default |
 
+Text in braces, such as `{order}` in typed text or in an address after the site name, is a blank: the panel asks for its value on each run and does not store it. After the AI finishes a routine that failed partway, **Update this routine** shows the old and new steps and replaces them.
+
 A replayed routine passes the same checks as the AI. A step that cannot be undone waits for a real click ([panel-routines.js:1-3](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/extension/panel-routines.js#L1-L3)) ([panel-routines.js:132-138](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/extension/panel-routines.js#L132-L138)). If a step fails, the AI gets the rest ([panel-routines.js:173-184](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/extension/panel-routines.js#L173-L184)).
+
+## Scheduled prompts
+
+Options can save up to 20 prompts that run daily or every 1 to 24 hours, while the browser is open. The service worker runs them one at a time, and one that was missed runs once.
+
+- The AI gets the prompt and, if an address is given, the text of that page. The page is opened in a background tab and closed again.
+- Browser tools and permission requests are refused. Nothing runs while PC access is on.
+- Claude gets no web search. The other providers have no such switch for one chat, so they can still search.
+- A run stops after 10 minutes. The answer is saved as a chat in History, and the last 15 results are kept.
+- The helper must confirm these limits before the prompt is sent. An older helper does not, so the run fails and says to update it.
 
 ## Turn tracing
 
-Off by default, for developers. Setting `aispTurnTrace` to `1` in the panel's `localStorage` logs times from Send to the first visible words and to the end, without any text or addresses ([panel.js:105-120](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/extension/panel.js#L105-L120)) ([panel.js:179-205](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/extension/panel.js#L179-L205)).
+On by default. The helper writes the times from Send to the first visible words and to the end to `timing.log`, without any text or addresses. Setting `aispTurnTrace` in the panel's `localStorage` to `1` also prints them in the console, and `0` turns tracing off.
 
 ## Rendering
 
