@@ -1,6 +1,6 @@
 # Documents and context
 
-Verified against `main` @ `e585770`
+Verified against `claude/project-thread-201znr` @ `f075060`
 
 This page covers how PDFs and page text become part of a prompt. The reading tools the model can call afterwards are on [Browser tools and safety](Browser-tools-and-safety.md).
 
@@ -8,76 +8,76 @@ This page covers how PDFs and page text become part of a prompt. The reading too
 
 | Source | Path |
 | --- | --- |
-| Web page in a shared tab | One read of up to the provider's budget, at most 1 million characters ([browser-mcp.ts:335-424](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/helper/src/browser-mcp.ts#L335-L424)) ([tools.js:549](https://github.com/rpp5501/ai-side-panel/blob/b6e2234df7579c74babcdcfb8bcdf3025da07e2c/extension/tools.js#L549)) |
-| Local PDF (`file://`) | The helper reads the file itself ([browser-mcp.ts:306-311](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/helper/src/browser-mcp.ts#L306-L311)) |
-| PDF on the web | The extension downloads it with the user's cookies, up to 48 MB ([tools.js:1620-1653](https://github.com/rpp5501/ai-side-panel/blob/b6e2234df7579c74babcdcfb8bcdf3025da07e2c/extension/tools.js#L1620-L1653)) |
-| Larger PDF on the web | The helper downloads it without cookies, up to 300 MB ([browser-mcp.ts:123-132](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/helper/src/browser-mcp.ts#L123-L132)) |
-| Attached PDF | Up to 100 MB ([helper.ts:950-963](https://github.com/rpp5501/ai-side-panel/blob/b6e2234df7579c74babcdcfb8bcdf3025da07e2c/helper/src/helper.ts#L950-L963)) |
+| Web page in a shared tab | One read of up to the provider's budget, at most 1 million characters ([browser-mcp.ts:335-424](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/browser-mcp.ts#L335-L424)) ([tools.js:549](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/extension/tools.js#L549)) |
+| Local PDF (`file://`) | The helper reads the file itself ([browser-mcp.ts:306-311](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/browser-mcp.ts#L306-L311)) |
+| PDF on the web | The extension downloads it with the user's cookies, up to 48 MB ([tools.js:1629-1662](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/extension/tools.js#L1629-L1662)) |
+| Larger PDF on the web | The helper downloads it without cookies, up to 300 MB ([browser-mcp.ts:123-132](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/browser-mcp.ts#L123-L132)) |
+| Attached PDF | Up to 100 MB ([helper.ts:980-993](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/helper.ts#L980-L993)) |
 
-A web PDF is downloaded again only when its server reports a different validator ([tools.js:1615-1618](https://github.com/rpp5501/ai-side-panel/blob/b6e2234df7579c74babcdcfb8bcdf3025da07e2c/extension/tools.js#L1615-L1618)). A local PDF is converted again when its time or size changes ([browser-mcp.ts:306-310](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/helper/src/browser-mcp.ts#L306-L310)).
+A web PDF is downloaded again only when its server reports a different validator ([tools.js:1624-1627](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/extension/tools.js#L1624-L1627)). A local PDF is converted again when its time or size changes ([browser-mcp.ts:306-310](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/browser-mcp.ts#L306-L310)).
 
 ## Conversion
 
-1. Up to four worker threads extract text, so the helper stays responsive ([converter.ts:9-66](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/helper/src/docs/converter.ts#L9-L66)).
-2. Pages are classed as text, scanned, garbled or math-heavy. Garbled text is dropped ([converter.ts:132-150](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/helper/src/docs/converter.ts#L132-L150)).
-3. Repeated headers and footers are removed ([page-quality.ts:56-73](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/helper/src/docs/page-quality.ts#L56-L73)).
-4. Each page starts with a marker such as `<!-- p. 12 (printed 3) -->` ([converter.ts:240-242](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/helper/src/docs/converter.ts#L240-L242)).
-5. The outline comes from bookmarks, or from headings when there are none ([converter.ts:177-233](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/helper/src/docs/converter.ts#L177-L233)).
+1. Up to four worker threads extract text, so the helper stays responsive ([converter.ts:9-66](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/docs/converter.ts#L9-L66)).
+2. Pages are classed as text, scanned, garbled or math-heavy. Garbled text is dropped ([converter.ts:132-150](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/docs/converter.ts#L132-L150)).
+3. Repeated headers and footers are removed ([page-quality.ts:56-73](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/docs/page-quality.ts#L56-L73)).
+4. Each page starts with a marker such as `<!-- p. 12 (printed 3) -->` ([converter.ts:240-242](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/docs/converter.ts#L240-L242)).
+5. The outline comes from bookmarks, or from headings when there are none ([converter.ts:177-233](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/docs/converter.ts#L177-L233)).
 
-The result is stored under the SHA-256 of the file. A stored copy whose page positions are wrong is converted again ([cache.ts:74-113](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/helper/src/docs/cache.ts#L74-L113)). Nothing deletes old entries. Memory keeps at most four documents or 8 million characters ([engine.ts:28-36](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/helper/src/docs/engine.ts#L28-L36)).
+The result is stored under the SHA-256 of the file. A stored copy whose page positions are wrong is converted again ([cache.ts:74-113](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/docs/cache.ts#L74-L113)). Nothing deletes old entries. Memory keeps at most four documents or 8 million characters ([engine.ts:28-36](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/docs/engine.ts#L28-L36)).
 
 ## Budget
 
-Each provider has one character budget per turn for page and PDF text ([providers.ts:17-19](https://github.com/rpp5501/ai-side-panel/blob/b6e2234df7579c74babcdcfb8bcdf3025da07e2c/helper/src/providers.ts#L17-L19)):
+Each provider has one character budget per turn for page and PDF text ([providers.ts:17-19](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/providers.ts#L17-L19)):
 
 | Claude | Gemini | ChatGPT | NVIDIA, OpenRouter |
 | --- | --- | --- | --- |
 | 400,000 | 400,000 | 300,000 | 100,000 |
 
-One source can use the whole budget. Several sources share it: small ones go in whole, and the rest is split evenly ([source-budget.ts:1-20](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/helper/src/docs/source-budget.ts#L1-L20)). The helper fills it in this order ([helper.ts:1149-1207](https://github.com/rpp5501/ai-side-panel/blob/b6e2234df7579c74babcdcfb8bcdf3025da07e2c/helper/src/helper.ts#L1149-L1207)):
+One source can use the whole budget. Several sources share it: small ones go in whole, and the rest is split evenly ([source-budget.ts:1-20](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/docs/source-budget.ts#L1-L20)). The helper fills it in this order ([helper.ts:1186-1247](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/helper.ts#L1186-L1247)):
 
-1. PDFs. A document that fits goes in whole. Otherwise the parts the question names go in, or its outline ([context.ts:154-159](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/helper/src/docs/context.ts#L154-L159)) ([context.ts:262-285](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/helper/src/docs/context.ts#L262-L285)). When several sources share the budget, the start of the document can go instead of its outline ([helper.ts:1184-1197](https://github.com/rpp5501/ai-side-panel/blob/b6e2234df7579c74babcdcfb8bcdf3025da07e2c/helper/src/helper.ts#L1184-L1197)).
-2. Web pages, in the order of the tabs. A page is cut at its share. A lone page is left out if fewer than 500 characters are free ([helper.ts:1228-1248](https://github.com/rpp5501/ai-side-panel/blob/b6e2234df7579c74babcdcfb8bcdf3025da07e2c/helper/src/helper.ts#L1228-L1248)).
+1. PDFs. A document that fits goes in whole. Otherwise the parts the question names go in, or its outline ([context.ts:154-159](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/docs/context.ts#L154-L159)) ([context.ts:262-286](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/docs/context.ts#L262-L286)). When several sources share the budget, the start of the document can go instead of its outline. NVIDIA and OpenRouter models have no tools to read the rest, so they get the start, once per chat, and are told that the user can ask for a page or section by number ([helper.ts:1220-1239](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/helper.ts#L1220-L1239)).
+2. Web pages, in the order of the tabs. A page is cut at its share. A lone page is left out if fewer than 500 characters are free ([helper.ts:1268-1288](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/helper.ts#L1268-L1288)).
 
-The panel tells the user what was cut or left out ([panel.js:2103-2111](https://github.com/rpp5501/ai-side-panel/blob/aed7b95ea7b1e93b1576d45f9e59c1c11693cba3/extension/panel.js#L2103-L2111)).
+The panel tells the user what was cut or left out ([panel.js:2334-2342](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/extension/panel.js#L2334-L2342)).
 
-Text already sent in this chat is not sent again while it is unchanged. The model gets a one-line note instead. If only the start was sent and more fits now, the longer text goes ([helper.ts:1084-1091](https://github.com/rpp5501/ai-side-panel/blob/b6e2234df7579c74babcdcfb8bcdf3025da07e2c/helper/src/helper.ts#L1084-L1091)) ([helper.ts:1097-1111](https://github.com/rpp5501/ai-side-panel/blob/b6e2234df7579c74babcdcfb8bcdf3025da07e2c/helper/src/helper.ts#L1097-L1111)). Large context goes first and the question last, so the provider can cache the start ([helper.ts:1280-1283](https://github.com/rpp5501/ai-side-panel/blob/b6e2234df7579c74babcdcfb8bcdf3025da07e2c/helper/src/helper.ts#L1280-L1283)).
+Text already sent in this chat is not sent again while it is unchanged. The model gets a one-line note instead. If only the start was sent and more fits now, the longer text goes ([helper.ts:1121-1128](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/helper.ts#L1121-L1128)) ([helper.ts:1134-1148](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/helper.ts#L1134-L1148)). Large context goes first and the question last, so the provider can cache the start ([helper.ts:1320-1323](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/helper.ts#L1320-L1323)).
 
 ## Only the asked section
 
-`IMPLEMENTED`, off by default. With the Options setting on, a narrow question such as "summarize 7.1" sends only that section and says so in the chat, with a button to ask again with the whole document ([options.html:52-58](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/extension/options.html#L52-L58)) ([panel.js:2127-2149](https://github.com/rpp5501/ai-side-panel/blob/aed7b95ea7b1e93b1576d45f9e59c1c11693cba3/extension/panel.js#L2127-L2149)).
+`IMPLEMENTED`, off by default. With the Options setting on, a narrow question such as "summarize 7.1" sends only that section and says so in the chat, with a button to ask again with the whole document ([options.html:49-55](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/extension/options.html#L49-L55)) ([panel.js:2361-2383](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/extension/panel.js#L2361-L2383)).
 
-It applies only when all of this holds ([context.ts:219-234](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/helper/src/docs/context.ts#L219-L234)):
+It applies only when all of this holds ([context.ts:219-234](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/docs/context.ts#L219-L234)):
 
-- the chat has one PDF, which has not been sent in full ([helper.ts:1074-1081](https://github.com/rpp5501/ai-side-panel/blob/b6e2234df7579c74babcdcfb8bcdf3025da07e2c/helper/src/helper.ts#L1074-L1081))
+- the chat has one PDF, which has not been sent in full ([helper.ts:1111-1118](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/helper.ts#L1111-L1118))
 - the question names exactly one part, and that part is found once
 - the question asks about that part, not the whole document or a comparison
 - the part is at most half of the document
 
 ## Comparing sources
 
-When the question asks for a comparison and at least two sources are shared, the helper asks for a table and a citation in each cell ([helper.ts:241-253](https://github.com/rpp5501/ai-side-panel/blob/b6e2234df7579c74babcdcfb8bcdf3025da07e2c/helper/src/helper.ts#L241-L253)) ([helper.ts:1113](https://github.com/rpp5501/ai-side-panel/blob/b6e2234df7579c74babcdcfb8bcdf3025da07e2c/helper/src/helper.ts#L1113)). It also tells the model which sources were cut or could not be read.
+When the question asks for a comparison and at least two sources are shared, the helper asks for a table and a citation in each cell ([helper.ts:250-262](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/helper.ts#L250-L262)) ([helper.ts:1150](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/helper.ts#L1150)). It also tells the model which sources were cut or could not be read.
 
 | Source | Citation | Opens |
 | --- | --- | --- |
 | The only PDF | `[p. 12]` | That page |
-| One of several PDFs | `[p. 12 \| d-<12 characters>]` | That page of that PDF ([helper.ts:1038-1068](https://github.com/rpp5501/ai-side-panel/blob/b6e2234df7579c74babcdcfb8bcdf3025da07e2c/helper/src/helper.ts#L1038-L1068)) |
+| One of several PDFs | `[p. 12 \| d-<12 characters>]` | That page of that PDF ([helper.ts:1070-1100](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/helper.ts#L1070-L1100)) |
 | Web page | `[w-<tab id>: exact words]` | The page |
 
-The panel links a citation only to a source the helper named, never to an address from the model ([panel.js:1417-1430](https://github.com/rpp5501/ai-side-panel/blob/aed7b95ea7b1e93b1576d45f9e59c1c11693cba3/extension/panel.js#L1417-L1430)) ([markdown.js:59-65](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/extension/markdown.js#L59-L65)).
+The panel links a citation only to a source the helper named, never to an address from the model ([panel.js:1516-1529](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/extension/panel.js#L1516-L1529)) ([markdown.js:59-65](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/extension/markdown.js#L59-L65)).
 
 ## Page images
 
-PDF text loses formulas and scans have no text. For providers that accept images, the helper also sends up to 6 rendered pages, 4 MB in total ([context.ts:5-16](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/helper/src/docs/context.ts#L5-L16)). It picks pages the question names, then the page in view, then the nearest ones ([context.ts:26-35](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/helper/src/docs/context.ts#L26-L35)). Images the user attached count against the 6 ([helper.ts:1211-1221](https://github.com/rpp5501/ai-side-panel/blob/b6e2234df7579c74babcdcfb8bcdf3025da07e2c/helper/src/helper.ts#L1211-L1221)).
+PDF text loses formulas and scans have no text. For providers that accept images, the helper also sends up to 6 rendered pages, 4 MB in total ([context.ts:5-16](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/docs/context.ts#L5-L16)). It picks pages the question names, then the page in view, then the nearest ones ([context.ts:26-35](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/docs/context.ts#L26-L35)). Images the user attached count against the 6 ([helper.ts:1251-1261](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/helper.ts#L1251-L1261)).
 
-The page in view is known only from `#page=N` in the address, so scrolling does not update it ([panel.js:3524-3529](https://github.com/rpp5501/ai-side-panel/blob/aed7b95ea7b1e93b1576d45f9e59c1c11693cba3/extension/panel.js#L3524-L3529)).
+The page in view is known only from `#page=N` in the address, so scrolling does not update it ([panel.js:3814-3819](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/extension/panel.js#L3814-L3819)).
 
 ## Document tools
 
 | Tool | Result |
 | --- | --- |
-| `doc_outline` | Sections with page ranges ([engine.ts:97-108](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/helper/src/docs/engine.ts#L97-L108)) |
-| `doc_search` | Keyword search by page, with prefixes and small typos ([engine.ts:72-76](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/helper/src/docs/engine.ts#L72-L76)) ([engine.ts:110-166](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/helper/src/docs/engine.ts#L110-L166)) |
-| `doc_read` | A section or page range, about 60,000 characters at a time ([engine.ts:168-280](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/helper/src/docs/engine.ts#L168-L280)) |
+| `doc_outline` | Sections with page ranges ([engine.ts:97-108](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/docs/engine.ts#L97-L108)) |
+| `doc_search` | Keyword search by page, with prefixes and small typos ([engine.ts:72-76](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/docs/engine.ts#L72-L76)) ([engine.ts:110-166](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/docs/engine.ts#L110-L166)) |
+| `doc_read` | A section or page range, about 60,000 characters at a time. For a single longer page it points to `doc_search` ([engine.ts:168-280](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/docs/engine.ts#L168-L280)) |
 
 There is no vector index. See [decision 0002](../decisions/0002-keyword-search-for-documents.md).

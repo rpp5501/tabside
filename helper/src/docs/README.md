@@ -12,7 +12,8 @@ page markers and printed labels, sharing one character budget per prompt with we
 text. The budget depends on the provider (`contextBudget` in `providers.ts`). A
 document that fits is included whole.
 Missing or unspecified references get a compact outline (at most 6,000 characters
-per document). Excerpts ask the agent to answer directly and cite `[p. N]`.
+per document). NVIDIA and OpenRouter models have no document tools, so they get
+the start of the text instead. Excerpts ask the agent to answer directly and cite `[p. N]`.
 
 `Helper.preconvertDocument(bytes, title)` converts attachments as soon as a
 prompt arrives, overlapping with session resume. PDF tabs go through
@@ -20,7 +21,8 @@ prompt arrives, overlapping with session resume. PDF tabs go through
 fetched and converted once per session; the text of ordinary tabs is read up
 front and included too. Cache lookup and conversion share a pending promise by document hash.
 
-PDF attachments accept up to 100 MB, matching the existing tab fetch limit;
+PDF attachments accept up to 100 MB (limits for PDFs in tabs are in the
+[wiki](../../../docs/wiki/Documents-and-context.md#where-text-comes-from));
 other attachments keep their 20 MB limit. Native input frames keep their 300 MB
 limit and now allocate the body once instead of concatenating it on every chunk.
 This matters for the supplied 73,129,769-byte RLbook2020.pdf.

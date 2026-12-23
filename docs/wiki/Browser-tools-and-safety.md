@@ -1,12 +1,12 @@
 # Browser tools and safety
 
-Verified against `main` @ `e585770`
+Verified against `claude/project-thread-201znr` @ `f075060`
 
 This page covers what the AI can read and do in the browser, and what stops it. Permission requests in general are on [Helper](Helper.md#permissions).
 
 ## Modes
 
-The user picks one mode in Options. The default is Guide ([act-gate.js:5-13](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/extension/act-gate.js#L5-L13)).
+The user picks one mode in Options. The default is Guide ([act-gate.js:5-13](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/extension/act-gate.js#L5-L13)).
 
 | Mode | Read | Point | Act |
 | --- | --- | --- | --- |
@@ -15,62 +15,61 @@ The user picks one mode in Options. The default is Guide ([act-gate.js:5-13](htt
 | Dry run (`dryrun`) | yes | yes | marks the target, changes nothing |
 | Act (`act`) | yes | yes | yes, with an Allow card |
 
-The mode decides which tools the model is offered, and calls to other tools are rejected ([protocol.ts:179-185](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/shared/protocol.ts#L179-L185)) ([browser-mcp.ts:29-37](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/helper/src/browser-mcp.ts#L29-L37)). The extension checks the mode again ([act.js:552-555](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/extension/act.js#L552-L555)).
+The mode decides which tools the model is offered, and calls to other tools are rejected ([protocol.ts:183-189](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/shared/protocol.ts#L183-L189)) ([browser-mcp.ts:29-37](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/browser-mcp.ts#L29-L37)). The badge in the panel shows the mode and opens the setting ([act-ui.js:8-24](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/extension/act-ui.js#L8-L24)). The extension checks the mode again ([act.js:552-555](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/extension/act.js#L552-L555)).
 
 ## Tools
 
 | Tool | Does |
 | --- | --- |
-| `list_tabs` | Lists the tabs shared with this chat ([browser-mcp.ts:599-602](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/helper/src/browser-mcp.ts#L599-L602)) |
-| `get_page_text` | Text of all frames, including collapsed parts ([tools.js:564-633](https://github.com/rpp5501/ai-side-panel/blob/b6e2234df7579c74babcdcfb8bcdf3025da07e2c/extension/tools.js#L564-L633)) |
-| `find_in_page` | Exact text in one shared web page: up to 25 matches, with a note on what was not searched ([tools.js:700-1004](https://github.com/rpp5501/ai-side-panel/blob/b6e2234df7579c74babcdcfb8bcdf3025da07e2c/extension/tools.js#L700-L1004)) |
+| `list_tabs` | Lists the tabs shared with this chat ([browser-mcp.ts:599-602](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/browser-mcp.ts#L599-L602)) |
+| `get_page_text` | Text of all frames, including collapsed parts ([tools.js:564-635](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/extension/tools.js#L564-L635)) |
+| `find_in_page` | Exact text in one shared web page: up to 25 matches, with a note on what was not searched ([tools.js:702-1006](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/extension/tools.js#L702-L1006)) |
 | `get_selection` | Selected text |
-| `get_accessibility_tree` | Up to 500 elements with a reference number each, filtered by role or name on request. Says when there are more ([tools.js:1354-1374](https://github.com/rpp5501/ai-side-panel/blob/b6e2234df7579c74babcdcfb8bcdf3025da07e2c/extension/tools.js#L1354-L1374)) |
-| `screenshot` | The visible part of the tab in front. Discarded if another tab or page is showing by then ([tools.js:1731-1741](https://github.com/rpp5501/ai-side-panel/blob/b6e2234df7579c74babcdcfb8bcdf3025da07e2c/extension/tools.js#L1731-L1741)) ([tools.js:1743-1756](https://github.com/rpp5501/ai-side-panel/blob/b6e2234df7579c74babcdcfb8bcdf3025da07e2c/extension/tools.js#L1743-L1756)) |
-| `search_history` | Browser history ([tools.js:1469-1505](https://github.com/rpp5501/ai-side-panel/blob/b6e2234df7579c74babcdcfb8bcdf3025da07e2c/extension/tools.js#L1469-L1505)) |
-| `highlight_elements` | Draws boxes; never clicks ([tools.js:1376-1382](https://github.com/rpp5501/ai-side-panel/blob/b6e2234df7579c74babcdcfb8bcdf3025da07e2c/extension/tools.js#L1376-L1382)) |
-| `navigate`, `click`, `type`, `scroll` | Actions ([act.js:551-626](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/extension/act.js#L551-L626)) |
+| `get_accessibility_tree` | Up to 500 visible elements with a reference number each, filtered by role or name on request. Items in closed menus are left out ([tools.js:1070-1081](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/extension/tools.js#L1070-L1081)). Says when there are more ([tools.js:1363-1383](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/extension/tools.js#L1363-L1383)) |
+| `screenshot` | The visible part of the tab in front. Discarded if another tab or page is showing by then ([tools.js:1740-1750](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/extension/tools.js#L1740-L1750)) ([tools.js:1752-1765](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/extension/tools.js#L1752-L1765)) |
+| `search_history` | Browser history ([tools.js:1478-1514](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/extension/tools.js#L1478-L1514)) |
+| `highlight_elements` | Draws boxes; never clicks ([tools.js:1385-1391](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/extension/tools.js#L1385-L1391)) |
+| `navigate`, `click`, `type`, `scroll` | Actions ([act.js:551-626](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/extension/act.js#L551-L626)) |
 
-Tools that read a tab work only on tabs shared with the chat, or opened by the AI ([browser-mcp.ts:585-627](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/helper/src/browser-mcp.ts#L585-L627)). `search_history` is not tied to a tab, so that rule does not limit it.
+Tools that read a tab work only on tabs shared with the chat, or opened by the AI ([browser-mcp.ts:585-627](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/browser-mcp.ts#L585-L627)). `search_history` is not tied to a tab, so that rule does not limit it.
 
 ## What happens before a click
 
 ![The steps from the permission request to the click, with the four ways it can stop](../diagrams/before-the-ai-clicks/before-the-ai-clicks.svg)
 
-1. The helper asks the extension what the action would do. A target that is not allowed is rejected without asking the user ([helper.ts:1388-1396](https://github.com/rpp5501/ai-side-panel/blob/b6e2234df7579c74babcdcfb8bcdf3025da07e2c/helper/src/helper.ts#L1388-L1396)).
-2. The card shows the action and the site. Actions that cannot be undone are marked ([panel.js:1144-1175](https://github.com/rpp5501/ai-side-panel/blob/aed7b95ea7b1e93b1576d45f9e59c1c11693cba3/extension/panel.js#L1144-L1175)) ([act-gate.js:63-81](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/extension/act-gate.js#L63-L81)).
-3. Allow covers one call with the arguments on the card. If the adapter gave no arguments, it covers the next call of that tool ([browser-mcp.ts:241-257](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/helper/src/browser-mcp.ts#L241-L257)).
-4. The extension checks the element again just before acting: still there, visible, enabled, same role and name, and not covered by something else ([act.js:229-302](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/extension/act.js#L229-L302)).
+1. The helper asks the extension what the action would do. A target that is not allowed is rejected without asking the user ([helper.ts:1432-1440](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/helper.ts#L1432-L1440)).
+2. The card shows the action and the site. Actions that cannot be undone are marked ([panel.js:1233-1264](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/extension/panel.js#L1233-L1264)) ([act-gate.js:63-81](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/extension/act-gate.js#L63-L81)).
+3. Allow covers one call with the arguments on the card. If the adapter gave no arguments, it covers the next call of that tool ([browser-mcp.ts:241-257](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/browser-mcp.ts#L241-L257)).
+4. The extension checks the element again just before acting: still there, visible, enabled, same role and name, and not covered by something else ([act.js:229-302](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/extension/act.js#L229-L302)).
+5. It watches the page for up to 0.3 seconds and tells the AI what changed: address, dialog, focus, checked state, typed value ([act.js:421-462](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/extension/act.js#L421-L462)) ([act.js:36-104](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/extension/act.js#L36-L104)). "No visible change" and "outcome unknown" come with the advice to look before repeating ([act.js:110-132](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/extension/act.js#L110-L132)).
 
-5. It watches the page for up to 0.3 seconds and tells the AI what changed: address, dialog, focus, checked state, typed value ([act.js:421-462](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/extension/act.js#L421-L462)) ([act.js:36-104](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/extension/act.js#L36-L104)). "No visible change" and "outcome unknown" come with the advice to look before repeating ([act.js:110-132](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/extension/act.js#L110-L132)).
+A form counts as confirmed only when the address changes, because a rejected form looks the same as a sent one until then ([act.js:47-52](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/extension/act.js#L47-L52)).
 
-A form counts as confirmed only when the address changes, because a rejected form looks the same as a sent one until then ([act.js:47-52](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/extension/act.js#L47-L52)).
-
-Scrolling in Act mode needs no card ([helper.ts:1381-1387](https://github.com/rpp5501/ai-side-panel/blob/b6e2234df7579c74babcdcfb8bcdf3025da07e2c/helper/src/helper.ts#L1381-L1387)).
+Scrolling in Act mode needs no card ([helper.ts:1425-1431](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/helper.ts#L1425-L1431)).
 
 ## What is always refused
 
-- Typing into password, card or code fields ([act-gate.js:53-61](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/extension/act-gate.js#L53-L61))
-- Browser pages and the Chrome Web Store ([act-gate.js:23-30](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/extension/act-gate.js#L23-L30))
-- Sites the user excluded, or sites outside the user's list if there is one ([act-gate.js:44-51](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/extension/act-gate.js#L44-L51))
-- Addresses other than `http` and `https` ([act.js:479-484](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/extension/act.js#L479-L484))
+- Typing into password, card or code fields ([act-gate.js:53-61](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/extension/act-gate.js#L53-L61))
+- Browser pages and the Chrome Web Store ([act-gate.js:23-30](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/extension/act-gate.js#L23-L30))
+- Sites the user excluded, or sites outside the user's list if there is one ([act-gate.js:44-51](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/extension/act-gate.js#L44-L51))
+- Addresses other than `http` and `https` ([act.js:479-484](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/extension/act.js#L479-L484))
 
 There is no built-in list of sensitive sites.
 
 ## Taking over
 
-A real click or key press in a tab the AI acted in pauses acting there. Pressing Esc twice within a second also stops the turn ([act.js:209-226](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/extension/act.js#L209-L226)). The user's next message hands the tab back ([act.js:634-640](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/extension/act.js#L634-L640)).
+A real click or key press in a tab the AI acted in pauses acting there. Pressing Esc twice within a second also stops the turn ([act.js:209-226](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/extension/act.js#L209-L226)). The user's next message hands the tab back ([act.js:634-640](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/extension/act.js#L634-L640)).
 
 ## Secrets
 
-Password, card and code fields are painted black in screenshots ([tools.js:1704-1729](https://github.com/rpp5501/ai-side-panel/blob/b6e2234df7579c74babcdcfb8bcdf3025da07e2c/extension/tools.js#L1704-L1729)), and selections in them are not read ([selection.js:11-16](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/extension/selection.js#L11-L16)). The screenshot rule covers only the top frame, so a card field inside a payment provider's frame stays visible ([tools.js:1707](https://github.com/rpp5501/ai-side-panel/blob/b6e2234df7579c74babcdcfb8bcdf3025da07e2c/extension/tools.js#L1707)).
+Password, card and code fields are painted black in screenshots ([tools.js:1713-1738](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/extension/tools.js#L1713-L1738)), and selections in them are not read ([selection.js:11-16](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/extension/selection.js#L11-L16)). The screenshot rule covers only the top frame, so a card field inside a payment provider's frame stays visible ([tools.js:1716](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/extension/tools.js#L1716)).
 
 ## Known limits
 
-- Clicks and typing are synthetic events. Sites that insist on real input ignore them ([act.js:4-5](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/extension/act.js#L4-L5)).
+- Clicks and typing are synthetic events. Sites that insist on real input ignore them ([act.js:4-5](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/extension/act.js#L4-L5)).
 
 ## Terminal agents (external MCP)
 
-Off by default. When on, the helper writes a port and token to a local file, and `--external-mcp` uses them ([external-mcp.ts:101-124](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/helper/src/external-mcp.ts#L101-L124)) ([external-mcp.ts:169-186](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/helper/src/external-mcp.ts#L169-L186)). It offers eight read-only tools, for the active tab only ([protocol.ts:209-225](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/shared/protocol.ts#L209-L225)) ([browser-mcp.ts:534-556](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/helper/src/browser-mcp.ts#L534-L556)). Every read is refused when no side panel is open ([background.js:315-321](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/extension/background.js#L315-L321)). The panel shows a notice for each one ([external-notice.js:19-41](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/extension/external-notice.js#L19-L41)). Setup is in [External coding agents](../external-mcp.md).
+Off by default. When on, the helper writes a port and token to a local file, and `--external-mcp` uses them ([external-mcp.ts:101-124](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/external-mcp.ts#L101-L124)) ([external-mcp.ts:169-186](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/external-mcp.ts#L169-L186)). It offers eight read-only tools, for the active tab only ([protocol.ts:213-229](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/shared/protocol.ts#L213-L229)) ([browser-mcp.ts:534-556](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/browser-mcp.ts#L534-L556)). Every read is refused when no side panel is open ([background.js:340-346](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/extension/background.js#L340-L346)). The panel shows a notice for each one ([external-notice.js:19-41](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/extension/external-notice.js#L19-L41)). Setup is in [External coding agents](../external-mcp.md).
 
-The server listens on `127.0.0.1` at a random port. Chats and terminal agents use different random tokens ([browser-mcp.ts:152-176](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/helper/src/browser-mcp.ts#L152-L176)) ([browser-mcp.ts:629-637](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/helper/src/browser-mcp.ts#L629-L637)).
+The server listens on `127.0.0.1` at a random port. Chats and terminal agents use different random tokens ([browser-mcp.ts:152-176](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/browser-mcp.ts#L152-L176)) ([browser-mcp.ts:629-637](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/browser-mcp.ts#L629-L637)).

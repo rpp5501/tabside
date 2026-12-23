@@ -13,6 +13,7 @@ The local program that runs the AI adapters for the side panel. How it works is 
 | `image-pruning.ts` | Experiment, off by default: drops old automatic screenshots |
 | `guide.ts` | The answer guide sent to every provider |
 | `prepare-gemini.ts`, `pyi.ts` | Unpacked cache of the Gemini adapter |
+| `timing.ts` | The latency log, `timing.log` |
 | `docs/` | [PDF engine](src/docs/README.md) |
 
 ## Details
@@ -89,11 +90,13 @@ Codex's Mode (its sandbox preset). Claude and Gemini chats keep the setting
 they started with.
 
 After 60 seconds without a running turn or panel session message, the helper
-stops that provider's adapter and suspends its sessions. `idleSeconds` overrides
-this timeout (fractional seconds are supported); `0` disables it. Running turns,
+stops that provider's adapter and suspends its sessions. A longer "Keep the AI
+ready" choice in Options (15 minutes, Always) replaces that time. `idleSeconds`
+overrides both (fractional seconds are supported); `0` disables the timeout. Running turns,
 pending permissions, and sign-in requests prevent shutdown. The next prompt or
 setting change launches the adapter again and calls `session/resume` when
 advertised, otherwise `session/load`, preserving the remote session id and cwd.
+A chat that never got a prompt starts a new agent session instead.
 Load history is suppressed because the panel already has it; changed config
 options are sent to the panel again. If restoration fails, start a new chat.
 
@@ -139,7 +142,7 @@ unexpected adapter disconnect.
 Text/thought deltas are split at 900 KiB, measuring serialized UTF-8 JSON and
 preserving Unicode characters. Oversized non-stream messages become bounded
 actionable errors because the panel contract has no generic reassembly message.
-ACP stop reasons beyond `cancelled` map to `end_turn`; failed prompts use `error`.
+ACP stop reasons other than `cancelled` and `max_tokens` map to `end_turn`; failed prompts use `error`.
 
 Tests use an independent stdio ACP stub, including MCP SDK clients using HTTP
 and spawning the actual `--mcp` fallback. They check idle process exit, resume
