@@ -11,7 +11,7 @@ This page covers the processes and the messages between them. What the helper do
 | Process | Started by | Ends when |
 | --- | --- | --- |
 | Side panel (`panel.html`) | The user opens it | The panel closes |
-| Service worker (`background.js`) | Chrome | Chrome stops it. The panel then reloads itself, at most twice in 10 seconds ([panel.js:2187-2210](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/extension/panel.js#L2187-L2210)) |
+| Service worker (`background.js`) | Chrome | Chrome stops it. The panel then reloads itself, at most twice in 10 seconds ([panel.js:2189-2212](https://github.com/rpp5501/ai-side-panel/blob/aed7b95ea7b1e93b1576d45f9e59c1c11693cba3/extension/panel.js#L2189-L2212)) |
 | Helper (`node dist/helper/src/index.js`) | Chrome, through `helper/host.cmd` ([host.cmd:1-3](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/helper/host.cmd#L1-L3)) | Its stdin closes ([index.ts:20-30](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/helper/src/index.ts#L20-L30)) |
 | AI adapter, one per provider | The helper, on first use ([helper.ts:502-528](https://github.com/rpp5501/ai-side-panel/blob/b6e2234df7579c74babcdcfb8bcdf3025da07e2c/helper/src/helper.ts#L502-L528)) | It idles out or the helper exits |
 
@@ -54,4 +54,4 @@ Answer text is sent at once for the first chunk, then in batches of 30 ms or 16 
 
 ![A question travels from the panel to the AI adapter, page text is fetched on the way, and the answer streams back](../diagrams/one-question/one-question.svg)
 
-The panel builds the prompt ([panel.js:3430-3465](https://github.com/rpp5501/ai-side-panel/blob/b6e2234df7579c74babcdcfb8bcdf3025da07e2c/extension/panel.js#L3430-L3465)), and the helper reads the shared tabs before it asks the model ([helper.ts:976-989](https://github.com/rpp5501/ai-side-panel/blob/b6e2234df7579c74babcdcfb8bcdf3025da07e2c/helper/src/helper.ts#L976-L989)). A tab it cannot read does not stop the question ([helper.ts:980-988](https://github.com/rpp5501/ai-side-panel/blob/b6e2234df7579c74babcdcfb8bcdf3025da07e2c/helper/src/helper.ts#L980-L988)).
+The panel builds the prompt ([panel.js:3432-3467](https://github.com/rpp5501/ai-side-panel/blob/aed7b95ea7b1e93b1576d45f9e59c1c11693cba3/extension/panel.js#L3432-L3467)), and the helper reads the shared tabs before it asks the model ([helper.ts:976-989](https://github.com/rpp5501/ai-side-panel/blob/b6e2234df7579c74babcdcfb8bcdf3025da07e2c/helper/src/helper.ts#L976-L989)). A tab it cannot read does not stop the question ([helper.ts:980-988](https://github.com/rpp5501/ai-side-panel/blob/b6e2234df7579c74babcdcfb8bcdf3025da07e2c/helper/src/helper.ts#L980-L988)).

@@ -44,7 +44,7 @@ The script writes one manifest and points Chrome, Edge and Chromium at it ([inst
 | Gemini button is greyed out | `geminiAcpPath` is missing or wrong ([providers.ts:67](https://github.com/rpp5501/ai-side-panel/blob/b6e2234df7579c74babcdcfb8bcdf3025da07e2c/helper/src/providers.ts#L67)) | Correct the path |
 | First Gemini chat takes up to a minute | Its adapter is being unpacked | Wait once, or run `node dist\helper\src\index.js --prepare-gemini` |
 | "Adapter not found … install Node 20+" | A dependency or provider command is missing ([acp.ts:97-99](https://github.com/rpp5501/ai-side-panel/blob/b6e2234df7579c74babcdcfb8bcdf3025da07e2c/helper/src/acp.ts#L97-L99)) | Run `npm.cmd ci` with Node 22 or newer |
-| The screenshot of a local PDF is missing | File access is off for the extension ([panel.js:3542-3548](https://github.com/rpp5501/ai-side-panel/blob/b6e2234df7579c74babcdcfb8bcdf3025da07e2c/extension/panel.js#L3542-L3548)) | Turn on "Allow access to file URLs" in `chrome://extensions` |
+| The screenshot of a local PDF is missing | File access is off for the extension ([panel.js:3544-3550](https://github.com/rpp5501/ai-side-panel/blob/aed7b95ea7b1e93b1576d45f9e59c1c11693cba3/extension/panel.js#L3544-L3550)) | Turn on "Allow access to file URLs" in `chrome://extensions` |
 | "The active tab is not attached to this chat" | The AI asked for a tab that is not shared ([browser-mcp.ts:621-623](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/helper/src/browser-mcp.ts#L621-L623)) | Add the tab with `@` |
 | The AI says it cannot click | The mode is Look only or Guide | Options, "What the AI may do in your tabs" |
 | "The user took over this tab" | A click or key press in that tab | Send another message |

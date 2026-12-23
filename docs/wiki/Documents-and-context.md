@@ -39,13 +39,13 @@ One source can use the whole budget. Several sources share it: small ones go in 
 1. PDFs. A document that fits goes in whole. Otherwise the parts the question names go in, or its outline ([context.ts:154-159](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/helper/src/docs/context.ts#L154-L159)) ([context.ts:262-285](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/helper/src/docs/context.ts#L262-L285)). When several sources share the budget, the start of the document can go instead of its outline ([helper.ts:1184-1197](https://github.com/rpp5501/ai-side-panel/blob/b6e2234df7579c74babcdcfb8bcdf3025da07e2c/helper/src/helper.ts#L1184-L1197)).
 2. Web pages, in the order of the tabs. A page is cut at its share. A lone page is left out if fewer than 500 characters are free ([helper.ts:1228-1248](https://github.com/rpp5501/ai-side-panel/blob/b6e2234df7579c74babcdcfb8bcdf3025da07e2c/helper/src/helper.ts#L1228-L1248)).
 
-The panel tells the user what was cut or left out ([panel.js:2101-2109](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/extension/panel.js#L2101-L2109)).
+The panel tells the user what was cut or left out ([panel.js:2103-2111](https://github.com/rpp5501/ai-side-panel/blob/aed7b95ea7b1e93b1576d45f9e59c1c11693cba3/extension/panel.js#L2103-L2111)).
 
 Text already sent in this chat is not sent again while it is unchanged. The model gets a one-line note instead. If only the start was sent and more fits now, the longer text goes ([helper.ts:1084-1091](https://github.com/rpp5501/ai-side-panel/blob/b6e2234df7579c74babcdcfb8bcdf3025da07e2c/helper/src/helper.ts#L1084-L1091)) ([helper.ts:1097-1111](https://github.com/rpp5501/ai-side-panel/blob/b6e2234df7579c74babcdcfb8bcdf3025da07e2c/helper/src/helper.ts#L1097-L1111)). Large context goes first and the question last, so the provider can cache the start ([helper.ts:1280-1283](https://github.com/rpp5501/ai-side-panel/blob/b6e2234df7579c74babcdcfb8bcdf3025da07e2c/helper/src/helper.ts#L1280-L1283)).
 
 ## Only the asked section
 
-`IMPLEMENTED`, off by default. With the Options setting on, a narrow question such as "summarize 7.1" sends only that section and says so in the chat, with a button to ask again with the whole document ([options.html:52-58](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/extension/options.html#L52-L58)) ([panel.js:2125-2147](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/extension/panel.js#L2125-L2147)).
+`IMPLEMENTED`, off by default. With the Options setting on, a narrow question such as "summarize 7.1" sends only that section and says so in the chat, with a button to ask again with the whole document ([options.html:52-58](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/extension/options.html#L52-L58)) ([panel.js:2127-2149](https://github.com/rpp5501/ai-side-panel/blob/aed7b95ea7b1e93b1576d45f9e59c1c11693cba3/extension/panel.js#L2127-L2149)).
 
 It applies only when all of this holds ([context.ts:219-234](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/helper/src/docs/context.ts#L219-L234)):
 
@@ -64,13 +64,13 @@ When the question asks for a comparison and at least two sources are shared, the
 | One of several PDFs | `[p. 12 \| d-<12 characters>]` | That page of that PDF ([helper.ts:1038-1068](https://github.com/rpp5501/ai-side-panel/blob/b6e2234df7579c74babcdcfb8bcdf3025da07e2c/helper/src/helper.ts#L1038-L1068)) |
 | Web page | `[w-<tab id>: exact words]` | The page |
 
-The panel links a citation only to a source the helper named, never to an address from the model ([panel.js:1415-1428](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/extension/panel.js#L1415-L1428)) ([markdown.js:59-65](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/extension/markdown.js#L59-L65)).
+The panel links a citation only to a source the helper named, never to an address from the model ([panel.js:1417-1430](https://github.com/rpp5501/ai-side-panel/blob/aed7b95ea7b1e93b1576d45f9e59c1c11693cba3/extension/panel.js#L1417-L1430)) ([markdown.js:59-65](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/extension/markdown.js#L59-L65)).
 
 ## Page images
 
 PDF text loses formulas and scans have no text. For providers that accept images, the helper also sends up to 6 rendered pages, 4 MB in total ([context.ts:5-16](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/helper/src/docs/context.ts#L5-L16)). It picks pages the question names, then the page in view, then the nearest ones ([context.ts:26-35](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/helper/src/docs/context.ts#L26-L35)). Images the user attached count against the 6 ([helper.ts:1211-1221](https://github.com/rpp5501/ai-side-panel/blob/b6e2234df7579c74babcdcfb8bcdf3025da07e2c/helper/src/helper.ts#L1211-L1221)).
 
-The page in view is known only from `#page=N` in the address, so scrolling does not update it ([panel.js:3522-3527](https://github.com/rpp5501/ai-side-panel/blob/b6e2234df7579c74babcdcfb8bcdf3025da07e2c/extension/panel.js#L3522-L3527)).
+The page in view is known only from `#page=N` in the address, so scrolling does not update it ([panel.js:3524-3529](https://github.com/rpp5501/ai-side-panel/blob/aed7b95ea7b1e93b1576d45f9e59c1c11693cba3/extension/panel.js#L3524-L3529)).
 
 ## Document tools
 
