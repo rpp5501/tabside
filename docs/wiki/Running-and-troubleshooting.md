@@ -54,6 +54,6 @@ The script writes one manifest and points Chrome, Edge and Chromium at it ([inst
 | A terminal agent gets "The AI Side Panel is closed" | No side panel is open, so nothing could show the read ([background.js:319-320](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/extension/background.js#L319-L320)) | Open the panel |
 | ChatGPT still runs commands after PC access was turned off | An answer that was already running finishes under the old setting ([helper.ts:481-500](https://github.com/rpp5501/ai-side-panel/blob/b6e2234df7579c74babcdcfb8bcdf3025da07e2c/helper/src/helper.ts#L481-L500)) | Press Stop |
 
-Start-up times and PDF conversions are logged in `%LOCALAPPDATA%\ai-side-panel\timing.log`.
+Start-up times, answer times and PDF conversions are logged in `%LOCALAPPDATA%\ai-side-panel\timing.log`. `npm run speed` shows the answer times per AI; `npm run speed -- 2026-12-24` compares before and from that day.
 
 After changing files in `helper` or `shared`, build again and let the helper restart. After changing files in `extension`, press Reload on `chrome://extensions`.

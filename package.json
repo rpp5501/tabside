@@ -6,6 +6,7 @@
     "build": "tsc -p tsconfig.json",
     "test": "node --import ./scripts/test-env.mjs --test \"dist/helper/test/**/*.test.js\" \"extension/test/*.test.js\"",
     "test:extension": "node --import ./scripts/test-env.mjs --test \"extension/test/*.test.js\"",
+    "speed": "node scripts/speed-report.mjs",
     "benchmark:runtime": "node scripts/benchmark-runtime.mjs",
     "benchmark:native": "node scripts/benchmark-native.mjs",
     "benchmark:docs": "node --expose-gc scripts/benchmark-docs.mjs",
