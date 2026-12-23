@@ -636,6 +636,7 @@ details.thinking div { white-space: pre-wrap; margin-top: 4px; padding-left: 8px
   flex-direction: column;
 }
 #history-import { margin: 0 8px 0 auto; }
+#history-backup { margin-right: 8px; }
 #history-note { margin: 8px 12px 0; font-size: 13px; color: var(--muted); }
 #history-note:empty { display: none; }
 .history-header {

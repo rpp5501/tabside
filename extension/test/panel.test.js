@@ -17,13 +17,29 @@ import { CARRY_CHARS, buildTaskHandoff } from "../task-handoff.js";
 import * as taskState from "../task-state.js";
 import { VIEW_REUSE_NOTE, imageDigest, createViewReuse } from "../view-reuse.js";
 import { isUiHelpQuestion } from "../ui-help.js";
+import { CHATS_KEY, readChats, updateChats } from "../chat-store.js";
 await mathReady;
 
 const source = (await readFile(new URL("../panel.js", import.meta.url), "utf8")).replace(/^import .*$/gm, "");
-async function harness({ saved = {}, sync, get, set, render = renderMarkdown, post, query, tabs = [], scripting, dom, protocol = "https:", tools } = {}) {
+async function harness({ saved = {}, sync, get, set, render = renderMarkdown, post, query, tabs = [], scripting, dom, protocol = "https:", tools, local = {} } = {}) {
   const document = createDocument();
   globalThis.document = document;
   const sent = [], reads = [], writes = [], timers = new Map(), listeners = new Set();
+  const downloads = [], blobs = new Map();
+  class TestURL extends URL {
+    static createObjectURL(blob) {
+      const href = `blob:test-${blobs.size}`;
+      blobs.set(href, blob);
+      return href;
+    }
+    static revokeObjectURL(href) { blobs.delete(href); }
+  }
+  const createElement = document.createElement;
+  document.createElement = (tag) => {
+    const node = createElement(tag);
+    if (tag === "a") node.click = () => downloads.push({ name: node.download, blob: blobs.get(node.href) });
+    return node;
+  };
   let timerId = 0;
   const port = { postMessage: msg => { post?.(msg); sent.push(msg); }, onMessage: { addListener() {} }, onDisconnect: { addListener() {} } };
   const syncStorage = sync ? {
@@ -36,7 +52,7 @@ async function harness({ saved = {}, sync, get, set, render = renderMarkdown, po
     remove: async key => { delete sync[key]; },
   } : undefined;
   const chrome = {
-    runtime: { connect: () => port },
+    runtime: { connect: () => port, getURL: (path) => `chrome-extension://test/${path}` },
     scripting, dom,
     tabs: { query: async q => { query?.(q); return tabs; } },
     storage: {
@@ -47,14 +63,22 @@ async function harness({ saved = {}, sync, get, set, render = renderMarkdown, po
           if (keys[0] === "controlsCollapsed") return {}; // panel startup (collapsed header); not a settings read
           if (keys[0] === "panelZoom") return {}; // panel startup (saved zoom); not a settings read
           if (keys[0] === "composerHeight") return {}; // panel startup (saved message box height); not a settings read
-          reads.push(keys); return get ? get(keys) : saved;
+          reads.push(keys);
+          const values = get ? await get(keys) : saved;
+          return keys[0] === CHATS_KEY ? structuredClone(values) : values;
         },
-        set: async values => { writes.push(values); if (set) await set(values); Object.assign(saved, values); },
+        set: async values => {
+          writes.push(values);
+          if (set) await set(values);
+          Object.assign(saved, CHATS_KEY in values ? structuredClone(values) : values);
+        },
       },
     },
   };
-  const api = await vm.runInNewContext(`(async () => { ${source}\nreturn { state, onMessage, appendDelta, renderDirty, turnDone, newChat, openChat, forkChat, prewarm, flushQueued, handleDocumentReady, importChats, saveConfigs, getSavedConfigs, setRunning, transcript, chatMarkdown, submit, flushConfig: () => configQueue, watchPdf, setSharingScreenActive, setLocalVideo: (v) => { localVideo = v; }, frameGate: () => lastFrameThumb, refreshSiteNotes, renderChips, routinesUi }; })()`, {
-    chrome, document, console, renderMarkdown: render, tableRows, toCsv, toIcs, safeUrl, mathReady, createVoiceController, createExternalReadNotice, tabShowsVisualMedia: async () => false, URL, URLSearchParams, Blob,
+  const api = await vm.runInNewContext(`(async () => { ${source}\nreturn { state, onMessage, appendDelta, renderDirty, turnDone, newChat, openChat, forkChat, prewarm, flushQueued, handleDocumentReady, importChats, saveCurrentChat, renameChat, deleteChat, renderHistoryList, restoreOrNew, tabActivated, saveConfigs, getSavedConfigs, setRunning, transcript, chatMarkdown, submit, flushConfig: () => configQueue, watchPdf, setSharingScreenActive, setLocalVideo: (v) => { localVideo = v; }, frameGate: () => lastFrameThumb, refreshSiteNotes, renderChips, routinesUi }; })()`, {
+    chrome, document, console, renderMarkdown: render, tableRows, toCsv, toIcs, safeUrl, mathReady, createVoiceController, createExternalReadNotice, tabShowsVisualMedia: async () => false, URL: TestURL, URLSearchParams, Blob,
+    CHATS_KEY, readChats, updateChats, structuredClone,
+    localStorage: { getItem: (key) => local[key] ?? null, setItem: (key, value) => { local[key] = value; }, removeItem: (key) => { delete local[key]; } },
     frameDiff, FRAME_DIFF_THRESHOLD, FRAME_THUMB_WIDTH, FRAME_THUMB_HEIGHT, describeOutgoing, fileKinds, readingLabel, tabTexts,
     hostFromUrl,
     readSiteNotes: () => readSiteNotes(chrome.storage.sync),
@@ -76,7 +100,7 @@ async function harness({ saved = {}, sync, get, set, render = renderMarkdown, po
     setTimeout: (fn, ms) => { timers.set(++timerId, { fn, ms }); return timerId; },
     clearTimeout: id => timers.delete(id),
   });
-  return { ...api, document, sent, reads, writes, timers, saved, listeners, chrome };
+  return { ...api, document, sent, reads, writes, timers, saved, listeners, chrome, downloads };
 }
 
 function config(sessionId, model = "default", effort = "medium", mode = "chat") {
@@ -557,6 +581,195 @@ test("the extension ID is pinned, so history and the helper's allowed origin don
   const { key } = JSON.parse(await readFile(new URL("../manifest.json", import.meta.url), "utf8"));
   const hex = createHash("sha256").update(Buffer.from(key, "base64")).digest("hex").slice(0, 32);
   assert.equal([...hex].map(c => String.fromCharCode(97 + parseInt(c, 16))).join(""), "cbobhdegaecakgiibjdikmebcjlgbipn");
+});
+
+const historyChat = (id, updatedAt = Date.now()) => ({
+  id, provider: "claude", title: id, updatedAt, remoteSessionId: null, docUrl: null,
+  messages: [{ role: "user", text: id }],
+});
+const chatFile = (...chats) => new Blob([JSON.stringify(chats)], { type: "application/json" });
+
+test("a failed history read preserves the store and reports that the current chat was not saved", async () => {
+  const saved = { chats: [historyChat("saved")] };
+  const before = structuredClone(saved);
+  const h = await harness({ saved, get: () => { throw new Error("read failed"); } });
+  h.state.currentChat = historyChat("current");
+  await h.saveCurrentChat();
+  await h.renderHistoryList();
+  assert.deepEqual(saved, before);
+  assert.equal(h.writes.length, 0);
+  assert.equal(h.document.getElementById("banner").hidden, false);
+  assert.match(h.document.getElementById("banner-text").textContent, /not saved.*try again/i);
+  assert.match(h.document.getElementById("history-list").textContent, /could not read chat history/i);
+});
+
+test("a full store warns once until a save succeeds", async () => {
+  let full = true;
+  const h = await harness({ set: () => { if (full) throw new Error("QUOTA_BYTES exceeded"); } });
+  h.state.currentChat = historyChat("current");
+  const banner = h.document.getElementById("banner");
+  await h.saveCurrentChat();
+  assert.equal(banner.hidden, false);
+  assert.match(h.document.getElementById("banner-text").textContent, /not saved.*back up.*delete old chats/i);
+  h.document.getElementById("banner-close").onclick();
+  await h.saveCurrentChat();
+  assert.equal(banner.hidden, true);
+  full = false;
+  await h.saveCurrentChat();
+  assert.deepEqual(h.saved.chats, [h.state.currentChat]);
+  full = true;
+  await h.saveCurrentChat();
+  assert.equal(banner.hidden, false);
+});
+
+test("a save keeps its original chat and messages if the user switches chats during the read", async () => {
+  const reading = Promise.withResolvers(), release = Promise.withResolvers();
+  const saved = { chats: [] }, local = {};
+  const h = await harness({ saved, local, get: async () => { reading.resolve(); await release.promise; return saved; } });
+  const original = historyChat("original", 1);
+  h.state.currentChat = original;
+  const saving = h.saveCurrentChat();
+  await reading.promise;
+  original.messages[0].text = "changed after save";
+  h.state.currentChat = historyChat("next", 2);
+  release.resolve();
+  await saving;
+  assert.deepEqual(saved.chats, [historyChat("original", 1)]);
+  assert.equal(local.openChat, undefined);
+  await h.saveCurrentChat();
+  assert.deepEqual(saved.chats, [historyChat("next", 2), historyChat("original", 1)]);
+  assert.equal(local.openChat, "next");
+});
+
+for (const action of ["rename", "delete", "import"]) {
+  test(`history ${action} uses the changes another window saves while it waits`, async () => {
+    const writing = Promise.withResolvers(), release = Promise.withResolvers();
+    const saved = { chats: [historyChat("target", 1)] };
+    const h = await harness({ saved, set: async (values) => {
+      if (values.chats?.some((c) => c.id === "other-window") && !saved.chats.some((c) => c.id === "other-window")) {
+        writing.resolve();
+        await release.promise;
+      }
+    } });
+    const otherChat = historyChat("other-window", 2);
+    const other = updateChats((chats) => {
+      chats[0].messages[0].text = "another window's edit";
+      chats.push(otherChat);
+    }, h.chrome.storage.local);
+    await writing.promise;
+    const change = {
+      rename: () => h.renameChat("target", "New title"),
+      delete: () => h.deleteChat("target"),
+      import: () => h.importChats(chatFile({ ...otherChat, title: "duplicate" }, historyChat("imported", 3))),
+    }[action]();
+    await new Promise((resolve) => setImmediate(resolve));
+    release.resolve();
+    await Promise.all([other, change]);
+    const byId = Object.fromEntries(saved.chats.map((c) => [c.id, c]));
+    assert.deepEqual(byId["other-window"], otherChat);
+    if (action === "delete") {
+      assert.equal(byId.target, undefined);
+    } else {
+      assert.equal(byId.target.messages[0].text, "another window's edit");
+      assert.equal(byId.target.title, action === "rename" ? "New title" : "target");
+    }
+    if (action === "import") {
+      assert.deepEqual(byId.imported, historyChat("imported", 3));
+      assert.equal(h.document.getElementById("history-note").textContent, "Imported 1 of 2 chats.");
+    }
+  });
+}
+
+test("deleting the open chat wins over an in-flight save and a save queued during deletion", async () => {
+  const writing = Promise.withResolvers(), release = Promise.withResolvers();
+  const saved = { chats: [historyChat("keep", 1), historyChat("delete", 2)] };
+  const h = await harness({ saved, set: async () => { writing.resolve(); await release.promise; } });
+  h.state.currentChat = historyChat("delete", 3);
+  const saving = h.saveCurrentChat();
+  await writing.promise;
+  const deleting = h.deleteChat("delete");
+  h.state.currentChat.messages.push({ role: "assistant", text: "late reply" });
+  const lateSave = h.saveCurrentChat();
+  release.resolve();
+  await Promise.all([saving, deleting, lateSave]);
+  assert.deepEqual(saved.chats, [historyChat("keep", 1)]);
+  assert.notEqual(h.state.currentChat.id, "delete");
+});
+
+test("startup keeps the last chat available for restore after a failed read", async () => {
+  let failed = true;
+  const local = { openChat: "last" };
+  const saved = { chats: [historyChat("last")] };
+  const h = await harness({ saved, local, get: () => {
+    if (failed) throw new Error("read failed");
+    return saved;
+  } });
+  await h.restoreOrNew();
+  assert.equal(local.openChat, "last");
+  assert.ok(h.state.currentChat);
+  failed = false;
+  await h.restoreOrNew();
+  assert.equal(h.state.currentChat.id, "last");
+});
+
+test("a failed tab history read leaves the open chat and lets the tab restore its own chat on retry", async () => {
+  let failed = false;
+  const saved = { chats: [historyChat("first"), historyChat("second")] };
+  const h = await harness({ saved, scripting: { executeScript: async () => [{ result: null }] }, get: () => {
+    if (failed) throw new Error("read failed");
+    return saved;
+  } });
+  const first = { id: 1, url: "https://a.example" }, second = { id: 2, url: "https://b.example" };
+  await h.tabActivated(first);
+  h.state.currentChat = historyChat("first");
+  await h.tabActivated(second);
+  h.state.currentChat = historyChat("second");
+  failed = true;
+  await h.tabActivated(first);
+  assert.equal(h.state.currentChat.id, "second");
+  failed = false;
+  await h.tabActivated(first);
+  assert.equal(h.state.currentChat.id, "first");
+});
+
+test("Back up downloads every saved chat in a file Import can restore", async () => {
+  const chats = [historyChat("one", 2), historyChat("two", 1)];
+  const h = await harness({ saved: { chats } });
+  h.document.getElementById("history-search").value = "one";
+  h.state.currentChat = historyChat("unsaved");
+  await h.document.getElementById("history-backup").onclick();
+  assert.equal(h.downloads.length, 1);
+  const [{ name, blob }] = h.downloads;
+  assert.match(name, /^ai-side-panel-chats-\d{4}-\d{2}-\d{2}\.json$/);
+  assert.equal(blob.type, "application/json");
+  assert.deepEqual(JSON.parse(await blob.text()), chats);
+  assert.equal(h.document.getElementById("history-note").textContent, "Backed up 2 chats.");
+  const restored = await harness();
+  await restored.importChats(blob);
+  assert.deepEqual(restored.saved.chats, chats);
+  assert.equal(restored.document.getElementById("history-note").textContent, "Imported 2 of 2 chats.");
+  h.saved.chats = [];
+  await h.document.getElementById("history-backup").onclick();
+  assert.equal(h.downloads.length, 1);
+  assert.match(h.document.getElementById("history-note").textContent, /no chats to back up/i);
+});
+
+test("import reports a failed write and counts only new chats that survive pruning", async () => {
+  const chats = Array.from({ length: 200 }, (_, i) => historyChat(String(i), i + 1));
+  const saved = { chats };
+  let fail = true;
+  const h = await harness({ saved, set: () => { if (fail) throw new Error("write failed"); } });
+  const file = chatFile(historyChat("recent", 201), historyChat("recent", 201), historyChat("too old", 0));
+  const note = h.document.getElementById("history-note");
+  await h.importChats(file);
+  assert.equal(saved.chats, chats);
+  assert.match(note.textContent, /could not import.*no chats changed/i);
+  fail = false;
+  await h.importChats(file);
+  assert.equal(saved.chats.length, 200);
+  assert.equal(saved.chats.filter(c => c.id === "recent").length, 1);
+  assert.equal(saved.chats.some(c => c.id === "too old"), false);
+  assert.equal(note.textContent, "Imported 1 of 3 chats.");
 });
 
 test("importing chats adds new ones, keeps existing ones, and skips anything that isn't a chat", async () => {

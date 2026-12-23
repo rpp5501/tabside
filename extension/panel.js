@@ -59,6 +59,7 @@ import { CARRY_CHARS, buildTaskHandoff } from "./task-handoff.js";
 import { isTaskLike, updateTaskFromMessages, recordToolCall, recordSource, markInterrupted, markCompleted, setProgress, splitTaskProgress, formatTaskBrief, buildResumePrompt, TASK_BRIEF_MAX_CHARS } from "./task-state.js";
 import { VIEW_REUSE_NOTE, imageDigest, createViewReuse } from "./view-reuse.js";
 import { isUiHelpQuestion } from "./ui-help.js";
+import { CHATS_KEY, readChats, updateChats } from "./chat-store.js";
 
 // ---- state ----
 const state = {
@@ -331,71 +332,48 @@ const voice = createVoiceController({
 });
 
 // ---- chat history storage ----
-const CHATS_STORAGE_KEY = "chats";
 const OPEN_CHAT_KEY = "openChat"; // id of the chat that was open when the panel closed; New chat clears it
 const RESTORE_MS = 30 * 60_000; // reopening the panel within this long of the chat's last activity resumes it
-
-function pruneChats(chats) {
-  chats.sort((a, b) => (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0));
-  if (chats.length > 200) {
-    chats.length = 200;
-  }
-  const MAX_BYTES = 8 * 1024 * 1024;
-  const str = JSON.stringify(chats);
-  let bytes = chats.length > 1 ? new Blob([str]).size : 0;
-  while (chats.length > 1 && bytes > MAX_BYTES) {
-    // JSON array entries are separated by one ASCII comma; keep the brackets.
-    bytes -= new Blob([JSON.stringify(chats.pop())]).size + 1;
-  }
-  return chats;
-}
-
-async function loadAllChats() {
-  if (!isMock && globalThis.chrome?.storage?.local) {
-    try {
-      const res = await chrome.storage.local.get([CHATS_STORAGE_KEY]);
-      return Array.isArray(res?.[CHATS_STORAGE_KEY]) ? res[CHATS_STORAGE_KEY] : [];
-    } catch {
-      return [];
-    }
-  }
-  try {
-    const raw = localStorage.getItem(CHATS_STORAGE_KEY);
-    return raw ? JSON.parse(raw) : [];
-  } catch {
-    return [];
-  }
-}
-
-async function saveAllChats(chats) {
-  pruneChats(chats);
-  if (!isMock && globalThis.chrome?.storage?.local) {
-    try {
-      await chrome.storage.local.set({ [CHATS_STORAGE_KEY]: chats });
-    } catch (e) {
-      console.error("Failed to save chats to storage:", e);
-    }
-  } else {
-    try {
-      localStorage.setItem(CHATS_STORAGE_KEY, JSON.stringify(chats));
-    } catch (e) {
-      console.error("Failed to save chats to localStorage:", e);
-    }
-  }
-}
+const chatStorage = isMock ? {
+  get([key]) {
+    const raw = localStorage.getItem(key);
+    return raw === null ? {} : { [key]: JSON.parse(raw) };
+  },
+  set(values) {
+    localStorage.setItem(CHATS_KEY, JSON.stringify(values[CHATS_KEY]));
+  },
+} : chrome.storage?.local;
+const pendingChatDeletes = new Map();
+const chatSaveErrors = new Set();
 
 async function saveCurrentChat() {
-  if (!state.currentChat?.id || !state.currentChat.messages?.length) return; // empty chats stay out of History
-  updateSendEnabled(); // Save as .md becomes available
-  const chats = await loadAllChats();
-  const idx = chats.findIndex((c) => c.id === state.currentChat.id);
-  if (idx >= 0) {
-    chats[idx] = state.currentChat;
-  } else {
-    chats.unshift(state.currentChat);
+  const chat = state.currentChat;
+  if (!chat?.id || !chat.messages?.length) return; // empty chats stay out of History
+  try {
+    updateSendEnabled(); // Save as .md becomes available
+    const snapshot = structuredClone(chat);
+    // A save queued during a delete can proceed only if the delete fails.
+    const deletion = pendingChatDeletes.get(snapshot.id);
+    if (deletion && await deletion.then(() => true, () => false)) return;
+    await updateChats((chats) => {
+      const idx = chats.findIndex((c) => c.id === snapshot.id);
+      if (idx >= 0) chats[idx] = snapshot;
+      else chats.unshift(snapshot);
+    }, chatStorage);
+    if (chatSaveErrors.has($("banner-text").textContent)) $("banner").hidden = true;
+    chatSaveErrors.clear();
+    if (state.currentChat === chat) {
+      try { localStorage.setItem(OPEN_CHAT_KEY, snapshot.id); } catch {}
+    }
+  } catch (e) {
+    const message = e?.name === "QuotaExceededError" || /quota/i.test(e?.message || "")
+      ? "Chat not saved. Back up your chats, then delete old chats and try again."
+      : "Chat not saved. Try again.";
+    if (!chatSaveErrors.has(message)) {
+      chatSaveErrors.add(message);
+      showError(message);
+    }
   }
-  await saveAllChats(chats);
-  try { localStorage.setItem(OPEN_CHAT_KEY, state.currentChat.id); } catch {}
 }
 
 // ---- watch this tab (watch.js, watch-panel.js): loaded when first needed ----
@@ -1651,7 +1629,13 @@ window.addEventListener("keydown", (e) => {
 async function renderHistoryList() {
   const list = $("history-list");
   if (!list) return;
-  const chats = await loadAllChats();
+  let chats;
+  try {
+    chats = await readChats(chatStorage);
+  } catch {
+    list.replaceChildren(el("li", "history-empty", "Could not read chat history. Try again."));
+    return;
+  }
   const q = ($("history-search")?.value || "").trim().toLowerCase();
   const filtered = q
     ? chats.filter((c) =>
@@ -1695,6 +1679,7 @@ async function renderHistoryList() {
         const inputEdit = el("input", "history-rename-input");
         inputEdit.type = "text";
         inputEdit.value = chat.title || "";
+        inputEdit.setAttribute("aria-label", "Chat name");
         const saveBtn = el("button", "primary", "Save");
         saveBtn.type = "button";
         const cancelBtn = el("button", "", "Cancel");
@@ -1749,27 +1734,40 @@ async function renderHistoryList() {
 async function renameChat(id, newTitle) {
   const trimmed = newTitle.trim().slice(0, 60);
   if (!trimmed) return;
-  const chats = await loadAllChats();
-  const c = chats.find((ch) => ch.id === id);
-  if (c) {
-    c.title = trimmed;
-    c.updatedAt = Date.now();
-    await saveAllChats(chats);
-    if (state.currentChat?.id === id) {
+  try {
+    const chats = await updateChats((chats) => {
+      const chat = chats.find((c) => c.id === id);
+      if (chat) {
+        chat.title = trimmed;
+        chat.updatedAt = Date.now();
+      }
+    }, chatStorage);
+    if (state.currentChat?.id === id && chats.some((c) => c.id === id)) {
       state.currentChat.title = trimmed;
     }
+  } catch {
+    $("history-note").textContent = "Could not rename the chat. Try again.";
+    return;
   }
-  renderHistoryList();
+  await renderHistoryList();
 }
 
 async function deleteChat(id) {
-  let chats = await loadAllChats();
-  chats = chats.filter((c) => c.id !== id);
-  await saveAllChats(chats);
+  if (pendingChatDeletes.has(id)) return;
+  try {
+    const deletion = updateChats((chats) => chats.filter((c) => c.id !== id), chatStorage);
+    pendingChatDeletes.set(id, deletion);
+    await deletion;
+  } catch {
+    $("history-note").textContent = "Could not delete the chat. Try again.";
+    return;
+  } finally {
+    pendingChatDeletes.delete(id);
+  }
   if (state.currentChat?.id === id) {
     newChat();
   }
-  renderHistoryList();
+  await renderHistoryList();
 }
 
 // History lives only in this extension's storage, so a file of chats (rebuilt, or from another install) comes back here.
@@ -1777,10 +1775,9 @@ async function importChats(file) {
   const note = $("history-note");
   try {
     const parsed = JSON.parse(await file.text());
-    if (!Array.isArray(parsed)) throw new Error("it is not a list of chats");
-    const chats = await loadAllChats(), have = new Set(chats.map((c) => c.id));
+    if (!Array.isArray(parsed)) throw new Error("Expected a list of chats.");
     const isMessage = (m) => (m?.role === "user" || m?.role === "assistant") && typeof m.text === "string";
-    const fresh = parsed.filter((c) => typeof c?.id === "string" && !have.has(c.id) && PROVIDERS.some((p) => p.id === c.provider) && Array.isArray(c.messages) && c.messages.every(isMessage))
+    const candidates = parsed.filter((c) => typeof c?.id === "string" && PROVIDERS.some((p) => p.id === c.provider) && Array.isArray(c.messages) && c.messages.every(isMessage))
       .map((c) => {
         const sanitized = { ...c, remoteSessionId: null, docUrl: (c.docUrl && safeUrl(c.docUrl)) || null }; // no agent holds these sessions
         delete sanitized.webSources;
@@ -1804,16 +1801,44 @@ async function importChats(file) {
         });
         return sanitized;
       });
-    await saveAllChats([...chats, ...fresh]);
-    const kept = new Set((await loadAllChats()).map((c) => c.id)); // saving swallows a full store, and pruning can drop the oldest
-    note.textContent = `Imported ${fresh.filter((c) => kept.has(c.id)).length} of ${parsed.length} chats.`;
-  } catch (e) {
-    note.textContent = `Could not import that file: ${e.message}`;
+    const added = new Set();
+    const saved = await updateChats((chats) => {
+      const have = new Set(chats.map((c) => c.id));
+      for (const chat of candidates) {
+        if (have.has(chat.id)) continue;
+        have.add(chat.id);
+        added.add(chat.id);
+        chats.push(chat);
+      }
+    }, chatStorage);
+    note.textContent = `Imported ${saved.filter((c) => added.has(c.id)).length} of ${parsed.length} chats.`;
+  } catch {
+    note.textContent = "Could not import that file. No chats changed.";
   }
-  renderHistoryList();
+  await renderHistoryList();
+}
+
+async function backupChats() {
+  const note = $("history-note");
+  try {
+    const chats = await readChats(chatStorage);
+    if (!chats.length) {
+      note.textContent = "There are no chats to back up.";
+      return;
+    }
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([JSON.stringify(chats)], { type: "application/json" }));
+    a.download = `ai-side-panel-chats-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
+    note.textContent = `Backed up ${chats.length} ${chats.length === 1 ? "chat" : "chats"}.`;
+  } catch {
+    note.textContent = "Could not back up chats. Try again.";
+  }
 }
 $("history-import").onclick = () => $("history-file").click();
 $("history-file").onchange = (e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void importChats(f); };
+$("history-backup").onclick = backupChats;
 
 async function openChat(chat) {
   voice.stopSpeaking();
@@ -1915,18 +1940,25 @@ function renderMessages(messages) {
 
 // ---- sessions ----
 async function restoreOrNew() {
+  let chat;
   try {
     const id = localStorage.getItem(OPEN_CHAT_KEY);
-    const chat = id && (await loadAllChats()).find((c) => c.id === id);
-    if (chat?.messages?.length && Date.now() - (chat.updatedAt || chat.createdAt || 0) < RESTORE_MS) { state.autoRestore = true; return openChat(chat); }
-  } catch {}
+    chat = id && (await readChats(chatStorage)).find((c) => c.id === id);
+  } catch {
+    newChat({ keepOpenChat: true });
+    showError("Could not reopen the last chat. Try again from History.");
+    return;
+  }
+  if (chat?.messages?.length && Date.now() - (chat.updatedAt || chat.createdAt || 0) < RESTORE_MS) { state.autoRestore = true; return openChat(chat); }
   newChat();
 }
 
-function newChat() {
+function newChat({ keepOpenChat = false } = {}) {
   voice.stopSpeaking();
   state.autoRestore = false;
-  try { localStorage.removeItem(OPEN_CHAT_KEY); } catch {}
+  if (!keepOpenChat) {
+    try { localStorage.removeItem(OPEN_CHAT_KEY); } catch {}
+  }
   clearTimeout(renderTimer);
   renderTimer = 0;
   const early = !state.currentChat && state.queued; // sent while the panel still said "Connecting…"
@@ -2313,8 +2345,18 @@ async function tabActivated(tab) {
   }
   const own = tabChats.get(tab.id);
   if (own && own.id !== state.currentChat?.id) {
-    const chat = (await loadAllChats()).find((c) => c.id === own.id);
-    if (chat && shownTabId === tab.id) {
+    let chat;
+    try {
+      chat = (await readChats(chatStorage)).find((c) => c.id === own.id);
+    } catch {
+      if (shownTabId === tab.id) {
+        shownTabId = left;
+        showError("Could not open the chat for this tab. Try again.");
+      }
+      return;
+    }
+    if (shownTabId !== tab.id) return;
+    if (chat) {
       await openChat(chat);
       for (const t of await Promise.all(own.tabs.map((id) => chrome.tabs.get(id).catch(() => null)))) if (t && state.chips.size < MAX_TABS) state.chips.set(t.id, t);
       return renderChips();
