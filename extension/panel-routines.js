@@ -1,7 +1,10 @@
 // Panel UI for routines (routines.js) and site lessons (site-notes.js): the offers after a turn, and replaying a routine.
 // A replay runs each step through the same gate as the AI's own actions (describe_action, then the action tool with
 // expect), so site rules, refusals, take-over and Esc twice apply; a step that can't be undone waits for a real click.
-import { newRecording, recordTool, findStepTarget, describeStep, describeTarget, handOffText, pageOf, readRoutines, saveRoutine } from "./routines.js";
+import {
+  newRecording, recordTool, findStepTarget, describeStep, describeTarget, handOffText, pageOf,
+  readRoutines, saveRoutine, findBlanks, getRoutineBlanks, fillStep, restoreBlanks, hasAnyBlankValue, repairRoutine,
+} from "./routines.js";
 import { addSiteLessons, hostFromUrl } from "./site-notes.js";
 
 const el = (tag, cls, ...kids) => {
@@ -25,23 +28,43 @@ const ICON = { running: "…", done: "✓", failed: "✗" };
 export function createRoutinesUi({ stickyScroll, messagesEl, actionRow, setBusy, isBusy, ask, runTool, endTakeover, tab }) {
   let rec = null; // what the current turn did, from tool_done messages
   let playing = null; // { stopped, settle } while a routine runs
+  let pendingRepair = null; // set when a saved routine hands off to the AI; cleared by the very next afterTurn
+  let blankFieldSeq = 0;
   const add = (node, parent) => stickyScroll(() => parent.append(node));
 
   function offerSave(bubble, steps) {
     const btn = button("Save these steps as a routine", "msg-action");
     btn.onclick = () => {
       btn.hidden = true;
-      const name = el("input", "remember-input");
+      const editors = [];
       const save = button("Save", "primary"), cancel = button("Cancel"), result = el("span", "note");
       result.setAttribute("role", "status");
-      const form = el("div", "routine-form", el("strong", "", "Save these steps as a routine"),
-        el("ol", "", ...steps.map((s) => el("li", "", describeStep(s)))),
+      const items = steps.map((s, i) => {
+        if (s.tool !== "type" && s.tool !== "navigate") return el("li", "", describeStep(s));
+        const field = el("input", "routine-step-input");
+        field.type = "text";
+        field.value = s.tool === "navigate" ? s.destination : s.text;
+        field.setAttribute("aria-label", s.tool === "navigate" ? `Address for step ${i + 1}` : `Text for step ${i + 1}`);
+        const summary = el("span", "", describeStep(s));
+        const stepFromField = () => (s.tool === "navigate" ? { ...s, destination: field.value.trim() } : { ...s, text: field.value });
+        field.oninput = () => { summary.textContent = describeStep(stepFromField()); };
+        field.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); void save.onclick(); } };
+        editors[i] = stepFromField;
+        return el("li", "routine-step-edit", summary, field);
+      });
+      const name = el("input", "remember-input");
+      name.type = "text";
+      const hint = el("div", "note routine-hint", "Use {name} in typed text or an address (after the site) to ask for a value each time.");
+      const form = el("div", "routine-form", el("strong", "", "Save these steps as a routine"), hint,
+        el("ol", "", ...items),
         el("div", "remember-form", el("label", "", "Name ", name), save, cancel), result);
       form.setAttribute("role", "group");
       form.setAttribute("aria-label", "Save as a routine");
       save.onclick = async () => {
         try {
-          const r = await saveRoutine({ name: name.value, steps });
+          const editedSteps = steps.map((s, i) => (editors[i] ? editors[i]() : s));
+          const blanks = findBlanks(editedSteps);
+          const r = await saveRoutine({ name: name.value, steps: editedSteps, blanks });
           const done = el("div", "note", `Saved "${r.name}". Type / to run it.`);
           done.setAttribute("role", "status");
           form.remove();
@@ -49,11 +72,127 @@ export function createRoutinesUi({ stickyScroll, messagesEl, actionRow, setBusy,
         } catch (err) { result.textContent = err?.message || String(err); }
       };
       name.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); void save.onclick(); } };
+      form.onkeydown = (e) => { if (e.key === "Escape") { e.preventDefault(); cancel.onclick(); } };
       cancel.onclick = () => { form.remove(); btn.hidden = false; btn.focus(); };
       add(form, bubble);
       name.focus();
     };
     actionRow(bubble).append(btn);
+  }
+
+  function offerRepair(bubble, repair, rawNewSteps) {
+    // Restore blanks right away and keep no reference to the run's values beyond this preview.
+    const oldTail = repair.originalSteps.slice(repair.failedIndex);
+    const newSteps = restoreBlanks(rawNewSteps, repair.activeBlanks, repair.values);
+    const stillHasValue = hasAnyBlankValue(newSteps, repair.activeBlanks, repair.values);
+    const expected = { name: repair.name, steps: repair.originalSteps, blanks: repair.originalBlanks };
+    const btn = button("Update this routine", "msg-action");
+    btn.onclick = () => {
+      btn.hidden = true;
+      const keeps = repair.failedIndex === 0 ? "This replaces all steps."
+        : repair.failedIndex === 1 ? "Step 1 stays the same."
+          : `Steps 1–${repair.failedIndex} stay the same.`;
+      const oldList = el("ol", "", ...oldTail.map((s) => el("li", "", describeStep(s))));
+      oldList.setAttribute("start", String(repair.failedIndex + 1));
+      const newList = el("ol", "", ...newSteps.map((s) => el("li", "", describeStep(s))));
+      newList.setAttribute("start", String(repair.failedIndex + 1));
+      const confirm = button("Update", "primary"), cancel = button("Cancel"), result = el("span", "note");
+      result.setAttribute("role", "status");
+      const form = el("div", "routine-form routine-repair",
+        el("strong", "", `Update "${repair.name}"?`),
+        el("div", "note routine-hint", keeps),
+        el("div", "routine-section-label", "Old steps being replaced"),
+        oldList,
+        el("div", "routine-section-label", "New steps"),
+        newList);
+      if (stillHasValue) {
+        form.append(el("div", "note routine-warn", "A value you entered for this run still appears in the new steps above."));
+      }
+      form.append(el("div", "row", confirm, cancel, result));
+      form.setAttribute("role", "group");
+      form.setAttribute("aria-label", `Update routine ${repair.name}`);
+      confirm.onclick = async () => {
+        try {
+          const updated = await repairRoutine({ id: repair.id, expected, failedIndex: repair.failedIndex, newSteps });
+          const done = el("div", "note", `Updated "${updated.name}".`);
+          done.setAttribute("role", "status");
+          form.remove();
+          btn.remove();
+          add(done, bubble);
+        } catch (err) {
+          const msg = err?.message || String(err);
+          result.textContent = msg;
+          if (/deleted|changed since/i.test(msg)) confirm.disabled = true;
+        }
+      };
+      cancel.onclick = () => { form.remove(); btn.hidden = false; btn.focus(); };
+      form.onkeydown = (e) => { if (e.key === "Escape") { e.preventDefault(); cancel.onclick(); } };
+      add(form, bubble);
+      confirm.focus();
+    };
+    actionRow(bubble).append(btn);
+  }
+
+  function askValues(box, routineName, blanks, run) {
+    return new Promise((resolve) => {
+      const fields = blanks.map((name) => {
+        const input = el("input", "routine-step-input");
+        input.type = "text";
+        input.id = `routine-blank-${++blankFieldSeq}`;
+        input.setAttribute("aria-label", name);
+        const label = el("label", "routine-blank-row", el("span", "", name), input);
+        label.setAttribute("for", input.id);
+        return { name, input, label };
+      });
+      const go = button("Run", "primary"), cancel = button("Cancel"), result = el("span", "note");
+      result.setAttribute("role", "status");
+      const form = el("div", "routine-form routine-values",
+        el("strong", "", "Fill in values for this run"),
+        ...fields.map((f) => f.label),
+        el("div", "row", go, cancel, result));
+      form.setAttribute("role", "group");
+      form.setAttribute("aria-label", `Values for ${routineName}`);
+      let done = false;
+      const settle = (values, remove = false) => {
+        if (done) return;
+        done = true;
+        if (run.settle === stopSettle) run.settle = null;
+        if (remove) form.remove();
+        else {
+          go.disabled = cancel.disabled = true;
+          for (const f of fields) f.input.disabled = true;
+          result.textContent = "";
+        }
+        resolve(values);
+      };
+      const stopSettle = () => settle(null, true);
+      const submit = () => {
+        if (done) return;
+        const values = {};
+        for (const f of fields) {
+          if (!f.input.value.trim()) {
+            result.textContent = `Enter a value for "${f.name}".`;
+            f.input.focus();
+            return;
+          }
+          values[f.name] = f.input.value;
+        }
+        settle(values);
+      };
+      go.onclick = submit;
+      cancel.onclick = () => settle(null, true);
+      for (const f of fields) {
+        f.input.onkeydown = (e) => {
+          if (e.key === "Enter") { e.preventDefault(); submit(); }
+        };
+      }
+      form.onkeydown = (e) => {
+        if (e.key === "Escape") { e.preventDefault(); cancel.onclick(); }
+      };
+      run.settle = stopSettle;
+      add(form, box);
+      fields[0]?.input.focus();
+    });
   }
 
   function offerLessons(bubble, host, lessons) {
@@ -116,9 +255,23 @@ export function createRoutinesUi({ stickyScroll, messagesEl, actionRow, setBusy,
     if (playing || isBusy()) return say("Wait until the current reply or routine has finished, then run it again.");
 
     const run = playing = { stopped: false, settle: null };
+    pendingRepair = null;
     setBusy(true);
     let handOff = null;
+    let nextRepair = null;
     try {
+      const blanks = getRoutineBlanks(routine);
+      let values = {};
+      let steps = routine.steps;
+      if (blanks.length) {
+        values = await askValues(box, routine.name, blanks, run);
+        if (!values || run.stopped) return say(run.stopped ? "Stopped." : "Cancelled.");
+        try {
+          steps = steps.map((s) => fillStep(s, blanks, values));
+        } catch (err) {
+          return say(err?.message || String(err));
+        }
+      }
       await endTakeover(); // starting a routine hands taken-over tabs back, as a new message does
       const tabId = (await tab())?.id;
       const loaded = async () => { // a click may have started loading a new page
@@ -136,7 +289,6 @@ export function createRoutinesUi({ stickyScroll, messagesEl, actionRow, setBusy,
         if (run.stopped) throw new Error("stopped");
         await runTool(tool, args);
       };
-      const steps = routine.steps;
       for (let i = 0; i < steps.length && !run.stopped; i++) {
         const step = steps[i];
         const line = el("div", "tool running", el("span", "ico", ICON.running), el("span", "title", `Step ${i + 1} of ${steps.length}: ${describeStep(step)}`), el("span", "sr", " (running)"));
@@ -178,7 +330,18 @@ export function createRoutinesUi({ stickyScroll, messagesEl, actionRow, setBusy,
           else if (/took over this tab/.test(msg)) say("Stopped: you took over the tab.");
           else {
             say(`Step ${i + 1} could not be done: ${msg} The AI takes over from here.`);
-            handOff = handOffText(routine, i, page, msg);
+            handOff = handOffText({ ...routine, steps }, i, page, msg);
+            if (routine.id) {
+              nextRepair = {
+                id: routine.id,
+                name: routine.name,
+                originalSteps: routine.steps.map((s) => ({ ...s, ...(s.target ? { target: { ...s.target } } : {}) })),
+                originalBlanks: Array.isArray(routine.blanks) ? [...routine.blanks] : [],
+                activeBlanks: blanks,
+                failedIndex: i,
+                values,
+              };
+            }
           }
           return;
         }
@@ -187,19 +350,29 @@ export function createRoutinesUi({ stickyScroll, messagesEl, actionRow, setBusy,
     } finally {
       playing = null;
       setBusy(false);
-      if (handOff) ask(handOff);
+      if (handOff) {
+        pendingRepair = nextRepair && { ...nextRepair, question: handOff.trim() };
+        ask(handOff);
+      }
     }
   }
 
   return {
     record(m) { recordTool(rec ??= newRecording(), m.tool, m.args, m.result); },
-    /** After a turn: offer to save its steps as a routine, and its site lessons as notes. */
-    async afterTurn(bubble, lessons) {
+    /** After a turn: offer to update a failed routine (only on normal end with steps), or save its steps, and offer site lessons. */
+    async afterTurn(bubble, lessons = [], stopReason, question) {
       const r = rec;
       rec = null;
-      if (!r) return;
-      if (r.steps.length) offerSave(bubble, r.steps);
-      if (!lessons.length) return;
+      // The hand-off may never have been sent (chat changed, not connected): only the turn that answered it is the repair.
+      const repair = pendingRepair?.question === question ? pendingRepair : null;
+      pendingRepair = null;
+      if (!bubble) return;
+      if (repair) {
+        if (stopReason === "end_turn" && r?.steps.length) offerRepair(bubble, repair, r.steps);
+      } else if (r?.steps.length) {
+        offerSave(bubble, r.steps);
+      }
+      if (!r || !lessons.length) return;
       const host = r.host || hostFromUrl((await tab(r.tabId).catch(() => null))?.url);
       if (host) offerLessons(bubble, host, lessons);
     },
