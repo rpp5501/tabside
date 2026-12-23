@@ -26,6 +26,8 @@ export class Adapter {
   authenticating = false;
   capabilities: AgentCapabilities = {};
   idleMs = 60_000;
+  /** config.json set idleSeconds, so the panel's "keep ready" choice does not stretch it. */
+  idleFixed = false;
   private stderrLine = "";
   private seenUrls = new Set<string>();
   private urlTimer?: NodeJS.Timeout;
@@ -107,7 +109,10 @@ export class Adapter {
       spawn(executable, command.args, { windowsHide: true, env, stdio: "pipe" });
     const baseEnv = adapterEnvironment(pcAccess, provider, config.assistantPrompt !== "off");
     const idleMs = idleSecondsFor(provider, config.idleSeconds) * 1000;
-    const start = (child: ChildProcessWithoutNullStreams, initTimeout: number, attach?: (adapter: Adapter) => void) => Adapter.handshake(provider, pcAccess, child, hooks, signal, idleMs, initTimeout, started, attach);
+    const start = (child: ChildProcessWithoutNullStreams, initTimeout: number, attach?: (adapter: Adapter) => void) => Adapter.handshake(provider, pcAccess, child, hooks, signal, idleMs, initTimeout, started, adapter => {
+      adapter.idleFixed = config.idleSeconds !== undefined;
+      attach?.(adapter);
+    });
 
     // PyInstaller one-file adapter: reuse an unpacked copy, or unpack into a private TEMP we can harvest or delete.
     let key: string | undefined;

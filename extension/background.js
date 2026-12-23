@@ -58,7 +58,7 @@ export async function getSettings() {
       return {
         pcAccess: typeof stored?.pcAccess === "boolean" ? stored.pcAccess : DEFAULT_SETTINGS.pcAccess,
         autoAllowReadTools: typeof stored?.autoAllowReadTools === "boolean" ? stored.autoAllowReadTools : DEFAULT_SETTINGS.autoAllowReadTools,
-        keepReady: typeof stored?.keepReady === "string" ? stored.keepReady : DEFAULT_SETTINGS.keepReady,
+        keepReady: ["1m", "15m", "always"].includes(stored?.keepReady) ? stored.keepReady : DEFAULT_SETTINGS.keepReady,
         externalMcp: typeof stored?.externalMcp === "boolean" ? stored.externalMcp : DEFAULT_SETTINGS.externalMcp,
         agentMode: ["read", "guide", "dryrun", "act"].includes(stored?.agentMode) ? stored.agentMode : DEFAULT_SETTINGS.agentMode,
       };
@@ -95,6 +95,7 @@ async function sendSettingsToHelper() {
         autoAllowReadTools: Boolean(settings.autoAllowReadTools),
         externalMcp: Boolean(settings.externalMcp),
         agentMode: settings.agentMode,
+        keepReady: settings.keepReady,
       });
     } catch (err) {
       console.error("Failed to post settings to native helper:", err);
@@ -112,12 +113,13 @@ async function sendHelloAndSettings(port) {
     autoAllowReadTools: settings.autoAllowReadTools,
     externalMcp: settings.externalMcp,
     agentMode: settings.agentMode,
+    keepReady: settings.keepReady,
   });
 }
 
 chrome.storage.onChanged.addListener((changes, areaName) => {
   if (areaName !== (chrome.storage.sync ? "sync" : "local")) return;
-  if ("pcAccess" in changes || "autoAllowReadTools" in changes || "externalMcp" in changes || "agentMode" in changes) {
+  if ("pcAccess" in changes || "autoAllowReadTools" in changes || "externalMcp" in changes || "agentMode" in changes || "keepReady" in changes) {
     sendSettingsToHelper().catch(err => console.error("Could not update helper settings:", err));
   }
   if ("keepReady" in changes) scheduleIdle();
@@ -277,6 +279,12 @@ async function handleHelperMessage(msg, sourcePort) {
   if (msg.type === "session_started") {
     const operation = currentOperation(msg.requestId);
     const owner = sessionOwners.get(msg.sessionId);
+    // The helper replaced an open chat's agent session on its own: its panel must save the new id.
+    if (msg.requestId === undefined && owner) {
+      owner.remoteSessionId = msg.remoteSessionId;
+      postToPanel(owner.port, msg);
+      return;
+    }
     if (!operation || operation.source !== sourcePort || !isAcquisition(operation.msg) || operation.msg.provider !== msg.provider) {
       closeUnownedSession(msg.sessionId, sourcePort);
       return;

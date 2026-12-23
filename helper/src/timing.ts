@@ -1,4 +1,4 @@
-import { appendFile, mkdir, stat, truncate } from "node:fs/promises";
+import { appendFile, mkdir, rename, stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
 // Latency log for diagnosing slow starts on the user's machine: %LOCALAPPDATA%\ai-side-panel\timing.log
@@ -7,7 +7,7 @@ export function timing(line: string): void {
   if (!process.env.LOCALAPPDATA) return;
   const path = join(process.env.LOCALAPPDATA, "ai-side-panel", "timing.log");
   queue ??= mkdir(dirname(path), { recursive: true }).then(() => stat(path))
-    .then(s => s.size > 1_000_000 ? truncate(path) : undefined, () => {});
+    .then(s => s.size > 1_000_000 ? rename(path, `${path}.old`) : undefined).catch(() => {}); // one older file is kept
   queue = queue.then(() => appendFile(path, `${new Date().toISOString()} ${line}\n`)).catch(() => {});
 }
 

@@ -102,7 +102,7 @@ const send = (msg) => {
   if (msg.type === "prompt") actRefresh(true);
 };
 
-// ---- opt-in per-turn tracing (browser local clock only; no page data, URLs, text, credentials, or session ids) ----
+// ---- opt-in per-turn tracing: on unless turned off (browser local clock only; no page data, URLs, text, credentials, or session ids) ----
 const TURN_TRACE_KEY = "aispTurnTrace";
 const TURN_TRACE_MAX = 20;
 const TURN_TRACE_FRAME_TIMEOUT_MS = 1000;
@@ -110,14 +110,14 @@ const turnTraceIds = [];
 const pendingFrameTraces = new Set();
 let activeTurnTrace = null;
 
-function isTurnTraceEnabled() {
+function turnTraceFlag() {
   try {
-    const v = globalThis.localStorage?.getItem?.(TURN_TRACE_KEY);
-    return v === "1" || v === "true";
+    return globalThis.localStorage?.getItem?.(TURN_TRACE_KEY) ?? null;
   } catch {
-    return false;
+    return null;
   }
 }
+const isTurnTraceEnabled = () => !["0", "false"].includes(turnTraceFlag());
 
 function newTraceId() {
   if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID();
@@ -201,6 +201,8 @@ function emitTurnTrace(trace) {
     firstVisibleMs: round(trace.firstVisibleAt),
     doneMs: round(trace.doneAt),
   };
+  // The console line is for someone who asked for it; everyone else gets only the helper's timing log.
+  if (!["1", "true"].includes(turnTraceFlag())) return;
   try { console.info("[aisp:turn_trace]", JSON.stringify(summary)); } catch {}
 }
 

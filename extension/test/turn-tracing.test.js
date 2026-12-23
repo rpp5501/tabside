@@ -11,7 +11,7 @@ const endIdx = panelSource.indexOf(endMarker);
 assert.ok(startIdx >= 0 && endIdx > startIdx, "tracing block markers must exist in panel.js");
 const tracingSource = panelSource.slice(startIdx, endIdx + endMarker.length);
 
-function createTraceHarness({ enabled = true } = {}) {
+function createTraceHarness({ flag = "1", storageFails = false } = {}) {
   let now = 100;
   let seq = 0;
   let rafSeq = 0;
@@ -24,7 +24,7 @@ function createTraceHarness({ enabled = true } = {}) {
   const rafs = new Map();
   const timers = new Map();
 
-  const storage = new Map(enabled ? [["aispTurnTrace", "1"]] : []);
+  const storage = new Map(flag === null ? [] : [["aispTurnTrace", flag]]);
   const performance = {
     now: () => now,
     mark: (name, opts) => marks.push({ name, startTime: opts?.startTime, detail: opts?.detail }),
@@ -33,7 +33,7 @@ function createTraceHarness({ enabled = true } = {}) {
     clearMeasures: (name) => clearedMeasures.push(name),
   };
   const sandbox = {
-    localStorage: { getItem: (key) => storage.get(key) ?? null },
+    localStorage: { getItem: (key) => { if (storageFails) throw new Error("storage blocked"); return storage.get(key) ?? null; } },
     crypto: { randomUUID: () => `uuid-trace-${String(++seq).padStart(4, "0")}` },
     performance,
     requestAnimationFrame: (cb) => {
@@ -92,17 +92,29 @@ function createTraceHarness({ enabled = true } = {}) {
 }
 
 test("disabled tracing emits no traceId, marks, measures, frames, or logs", () => {
-  const h = createTraceHarness({ enabled: false });
-  assert.equal(h.api.startTurnTrace("claude"), null);
-  assert.equal(h.api.getActive(), null);
-  assert.equal(h.marks.length, 0);
-  assert.equal(h.measures.length, 0);
-  assert.equal(h.rafs.size, 0);
-  assert.equal(h.parsedLogs().length, 0);
+  for (const flag of ["0", "false"]) {
+    const h = createTraceHarness({ flag });
+    assert.equal(h.api.startTurnTrace("claude"), null);
+    assert.equal(h.api.getActive(), null);
+    assert.equal(h.marks.length, 0);
+    assert.equal(h.measures.length, 0);
+    assert.equal(h.rafs.size, 0);
+    assert.equal(h.parsedLogs().length, 0);
+  }
+});
+
+test("tracing is on by default, and prints to the console only when asked for", () => {
+  for (const options of [{ flag: null }, { storageFails: true }, { flag: "1" }, { flag: "true" }]) {
+    const h = createTraceHarness(options);
+    const trace = h.api.startTurnTrace("claude");
+    assert.ok(trace.traceId, JSON.stringify(options));
+    h.api.finalizeTurnTrace("end_turn");
+    assert.equal(h.parsedLogs().length, options.flag ? 1 : 0, JSON.stringify(options));
+  }
 });
 
 test("queued turn records browser-only send, queue_wait, double-rAF first_visible_answer, and done", () => {
-  const h = createTraceHarness({ enabled: true });
+  const h = createTraceHarness();
   h.setNow(100);
   const trace = h.api.startTurnTrace("claude");
   assert.equal(trace.traceId, "uuid-trace-0001");
@@ -164,7 +176,7 @@ test("queued turn records browser-only send, queue_wait, double-rAF first_visibl
 });
 
 test("fast completion waiting for frame does not block or misattribute the next turn", () => {
-  const h = createTraceHarness({ enabled: true });
+  const h = createTraceHarness();
   h.setNow(10);
   const t1 = h.api.startTurnTrace("claude");
   h.api.markTurnDispatched(t1.traceId);
@@ -201,7 +213,7 @@ test("fast completion waiting for frame does not block or misattribute the next 
 });
 
 test("cancelled turn, frame timeout, and flushPendingTraceFrames never hang", () => {
-  const h = createTraceHarness({ enabled: true });
+  const h = createTraceHarness();
 
   const tCancel = h.api.startTurnTrace("claude");
   h.api.markTurnDispatched(tCancel.traceId);
@@ -238,7 +250,7 @@ test("cancelled turn, frame timeout, and flushPendingTraceFrames never hang", ()
 });
 
 test("performance entries are bounded to 20 traced turns", () => {
-  const h = createTraceHarness({ enabled: true });
+  const h = createTraceHarness();
   for (let i = 0; i < 25; i++) {
     const t = h.api.startTurnTrace("claude");
     h.api.markTurnDispatched(t.traceId);
