@@ -2,14 +2,20 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import vm from "node:vm";
+import { scheduleStore } from "../schedules.js";
+import { runSchedule, RUN_LIMIT_MS } from "../schedule-runner.js";
 
 const source = (await readFile(new URL("../background.js", import.meta.url), "utf8"))
-  .replace(/^import .*$/m, "")
+  .replace(/^import .*$/gm, "")
   .replace(/\bexport /g, "");
 const flush = async () => { for (let i = 0; i < 12; i++) await Promise.resolve(); };
 function event() {
   const listeners = [];
-  return { addListener: fn => listeners.push(fn), emit: (...args) => listeners.forEach(fn => fn(...args)) };
+  return {
+    addListener: fn => listeners.push(fn),
+    removeListener: fn => { const index = listeners.indexOf(fn); if (index >= 0) listeners.splice(index, 1); },
+    emit: (...args) => listeners.slice().forEach(fn => fn(...args)),
+  };
 }
 function port(name) {
   const result = { name, messages: [], disconnected: false, onMessage: event(), onDisconnect: event() };
@@ -17,18 +23,26 @@ function port(name) {
   result.disconnect = () => { result.disconnected = true; result.onDisconnect.emit(); };
   return result;
 }
-function harness({ settings = {}, getSettings, executeTool = async () => ({ text: "result" }) } = {}) {
+function harness({ settings = {}, getSettings, executeTool = async () => ({ text: "result" }), data = {} } = {}) {
   const timers = new Map(), natives = [], onConnect = event(), onChanged = event();
   let timerId = 0;
+  const alarms = new Map(), badges = [];
+  const local = {
+    get: async () => structuredClone(data),
+    set: async values => { Object.assign(data, structuredClone(values)); },
+  };
   const chrome = {
+    action: { setBadgeText: async ({ text }) => badges.push(text) },
+    alarms: { onAlarm: event(), create: async (name, info) => alarms.set(name, info), clear: async name => alarms.delete(name) },
     sidePanel: { setPanelBehavior: () => Promise.resolve() },
-    storage: { sync: { get: getSettings || (async defaults => ({ ...defaults, ...settings })) }, onChanged },
-    runtime: { id: "test", onInstalled: event(), onConnect, onMessage: event(), connectNative: () => { const p = port("native"); natives.push(p); return p; } },
+    storage: { local, sync: { get: getSettings || (async defaults => ({ ...defaults, ...settings })) }, onChanged },
+    runtime: { id: "test", getURL: () => "chrome-extension://test/", onStartup: event(), onInstalled: event(), onConnect, onMessage: event(), connectNative: () => { const p = port("native"); natives.push(p); return p; } },
     contextMenus: { create() {}, onClicked: event() },
   };
   vm.runInNewContext(source, {
     chrome, console,
-    executeTool,
+    executeTool, getPageText: executeTool, runSchedule, RUN_LIMIT_MS,
+    scheduleStore: storage => scheduleStore(storage, { request: (_, fn) => fn() }),
     setTimeout: (fn, ms) => { timers.set(++timerId, { fn, ms }); return timerId; },
     clearTimeout: id => timers.delete(id),
   });
@@ -46,7 +60,7 @@ function harness({ settings = {}, getSettings, executeTool = async () => ({ text
     await complete(request);
     return request;
   };
-  return { connect, natives, timers, expire, settings, onChanged, requests, complete, start };
+  return { connect, natives, timers, expire, settings, onChanged, requests, complete, start, chrome, alarms, badges };
 }
 
 test("startup sends one hello, applies saved settings before session requests", async () => {
@@ -438,4 +452,152 @@ test("external tool_call is refused when the panel closes while the setting is b
   const releaseCall = release; slow = false;
   panel.disconnect(); releaseCall(); await flush();
   assert.equal(h.requests("tool_result").at(-1).ok, false);
+});
+
+const settle = () => new Promise(resolve => setImmediate(resolve));
+function scheduled(id, nextRun = Date.now() - 1000) {
+  return { id, name: "News", provider: "claude", prompt: id, url: "", enabled: true,
+    when: { type: "hourly", hours: 1 }, nextRun, runs: [] };
+}
+async function startScheduled(h, sessionId) {
+  const native = h.natives.at(-1);
+  const request = h.requests("new_session").at(-1);
+  native.onMessage.emit({ type: "session_started", sessionId, provider: "claude", requestId: request.requestId, remoteSessionId: "saved-" + sessionId });
+  native.onMessage.emit({ type: "session_config", sessionId, options: [] });
+  await h.complete(request);
+  await settle();
+}
+
+test("duplicate alarms run once, scheduled traffic is private, all tools and approvals are denied, idle waits for close", async () => {
+  const data = { schedules: [scheduled("daily", Date.now() + 600_000)] };
+  let tools = 0;
+  const h = harness({ data, settings: { agentMode: "act", externalMcp: true }, executeTool: async () => { tools++; } });
+  await settle();
+  const [name] = h.alarms.keys();
+  assert.equal(h.alarms.get(name).when, data.schedules[0].nextRun);
+  h.alarms.clear();
+  h.chrome.runtime.onStartup.emit();
+  await settle();
+  assert.equal(h.alarms.get(name).when, data.schedules[0].nextRun);
+  data.schedules[0].nextRun = Date.now() - 1;
+  h.chrome.alarms.onAlarm.emit({ name });
+  h.chrome.alarms.onAlarm.emit({ name });
+  await settle();
+  assert.equal(data.schedules[0].runs[0].status, "running");
+  assert.ok(h.alarms.get(name).when > Date.now() + 9 * 60_000);
+  const panel = h.connect(), native = h.natives[0], sessionId = "scheduled";
+  await startScheduled(h, sessionId);
+  assert.equal(h.requests("prompt").length, 1);
+  native.onMessage.emit({ type: "tool_call", sessionId, tool: "get_page_text", callId: "read" });
+  native.onMessage.emit({ type: "tool_call", sessionId, tool: "click", callId: "click" });
+  native.onMessage.emit({ type: "permission_request", sessionId, requestId: "approval" });
+  native.onMessage.emit({ type: "text_delta", sessionId, text: "Private" });
+  for (const type of ["prompt", "cancel", "set_config", "close_session"]) panel.onMessage.emit({ type, sessionId });
+  panel.onMessage.emit({ type: "permission_response", requestId: "approval", allow: true });
+  await settle();
+  assert.equal(tools, 0);
+  assert.deepEqual(h.requests("tool_result").map(m => m.ok), [false, false]);
+  assert.deepEqual(h.requests("permission_response").map(m => m.allow), [false]);
+  assert.equal(h.requests("prompt").length, 1);
+  assert.equal(h.requests("close_session").length, 0);
+  assert.equal(h.requests("cancel").length, 0);
+  assert.equal(panel.messages.some(m => m.sessionId === sessionId), false);
+  panel.disconnect();
+  await settle();
+  assert.equal(h.timers.size, 0);
+  assert.equal(native.disconnected, false);
+  native.onMessage.emit({ type: "turn_done", sessionId, stopReason: "end_turn" });
+  await settle();
+  assert.equal(h.requests("new_session").length, 1);
+  assert.equal(data.schedules[0].runs.length, 1);
+  assert.equal(h.alarms.get(name).when, data.schedules[0].nextRun);
+  assert.equal(data.schedules[0].runs[0].chatId, data.chats[0].id);
+  assert.deepEqual(h.badges, ["1"]);
+  assert.equal(h.timers.size, 0);
+  await h.complete(h.requests("close_session")[0]);
+  assert.equal(h.timers.size, 1);
+  h.expire();
+  assert.equal(native.disconnected, true);
+});
+
+test("missed schedules wait for one another, a PC access change cancels and skips the rest", async () => {
+  const data = { schedules: [scheduled("first"), scheduled("second")] };
+  const h = harness({ data });
+  await settle();
+  await startScheduled(h, "busy");
+  assert.equal(h.requests("new_session").length, 1);
+  assert.equal(data.schedules[1].runs.length, 0);
+  h.settings.pcAccess = true;
+  h.onChanged.emit({ pcAccess: { newValue: true } }, "sync");
+  await settle();
+  assert.equal(h.requests("cancel")[0].sessionId, "busy");
+  assert.equal(h.requests("close_session")[0].sessionId, "busy");
+  assert.equal(h.requests("new_session").length, 1);
+  assert.deepEqual(data.schedules.map(s => s.runs[0].status), ["skipped", "skipped"]);
+});
+
+test("restart recovers an interrupted attempt and run now accepts only this extension's pages", async () => {
+  const item = scheduled("paused", Date.now() + 600_000);
+  item.runs.push({ time: Date.now(), status: "running" });
+  item.enabled = false;
+  const data = { schedules: [item] };
+  const h = harness({ data });
+  await settle();
+  assert.equal(data.schedules[0].runs[0].status, "failed");
+  assert.deepEqual(h.badges, ["!"]);
+  const replies = [];
+  const request = (id, url) => h.chrome.runtime.onMessage.emit({ type: "run_schedule", id: item.id }, { id, url }, reply => replies.push(reply));
+  request("test", "https://example.org/");
+  request("test", "chrome-extension://test.example/options.html");
+  request("other", "chrome-extension://test/options.html");
+  await settle();
+  assert.equal(h.natives.length, 0);
+  request("test", "chrome-extension://test/options.html");
+  await settle();
+  const native = h.natives[0];
+  const start = h.requests("new_session")[0];
+  native.onMessage.emit({ type: "sign_in_required", provider: "claude", requestId: start.requestId, url: "https://login.example/" });
+  await h.complete(start);
+  await settle();
+  assert.equal(replies[0].ok, true);
+  assert.equal(h.requests("sign_in").length, 0);
+  assert.equal(data.schedules[0].runs.length, 2);
+  assert.equal(data.schedules[0].runs[0].status, "failed");
+  assert.match(data.schedules[0].runs[0].error, /Sign in to Claude/);
+});
+
+test("a scheduled startup cancelled before session_started closes the late session without prompting", async () => {
+  const data = { schedules: [scheduled("late")] };
+  const h = harness({ data });
+  await settle();
+  const native = h.natives[0];
+  const request = h.requests("new_session")[0];
+  h.settings.pcAccess = true;
+  h.onChanged.emit({ pcAccess: { newValue: true } }, "sync");
+  await settle();
+  native.onMessage.emit({ type: "session_started", requestId: request.requestId, sessionId: "late", provider: "claude" });
+  native.onMessage.emit({ type: "session_config", sessionId: "late", options: [] });
+  await h.complete(request);
+  await settle();
+  assert.equal(data.schedules[0].runs[0].status, "skipped");
+  assert.equal(h.requests("prompt").length, 0);
+  assert.equal(h.requests("close_session")[0].sessionId, "late");
+  await h.complete(h.requests("close_session")[0]);
+  h.expire();
+  assert.equal(native.disconnected, true);
+});
+
+test("a disconnected helper fails the scheduled run without retry", async () => {
+  const data = { schedules: [scheduled("disconnect")] };
+  const h = harness({ data });
+  await settle();
+  await startScheduled(h, "interrupted");
+  h.natives[0].disconnect();
+  await settle();
+  h.chrome.runtime.onStartup.emit();
+  await settle();
+  assert.equal(h.natives.length, 1);
+  assert.equal(data.schedules[0].runs.length, 1);
+  assert.equal(data.schedules[0].runs[0].status, "failed");
+  assert.match(data.schedules[0].runs[0].error, /disconnected/);
 });

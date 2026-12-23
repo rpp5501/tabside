@@ -1,7 +1,9 @@
 // AI Side Panel - Background Service Worker
 // Mirrored from shared/protocol.ts (source of truth).
 
-import { executeTool } from "./tools.js";
+import { executeTool, getPageText } from "./tools.js";
+import { scheduleStore } from "./schedules.js";
+import { runSchedule, RUN_LIMIT_MS } from "./schedule-runner.js";
 
 export const HOST_NAME = "com.aisidepanel.helper";
 export const PROTOCOL_VERSION = 1;
@@ -27,6 +29,8 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
 
 // Active panel connections (one per window)
 const panelPorts = new Set();
+let scheduledOwner = null;
+const isConnected = port => panelPorts.has(port) || (scheduledOwner !== null && port === scheduledOwner);
 let nativePort = null;
 let nativeReady = Promise.resolve();
 let helloAck = null;
@@ -130,10 +134,11 @@ function cancelIdle() {
 }
 
 function isBusy() {
-  return activeTurns.size || pendingOperations.size;
+  return scheduledOwner || activeTurns.size || pendingOperations.size;
 }
 
 function clearConnections() {
+  scheduledOwner?.postMessage({ type: "error", message: "The helper disconnected." });
   activeTurns.clear();
   pendingOperations.clear();
   latestAcquisitions.clear();
@@ -141,8 +146,8 @@ function clearConnections() {
   permissionSessions.clear();
 }
 
-function postToPanel(port, msg) {
-  if (!panelPorts.has(port)) return;
+function postToOwner(port, msg) {
+  if (!isConnected(port)) return;
   try { port.postMessage(msg); } catch { /* already disconnected */ }
 }
 
@@ -153,7 +158,7 @@ function forgetSession(sessionId) {
 
 function currentOperation(requestId) {
   const operation = pendingOperations.get(requestId);
-  return operation && panelPorts.has(operation.origin) &&
+  return operation && isConnected(operation.origin) &&
     (!isAcquisition(operation.msg) || latestAcquisitions.get(operation.origin) === requestId) ? operation : null;
 }
 
@@ -226,7 +231,7 @@ async function sendToHelper(msg, expectedPort, origin = null) {
     await nativeReady;
     if (nativePort !== port) throw new Error("Helper disconnected");
     // A departing panel's close_session still goes out: its disconnect cleanup skipped the session because this close was pending.
-    if (origin && msg.type !== "close_session" && (!panelPorts.has(origin) || (isAcquisition(msg) && latestAcquisitions.get(origin) !== msg.requestId))) {
+    if (origin && msg.type !== "close_session" && (!isConnected(origin) || (isAcquisition(msg) && latestAcquisitions.get(origin) !== msg.requestId))) {
       pendingOperations.delete(msg.requestId);
       if (!panelPorts.size) scheduleIdle();
       return;
@@ -282,22 +287,33 @@ async function handleHelperMessage(msg, sourcePort) {
       return;
     }
     if (owner && owner.port !== operation.origin) {
-      postToPanel(operation.origin, { type: "error", message: "This chat is already open in another panel. Close it there before reopening it." });
+      postToOwner(operation.origin, { type: "error", message: "This chat is already open in another panel. Close it there before reopening it." });
       return; // Never close another panel's session, including an aliased resume result.
     }
     sessionOwners.set(msg.sessionId, { port: operation.origin, provider: msg.provider, remoteSessionId: msg.remoteSessionId });
-    postToPanel(operation.origin, msg);
+    postToOwner(operation.origin, msg);
     return;
   }
 
   if (msg.type === "error" || msg.type === "sign_in_required") {
     if (msg.requestId !== undefined) {
       const operation = currentOperation(msg.requestId);
-      if (operation?.source === sourcePort) postToPanel(operation.origin, msg);
+      if (operation?.source === sourcePort) postToOwner(operation.origin, msg);
       return;
     }
     // Auth URLs and account gates must originate in a correlated operation.
     if (msg.type === "sign_in_required") return;
+  }
+
+  if (scheduledOwner && sessionOwners.get(msg.sessionId)?.port === scheduledOwner) {
+    if (msg.type === "tool_call") {
+      await sendToHelper({ type: "tool_result", callId: msg.callId, ok: false, error: "Scheduled prompts cannot use browser tools." }, sourcePort);
+    } else if (msg.type === "permission_request") {
+      await sendToHelper({ type: "permission_response", requestId: msg.requestId, allow: false }, sourcePort);
+    } else {
+      postToOwner(scheduledOwner, msg);
+    }
+    return;
   }
 
   // Intercept helper tool_call: run it via tools.js and reply with tool_result.
@@ -320,23 +336,23 @@ async function handleHelperMessage(msg, sourcePort) {
         if (!panelPorts.size) throw new Error("The AI Side Panel is closed. Open the side panel in Chrome, then try again.");
       }
       // The panel keeps the chat's task state (task-state.js): an action that started but never reported back stays "uncertain".
-      if (msg.sessionId !== undefined) postToPanel(sessionOwners.get(msg.sessionId)?.port, { type: "tool_event", sessionId: msg.sessionId, callId, tool, args, phase: "start" });
+      if (msg.sessionId !== undefined) postToOwner(sessionOwners.get(msg.sessionId)?.port, { type: "tool_event", sessionId: msg.sessionId, callId, tool, args, phase: "start" });
       const result = await executeTool(tool, args);
       await sendToHelper({ type: "tool_result", callId, ok: true, result }, sourcePort);
       if (msg.sessionId !== undefined) {
         const port = sessionOwners.get(msg.sessionId)?.port;
         const effect = result?.effect;
-        postToPanel(port, {
+        postToOwner(port, {
           type: "tool_event", sessionId: msg.sessionId, callId, tool, args, phase: "ok", acted: result?.acted,
           // Only a change the page showed counts as done; a click with no visible effect, or a page still loading, may or may not have worked.
           uncertain: effect?.verified === false || (tool === "navigate" && result?.status === "loading"),
           dry: typeof result === "string" && result.startsWith("Dry run:"), // act.js dry run: nothing was performed
         });
         // The panel offers to save what the AI did as a routine (routines.js).
-        if (ROUTINE_TOOLS.has(tool)) postToPanel(port, { type: "tool_done", sessionId: msg.sessionId, tool, args, result });
+        if (ROUTINE_TOOLS.has(tool)) postToOwner(port, { type: "tool_done", sessionId: msg.sessionId, tool, args, result });
       }
     } catch (err) {
-      if (msg.sessionId !== undefined) postToPanel(sessionOwners.get(msg.sessionId)?.port, { type: "tool_event", sessionId: msg.sessionId, callId, tool, args, phase: "error" });
+      if (msg.sessionId !== undefined) postToOwner(sessionOwners.get(msg.sessionId)?.port, { type: "tool_event", sessionId: msg.sessionId, callId, tool, args, phase: "error" });
       if (nativePort !== sourcePort) return;
       await sendToHelper({
         type: "tool_result",
@@ -352,7 +368,7 @@ async function handleHelperMessage(msg, sourcePort) {
     const owner = sessionOwners.get(msg.sessionId);
     if (owner) {
       if (msg.type === "permission_request") permissionSessions.set(msg.requestId, msg.sessionId);
-      postToPanel(owner.port, msg);
+      postToOwner(owner.port, msg);
     }
     if (msg.type === "turn_done") {
       for (const [requestId, sessionId] of permissionSessions) if (sessionId === msg.sessionId) permissionSessions.delete(requestId);
@@ -433,7 +449,7 @@ async function handlePanelMessage(msg, port) {
     await sendToHelper(msg, undefined, port);
   } catch (err) {
     // With no helper connected, a request's own error ("disconnected during initialization") would replace the install hint.
-    postToPanel(port, { type: "error", message: nativePort ? err?.message || String(err) : getHelperNotInstalledMessage(err?.message || String(err)) });
+    postToOwner(port, { type: "error", message: nativePort ? err?.message || String(err) : getHelperNotInstalledMessage(err?.message || String(err)) });
   }
 }
 
@@ -462,3 +478,90 @@ chrome.runtime.onConnect.addListener((port) => {
   ensureNativeConnected();
   if (helloAck) port.postMessage(helloAck);
 });
+
+function connectSchedule(postMessage) {
+  const owner = { postMessage };
+  scheduledOwner = owner;
+  cancelIdle();
+  const port = ensureNativeConnected();
+  return {
+    send: msg => port ? sendToHelper(msg, port, owner) : Promise.reject(new Error("The helper is not connected.")),
+    close(cancel) {
+      scheduledOwner = null;
+      latestAcquisitions.delete(owner);
+      for (const [id, op] of pendingOperations) if (op.origin === owner) pendingOperations.delete(id);
+      for (const [sessionId, session] of sessionOwners) if (session.port === owner) {
+        forgetSession(sessionId);
+        if (cancel) void sendToHelper({ type: "cancel", sessionId }, port).catch(() => {});
+        closeUnownedSession(sessionId, port);
+      }
+      scheduleIdle();
+    },
+  };
+}
+
+const schedules = scheduleStore(chrome.storage.local);
+const scheduleAlarm = "scheduled-prompts";
+let scheduleQueue = Promise.resolve();
+let needsRecovery = true;
+let refreshQueued = false;
+
+async function armNextRun() {
+  const times = (await schedules.list()).filter(s => s.enabled).map(s => s.nextRun);
+  if (times.length) await chrome.alarms.create(scheduleAlarm, { when: Math.min(...times) });
+  else await chrome.alarms.clear(scheduleAlarm);
+}
+
+async function processSchedules(id) {
+  if (!id) refreshQueued = false;
+  if (needsRecovery) {
+    if (await schedules.recover()) await chrome.action.setBadgeText({ text: "!" });
+    needsRecovery = false;
+  }
+  const dueBy = Date.now();
+  try {
+    do {
+      const schedule = await schedules.claim(id, dueBy);
+      if (!schedule) break;
+      needsRecovery = true;
+      // A one-shot alarm has already fired. Leave a wake-up if this worker dies mid-run.
+      await chrome.alarms.create(scheduleAlarm, { when: Date.now() + RUN_LIMIT_MS });
+      const result = await runSchedule(schedule, {
+        tabs: chrome.tabs, getPageText, storage: chrome.storage, connect: connectSchedule,
+      });
+      await schedules.finish(schedule.id, result);
+      needsRecovery = false;
+      await chrome.action.setBadgeText({ text: result.status === "completed" ? "1" : "!" });
+    } while (!id);
+  } finally {
+    await armNextRun();
+  }
+}
+
+// Alarms, startup and explicit runs share one queue. Only storage transactions hold the lock.
+function enqueueSchedule(id) {
+  const work = scheduleQueue.then(() => processSchedules(id));
+  scheduleQueue = work.catch(err => console.error("Scheduled prompt failed:", err));
+  return work;
+}
+
+function refreshSchedules() {
+  if (refreshQueued) return;
+  refreshQueued = true;
+  void enqueueSchedule();
+}
+chrome.alarms.onAlarm.addListener(alarm => {
+  if (alarm.name === scheduleAlarm) refreshSchedules();
+});
+chrome.runtime.onInstalled.addListener(refreshSchedules);
+chrome.runtime.onStartup.addListener(refreshSchedules);
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === "local" && changes.schedules) refreshSchedules();
+});
+chrome.runtime.onMessage.addListener((msg, sender, reply) => {
+  if (msg?.type !== "run_schedule" || sender.id !== chrome.runtime.id || !sender.url?.startsWith(chrome.runtime.getURL(""))) return;
+  if (typeof msg.id !== "string" || !msg.id) return;
+  enqueueSchedule(msg.id).then(() => reply({ ok: true }), err => reply({ error: err.message }));
+  return true;
+});
+refreshSchedules();
