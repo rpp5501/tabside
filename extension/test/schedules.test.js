@@ -115,9 +115,16 @@ test("options start empty, keep the draft on save failure and send only an id on
       return el;
     },
   };
+  const calls = [];
   globalThis.chrome = {
-    storage: { local: storage, onChanged: { addListener: fn => { refresh = fn; } } },
+    storage: {
+      local: storage, onChanged: { addListener: fn => { refresh = fn; } },
+      session: { set: async values => { calls.push(["set", values]); } },
+    },
     runtime: { sendMessage: async msg => { messages.push(msg); return { ok: true }; } },
+    windows: { getCurrent: async () => ({ id: 7 }) },
+    tabs: { onAttached: { addListener() {} } },
+    sidePanel: { open: async options => { calls.push(["open", options]); } },
   };
   t.after(() => {
     delete globalThis.document;
@@ -154,4 +161,25 @@ test("options start empty, keep the draft on save failure and send only an id on
   const retry = article.children.find(node => node.tagName === "details").children[1].children[0];
   await retry.onclick();
   assert.deepEqual(messages, [{ type: "run_schedule", id: s.id, lastRun: s.runs[0].time }]);
+
+  // Only completed runs with a saved chat get "Open answer": on the last run line and in Run history.
+  s.runs = [
+    { time: 3000, status: "completed", chatId: "chat_new" },
+    { time: 2000, status: "failed", chatId: "chat_failed", error: "no" },
+    { time: 1000, status: "completed" },
+  ];
+  refresh({ schedules: {} }, "local");
+  await new Promise(resolve => setImmediate(resolve));
+  const buttons = node => node.children.flatMap(child => [...(child.textContent === "Open answer" && child.tagName === "button" ? [child] : []), ...buttons(child)]);
+  const open = buttons(root);
+  assert.equal(open.length, 2);
+  assert.equal(open[0].attributes.get("aria-label"), `Open answer <b>News</b> from ${new Date(3000).toLocaleString()}`);
+  const clicked = open[1].onclick();
+  // Both calls happen inside the click itself: sidePanel.open refuses to run after an await.
+  assert.deepEqual(calls.map(c => c[0]), ["open", "set"]);
+  assert.deepEqual(calls[0][1], { windowId: 7 });
+  const request = calls[1][1].openChatRequest;
+  assert.deepEqual([request.chatId, request.windowId], ["chat_new", 7]);
+  assert.ok(Date.now() - request.at < 5000);
+  await clicked;
 });

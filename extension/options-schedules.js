@@ -56,6 +56,7 @@ export async function initSchedules(root) {
 
   const pending = new Set();
   let editing;
+  let windowId; // sidePanel.open needs it inside the click, with nothing awaited first
   async function attempt(action) {
     error.textContent = "";
     try { await action(); }
@@ -67,6 +68,14 @@ export async function initSchedules(root) {
     if (context) b.setAttribute("aria-label", `${text} ${context}`);
     b.onclick = () => attempt(action);
     return b;
+  }
+
+  function answerButton(s, run) {
+    return button("Open answer", () => {
+      const opened = chrome.sidePanel.open({ windowId });
+      const asked = chrome.storage.session.set({ openChatRequest: { chatId: run.chatId, windowId, at: Date.now() } });
+      return Promise.all([opened, asked]);
+    }, `${s.name} from ${new Date(run.time).toLocaleString()}`);
   }
 
   const save = element("button");
@@ -134,8 +143,10 @@ export async function initSchedules(root) {
     }
     const next = s.enabled ? "Next run " + new Date(s.nextRun).toLocaleString() : "Paused";
     const last = s.runs[0];
-    row.append(element("h4", s.name), element("p", `${PROVIDERS[s.provider]} · ${next}`, "setting-hint"),
-      element("p", last ? "Last run " + last.status + (last.error ? " · " + last.error : "") : "No runs yet", "setting-hint"), controls);
+    const answered = run => run?.status === "completed" && run.chatId;
+    const lastLine = element("p", last ? "Last run " + last.status + (last.error ? " · " + last.error : "") : "No runs yet", "setting-hint");
+    if (answered(last)) lastLine.append(" ", answerButton(s, last));
+    row.append(element("h4", s.name), element("p", `${PROVIDERS[s.provider]} · ${next}`, "setting-hint"), lastLine, controls);
     controls.append(runButton("Run now", s.name), button(s.enabled ? "Pause" : "Resume", async () => {
       await store.enable(s.id, !s.enabled);
       await render();
@@ -152,6 +163,7 @@ export async function initSchedules(root) {
         const date = new Date(run.time).toLocaleString();
         const result = element("p", `${date} · ${run.status}${run.error ? " · " + run.error : ""} `);
         if (run.status === "failed") result.append(runButton("Retry", `${s.name} from ${date}`));
+        if (answered(run)) result.append(answerButton(s, run));
         details.append(result);
       }
       row.append(details);
@@ -166,5 +178,8 @@ export async function initSchedules(root) {
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area === "local" && changes.schedules) void attempt(render);
   });
+  const findWindow = () => attempt(async () => { windowId = (await chrome.windows.getCurrent()).id; });
+  chrome.tabs.onAttached.addListener(findWindow); // Settings dragged into another window
+  await findWindow();
   await attempt(render);
 }

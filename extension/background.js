@@ -511,6 +511,15 @@ function connectSchedule(postMessage) {
 
 const schedules = scheduleStore(chrome.storage.local);
 const scheduleAlarm = "scheduled-prompts";
+
+// The panel shows this as a notice until it is dismissed or opened.
+async function noteRun({ name, runs }, result) {
+  const { scheduleNotice: unseen } = await chrome.storage.local.get(["scheduleNotice"]);
+  await chrome.storage.local.set({ scheduleNotice: {
+    name, chatId: runs[0].chatId, ok: result.status === "completed", error: result.error || "",
+    more: unseen ? unseen.more + 1 : 0,
+  } });
+}
 let scheduleQueue = Promise.resolve();
 let needsRecovery = true;
 let refreshQueued = false;
@@ -542,6 +551,7 @@ async function processSchedules(id, lastRun) {
       await schedules.finish(schedule.id, result);
       needsRecovery = false;
       await chrome.action.setBadgeText({ text: result.status === "completed" ? "1" : "!" });
+      await noteRun(schedule, result).catch(err => console.error("Could not record the scheduled result:", err));
     } while (!id);
   } finally {
     await armNextRun();

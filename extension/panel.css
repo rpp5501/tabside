@@ -99,6 +99,8 @@ body.controls-collapsed :is(#providers, .settings-bar) { display: none !importan
 .bar.notice-bar { font-size: 12.5px; color: var(--muted); }
 .notice-link { background: transparent; border: 1px solid var(--border); border-radius: 4px; padding: 1px 8px; font-size: 12px; min-height: 24px; color: var(--fg); flex: none; }
 .bar span { overflow-wrap: anywhere; }
+#run-notice { flex-wrap: wrap; justify-content: flex-end; }
+#run-notice-text { flex: 1 1 12em; max-height: 4.5em; overflow-y: auto; }
 
 /* One row; the labels stay for screen readers (they name the selects) but the selects already show their value. */
 .settings-bar .setting-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }

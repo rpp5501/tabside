@@ -37,6 +37,42 @@ test("a scheduled prompt reads its page in the background, gets no browser tools
   await expect(panel.user.first()).toContainText("What is new?");
 });
 
+test("a finished scheduled run is one click from its answer, in the panel and from Settings", async ({ ext }) => {
+  const panel = await ext.openPanel();
+  await panel.ready();
+  const options = await ext.context.newPage();
+  await options.goto(ext.url("options.html#content"));
+  const box = options.locator("#schedules");
+  await box.getByLabel("Name").fill("Morning check");
+  await box.getByLabel("Prompt", { exact: true }).fill("What is new?");
+  await box.getByRole("button", { name: "Add schedule" }).click();
+  await box.getByRole("button", { name: "Run now Morning check" }).click();
+  await expect(box.locator("article")).toContainText("Last run completed", { timeout: 30_000 });
+
+  const notice = panel.page.locator("#run-notice");
+  await expect(notice).toContainText("Morning check has finished.");
+  if (shots) {
+    await panel.page.setViewportSize({ width: 360, height: 640 });
+    for (const scheme of ["light", "dark"] as const) {
+      await panel.page.emulateMedia({ colorScheme: scheme });
+      await options.emulateMedia({ colorScheme: scheme });
+      await panel.page.screenshot({ path: `${shots}/notice-${scheme}.png` });
+      await box.locator("details").evaluate((d: HTMLDetailsElement) => { d.open = true; });
+      await box.screenshot({ path: `${shots}/run-list-${scheme}.png` });
+    }
+  }
+  await panel.press(notice.getByRole("button", { name: "Open answer" }));
+  await expect(panel.user.first()).toContainText("What is new?");
+  await expect(panel.assistant.first()).not.toBeEmpty();
+  await expect(notice).toBeHidden();
+
+  await panel.press(panel.page.locator("#new-chat"));
+  await expect(panel.user).toHaveCount(0);
+  // The panel here is a tab in the same window as Settings, so it takes the request like the side panel would.
+  await box.getByRole("button", { name: /^Open answer Morning check from / }).first().click();
+  await expect(panel.user.first()).toContainText("What is new?");
+});
+
 test("PC access stops a scheduled prompt before anything is opened or sent", async ({ ext }) => {
   await ext.sw.evaluate(() => chrome.storage.sync.set({ pcAccess: true }));
   const options = await ext.context.newPage();
