@@ -35,8 +35,9 @@ remain honored. Active answers, authentication, startup, prewarming and session
 closing prevent idle disconnection until their completion events arrive.
 
 Adapter idling is separate from the helper's grace period. Its default is
-**60 seconds**, configurable through `idleSeconds` in the helper configuration;
-`0` disables adapter idle shutdown. A live session prevents adapter shutdown if
+**60 seconds**, or 600 seconds for Gemini, configurable through `idleSeconds` in the helper configuration;
+`0` disables adapter idle shutdown. A longer "Keep the AI ready" choice extends it
+unless `idleSeconds` is set. A live session prevents adapter shutdown if
 the provider advertises neither session resume nor session load. Explicitly
 closing a chat or shutting down the helper still releases its resources.
 

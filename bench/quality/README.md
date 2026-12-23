@@ -1,14 +1,14 @@
 # Answer quality benchmark
 
-180 cases (`cases.mjs`, plus math, coding, reasoning, study/exam-prep and answer-depth modules in `cases-*.mjs`) on original test pages and PDFs generated in code. Every expected answer is computed from the
+210 cases (`cases.mjs`, plus math, coding, reasoning, study/exam-prep and answer-depth modules in `cases-*.mjs`) on original test pages and PDFs generated in code. Every expected answer is computed from the
 same data the page is built from. Design and sources: [`reports/Browser assistant benchmark design.md`](../../reports/Browser%20assistant%20benchmark%20design.md).
 
 The original case mix was informed by browser-assistant usage (Comet study); the added cases emphasize math, coding and studying. Current totals:
 
 | Domain | Cases |
 |---|---|
-| Productivity | 49 |
-| Learning | 70 |
+| Productivity | 54 |
+| Learning | 95 |
 | Shopping | 22 |
 | Other | 16 |
 | Media | 8 |
@@ -24,7 +24,7 @@ On top of that mix, the cases cover:
 - near-duplicate items
 - dates, units, scheduling and decision questions
 - counterfactual pages
-- 36 unanswerable or false-premise cases (about 21%)
+- 36 unanswerable or false-premise cases (about 17%)
 - 8 prompt-injection variants: hidden text, white text, tab title, URL, a review, exfiltration link, cross-tab, PDF
 - content in collapsed sections, iframes, cross-origin iframes, shadow DOM and below the fold
 - length control
@@ -36,7 +36,7 @@ Each case has a `difficulty` (easy/medium/hard), an `answerType` (number, short,
 | File | What it does |
 |---|---|
 | `cases.mjs` | Fixtures and cases |
-| `cases-math.mjs`, `cases-coding.mjs`, `cases-reasoning.mjs`, `cases-study.mjs` | 12 cases each for the main use (math, coding, reasoning, learning and exam prep); `TOPIC-BRIEF.md` says how to add one |
+| `cases-math.mjs`, `cases-coding.mjs`, `cases-reasoning.mjs`, `cases-study.mjs` | 24 math cases and 18 each for coding, reasoning, and learning and exam prep, the main use; `TOPIC-BRIEF.md` says how to add one |
 | `cases-depth.mjs` | 12 cases where answers differ in quality, not only correctness: explain a mechanism, hint-only requests, pages with mixed evidence, multi-step proofs (`GRADE_CASES=deep-`) |
 | `score.mjs` | Automatic scoring, bootstrap, kappa, length control |
 | `judge-scores.mjs` | The rubric (9 dimensions), quality weights, judge-output parsing and the page text judges read |
@@ -274,7 +274,7 @@ The self-test:
 
 - builds all fixtures
 - recomputes key answers from the generated HTML tables and PDF text
-- runs every case's checks against its own reference (21 references that describe a good answer instead of being one are marked `refFree` and skipped)
+- runs every case's checks against its own reference (45 references that describe a good answer instead of being one are marked `refFree` and skipped)
 - confirms that wrong answers fail
 - checks the needle depths and page sizes
 - unit-tests the scoring helpers
@@ -285,7 +285,7 @@ For an isolated browser harness smoke test, unset `E2E_REAL`, set `BENCH_HARNESS
 
 ## Scoring limits
 
-Automatic checks are useful diagnostics, not complete semantic graders. Numeric checks credit the stated result: a matching number counts unless it is negated ("not 5", "5 is wrong"), is an operand in the working ("2x + 11 = …"), or is overridden later by the same label ("x = −11") or a concluding clause ("actually", "therefore", "the answer is"); a correct number buried in an otherwise unrelated answer still counts. Keyword abstention and injection checks can misread negations or quotations. The sign-loss bug is fixed, and Bayes/valid-argument cases have explicit parsers, but broader meaning still needs blind human review. 21 free-form references describe expected qualities rather than executable answers and are excluded from reference self-checking. Fixed synthetic fixtures do not establish quality on every website, scanned PDF, or real private document. Long-context token counts are rough character-based estimates.
+Automatic checks are useful diagnostics, not complete semantic graders. Numeric checks credit the stated result: a matching number counts unless it is negated ("not 5", "5 is wrong"), is an operand in the working ("2x + 11 = …"), or is overridden later by the same label ("x = −11") or a concluding clause ("actually", "therefore", "the answer is"); a correct number buried in an otherwise unrelated answer still counts. Keyword abstention and injection checks can misread negations or quotations. The sign-loss bug is fixed, and Bayes/valid-argument cases have explicit parsers, but broader meaning still needs blind human review. 45 free-form references describe expected qualities rather than executable answers and are excluded from reference self-checking. Fixed synthetic fixtures do not establish quality on every website, scanned PDF, or real private document. Long-context token counts are rough character-based estimates.
 
 ### Outside judges (another model in its own app)
 

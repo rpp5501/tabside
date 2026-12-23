@@ -52,9 +52,13 @@ test("20k unmatched openers render in linear time", () => {
   let slowest = 0;
   for (const src of inputs) {
     renderMarkdown(src, {}); // warm up the JIT
-    const start = performance.now();
-    renderMarkdown(src, {});
-    slowest = Math.max(slowest, performance.now() - start);
+    let best = Infinity; // of three runs, so one pause on a busy CI machine is not read as slow code
+    for (let run = 0; run < 3; run++) {
+      const start = performance.now();
+      renderMarkdown(src, {});
+      best = Math.min(best, performance.now() - start);
+    }
+    slowest = Math.max(slowest, best);
   }
   assert.ok(slowest < 200, `20k-opener run took ${slowest.toFixed(1)}ms (expected < 200ms)`);
 });

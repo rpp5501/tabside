@@ -33,7 +33,7 @@ Two browser tests are switched off with `test.fixme`. Both cover knowing the cur
 
 ## Answer quality
 
-The benchmark has 180 cases. Saved answers date from 2026-10-21, before the Act modes, routines, memory and site notes, and do not cover every case ([comparison-status.json:3-58](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/bench/results/comparison-status.json#L3-L58)):
+The benchmark has 210 cases. It had 180 when the table below was saved. Saved answers date from 2026-10-21, before the Act modes, routines, memory and site notes, and do not cover every case ([comparison-status.json:3-58](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/bench/results/comparison-status.json#L3-L58)):
 
 | Provider | Cases answered, of 180 |
 | --- | --- |
