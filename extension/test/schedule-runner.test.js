@@ -157,6 +157,7 @@ test("sign-in is never attempted and chat storage failures remain failures", asy
   h.send({ type: "sign_in_required", url: "https://example.org" });
   assert.deepEqual(await run, { status: "failed", error: "Sign in to Claude in the side panel first" });
   assert.deepEqual(h.messages.map(m => m.type), ["new_session"]);
+  assert.equal(h.messages[0].noWeb, true);
   const full = harness();
   const second = runSchedule(schedule, full.deps);
   await full.start();

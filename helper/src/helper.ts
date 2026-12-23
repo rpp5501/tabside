@@ -52,6 +52,7 @@ interface Session {
   historyGapReason?: "missing" | "corrupt"; // one-time handoff cleared only after end_turn
   turnAbort?: AbortController; // cancels pre-dispatch waits without aborting shared conversions
   pcAccess: boolean;
+  noWeb?: boolean; // a scheduled prompt: no web search
   guide: GuideMode; // fixed for the session: Claude fingerprints its system prompt on resume
   promptStarted?: number; // set until the first reply text, for the timing log
   turnTrace?: TurnTrace; // set only when the current prompt opted into tracing
@@ -75,6 +76,7 @@ const LEAN_CLAUDE_META = { claudeCode: { options: {
   tools: ["WebSearch"],
   disallowedTools: LEAN_DISALLOWED_TOOLS,
 } } };
+const NO_WEB_CLAUDE_META = { claudeCode: { options: { ...LEAN_CLAUDE_META.claudeCode.options, tools: [], disallowedTools: [...LEAN_DISALLOWED_TOOLS, "WebSearch"] } } };
 
 function configOptions(session: Session, options: SessionConfigOption[] | null | undefined): ConfigOption[] {
   // Codex's "Mode" is its sandbox preset: without PC access it is not offered, or the panel's saved choice would lift the lockdown.
@@ -189,7 +191,8 @@ function validateMessage(value: unknown): asserts value is PanelToHelper {
   switch (m.type) {
     case "hello": valid = Number.isInteger(m.version); break;
     case "list_providers": valid = true; break;
-    case "sign_in": case "new_session": valid = PROVIDER_IDS.includes(m.provider as ProviderId); break;
+    case "sign_in": valid = PROVIDER_IDS.includes(m.provider as ProviderId); break;
+    case "new_session": valid = PROVIDER_IDS.includes(m.provider as ProviderId) && (m.noWeb === undefined || typeof m.noWeb === "boolean"); break;
     case "resume_session": valid = PROVIDER_IDS.includes(m.provider as ProviderId) && string("remoteSessionId"); break;
     case "settings": valid = typeof m.pcAccess === "boolean" && typeof m.autoAllowReadTools === "boolean" && (m.externalMcp === undefined || typeof m.externalMcp === "boolean") && (m.agentMode === undefined || AGENT_MODES.includes(m.agentMode as AgentMode)) && (m.keepReady === undefined || Object.keys(KEEP_READY_MS).includes(m.keepReady as string)); break;
     case "prompt": valid = string("sessionId") && typeof m.text === "string" && (m.contextTabIds === undefined || (Array.isArray(m.contextTabIds) && m.contextTabIds.every(Number.isSafeInteger))) &&
@@ -425,7 +428,7 @@ export class Helper {
           await this.syncExternalMcp();
           break;
         }
-        case "new_session": await this.newSession(value.provider, correlation); break;
+        case "new_session": await this.newSession(value.provider, correlation, value.noWeb); break;
         case "resume_session": await this.resumeSession(value.provider, value.remoteSessionId, correlation); break;
         case "sign_in": {
           const adapter = await this.adapter(value.provider);
@@ -616,7 +619,7 @@ export class Helper {
         const request = {
           sessionId: session.remoteId, cwd: session.cwd, mcpServers: this.mcpServers(id, adapter), ...systemPrompt(adapter, session.guide),
           ...(!session.pcAccess && session.adapter.provider === "claude" ? {
-            _meta: LEAN_CLAUDE_META,
+            _meta: session.noWeb ? NO_WEB_CLAUDE_META : LEAN_CLAUDE_META,
           } : {}),
         };
         const previousKey = this.contextKey(session);
@@ -679,19 +682,19 @@ export class Helper {
     return { configOptions: raw };
   }
 
-  private async newSession(provider: ProviderId, correlation: { requestId?: string }): Promise<void> {
+  private async newSession(provider: ProviderId, correlation: { requestId?: string }, noWeb?: boolean): Promise<void> {
     const requested = performance.now();
     const [adapter] = await Promise.all([this.adapter(provider), this.browserBridge()]);
     const id = randomUUID();
     const cwd = await mkdtemp(join(tmpdir(), "ai-side-panel-"));
     const config = await loadConfig();
     const pcAccess = this.runtimePcAccess !== undefined ? this.runtimePcAccess : (config.pcAccess ?? false);
-    const session: Session = { adapter, remoteId: "", cwd, busy: false, cancelled: false, suspended: false, titles: new Map(), options: [], pcAccess, guide: guideMode(config, pcAccess) };
+    const session: Session = { adapter, remoteId: "", cwd, busy: false, cancelled: false, suspended: false, titles: new Map(), options: [], pcAccess, noWeb, guide: guideMode(config, pcAccess) };
     this.sessions.set(id, session);
     try {
       const request: NewSessionRequest = { cwd, mcpServers: this.mcpServers(id, adapter), ...systemPrompt(adapter, session.guide) };
       if (!pcAccess && provider === "claude") {
-        (request as NewSessionRequest & { _meta?: unknown })._meta = LEAN_CLAUDE_META;
+        (request as NewSessionRequest & { _meta?: unknown })._meta = noWeb ? NO_WEB_CLAUDE_META : LEAN_CLAUDE_META;
       }
       const started = performance.now();
       const reply = await adapter.connection.agent.request("session/new", request);
@@ -712,7 +715,7 @@ export class Helper {
         timing(`${provider} installed CLI failed (${(error as Error).message}); using the bundled one`);
         if (this.adapters.get(provider) !== undefined) this.adapters.delete(provider);
         this.retire(adapter);
-        return this.newSession(provider, correlation);
+        return this.newSession(provider, correlation, noWeb);
       } else throw error;
     }
   }

@@ -287,7 +287,7 @@ async function handleHelperMessage(msg, sourcePort) {
     // The helper replaced an open chat's agent session on its own: its panel must save the new id.
     if (msg.requestId === undefined && owner) {
       owner.remoteSessionId = msg.remoteSessionId;
-      postToPanel(owner.port, msg);
+      postToOwner(owner.port, msg);
       return;
     }
     if (!operation || operation.source !== sourcePort || !isAcquisition(operation.msg) || operation.msg.provider !== msg.provider) {

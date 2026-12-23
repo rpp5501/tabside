@@ -129,7 +129,7 @@ export async function runSchedule(schedule, deps) {
     connection = connect(msg => {
       messages = messages.then(() => receive(msg)).catch(rejectTurn);
     });
-    connection.send({ type: "new_session", provider }).catch(rejectTurn);
+    connection.send({ type: "new_session", provider, noWeb: true }).catch(rejectTurn);
     await turn;
     signal.throwIfAborted();
     const updatedAt = Date.now();
