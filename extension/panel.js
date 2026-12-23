@@ -1221,7 +1221,7 @@ function turnDone(m) {
     if (m.stopReason !== "end_turn" && state.sessionId && !resumeTask) addContinue(cur.el);
   });
   if (resumeTask) stickyScroll(() => addResumeTask(cur?.el));
-  if (cur) void routinesUi.afterTurn(cur.el, lessons);
+  void routinesUi.afterTurn(cur?.el ?? null, lessons, m.stopReason, state.currentChat?.messages.findLast((x) => x.role === "user")?.text);
   state.cur = null;
   state.webSources = null;
   setRunning(false);

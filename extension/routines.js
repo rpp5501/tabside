@@ -1,12 +1,17 @@
 // Routines: steps the AI performed in Act mode, saved by the user and replayed later without the model (panel-routines.js).
 // A step names its target by role and name, never by ref: refs do not survive a page load.
-// Storage (chrome.storage.local): "routines" -> [{ id, name, steps }].
+// Storage (chrome.storage.local): "routines" -> [{ id, name, steps, blanks? }].
 
 export const ROUTINES_KEY = "routines";
 export const MAX_ROUTINES = 30;
 export const MAX_ROUTINE_STEPS = 30;
 const MAX_NAME = 80;
 const MAX_ROUTINE_CHARS = 20_000;
+const BLANK_TOKEN_RE = /\{([^{}]+)\}/g;
+const BLANK_NAME_RE = /^[\p{L}\p{N}_-](?:[\p{L}\p{N} _-]{0,28}[\p{L}\p{N}_-])?$/u;
+const WORD_CHAR_RE = /[\p{L}\p{N}]/u;
+const isWordChar = (ch) => ch !== undefined && WORD_CHAR_RE.test(ch);
+const HOST_BLANK_MSG = "In an address, a blank can only go after the site name (in the path, query or hash).";
 
 const localStore = () => globalThis.chrome?.storage?.local;
 // The same comparison as the in-page check in act.js, so a match here is not refused there.
@@ -87,6 +92,206 @@ export function handOffText(routine, index, page, why) {
   return `Continue this routine from step ${index + 1} of ${n} on ${page || "this page"}:\n${rest.join("\n")}\nStep ${index + 1} stopped here: ${why}`;
 }
 
+/** Whether a blank name is 1 to 30 letters, digits, spaces, - or _, without leading or trailing spaces. */
+export const isValidBlankName = (name) => typeof name === "string" && BLANK_NAME_RE.test(name);
+
+const cloneStep = (s) => (s && typeof s === "object" ? { ...s, ...(s.target ? { target: { ...s.target } } : {}) } : s);
+const routineSignature = (r) => JSON.stringify({ name: r.name, steps: r.steps, blanks: Array.isArray(r.blanks) ? r.blanks : [] });
+
+function tokensIn(text) {
+  const out = [];
+  for (const m of String(text ?? "").matchAll(BLANK_TOKEN_RE)) out.push(m[1]);
+  return out;
+}
+
+function stepTemplateText(step) {
+  if (step?.tool === "type") return String(step.text ?? "");
+  if (step?.tool === "navigate") return String(step.destination ?? "");
+  return "";
+}
+
+function splitDestination(dest) {
+  const m = /^https?:\/\//i.exec(String(dest ?? ""));
+  if (!m) return null;
+  const afterScheme = dest.slice(m[0].length);
+  const cut = afterScheme.search(/[/?#\\]/);
+  const authority = cut === -1 ? afterScheme : afterScheme.slice(0, cut);
+  const rest = cut === -1 ? "" : afterScheme.slice(cut);
+  // Reject backslashes before the path: URL parsers treat "\" like "/" in http(s) URLs.
+  if (!authority || authority.includes("\\") || rest.startsWith("\\")) return null;
+  try {
+    const u = new URL(m[0] + authority);
+    if (!/^https?:$/.test(u.protocol) || !u.hostname) return null;
+    return { scheme: m[0], authority, rest, origin: u.origin };
+  } catch {
+    return null;
+  }
+}
+
+function usedBlanks(steps, allowed) {
+  const allowedSet = allowed instanceof Set ? allowed : new Set(allowed);
+  if (!allowedSet.size) return [];
+  const seen = new Set();
+  for (const step of Array.isArray(steps) ? steps : []) {
+    for (const name of tokensIn(stepTemplateText(step))) {
+      if (allowedSet.has(name)) seen.add(name);
+    }
+  }
+  return [...seen];
+}
+
+function validateBlanks(blanks, steps) {
+  if (!Array.isArray(blanks)) throw new Error("Invalid blanks list.");
+  const seen = new Set();
+  for (const name of blanks) {
+    if (!isValidBlankName(name)) {
+      throw new Error(`Blank name "${String(name ?? "").slice(0, 40)}" must be 1 to 30 letters, digits, spaces, - or _.`);
+    }
+    seen.add(name);
+  }
+  if (!seen.size) return [];
+  for (const step of Array.isArray(steps) ? steps : []) {
+    if (step?.tool !== "navigate") continue;
+    const dest = String(step.destination ?? "");
+    if (!tokensIn(dest).some((n) => seen.has(n))) continue;
+    const parts = splitDestination(dest);
+    if (!parts || tokensIn(parts.authority).some((n) => seen.has(n))) throw new Error(HOST_BLANK_MSG);
+  }
+  return usedBlanks(steps, seen);
+}
+
+/** Valid blank names found in the typed text and navigate addresses of steps, in first-seen order. */
+export function findBlanks(steps) {
+  const seen = new Set();
+  for (const step of Array.isArray(steps) ? steps : []) {
+    for (const name of tokensIn(stepTemplateText(step))) {
+      if (isValidBlankName(name)) seen.add(name);
+    }
+  }
+  return [...seen];
+}
+
+/** Only the valid blank names stored with a routine that actually appear in its steps. */
+export function getRoutineBlanks(routine) {
+  if (!Array.isArray(routine?.blanks) || !routine.blanks.length) return [];
+  return usedBlanks(routine.steps, routine.blanks.filter(isValidBlankName));
+}
+
+function replaceBlanks(str, blankSet, values, encode) {
+  // Single pass with a replacer function so a value containing "{x}" or "$&" is never expanded again.
+  return String(str ?? "").replace(BLANK_TOKEN_RE, (match, name) => {
+    if (!blankSet.has(name)) return match;
+    const val = Object.hasOwn(values ?? {}, name) ? values[name] : undefined;
+    if (typeof val !== "string" || !val.trim()) throw new Error(`Enter a value for "${name}".`);
+    return encode ? encodeURIComponent(val) : val;
+  });
+}
+
+/** Returns a copy of step with only the listed blank names replaced by values. */
+export function fillStep(step, blanks, values) {
+  const blankSet = new Set(Array.isArray(blanks) ? blanks.filter(isValidBlankName) : []);
+  if (!blankSet.size || !step) return cloneStep(step);
+  if (step.tool === "type") {
+    const text = String(step.text ?? "");
+    if (!tokensIn(text).some((n) => blankSet.has(n))) return cloneStep(step);
+    return { ...cloneStep(step), text: replaceBlanks(text, blankSet, values, false) };
+  }
+  if (step.tool === "navigate") {
+    const dest = String(step.destination ?? "");
+    if (!tokensIn(dest).some((n) => blankSet.has(n))) return cloneStep(step);
+    const parts = splitDestination(dest);
+    if (!parts || tokensIn(parts.authority).some((n) => blankSet.has(n))) throw new Error(HOST_BLANK_MSG);
+    const filled = parts.scheme + parts.authority + replaceBlanks(parts.rest, blankSet, values, true);
+    try {
+      if (new URL(filled).origin !== parts.origin) throw new Error(HOST_BLANK_MSG);
+    } catch {
+      throw new Error(HOST_BLANK_MSG);
+    }
+    return { ...cloneStep(step), destination: filled };
+  }
+  return cloneStep(step);
+}
+
+function valueEntries(blanks, values, encoded) {
+  const byNeedle = new Map();
+  for (const name of Array.isArray(blanks) ? blanks : []) {
+    if (!isValidBlankName(name) || !Object.hasOwn(values ?? {}, name)) continue;
+    const val = values[name];
+    if (typeof val !== "string" || !val) continue;
+    if (encoded) {
+      const enc = encodeURIComponent(val);
+      if (enc && !byNeedle.has(enc)) byNeedle.set(enc, name);
+    }
+    if (!byNeedle.has(val)) byNeedle.set(val, name);
+  }
+  return [...byNeedle.entries()]
+    .map(([needle, name]) => ({ needle, name }))
+    .sort((a, b) => b.needle.length - a.needle.length);
+}
+
+function replaceExactValues(str, entries) {
+  if (!str || !entries.length) return str;
+  let out = "";
+  let i = 0;
+  while (i < str.length) {
+    let matched = null;
+    for (const entry of entries) {
+      const n = entry.needle;
+      if (!str.startsWith(n, i)) continue;
+      const beforeOk = !isWordChar(n[0]) || !isWordChar(str[i - 1]);
+      const afterOk = !isWordChar(n[n.length - 1]) || !isWordChar(str[i + n.length]);
+      const inBraces = str[i - 1] === "{" && str[i + n.length] === "}";
+      if (beforeOk && afterOk && !inBraces) { matched = entry; break; }
+    }
+    if (matched) {
+      out += `{${matched.name}}`;
+      i += matched.needle.length;
+    } else {
+      out += str[i];
+      i += 1;
+    }
+  }
+  return out;
+}
+
+/** Turns exact run values in new steps back into {name} blanks (including encoded forms after a URL host). */
+export function restoreBlanks(steps, blanks, values) {
+  const list = Array.isArray(steps) ? steps : [];
+  if (!Array.isArray(blanks) || !blanks.length || !values) return list.map(cloneStep);
+  const rawEntries = valueEntries(blanks, values, false);
+  const urlEntries = valueEntries(blanks, values, true);
+  return list.map((step) => {
+    const copy = cloneStep(step);
+    if (copy?.tool === "type" && typeof copy.text === "string") {
+      copy.text = replaceExactValues(copy.text, rawEntries);
+    } else if (copy?.tool === "navigate" && typeof copy.destination === "string") {
+      const parts = splitDestination(copy.destination);
+      if (parts) copy.destination = parts.scheme + parts.authority + replaceExactValues(parts.rest, urlEntries);
+    }
+    return copy;
+  });
+}
+
+/** Whether any typed text or navigate address in steps still contains a value given for a blank in this run. */
+export function hasAnyBlankValue(steps, blanks, values) {
+  if (!Array.isArray(blanks) || !blanks.length || !values) return false;
+  for (const s of Array.isArray(steps) ? steps : []) {
+    if (s?.tool === "type" && typeof s.text === "string") {
+      for (const name of blanks) {
+        const v = Object.hasOwn(values, name) ? values[name] : "";
+        if (typeof v === "string" && v && s.text.includes(v)) return true;
+      }
+    } else if (s?.tool === "navigate" && typeof s.destination === "string") {
+      for (const name of blanks) {
+        const v = Object.hasOwn(values, name) ? values[name] : "";
+        if (typeof v !== "string" || !v) continue;
+        if (s.destination.includes(v) || s.destination.includes(encodeURIComponent(v))) return true;
+      }
+    }
+  }
+  return false;
+}
+
 /** Saved routines, oldest first. */
 export async function readRoutines(storage = localStore()) {
   try {
@@ -95,18 +300,50 @@ export async function readRoutines(storage = localStore()) {
   } catch { return []; }
 }
 
-/** Saves a routine; one with the same name is replaced. Throws a message for the user when a cap would be passed. */
-export async function saveRoutine({ name, steps }, storage = localStore()) {
+/** Saves a routine; one with the same name is replaced. Throws a message for the user when a cap or blank rule fails. */
+export async function saveRoutine({ name, steps, blanks }, storage = localStore()) {
   name = String(name ?? "").replace(/\s+/g, " ").trim().slice(0, MAX_NAME);
   if (!name) throw new Error("Give the routine a name.");
   if (!steps?.length) throw new Error("There are no steps to save.");
   if (steps.length > MAX_ROUTINE_STEPS) throw new Error(`A routine can have at most ${MAX_ROUTINE_STEPS} steps; this one has ${steps.length}.`);
   if (JSON.stringify(steps).length > MAX_ROUTINE_CHARS) throw new Error("These steps are too long to save as a routine.");
+  const keptBlanks = blanks === undefined ? [] : validateBlanks(blanks, steps);
   const others = (await readRoutines(storage)).filter((r) => norm(r.name) !== norm(name));
   if (others.length >= MAX_ROUTINES) throw new Error(`You have ${MAX_ROUTINES} routines, the most there can be. Delete one in Options first.`);
-  const routine = { id: Date.now().toString(36), name, steps };
+  const routine = { id: Date.now().toString(36), name, steps: steps.map(cloneStep) };
+  if (keptBlanks.length) routine.blanks = keptBlanks;
   await storage.set({ [ROUTINES_KEY]: [...others, routine] });
   return routine;
+}
+
+/**
+ * Replaces a routine's steps from failedIndex to the end, keeping its id, name, earlier steps and still-used blanks.
+ * Refuses to overwrite if the routine was deleted or changed since expected was captured.
+ */
+export async function repairRoutine({ id, expected, failedIndex, newSteps }, storage = localStore()) {
+  if (!newSteps?.length) throw new Error("There are no new steps to save.");
+  const list = await readRoutines(storage);
+  const idx = list.findIndex((r) => r.id === id);
+  if (idx < 0) throw new Error("This routine was deleted, so it was not updated.");
+  const current = list[idx];
+  if (!expected || routineSignature(current) !== routineSignature(expected)) {
+    throw new Error("This routine changed since it ran, so it was not overwritten.");
+  }
+  if (!Number.isInteger(failedIndex) || failedIndex < 0 || failedIndex > current.steps.length) {
+    throw new Error("Cannot replace steps from that position.");
+  }
+  const steps = [...current.steps.slice(0, failedIndex).map(cloneStep), ...newSteps.map(cloneStep)];
+  if (steps.length > MAX_ROUTINE_STEPS) throw new Error(`A routine can have at most ${MAX_ROUTINE_STEPS} steps; this one would have ${steps.length}.`);
+  if (JSON.stringify(steps).length > MAX_ROUTINE_CHARS) throw new Error("These steps are too long to save as a routine.");
+  const blanks = Array.isArray(current.blanks) ? usedBlanks(steps, current.blanks.filter(isValidBlankName)) : [];
+  validateBlanks(blanks, steps);
+  const updated = { ...current, steps };
+  if (blanks.length) updated.blanks = blanks;
+  else delete updated.blanks;
+  const next = [...list];
+  next[idx] = updated;
+  await storage.set({ [ROUTINES_KEY]: next });
+  return updated;
 }
 
 export async function deleteRoutine(id, storage = localStore()) {
