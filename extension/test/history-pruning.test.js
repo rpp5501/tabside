@@ -1,13 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
-import vm from "node:vm";
+import { pruneChats } from "../chat-store.js";
 
-const panel = await readFile(new URL("../panel.js", import.meta.url), "utf8");
-const source = panel.match(/^function pruneChats\(chats\) \{[\s\S]*?^\}/m)?.[0];
-assert.ok(source, "test the panel's actual pruning function without starting the UI");
-const loadPruner = (json = JSON) => vm.runInNewContext(`${source}\npruneChats`, { Blob, JSON: json });
-const pruneChats = loadPruner();
 const MAX_BYTES = 8 * 1024 * 1024;
 const byteSize = value => new Blob([JSON.stringify(value)]).size;
 const chat = (id, updatedAt, text = "") => ({ id, updatedAt, messages: [{ role: "assistant", text }] });
@@ -91,19 +85,18 @@ test("removing Unicode chats leaves an exactly full archive without dropping ano
   assert.equal(byteSize(chats), MAX_BYTES);
 });
 
-test("pruning multiple chats bounds serialization to at most twice the archive size", () => {
+test("pruning multiple chats bounds serialization to at most twice the archive size", (t) => {
   const chats = Array.from({ length: 12 }, (_, i) => chat(String(i), 12 - i, "漢😀".repeat(150_000)));
   const archiveChars = JSON.stringify(chats).length;
-  let serializedChars = 0;
-  const trackedPruner = loadPruner({
-    stringify(value) {
-      const text = JSON.stringify(value);
-      serializedChars += text.length;
-      return text;
-    },
-  });
   const expected = baselinePrune([...chats]);
-  assert.equal(trackedPruner(chats), chats);
+  const stringify = JSON.stringify;
+  let serializedChars = 0;
+  t.mock.method(JSON, "stringify", (...args) => {
+    const text = stringify(...args);
+    serializedChars += text.length;
+    return text;
+  });
+  assert.equal(pruneChats(chats), chats);
   assert.deepEqual(chats.map(c => c.id), expected.map(c => c.id));
   assert.ok(chats.length < 12 && chats.length > 1);
   assert.ok(serializedChars <= 2 * archiveChars, `serialized ${serializedChars} characters for a ${archiveChars}-character archive`);
