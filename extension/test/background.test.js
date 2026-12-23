@@ -535,6 +535,7 @@ test("duplicate alarms run once, scheduled traffic is private, all tools and app
   assert.equal(h.alarms.get(name).when, data.schedules[0].nextRun);
   assert.equal(data.schedules[0].runs[0].chatId, data.chats[0].id);
   assert.deepEqual(h.badges, ["1"]);
+  assert.deepEqual(data.scheduleNotice, { name: "News", chatId: data.chats[0].id, ok: true, error: "", more: 0 });
   assert.equal(h.timers.size, 0);
   await h.complete(h.requests("close_session")[0]);
   assert.equal(h.timers.size, 1);
@@ -610,7 +611,7 @@ test("a scheduled startup cancelled before session_started closes the late sessi
 });
 
 test("a disconnected helper fails the scheduled run without retry", async () => {
-  const data = { schedules: [scheduled("disconnect")] };
+  const data = { schedules: [scheduled("disconnect")], scheduleNotice: { name: "Older", more: 1 } };
   const h = harness({ data });
   await settle();
   await startScheduled(h, "interrupted");
@@ -622,6 +623,8 @@ test("a disconnected helper fails the scheduled run without retry", async () => 
   assert.equal(data.schedules[0].runs.length, 1);
   assert.equal(data.schedules[0].runs[0].status, "failed");
   assert.match(data.schedules[0].runs[0].error, /disconnected/);
+  const run = data.schedules[0].runs[0];
+  assert.deepEqual(data.scheduleNotice, { name: "News", chatId: run.chatId, ok: false, error: run.error, more: 2 });
 });
 
 test("an answer saved just before the browser stopped counts as a finished run", async () => {

@@ -21,7 +21,7 @@ import { CHATS_KEY, putChat, readChats, removeChat, updateChats } from "../chat-
 await mathReady;
 
 const source = (await readFile(new URL("../panel.js", import.meta.url), "utf8")).replace(/^import .*$/gm, "");
-async function harness({ saved = {}, sync, get, set, render = renderMarkdown, post, query, tabs = [], scripting, dom, protocol = "https:", tools, local = {} } = {}) {
+async function harness({ session, saved = {}, sync, get, set, render = renderMarkdown, post, query, tabs = [], scripting, dom, protocol = "https:", tools, local = {} } = {}) {
   const document = createDocument();
   globalThis.document = document;
   const sent = [], reads = [], writes = [], timers = new Map(), listeners = new Set();
@@ -51,11 +51,20 @@ async function harness({ saved = {}, sync, get, set, render = renderMarkdown, po
     set: async values => { Object.assign(sync, values); },
     remove: async key => { delete sync[key]; },
   } : undefined;
+  const changed = [], sessionChanged = [], badges = [];
   const chrome = {
+    windows: { getCurrent: async () => ({ id: 7 }) },
+    action: { setBadgeText: async ({ text }) => { badges.push(text); } },
     runtime: { connect: () => port, getURL: (path) => `chrome-extension://test/${path}` },
     scripting, dom,
     tabs: { query: async q => { query?.(q); return tabs; } },
     storage: {
+      onChanged: { addListener: fn => changed.push(fn) },
+      ...(session ? { session: {
+        get: async key => key in session ? { [key]: session[key] } : {},
+        remove: async key => { delete session[key]; },
+        onChanged: { addListener: fn => sessionChanged.push(fn) },
+      } } : {}),
       ...(syncStorage ? { sync: syncStorage } : {}),
       local: {
         get: async keys => {
@@ -63,10 +72,12 @@ async function harness({ saved = {}, sync, get, set, render = renderMarkdown, po
           if (keys[0] === "controlsCollapsed") return {}; // panel startup (collapsed header); not a settings read
           if (keys[0] === "panelZoom") return {}; // panel startup (saved zoom); not a settings read
           if (keys[0] === "composerHeight") return {}; // panel startup (saved message box height); not a settings read
+          if (keys[0] === "scheduleNotice") return { scheduleNotice: saved.scheduleNotice }; // panel startup; not a settings read
           reads.push(keys);
           const values = get ? await get(keys) : saved;
           return keys[0] === CHATS_KEY ? structuredClone(values) : values;
         },
+        remove: async key => { delete saved[key]; },
         set: async values => {
           writes.push(values);
           if (set) await set(values);
@@ -107,7 +118,9 @@ async function harness({ saved = {}, sync, get, set, render = renderMarkdown, po
     setTimeout: (fn, ms) => { timers.set(++timerId, { fn, ms }); return timerId; },
     clearTimeout: id => timers.delete(id),
   });
-  return { ...api, document, sent, reads, writes, timers, saved, listeners, chrome, downloads };
+  const emitLocal = changes => changed.forEach(fn => fn(changes, "local"));
+  const emitSession = changes => sessionChanged.forEach(fn => fn(changes, "session"));
+  return { ...api, document, sent, reads, writes, timers, saved, listeners, chrome, downloads, emitLocal, emitSession, badges };
 }
 
 function config(sessionId, model = "default", effort = "medium", mode = "chat") {
@@ -1814,4 +1827,103 @@ test("a chat deleted in another window says so instead of coming back", async ()
   await h.saveCurrentChat();
   assert.deepEqual(saved.chats.map(c => c.id), ["keep"]);
   assert.match(h.document.getElementById("banner-text").textContent, /deleted in another window/);
+});
+
+const settled = () => new Promise(r => setTimeout(r, 0));
+const answerChat = (id, extra) => ({ id, provider: "claude", remoteSessionId: `remote-${id}`, updatedAt: Date.now(), messages: [{ role: "assistant", text: `answer of ${id}` }], ...extra });
+const acquired = h => h.sent.filter(m => m.type === "new_session" || m.type === "resume_session").map(m => m.remoteSessionId ?? m.type);
+const request = (chatId, extra) => ({ openChatRequest: { chatId, windowId: 7, at: Date.now(), ...extra } });
+
+test("a request from Settings wins over the automatic restore and starts one session", async () => {
+  const session = request("scheduled");
+  const saved = { chats: [answerChat("scheduled", { updatedAt: 0 }), answerChat("last")] };
+  const h = await harness({ session, saved, local: { openChat: "last" } });
+  await h.restoreOrNew();
+  assert.equal(h.state.currentChat.id, "scheduled");
+  assert.deepEqual(acquired(h), ["remote-scheduled"]);
+  assert.equal(session.openChatRequest, undefined);
+});
+
+test("an open panel handles a request for its window only, and ignores an old one", async () => {
+  const session = {};
+  const h = await harness({ session, saved: { chats: [answerChat("scheduled")] } });
+  h.state.started = true;
+  h.newChat();
+  const ask = async value => {
+    Object.assign(session, value);
+    h.emitSession({ openChatRequest: { newValue: value.openChatRequest } });
+    await settled();
+  };
+  await ask(request("scheduled", { windowId: 8 }));
+  assert.ok(session.openChatRequest, "another window's request stays for that window");
+  await ask(request("scheduled", { at: Date.now() - 31_000 }));
+  assert.notEqual(h.state.currentChat.id, "scheduled");
+  h.document.getElementById("input").value = "draft";
+  h.setRunning(true);
+  await ask(request("scheduled"));
+  assert.equal(h.state.currentChat.id, "scheduled");
+  assert.equal(h.state.running, false);
+  assert.equal(h.document.getElementById("input").value, "draft");
+  assert.equal(session.openChatRequest, undefined);
+});
+
+test("Open answer pressed while the panel is still connecting wins over the automatic restore", async () => {
+  const saved = { scheduleNotice: { name: "News", chatId: "scheduled", ok: true, error: "", more: 0 }, chats: [answerChat("scheduled", { updatedAt: 0 }), answerChat("last")] };
+  const h = await harness({ saved, local: { openChat: "last" } });
+  await settled();
+  h.state.started = false;
+  h.document.getElementById("run-notice-open").onclick();
+  await settled();
+  await h.restoreOrNew();
+  assert.equal(h.state.currentChat.id, "scheduled");
+  assert.deepEqual(acquired(h), ["remote-scheduled"]);
+});
+
+test("a requested answer that is no longer saved says so and opens nothing", async () => {
+  const session = {};
+  const h = await harness({ session, saved: { chats: [] } });
+  h.state.started = true;
+  h.newChat();
+  const before = h.state.currentChat;
+  Object.assign(session, request("gone"));
+  h.emitSession({ openChatRequest: { newValue: session.openChatRequest } });
+  await settled();
+  assert.equal(h.document.getElementById("banner-text").textContent, "This answer is no longer in History.");
+  assert.equal(h.state.currentChat, before);
+
+  // On start the panel still restores as usual, and the message survives that.
+  const started = await harness({ session: request("gone"), saved: { chats: [] } });
+  await started.restoreOrNew();
+  assert.equal(started.document.getElementById("banner").hidden, false);
+  assert.equal(started.document.getElementById("banner-text").textContent, "This answer is no longer in History.");
+  assert.ok(started.state.currentChat);
+});
+
+test("the finished run notice shows names as text, and Open answer and Dismiss clear it", async () => {
+  const notice = { name: "<img src=x onerror=alert(1)>", chatId: "scheduled", ok: true, error: "", more: 2 };
+  const h = await harness({ saved: { scheduleNotice: notice, chats: [answerChat("scheduled")] } });
+  await settled();
+  const bar = h.document.getElementById("run-notice"), text = h.document.getElementById("run-notice-text");
+  const open = h.document.getElementById("run-notice-open");
+  assert.equal(bar.hidden, false);
+  assert.equal(text.textContent, `${notice.name} has finished. (and 2 more in Settings)`);
+  assert.equal(text.children.length, 0);
+  assert.equal(open.hidden, false);
+  h.state.started = true;
+  open.onclick();
+  await settled();
+  assert.equal(bar.hidden, true);
+  assert.equal(h.state.currentChat.id, "scheduled");
+  assert.equal(h.saved.scheduleNotice, undefined);
+  assert.equal(h.badges.at(-1), "");
+
+  h.emitLocal({ scheduleNotice: { newValue: { name: "News", ok: false, error: "Sign in to Claude.", more: 0 } } });
+  assert.equal(bar.hidden, false);
+  assert.equal(text.textContent, "News did not finish: Sign in to Claude.");
+  assert.equal(open.hidden, true);
+  h.document.getElementById("run-notice-dismiss").onclick();
+  assert.equal(bar.hidden, true);
+  h.emitLocal({ scheduleNotice: { newValue: notice } });
+  h.emitLocal({ scheduleNotice: { oldValue: notice } }); // dismissed in another panel
+  assert.equal(bar.hidden, true);
 });

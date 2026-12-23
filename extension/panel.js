@@ -2055,8 +2055,80 @@ function renderMessages(messages) {
   });
 }
 
+// ---- scheduled prompt results: background.js records them, Settings asks for one to be opened ----
+const GONE = "This answer is no longer in History.";
+const panelWindow = !isMock ? globalThis.chrome?.windows?.getCurrent().then((w) => w.id, () => null) : null;
+let opening = Promise.resolve(); // one open at a time, so a request never starts a second session beside the restore
+let runNotice = null;
+let earlyOpen = null; // chosen while still connecting: restoreOrNew opens it instead of the last chat
+const findChat = async (id) => (await readChats(chatStorage)).find((c) => c.id === id);
+
+async function openSavedChat(id) {
+  const chat = await findChat(id);
+  if (!chat) return showError(GONE);
+  await openChat(chat);
+}
+const queueOpen = (task) => {
+  opening = opening.then(task).catch(() => showError("Could not open this answer. Try again from History."));
+};
+
+async function takeOpenRequest() {
+  try {
+    const { openChatRequest: request } = await chrome.storage.session.get("openChatRequest");
+    if (!request || request.windowId !== await panelWindow) return null;
+    await chrome.storage.session.remove("openChatRequest");
+    return Date.now() - request.at < 30_000 ? request.chatId : null;
+  } catch {
+    return null;
+  }
+}
+
+function showRunNotice(notice) {
+  runNotice = notice;
+  $("run-notice").hidden = !notice;
+  if (!notice) return;
+  const text = notice.ok ? `${notice.name} has finished.` : `${notice.name} did not finish: ${notice.error}`;
+  $("run-notice-text").textContent = notice.more ? `${text} (and ${notice.more} more in Settings)` : text;
+  $("run-notice-open").hidden = !(notice.ok && notice.chatId);
+}
+function clearRunNotice() {
+  showRunNotice(null);
+  chrome.storage.local.remove("scheduleNotice")?.catch(() => {});
+  chrome.action?.setBadgeText({ text: "" }).catch?.(() => {});
+  input.focus(); // the pressed button is gone with the notice
+}
+$("run-notice-dismiss").onclick = clearRunNotice;
+$("run-notice-open").onclick = () => {
+  const { chatId } = runNotice;
+  clearRunNotice();
+  if (state.started) queueOpen(() => openSavedChat(chatId));
+  else earlyOpen = chatId;
+};
+if (!isMock && globalThis.chrome?.storage?.session) {
+  // Before the helper has started, restoreOrNew takes the request.
+  chrome.storage.session.onChanged.addListener((changes) => {
+    if (changes.openChatRequest?.newValue && state.started) queueOpen(async () => {
+      const id = await takeOpenRequest();
+      if (id) await openSavedChat(id);
+    });
+  });
+}
+if (!isMock && globalThis.chrome?.storage?.local) {
+  Promise.resolve(chrome.storage.local.get(["scheduleNotice"]))
+    .then((r) => { if (r?.scheduleNotice) showRunNotice(r.scheduleNotice); }, () => {});
+}
+
 // ---- sessions ----
 async function restoreOrNew() {
+  const wanted = earlyOpen ?? (!isMock && globalThis.chrome?.storage?.session ? await takeOpenRequest() : null);
+  earlyOpen = null;
+  const asked = wanted ? await findChat(wanted).catch(() => null) : null;
+  if (asked) return openChat(asked);
+  await restoreLast();
+  if (asked === undefined) showError(GONE); // after restoreLast: newChat hides the banner
+}
+
+async function restoreLast() {
   let chat;
   try {
     const id = localStorage.getItem(OPEN_CHAT_KEY);
@@ -2185,7 +2257,7 @@ function onMessage(m) {
         if (cur && !cur.installed) state.provider = m.providers.find((p) => p.installed)?.id ?? state.provider;
         if (m.providers.some((p) => p.installed)) {
           state.started = true;
-          void restoreOrNew();
+          opening = restoreOrNew().catch((err) => console.error("Could not restore the last chat:", err));
         } else {
           showError("No providers found. Install Claude, Codex or Gemini and check the helper setup.");
           state.sessionPending = false;
@@ -3937,6 +4009,7 @@ void refreshMemoryEnabled();
 if (!isMock) chrome.storage?.sync?.get({ focusSections: false }).then((s) => { state.focusSections = s.focusSections === true; }, () => {});
 if (!isMock && globalThis.chrome?.storage?.onChanged) {
   chrome.storage.onChanged.addListener((changes, areaName) => {
+    if (areaName === "local" && changes.scheduleNotice) showRunNotice(changes.scheduleNotice.newValue);
     if (areaName !== "sync") return;
     if (Object.keys(changes).some((k) => k.startsWith("sitenote:"))) void refreshSiteNotes();
     if ("focusSections" in changes) state.focusSections = changes.focusSections.newValue === true;

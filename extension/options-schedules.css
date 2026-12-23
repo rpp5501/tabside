@@ -12,6 +12,7 @@
   border-radius: 6px;
   cursor: pointer;
 }
+.schedules .skill-actions button, .schedules p button { font-size: 0.8rem; }
 .schedules button:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 .schedules button:disabled { cursor: default; opacity: 0.55; }
 .schedules summary { cursor: pointer; color: var(--focus-ring); }
