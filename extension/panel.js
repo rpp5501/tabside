@@ -364,12 +364,12 @@ async function saveCurrentChat() {
     // A save queued during a delete can proceed only if the delete fails.
     const deletion = pendingChatDeletes.get(snapshot.id);
     if (deletion && await deletion.then(() => true, () => false)) return;
+    if (state.currentChat === chat) { // before the save: the panel can close any moment, and an id with no chat is harmless
+      try { localStorage.setItem(OPEN_CHAT_KEY, snapshot.id); } catch {}
+    }
     await putChat(snapshot, chatStorage);
     if (chatSaveErrors.has($("banner-text").textContent)) $("banner").hidden = true;
     chatSaveErrors.clear();
-    if (state.currentChat === chat) {
-      try { localStorage.setItem(OPEN_CHAT_KEY, snapshot.id); } catch {}
-    }
   } catch (e) {
     const message = e?.name === "ChatDeletedError" ? "This chat was deleted in another window, so it is no longer saved. Start a new chat to keep new messages."
       : e?.name === "QuotaExceededError" || /quota/i.test(e?.message || "")

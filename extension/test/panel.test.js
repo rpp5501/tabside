@@ -867,6 +867,8 @@ test("a save keeps its original chat and messages if the user switches chats dur
   await reading.promise;
   original.messages[0].text = "changed after save";
   h.state.currentChat = historyChat("next", 2);
+  assert.equal(local.openChat, "original"); // noted before the save, so a panel closed right now reopens it
+  delete local.openChat; // as New chat does; the save must not write it back
   release.resolve();
   await saving;
   assert.deepEqual(chatsOf(saved), [historyChat("original", 1)]);

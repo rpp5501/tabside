@@ -86,7 +86,8 @@ const isIndex = (index) => index?.version === 1 && Array.isArray(index.chats) &&
  * rebuilt from the records.
  */
 async function load(storage) {
-  let index = (await storage.get([INDEX_KEY]))?.[INDEX_KEY];
+  const [stored, size] = await Promise.all([storage.get([INDEX_KEY]), arraySize(storage)]);
+  let index = stored?.[INDEX_KEY];
   const lost = !isIndex(index);
   if (lost) {
     const deleted = await readDeleted(storage); // a record can outlive its delete when the browser stops in between
@@ -94,7 +95,6 @@ async function load(storage) {
       .filter(([key, chat]) => isChat(chat) && key === keyOf(chat.id) && !deleted.includes(chat.id));
     index = { version: 1, chats: records.map(([, chat]) => entryOf(chat)) };
   }
-  const size = await arraySize(storage);
   if (!lost && size === index.legacyBytes) return index;
   const records = {};
   if (size) merge(index, records, await readArray(storage));
