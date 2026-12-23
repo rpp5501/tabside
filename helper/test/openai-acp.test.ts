@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -73,6 +73,11 @@ test("openai-acp streams answers and thoughts, sends images and history, reports
   assert.deepEqual((await call("session/resume", { sessionId, cwd: ".", mcpServers: [], systemPrompt: system })).result, {});
   await call("session/prompt", { sessionId, prompt: [{ type: "text", text: "after reopen" }] });
   assert.deepEqual(bodies.at(-1).body.messages.map((m: any) => m.role), ["system", "user", "assistant", "user", "assistant", "user"]); // re-sent on resume, not saved
+  // A chat untouched for over 30 days is deleted at the next start, and resume says so.
+  const old = new Date(Date.now() - 31 * 86_400_000);
+  utimesSync(join(dir, `${sessionId}.json`), old, old);
+  start();
+  assert.deepEqual((await call("session/resume", { sessionId, cwd: ".", mcpServers: [] })).result, { _meta: { historyLost: true, reason: "missing" } });
   // An unknown id (history pruned) stays usable and signals the gap instead of silently resuming as empty.
   assert.deepEqual((await call("session/resume", { sessionId: "gone", cwd: ".", mcpServers: [] })).result, { _meta: { historyLost: true, reason: "missing" } });
 });

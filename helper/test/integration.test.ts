@@ -927,16 +927,31 @@ test("fallback panel guide is re-sent after cancellation and omitted after confi
 });
 
 for (const mode of ["resume-missing", "resume-corrupt"] as const) {
-  test(`${mode} keeps chat usable, signals gap, invalidates context and sends one-time handoff`, { timeout: 20_000 }, async t => {
+  test(`${mode}: a reopened chat fails to reopen, so the panel sends its saved messages to a new session`, { timeout: 20_000 }, async t => {
     const h = await harness(t, mode);
-    h.send({ type: "resume_session", provider: "codex", remoteSessionId: `lost-${mode}` });
+    for (const attempt of [1, 2]) { // the agent must not remember the empty session it made for the first attempt
+      h.send({ type: "resume_session", provider: "openrouter", remoteSessionId: `lost-${mode}` });
+      assert.match((await h.next("error")).message, /^could not reopen this chat/, `attempt ${attempt}`); // the wording panel.js matches
+    }
+    assert.equal(h.received.includes("session_started"), false);
+    assert.equal((await h.records()).filter(r => r.method === "session/close").length, 2);
+    await h.session("openrouter"); // the provider still works
+  });
+
+  test(`${mode} after an idle stop keeps an open chat usable, signals gap, invalidates context and sends one-time handoff`, { timeout: 20_000 }, async t => {
+    const h = await harness(t, mode, false, 0.15);
+    h.send({ type: "new_session", provider: "openrouter" });
     const started = await h.next("session_started");
     await h.next("session_config");
+    h.send({ type: "prompt", sessionId: started.sessionId, text: "inspect-content", instructions: "Style A" });
+    await h.next("text_delta"); await h.next("turn_done");
+    const { pid } = (await launches(h))[0];
+    await until(async () => !alive(pid));
+
+    h.send({ type: "prompt", sessionId: started.sessionId, text: "inspect-cancel: first", instructions: "Style A" });
     const warning = await h.next("error");
     assert.equal(warning.sessionId, started.sessionId);
     assert.match(warning.message, mode === "resume-corrupt" ? /could not be read/i : /could not be found/i);
-
-    h.send({ type: "prompt", sessionId: started.sessionId, text: "inspect-cancel: first", instructions: "Style A" });
     const cancelled = JSON.parse((await h.next("text_delta")).text);
     h.send({ type: "cancel", sessionId: started.sessionId });
     assert.equal((await h.next("turn_done")).stopReason, "cancelled");

@@ -80,6 +80,12 @@ const LEAN_CLAUDE_META = { claudeCode: { options: {
 } } };
 const NO_WEB_CLAUDE_META = { claudeCode: { options: { ...LEAN_CLAUDE_META.claudeCode.options, tools: [], disallowedTools: [...LEAN_DISALLOWED_TOOLS, "WebSearch"] } } };
 
+/** Why the agent resumed a chat without its earlier messages, if it did (openai-acp.ts session/resume). */
+function historyGap(reply: unknown): "missing" | "corrupt" | undefined {
+  const meta = (reply as { _meta?: { historyLost?: unknown; reason?: unknown } | null } | null | undefined)?._meta;
+  return meta?.historyLost !== true ? undefined : meta.reason === "corrupt" ? "corrupt" : "missing";
+}
+
 function configOptions(session: Session, options: SessionConfigOption[] | null | undefined): ConfigOption[] {
   // Codex's "Mode" is its sandbox preset: without PC access it is not offered, or the panel's saved choice would lift the lockdown.
   const locked = session.adapter.provider === "codex" && !session.pcAccess;
@@ -590,10 +596,8 @@ export class Helper {
   }
 
   private applyResumeMeta(id: string, session: Session, reply: unknown): void {
-    if (typeof reply !== "object" || reply === null || !("_meta" in reply)) return;
-    const meta = reply._meta;
-    if (typeof meta !== "object" || meta === null || !("historyLost" in meta) || meta.historyLost !== true) return;
-    const reason = "reason" in meta && meta.reason === "corrupt" ? "corrupt" : "missing";
+    const reason = historyGap(reply);
+    if (!reason) return;
     this.clearDeliveryState(session);
     session.saved = false;
     session.historyGapReason = reason;
@@ -743,6 +747,7 @@ export class Helper {
         const [sessionId, session] = existing;
         session.prompted = true; // reopened from saved history
         await this.resume(sessionId, session);
+        if (session.historyGapReason) { await this.closeSession(sessionId); throw new Error("History lost"); }
         if (session.sentContextKey !== this.contextKey(session)) {
           session.sentContext = undefined;
           session.sentContextKey = undefined;
@@ -787,12 +792,15 @@ export class Helper {
         : await adapter.connection.agent.request<LoadSessionResponse>("session/load", request);
       if (this.closing || adapter.connection.signal.aborted) throw new Error("Adapter disconnected; start a new session.");
       if (session.closing || this.sessions.get(id) !== session) return;
+      if (historyGap(reply)) { // the panel still has the messages: failing makes it hand them to a new session
+        if (adapter.capabilities.sessionCapabilities?.close != null) await adapter.connection.agent.request("session/close", { sessionId: remoteSessionId }).catch(() => {});
+        throw new Error("History lost");
+      }
       session.suspended = false;
       this.states.set(provider, "signed_in");
       if (reply.configOptions != null) session.options = configOptions(session, reply.configOptions);
       this.send({ type: "session_started", ...correlation, sessionId: id, provider, promptCapabilities: adapter.promptCapabilities, remoteSessionId });
       this.send({ type: "session_config", sessionId: id, options: session.options });
-      this.applyResumeMeta(id, session, reply);
     } catch {
       const closedByCaller = !!(id && !this.sessions.has(id) && !this.closing);
       if (id) {

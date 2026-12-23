@@ -789,6 +789,23 @@ test("switching while a chat is still reopening: a late failure neither restarts
   assert.ok(shown(h).includes("first answer"));
 });
 
+test("a question typed while a chat the AI lost is reopening goes out with the earlier messages, once", async () => {
+  const h = await harness();
+  await h.openChat({ id: "c1", provider: "openrouter", remoteSessionId: "r1", messages: structuredClone(EXCHANGE) });
+  h.document.getElementById("input").value = "and now?";
+  await h.submit();
+  h.onMessage({ type: "error", message: "could not reopen this chat; start a new one" });
+  assert.equal(h.state.currentChat.carry, "User: first question\n\nAssistant: first answer");
+  h.onMessage(started("s2", "openrouter"));
+  h.onMessage({ type: "session_config", sessionId: "s2", options: [] });
+  await new Promise(r => setTimeout(r, 0));
+  const { text } = h.sent.find(m => m.type === "prompt");
+  assert.match(text, /^<earlier-conversation>[\s\S]*Assistant: first answer\n<\/earlier-conversation>\n\nand now\?$/);
+  assert.equal(text.match(/and now\?/g).length, 1);
+  h.turnDone({ stopReason: "end_turn" });
+  assert.equal(h.state.currentChat.carry, undefined);
+});
+
 test("a chat that could not reopen and went read-only can be picked up by another provider", async () => {
   const h = await harness();
   await h.openChat({ id: "c1", provider: "claude", remoteSessionId: "r1", messages: structuredClone(EXCHANGE) });
