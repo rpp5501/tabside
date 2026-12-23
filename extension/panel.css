@@ -73,6 +73,9 @@ header {
 #controls-toggle .chevron { flex: none; color: var(--muted); transition: transform .15s; transform: rotate(180deg); }
 body.controls-collapsed #controls-toggle .chevron { transform: none; }
 #controls-summary { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#context-usage, #context-offer { color: var(--muted); font-size: .8rem; }
+#context-usage { white-space: nowrap; }
+#context-offer { padding: 2px 8px; }
 body.controls-collapsed :is(#providers, .settings-bar) { display: none !important; }
 .icon-btn { display: inline-flex; align-items: center; justify-content: center; padding: 0; width: 28px; height: 28px; border-color: transparent; background: transparent; color: var(--muted); }
 .icon-btn:hover:not(:disabled) { background: var(--surface); color: var(--fg); }

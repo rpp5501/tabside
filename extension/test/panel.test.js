@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import vm from "node:vm";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { createDocument, serialize } from "./dom-harness.js";
 import { renderMarkdown, safeUrl, mathReady } from "../markdown.js";
 import { frameDiff, FRAME_DIFF_THRESHOLD, FRAME_THUMB_WIDTH, FRAME_THUMB_HEIGHT } from "../frame-gate.js";
@@ -79,6 +79,13 @@ async function harness({ saved = {}, sync, get, set, render = renderMarkdown, po
     chrome, document, console, renderMarkdown: render, tableRows, toCsv, toIcs, safeUrl, mathReady, createVoiceController, createExternalReadNotice, tabShowsVisualMedia: async () => false, URL: TestURL, URLSearchParams, Blob,
     CHATS_KEY, readChats, updateChats, structuredClone,
     localStorage: { getItem: (key) => local[key] ?? null, setItem: (key, value) => { local[key] = value; }, removeItem: (key) => { delete local[key]; } },
+    crypto: { randomUUID },
+    FileReader: class {
+      async readAsDataURL(blob) {
+        this.result = "data:;base64," + Buffer.from(await blob.arrayBuffer()).toString("base64");
+        this.onload();
+      }
+    },
     frameDiff, FRAME_DIFF_THRESHOLD, FRAME_THUMB_WIDTH, FRAME_THUMB_HEIGHT, describeOutgoing, fileKinds, readingLabel, tabTexts,
     hostFromUrl,
     readSiteNotes: () => readSiteNotes(chrome.storage.sync),
@@ -370,6 +377,172 @@ const pill = (h, label) => h.document.getElementById("providers").children.find(
 const started = (id, provider, promptCapabilities = { image: true }) => ({ type: "session_started", provider, sessionId: id, remoteSessionId: `remote-${id}`, promptCapabilities });
 const plain = value => JSON.parse(JSON.stringify(value));
 const shown = h => serialize(h.document.getElementById("messages"));
+
+const retries = h => h.document.getElementById("messages").querySelectorAll(".msg-retry");
+async function pendingQuestion(attachment, tabs) {
+  const page = { id: 8, title: "Original page", url: "https://example.test/" };
+  const h = await liveChat({ tabs: tabs ?? [page] });
+  h.onMessage({ type: "providers", providers: [
+    { id: "claude", installed: true, signIn: "signed_in" },
+    { id: "codex", installed: true, signIn: "unknown" },
+    { id: "gemini", installed: true, signIn: "signed_in" },
+    { id: "nvidia", installed: false, signIn: "unknown" },
+    { id: "openrouter", installed: true, signIn: "signed_out" },
+  ] });
+  h.state.chips.set(8, page);
+  h.state.attachments.push(attachment ?? { file: { name: "note.txt", type: "text/plain", text: async () => "original file" } });
+  h.document.getElementById("input").value = "Which detail matters?";
+  await h.submit();
+  return h;
+}
+
+test("retry sends the original pages, attachment and one question to the chosen AI once", async () => {
+  const h = await pendingQuestion();
+  const prompts = () => h.sent.filter(m => m.type === "prompt");
+  h.onMessage({ type: "error", sessionId: "s1", message: "Usage limit reached" });
+  h.onMessage({ type: "turn_done", sessionId: "s1", stopReason: "error" });
+  const buttons = retries(h);
+  assert.deepEqual(buttons.map(b => b.textContent), ["Try with ChatGPT", "Try with Gemini"]);
+  assert.equal(prompts().length, 1);
+  h.state.chips.clear();
+  await buttons[0].onclick();
+  await buttons[0].onclick();
+  assert.equal(retries(h).length, 0);
+  assert.equal(h.state.provider, "codex");
+  assert.match(h.document.getElementById("outgoing").textContent, /OpenAI.*Original page/);
+  assert.equal(prompts().length, 1);
+  h.onMessage(started("s2", "codex"));
+  h.onMessage({ type: "session_config", sessionId: "s2", options: [] });
+  await h.flushConfig();
+  assert.equal(prompts().length, 2);
+  const retry = prompts()[1];
+  assert.equal(retry.sessionId, "s2");
+  assert.match(retry.text, /Assistant: first answer/);
+  assert.equal(retry.text.split("Which detail matters?").length, 2);
+  assert.equal(shown(h).split("Which detail matters?").length, 2);
+  assert.deepEqual(plain(retry.contextTabIds), [8]);
+  assert.deepEqual(plain(retry.attachments), plain(prompts()[0].attachments));
+});
+
+test("empty answers offer retry until another question or a reopened chat", async () => {
+  const h = await pendingQuestion();
+  h.turnDone({ stopReason: "end_turn" });
+  assert.equal(retries(h).length, 2);
+  h.document.getElementById("input").value = "another question";
+  await h.submit();
+  assert.equal(retries(h).length, 0);
+  h.turnDone({ stopReason: "error" });
+  assert.equal(retries(h).length, 2);
+  const stale = retries(h)[0];
+  await h.openChat(h.state.currentChat);
+  assert.equal(retries(h).length, 0);
+  await stale.onclick();
+  assert.equal(h.state.provider, "claude");
+});
+
+test("a partial answer that failed offers at most three currently available alternatives", async () => {
+  const h = await pendingQuestion();
+  h.appendDelta("text", "Partial answer");
+  h.turnDone({ stopReason: "error" });
+  const providers = ["claude", "codex", "gemini", "nvidia", "openrouter"].map(id => ({ id, installed: true, signIn: "unknown" }));
+  h.onMessage({ type: "providers", providers });
+  assert.deepEqual(retries(h).map(b => b.textContent), ["Try with ChatGPT", "Try with Gemini", "Try with Step 5 (NIM)"]);
+  providers[1].signIn = "signed_out";
+  h.onMessage({ type: "providers", providers });
+  assert.deepEqual(retries(h).map(b => b.textContent), ["Try with Gemini", "Try with Step 5 (NIM)", "Try with DeepSeek V4.1 Flash"]);
+});
+
+test("a retry reuploads large files and reports a file it can no longer read", async () => {
+  for (const missing of [false, true]) {
+    const file = { name: "large.pdf", type: "application/pdf", size: 14 * 1024 * 1024, slice: () => new Blob(["part"]) };
+    const h = await pendingQuestion({ file });
+    h.turnDone({ stopReason: "error" });
+    if (missing) file.slice = () => { throw new Error("file gone"); };
+    await retries(h)[0].onclick();
+    if (missing) {
+      assert.match(h.document.getElementById("banner-text").textContent, /attachment.*no longer available/i);
+      assert.equal(h.state.provider, "claude");
+    } else {
+      h.onMessage(started("s2", "codex"));
+      h.flushQueued();
+      const ids = h.sent.filter(m => m.type === "prompt").map(m => m.attachments[0].uploadId);
+      assert.equal(ids.length, 2);
+      assert.notEqual(ids[0], ids[1]);
+      assert.equal(h.sent.filter(m => m.type === "upload_part" && m.uploadId === ids[1]).length, 2);
+    }
+  }
+});
+
+test("scrolling a PDF does not count as a changed page", async () => {
+  for (const [url, provider] of [["https://example.test/#page=7", "codex"], ["https://example.test/#inbox", "claude"]]) {
+    const h = await pendingQuestion(undefined, [{ id: 8, url }]);
+    h.turnDone({ stopReason: "error" });
+    await retries(h)[0].onclick();
+    assert.equal(h.state.provider, provider, url);
+  }
+});
+
+test("retry stops if a page changed or the chosen AI cannot take the image", async () => {
+  const changed = await pendingQuestion(undefined, [{ id: 8, url: "https://other.test/" }]);
+  changed.turnDone({ stopReason: "error" });
+  await retries(changed)[0].onclick();
+  assert.equal(changed.state.provider, "claude");
+  assert.equal(changed.sent.filter(m => m.type === "prompt").length, 1);
+  assert.match(changed.document.getElementById("banner-text").textContent, /page.*changed/i);
+
+  const file = Object.assign(new Blob(["image"], { type: "image/png" }), { name: "view.png" });
+  const h = await pendingQuestion({ file, isImg: true });
+  h.turnDone({ stopReason: "error" });
+  await retries(h)[0].onclick();
+  h.onMessage(started("s2", "codex", { image: false }));
+  h.flushQueued();
+  assert.equal(h.sent.filter(m => m.type === "prompt").length, 1);
+  assert.match(h.document.getElementById("banner-text").textContent, /cannot use the attached image/);
+});
+
+test("stop, page actions and uncertain task steps suppress retry", async () => {
+  for (const event of ["stop", "click", "scroll", "uncertain"]) {
+    const h = await pendingQuestion();
+    if (event === "stop") h.document.getElementById("stop").onclick();
+    else if (event === "uncertain") h.state.currentChat.task = { steps: [{ status: "uncertain" }] };
+    else h.onMessage({ type: "tool_event", sessionId: "s1", tool: event, phase: "start", callId: "call", args: {} });
+    h.turnDone({ stopReason: "error" });
+    assert.equal(retries(h).length, 0, event);
+  }
+});
+
+test("usage follows the active session and offers one same-provider handoff per chat", async () => {
+  const h = await liveChat();
+  const meter = h.document.getElementById("context-usage"), offer = h.document.getElementById("context-offer");
+  const usage = (sessionId, used) => h.onMessage({ type: "context_usage", sessionId, used, size: 100 });
+  usage("s1", 72);
+  assert.equal(meter.textContent, "72% full");
+  assert.equal(meter.hidden, false);
+  assert.match(meter.attributes.get("aria-label"), /72%/);
+  usage("late", 95);
+  assert.equal(meter.textContent, "72% full");
+  assert.equal(offer.hidden, true);
+  usage("s1", 80);
+  assert.equal(offer.hidden, false);
+  usage("s1", 125);
+  assert.equal(meter.textContent, "100% full");
+  const old = h.state.currentChat;
+  await h.document.getElementById("fresh-chat").onclick();
+  assert.notEqual(h.state.currentChat.id, old.id);
+  assert.equal(h.state.currentChat.provider, old.provider);
+  assert.match(h.state.currentChat.carry, /first answer/);
+  assert.equal(meter.hidden, true);
+  assert.equal(offer.hidden, true);
+  assert.equal(h.sent.some(m => m.type === "prompt"), false);
+  assert.ok(h.saved.chats.some(chat => chat.id === old.id && chat.messages.length === 2));
+  await h.openChat(old);
+  h.onMessage(started("s2", "claude"));
+  usage("s2", 81);
+  assert.equal(offer.hidden, true);
+  pill(h, "Gemini").onclick();
+  usage("s2", 90);
+  assert.equal(meter.hidden, true);
+});
 
 test("switching keeps the chat and its History entry; the next session gets the messages in its first prompt only", async () => {
   const h = await liveChat();

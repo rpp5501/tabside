@@ -80,6 +80,7 @@ export type HelperToPanel =
   | { type: "context_focus"; sessionId: string; title: string; label: string; fromPage: number; toPage: number } // only this part of a PDF went with the prompt (focusQuestion)
   | { type: "comparison_sources"; sessionId: string; sources: Record<string, ComparisonSource> } // keyed by w-<decimal tabId>; trusted http(s) URLs without credentials, sent ahead of the provider reply for multi-source comparisons
   | { type: "session_config"; sessionId: string; options: ConfigOption[] } // after session_started and whenever the agent changes them
+  | { type: "context_usage"; sessionId: string; used: number; size: number }
   | { type: "text_delta"; sessionId: string; text: string }
   | { type: "thought_delta"; sessionId: string; text: string }
   | { type: "tool_status"; sessionId: string; callId: string; title: string; status: "running" | "done" | "failed" }
