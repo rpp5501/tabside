@@ -123,7 +123,7 @@ body {
 .search input { width: 100%; cursor: text; }
 .group { display: flex; flex-direction: column; gap: 16px; scroll-margin-top: 16px; }
 .group-title { font-size: 1.2rem; font-weight: 600; }
-.no-match { display: none !important; }
+.no-match, [hidden] { display: none !important; }
 .card button { font: inherit; }
 .helper-card button { justify-self: start; margin-top: 8px; padding: 3px 10px; border: 1px solid var(--border-color); border-radius: 6px; background: var(--card-bg); color: var(--text-color); cursor: pointer; }
 .helper-status { margin-top: 8px; overflow-wrap: anywhere; }
@@ -270,6 +270,7 @@ body {
 
 .mcp-setup {
   display: grid;
+  grid-template-columns: minmax(0, 1fr); /* a long command scrolls in its box, not the page */
   gap: 10px;
   margin-top: 8px;
   padding-top: 12px;
@@ -277,6 +278,7 @@ body {
 }
 .mcp-command-group {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 4px;
 }
 .mcp-command-label {
@@ -319,6 +321,6 @@ body {
   outline-offset: 2px;
 }
 
-.mode-group { border: 0; }
+.mode-group { border: 0; margin-bottom: 12px; }
 .mode-group .setting-item input[type="radio"] { margin-top: 5px; width: 16px; height: 16px; accent-color: var(--accent-color); }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }

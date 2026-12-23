@@ -3,7 +3,6 @@
 .schedules h4 { font-size: 0.95rem; }
 .schedules .skill-actions { margin-top: 8px; flex-wrap: wrap; }
 .schedules .select-input { display: block; margin-top: 4px; cursor: auto; }
-.schedules [hidden] { display: none; }
 .schedules button {
   font: inherit;
   padding: 4px 10px;
