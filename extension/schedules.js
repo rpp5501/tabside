@@ -86,24 +86,28 @@ export function scheduleStore(storage, locks = globalThis.navigator.locks) {
       items.splice(items.indexOf(s), 1);
       return true;
     }),
-    recover: () => update(items => {
+    // savedChats: ids in History. An answer saved just before the browser stopped is a finished run, not one to pay for again.
+    recover: (savedChats = new Set()) => update(items => {
       let changed = false;
       for (const s of items) for (const run of s.runs) {
         if (run.status !== "running") continue;
+        changed = true;
+        if (savedChats.has(run.chatId)) { run.status = "completed"; continue; }
         run.status = "failed";
         run.error = "The browser stopped before the run finished.";
-        changed = true;
       }
       return changed;
     }),
     // Advance the due time in the same write that records the attempt, before any side effects.
-    claim: (id, dueBy = Date.now()) => update(items => {
+    // lastRun: the time of the newest run the user saw when they pressed Run now, so a run that just started is not repeated.
+    claim: (id, dueBy = Date.now(), lastRun) => update(items => {
       const now = Date.now();
       const s = id ? lookup(items, id) : items.filter(i => i.enabled && i.nextRun <= dueBy).sort((a, b) => a.nextRun - b.nextRun)[0];
       if (!s) return null;
       if (items.some(i => i.runs[0]?.status === "running")) throw new Error("A scheduled prompt is still running.");
+      if (lastRun !== undefined && (s.runs[0]?.time ?? 0) !== lastRun) throw new Error("This schedule has just run. Check its result first.");
       if (s.nextRun <= now) s.nextRun = nextRun(s.when, now, s.nextRun);
-      s.runs.unshift({ time: now, status: "running" });
+      s.runs.unshift({ time: now, status: "running", chatId: `chat_${crypto.randomUUID()}` });
       s.runs.length = Math.min(15, s.runs.length);
       return s;
     }),

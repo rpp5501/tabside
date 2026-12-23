@@ -40,7 +40,7 @@ test.describe("with idle suspend", () => {
       await panel.askTimed(`chat ${i}`);
     }
     expect(sessionDirs(ext)).toHaveLength(1); // only the open chat's working directory is left
-    expect(ext.agent("session/close")).toHaveLength(ext.nm("session_started", "out").length - 1); // every abandoned session was closed at its agent
+    expect(ext.agent("session/close")).toHaveLength(ext.nm("session_started", "out").filter(r => r.msg.requestId).length - 1); // every abandoned session was closed at its agent
     const afterChats = report("after 10 chats opened and closed (adapters of 3 providers up)", ext);
     expect(afterChats.n).toBe(3);
 

@@ -4,6 +4,7 @@ import { readFile } from "node:fs/promises";
 import vm from "node:vm";
 import { scheduleStore } from "../schedules.js";
 import { runSchedule, RUN_LIMIT_MS } from "../schedule-runner.js";
+import { readChats } from "../chat-store.js";
 
 const source = (await readFile(new URL("../background.js", import.meta.url), "utf8"))
   .replace(/^import .*$/gm, "")
@@ -41,7 +42,7 @@ function harness({ settings = {}, getSettings, executeTool = async () => ({ text
   };
   vm.runInNewContext(source, {
     chrome, console,
-    executeTool, getPageText: executeTool, runSchedule, RUN_LIMIT_MS,
+    executeTool, getPageText: executeTool, runSchedule, RUN_LIMIT_MS, readChats,
     scheduleStore: storage => scheduleStore(storage, { request: (_, fn) => fn() }),
     setTimeout: (fn, ms) => { timers.set(++timerId, { fn, ms }); return timerId; },
     clearTimeout: id => timers.delete(id),
@@ -187,6 +188,7 @@ test("a replaced agent session reaches the panel that owns the chat", async () =
   await h.start(panel);
   h.natives[0].onMessage.emit({ type: "session_started", sessionId: "chat", provider: "claude", remoteSessionId: "replaced" }); await flush();
   assert.equal(panel.messages.filter(m => m.type === "session_started").at(-1).remoteSessionId, "replaced");
+  assert.equal(panel.messages.filter(m => m.type === "session_started").at(-1).replaced, true);
   assert.equal(h.requests("close_session").length, 0);
 });
 
@@ -482,7 +484,7 @@ function scheduled(id, nextRun = Date.now() - 1000) {
 async function startScheduled(h, sessionId) {
   const native = h.natives.at(-1);
   const request = h.requests("new_session").at(-1);
-  native.onMessage.emit({ type: "session_started", sessionId, provider: "claude", requestId: request.requestId, remoteSessionId: "saved-" + sessionId });
+  native.onMessage.emit({ type: "session_started", sessionId, provider: "claude", requestId: request.requestId, remoteSessionId: "saved-" + sessionId, unattended: true });
   native.onMessage.emit({ type: "session_config", sessionId, options: [] });
   await h.complete(request);
   await settle();
@@ -620,4 +622,26 @@ test("a disconnected helper fails the scheduled run without retry", async () => 
   assert.equal(data.schedules[0].runs.length, 1);
   assert.equal(data.schedules[0].runs[0].status, "failed");
   assert.match(data.schedules[0].runs[0].error, /disconnected/);
+});
+
+test("an answer saved just before the browser stopped counts as a finished run", async () => {
+  const item = scheduled("saved", Date.now() + 600_000);
+  item.runs.push({ time: 1, status: "running", chatId: "chat_1" });
+  const data = { schedules: [item], chats: [{ id: "chat_1", messages: [] }] };
+  harness({ data });
+  await settle();
+  assert.equal(data.schedules[0].runs[0].status, "completed");
+  assert.equal(data.schedules[0].runs[0].error, undefined);
+});
+
+test("Run now does nothing when the schedule ran since the button was shown", async () => {
+  const item = scheduled("twice", Date.now() + 600_000);
+  item.runs.push({ time: 5, status: "completed" });
+  const h = harness({ data: { schedules: [item] } });
+  await settle();
+  const replies = [];
+  h.chrome.runtime.onMessage.emit({ type: "run_schedule", id: item.id, lastRun: 0 }, { id: "test", url: "chrome-extension://test/options.html" }, reply => replies.push(reply));
+  await settle();
+  assert.match(replies[0].error, /just run/);
+  assert.equal(h.natives.length, 0);
 });

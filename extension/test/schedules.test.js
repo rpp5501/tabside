@@ -153,5 +153,5 @@ test("options start empty, keep the draft on save failure and send only an id on
   assert.equal(article.children[0].textContent, "<b>News</b>");
   const retry = article.children.find(node => node.tagName === "details").children[1].children[0];
   await retry.onclick();
-  assert.deepEqual(messages, [{ type: "run_schedule", id: s.id }]);
+  assert.deepEqual(messages, [{ type: "run_schedule", id: s.id, lastRun: s.runs[0].time }]);
 });

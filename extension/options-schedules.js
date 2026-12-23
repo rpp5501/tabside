@@ -122,7 +122,7 @@ export async function initSchedules(root) {
         pending.add(s.id);
         b.disabled = true;
         try {
-          const response = await chrome.runtime.sendMessage({ type: "run_schedule", id: s.id });
+          const response = await chrome.runtime.sendMessage({ type: "run_schedule", id: s.id, lastRun: s.runs[0]?.time ?? 0 });
           if (!response?.ok) throw new Error(response?.error || "Could not start this run.");
         } finally {
           pending.delete(s.id);

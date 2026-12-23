@@ -50,7 +50,7 @@ export type PanelToHelper =
   | { type: "hello"; version: number }
   | { type: "list_providers" }
   | { type: "sign_in"; provider: ProviderId; requestId?: string } // run the vendor's own sign-in flow (e.g. Gemini oauth-personal)
-  | { type: "new_session"; provider: ProviderId; noWeb?: boolean; requestId?: string } // noWeb: a scheduled prompt runs unwatched, so Claude gets no WebSearch (the other adapters have no per-chat switch)
+  | { type: "new_session"; provider: ProviderId; unattended?: boolean; requestId?: string } // unattended: a scheduled prompt nobody watches. Refused with PC access on; Claude gets no WebSearch (the other adapters have no per-chat switch)
   | { type: "resume_session"; provider: ProviderId; remoteSessionId: string; requestId?: string } // reopen a saved chat (ACP session/resume or session/load)
   | { type: "settings"; pcAccess: boolean; autoAllowReadTools: boolean; externalMcp?: boolean; agentMode?: AgentMode; keepReady?: KeepReady } // from the Options page; sent after hello and on change
   | { type: "prompt"; sessionId: string; text: string; contextTabIds?: number[]; attachments?: Attachment[]; instructions?: string; traceId?: string; focusQuestion?: string; uiHelp?: boolean } // instructions: answer styles on for this chat ("" = turned off); traceId: optional opaque per-turn trace ID unless panel tracing is turned off; focusQuestion: opt-in (Options), the user's own words, read to send only the asked section of a PDF for a narrow question (text also carries notes the panel adds); uiHelp: the question asks where/how something is done in an app's interface
@@ -77,7 +77,7 @@ export type HelperToPanel =
   | { type: "providers"; providers: ProviderStatus[] }
   | { type: "operation_done"; requestId?: string; provider?: ProviderId; sessionId?: string; operation: "new_session" | "resume_session" | "sign_in" | "prewarm" | "close_session" }
   | { type: "sign_in_required"; provider: ProviderId; requestId?: string; url?: string } // url: vendor sign-in page the panel opens in a tab
-  | { type: "session_started"; sessionId: string; provider: ProviderId; requestId?: string; promptCapabilities: PromptCapabilities; remoteSessionId: string } // remoteSessionId: the agent's id, saved by the panel for chat history
+  | { type: "session_started"; sessionId: string; provider: ProviderId; requestId?: string; promptCapabilities: PromptCapabilities; remoteSessionId: string; unattended?: true; replaced?: true } // remoteSessionId: the agent's id, saved by the panel for chat history; unattended: the limits asked for in new_session are in place (an older helper never says so); replaced: added by background.js when an open chat got a new agent session
   | { type: "document_ready"; sessionId: string; docId: string; title: string; pages: number; source: string } // a PDF (tab or attachment) was converted to Markdown and indexed
   | { type: "context_trimmed"; sessionId: string; cut: string[]; omitted: string[] } // titles of tabs/PDFs only partly included / left out of this prompt by the context budget
   | { type: "context_focus"; sessionId: string; title: string; label: string; fromPage: number; toPage: number } // only this part of a PDF went with the prompt (focusQuestion)

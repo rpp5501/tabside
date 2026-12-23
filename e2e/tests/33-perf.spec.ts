@@ -323,6 +323,11 @@ test.describe("idle suspend", () => {
       rec("idle", "suspended adapter, send without typing: Enter -> first token (spawn + session/resume)", a.firstText - tA);
       // B: user types, the prewarm wakes the adapter in the background, then sends (new chat resets the panel's 15 s prewarm throttle)
       await newChat(panel);
+      // An empty chat would get a fresh session instead of a resume. No typing event: that would use up the prewarm throttle.
+      await panel.input.evaluate((el: HTMLTextAreaElement) => { el.value = "first question"; });
+      await panel.arm();
+      await panel.input.press("Enter");
+      await panel.turnMarks();
       await idleCycle();
       const resumes = ext.agent("session/resume").length;
       await panel.input.pressSequentially("typed first", { delay: 20 });

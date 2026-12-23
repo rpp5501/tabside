@@ -4,6 +4,7 @@ import {
   MAX_ROUTINES, MAX_ROUTINE_STEPS, ROUTINES_KEY, pageOf, newRecording, recordTool, findStepTarget, describeStep, handOffText,
   readRoutines, saveRoutine, deleteRoutine,
   isValidBlankName, findBlanks, getRoutineBlanks, fillStep, restoreBlanks, hasAnyBlankValue, repairRoutine,
+  movePages,
 } from "../routines.js";
 import { createRoutinesUi } from "../panel-routines.js";
 import { createDocument } from "./dom-harness.js";
@@ -319,7 +320,7 @@ test("playing a routine with blanks waits for valid values, never stores them, a
     const cancelRun = ui.play(routine);
     await flush();
     assert.equal(getTakeovers(), 0);
-    assert.equal(getTabCalls(), 0);
+    assert.equal(getTabCalls(), 1, "the tab is fixed when the routine starts, not when the values are in");
     assert.equal(toolCalls.length, 0);
     const form = messagesEl.querySelector(".routine-values");
     assert.ok(form, "asks for blank values before running");
@@ -517,5 +518,49 @@ test("a turn that answered another message is never the repair", async () => {
     await ui.afterTurn(bubble, [], "end_turn", "What is due this week?");
     assert.equal(byButton(bubble, "Update this routine"), undefined);
     assert.ok(byButton(bubble, "Save these steps as a routine"));
+  });
+});
+
+test("a blank in an address also moves the page the next steps expect", () => {
+  const steps = [
+    { tool: "navigate", destination: "https://shop.example/orders/123?tab=1" },
+    { tool: "click", page: "https://shop.example/orders/123" },
+    { tool: "click", page: "https://shop.example/o/123/edit" }, // reached through a redirect or a click
+    { tool: "click", page: "https://help.example/123" },
+    { tool: "navigate", destination: "https://shop.example/home" },
+    { tool: "click", page: "https://shop.example/orders/123" },
+  ];
+  const edit = (destination) => movePages(steps, [{ ...steps[0], destination }, ...steps.slice(1)]);
+  const moved = edit("https://shop.example/orders/{order}?tab=1");
+  assert.deepEqual(moved.map(s => s.page), [undefined, "https://shop.example/orders/{order}", "https://shop.example/o/{order}/edit",
+    "https://help.example/123", undefined, "https://shop.example/orders/123"]);
+  assert.equal(fillStep(moved[1], ["order"], { order: "4 5" }).page, "https://shop.example/orders/4%205");
+  assert.deepEqual(edit("https://shop.example/orders/123?tab={tab}").map(s => s.page), steps.map(s => s.page));
+  assert.equal(edit("https://shop.example/v2/orders/9")[1].page, "https://shop.example/v2/orders/9");
+
+  const repaired = restoreBlanks([{ tool: "click", page: "https://shop.example/orders/456" }], ["order", "note"], { order: "456", note: "orders" }, [moved[0]]);
+  assert.equal(repaired[0].page, "https://shop.example/orders/{order}", "only a blank used in an address can be part of a page");
+});
+
+test("a repair and a delete at the same time never bring the routine back", async () => {
+  const steps = [{ tool: "click", page: "https://a.example/", target: { role: "button", name: "Go" } }];
+  const routine = { id: "r1", name: "Go", steps };
+  const storage = localStorage({ [ROUTINES_KEY]: [routine] });
+  const results = await Promise.allSettled([deleteRoutine("r1", storage), repairRoutine({ id: "r1", expected: routine, failedIndex: 0, newSteps: steps }, storage)]);
+  assert.match(results[1].reason.message, /deleted/);
+  assert.deepEqual(await readRoutines(storage), []);
+});
+
+test("leaving the chat while a routine asks for values ends it, and the next routine can run", async () => {
+  const routine = { id: "r1", name: "Ask", blanks: ["x"], steps: [{ tool: "navigate", destination: "https://a.example/{x}" }] };
+  await withPanelUi({}, async ({ ui, messagesEl, toolCalls, isBusy }) => {
+    const run = ui.play(routine);
+    await flush();
+    ui.leave();
+    assert.equal(ui.playing, false);
+    await run;
+    assert.equal(isBusy(), true, "the busy state now belongs to the new chat");
+    assert.equal(toolCalls.length, 0);
+    assert.ok(messagesEl);
   });
 });

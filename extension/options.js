@@ -82,10 +82,17 @@ function showSaved() {
   }, 1800);
 }
 
+function setFormDisabled(disabled) {
+  for (const el of [...Object.keys(DEFAULT_SETTINGS).map((id) => document.getElementById(id)), ...document.querySelectorAll('input[name="agentMode"]')]) {
+    if (el) el.disabled = disabled;
+  }
+}
+
 export async function loadSettings() {
   let settings = { ...DEFAULT_SETTINGS };
   let failed = false;
   saved = null;
+  setFormDisabled(true); // a change made before the stored values arrive would be overwritten by them
 
   if (typeof chrome !== "undefined" && chrome?.storage?.sync) {
     try {
@@ -150,12 +157,10 @@ export async function loadSettings() {
 
   if (failed) {
     // What is on screen is not what is stored, so nothing here may be changed or saved.
-    for (const el of [...Object.keys(DEFAULT_SETTINGS).map((id) => document.getElementById(id)), ...document.querySelectorAll('input[name="agentMode"]')]) {
-      if (el) el.disabled = true;
-    }
     setStatus("Could not load your settings, so they cannot be changed here. Reload the page to try again.", true);
   } else {
     saved = readForm();
+    setFormDisabled(false);
   }
 
   return settings;

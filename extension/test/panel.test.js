@@ -17,7 +17,7 @@ import { CARRY_CHARS, buildTaskHandoff } from "../task-handoff.js";
 import * as taskState from "../task-state.js";
 import { VIEW_REUSE_NOTE, imageDigest, createViewReuse } from "../view-reuse.js";
 import { isUiHelpQuestion } from "../ui-help.js";
-import { CHATS_KEY, readChats, updateChats } from "../chat-store.js";
+import { CHATS_KEY, putChat, readChats, removeChat, updateChats } from "../chat-store.js";
 await mathReady;
 
 const source = (await readFile(new URL("../panel.js", import.meta.url), "utf8")).replace(/^import .*$/gm, "");
@@ -77,7 +77,7 @@ async function harness({ saved = {}, sync, get, set, render = renderMarkdown, po
   };
   const api = await vm.runInNewContext(`(async () => { ${source}\nreturn { state, onMessage, appendDelta, renderDirty, turnDone, newChat, openChat, forkChat, prewarm, flushQueued, handleDocumentReady, importChats, saveCurrentChat, renameChat, deleteChat, renderHistoryList, restoreOrNew, tabActivated, saveConfigs, getSavedConfigs, setRunning, transcript, chatMarkdown, submit, flushConfig: () => configQueue, watchPdf, setSharingScreenActive, setLocalVideo: (v) => { localVideo = v; }, frameGate: () => lastFrameThumb, refreshSiteNotes, renderChips, routinesUi }; })()`, {
     chrome, document, console, renderMarkdown: render, tableRows, toCsv, toIcs, safeUrl, mathReady, createVoiceController, createExternalReadNotice, tabShowsVisualMedia: async () => false, URL: TestURL, URLSearchParams, Blob,
-    CHATS_KEY, readChats, updateChats, structuredClone,
+    putChat, readChats, removeChat, updateChats, structuredClone,
     localStorage: { getItem: (key) => local[key] ?? null, setItem: (key, value) => { local[key] = value; }, removeItem: (key) => { delete local[key]; } },
     crypto: { randomUUID },
     FileReader: class {
@@ -424,6 +424,46 @@ test("retry sends the original pages, attachment and one question to the chosen 
   assert.deepEqual(plain(retry.attachments), plain(prompts()[0].attachments));
 });
 
+test("a page that changes while the other AI starts is not sent to it", async () => {
+  const page = { id: 8, title: "Original page", url: "https://example.test/" };
+  const tabs = [{ ...page }];
+  const h = await pendingQuestion(undefined, tabs);
+  h.turnDone({ stopReason: "error" });
+  await retries(h)[0].onclick();
+  tabs[0].url = "https://example.test/private";
+  h.onMessage(started("s2", "codex"));
+  h.onMessage({ type: "session_config", sessionId: "s2", options: [] });
+  await h.flushConfig();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(h.sent.filter(m => m.type === "prompt").length, 1);
+  assert.match(h.document.getElementById("banner-text").textContent, /changed or closed/);
+  assert.equal(h.document.getElementById("input").value, "Which detail matters?");
+  assert.equal(h.state.running, false);
+});
+
+test("a question sent while the first chat is still opening is kept", async () => {
+  const h = await harness();
+  h.state.sessionPending = true;
+  h.document.getElementById("input").value = "typed at once";
+  const sending = h.submit();
+  h.newChat(); // the helper answered while the question was being prepared
+  await sending;
+  h.onMessage(started("s1", h.state.provider));
+  h.onMessage({ type: "session_config", sessionId: "s1", options: [] });
+  await h.flushConfig();
+  assert.deepEqual(h.sent.filter(m => m.type === "prompt").map(m => [m.sessionId, m.text]), [["s1", "typed at once"]]);
+  assert.match(shown(h), /typed at once/);
+});
+
+test("a late restart of the chat just left does not become the new chat's session", async () => {
+  const h = await liveChat();
+  h.newChat();
+  h.onMessage({ ...started("s1", "claude"), replaced: true });
+  assert.equal(h.state.sessionId, null);
+  h.onMessage(started("s2", "claude"));
+  assert.equal(h.state.sessionId, "s2");
+});
+
 test("empty answers offer retry until another question or a reopened chat", async () => {
   const h = await pendingQuestion();
   h.turnDone({ stopReason: "end_turn" });
@@ -465,6 +505,7 @@ test("a retry reuploads large files and reports a file it can no longer read", a
     } else {
       h.onMessage(started("s2", "codex"));
       h.flushQueued();
+      await new Promise(resolve => setImmediate(resolve));
       const ids = h.sent.filter(m => m.type === "prompt").map(m => m.attachments[0].uploadId);
       assert.equal(ids.length, 2);
       assert.notEqual(ids[0], ids[1]);
@@ -496,6 +537,7 @@ test("retry stops if a page changed or the chosen AI cannot take the image", asy
   await retries(h)[0].onclick();
   h.onMessage(started("s2", "codex", { image: false }));
   h.flushQueued();
+  await new Promise(resolve => setImmediate(resolve)); // the pages are checked once more before sending
   assert.equal(h.sent.filter(m => m.type === "prompt").length, 1);
   assert.match(h.document.getElementById("banner-text").textContent, /cannot use the attached image/);
 });
@@ -511,7 +553,7 @@ test("stop, page actions and uncertain task steps suppress retry", async () => {
   }
 });
 
-test("usage follows the active session and offers one same-provider handoff per chat", async () => {
+test("usage follows the active session and offers a same-provider handoff while the chat is nearly full", async () => {
   const h = await liveChat();
   const meter = h.document.getElementById("context-usage"), offer = h.document.getElementById("context-offer");
   const usage = (sessionId, used) => h.onMessage({ type: "context_usage", sessionId, used, size: 100 });
@@ -537,8 +579,9 @@ test("usage follows the active session and offers one same-provider handoff per 
   assert.ok(h.saved.chats.some(chat => chat.id === old.id && chat.messages.length === 2));
   await h.openChat(old);
   h.onMessage(started("s2", "claude"));
-  usage("s2", 81);
   assert.equal(offer.hidden, true);
+  usage("s2", 81);
+  assert.equal(offer.hidden, false, "still offered after leaving without using it");
   pill(h, "Gemini").onclick();
   usage("s2", 90);
   assert.equal(meter.hidden, true);
@@ -1761,4 +1804,14 @@ test("a dry-run click is not kept as a step, and a finished task drops its old n
   h.turnDone({ stopReason: "end_turn" });
   assert.deepEqual({ ...chat.task.progress }, { done: [], open: [], next: "" });
   assert.equal(chat.task.interruption, null);
+});
+
+test("a chat deleted in another window says so instead of coming back", async () => {
+  const saved = { chats: [historyChat("gone", 1), historyChat("keep", 2)] };
+  const h = await harness({ saved });
+  h.state.currentChat = historyChat("gone", 3);
+  await removeChat("gone", h.chrome.storage.local);
+  await h.saveCurrentChat();
+  assert.deepEqual(saved.chats.map(c => c.id), ["keep"]);
+  assert.match(h.document.getElementById("banner-text").textContent, /deleted in another window/);
 });

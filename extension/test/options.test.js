@@ -72,6 +72,15 @@ test("a failed save says so, keeps the text, lets other settings through, and cl
   assert.equal(p.status.attrs.role, "status");
 });
 
+test("settings are locked until the stored values have arrived", async () => {
+  const p = page({ stored: { siteDeny: "bank.com" } });
+  const loading = loadSettings();
+  assert.equal(p.byId.siteDeny.disabled, true);
+  await loading;
+  assert.equal(p.byId.siteDeny.disabled, false);
+  assert.equal(p.byId.siteDeny.value, "bank.com");
+});
+
 test("a change made while a save is running is not lost", async () => {
   const p = page();
   await loadSettings();

@@ -2,6 +2,8 @@
 // A step names its target by role and name, never by ref: refs do not survive a page load.
 // Storage (chrome.storage.local): "routines" -> [{ id, name, steps, blanks? }].
 
+import { locked } from "./chat-store.js";
+
 export const ROUTINES_KEY = "routines";
 export const MAX_ROUTINES = 30;
 export const MAX_ROUTINE_STEPS = 30;
@@ -187,8 +189,47 @@ function replaceBlanks(str, blankSet, values, encode) {
   });
 }
 
+const pathOf = (rest) => (rest.split(/[?#]/)[0] || "/").split("/");
+
+/** How a page address changes when a navigate step's address is edited from one path to another; null when it does not. */
+function pageChange(from, to) {
+  const a = splitDestination(from), b = splitDestination(to);
+  if (!a || !b) return null;
+  const old = pathOf(a.rest), now = pathOf(b.rest);
+  if (a.origin === b.origin && old.join("/") === now.join("/")) return null;
+  return (page) => {
+    const p = splitDestination(page);
+    if (p?.origin !== a.origin) return page;
+    let path = pathOf(p.rest);
+    if (old.length === now.length) {
+      path = path.map((part, i) => {
+        if (part === old[i]) return now[i];
+        const moved = part ? old.findIndex((o, j) => o === part && o !== now[j]) : -1; // a redirect can put the same id elsewhere
+        return moved < 0 ? part : now[moved];
+      });
+    } else if (old.every((part, i) => part === path[i])) path = [...now, ...path.slice(old.length)];
+    return b.scheme + b.authority + path.join("/");
+  };
+}
+
+/** After the user edits a navigate step's address, the steps that follow it expect the edited page, not the recorded one. */
+export function movePages(recorded, edited) {
+  let change = null;
+  return edited.map((step, i) => {
+    if (step.tool === "navigate") { change = pageChange(recorded[i].destination, step.destination); return step; }
+    return change && step.page ? { ...step, page: change(step.page) } : step;
+  });
+}
+
 /** Returns a copy of step with only the listed blank names replaced by values. */
 export function fillStep(step, blanks, values) {
+  const filled = fillText(step, blanks, values);
+  if (!filled?.page || !tokensIn(filled.page).length) return filled;
+  const page = replaceBlanks(filled.page, new Set(blanks), values, true);
+  return { ...filled, page: pageOf(page) || page };
+}
+
+function fillText(step, blanks, values) {
   const blankSet = new Set(Array.isArray(blanks) ? blanks.filter(isValidBlankName) : []);
   if (!blankSet.size || !step) return cloneStep(step);
   if (step.tool === "type") {
@@ -254,13 +295,16 @@ function replaceExactValues(str, entries) {
   return out;
 }
 
-/** Turns exact run values in new steps back into {name} blanks (including encoded forms after a URL host). */
-export function restoreBlanks(steps, blanks, values) {
+/**
+ * Turns exact run values in new steps back into {name} blanks (including encoded forms after a URL host).
+ * kept: the routine's earlier steps. Only a blank used in an address can be part of a page the steps expect.
+ */
+export function restoreBlanks(steps, blanks, values, kept = []) {
   const list = Array.isArray(steps) ? steps : [];
   if (!Array.isArray(blanks) || !blanks.length || !values) return list.map(cloneStep);
   const rawEntries = valueEntries(blanks, values, false);
   const urlEntries = valueEntries(blanks, values, true);
-  return list.map((step) => {
+  const restored = list.map((step) => {
     const copy = cloneStep(step);
     if (copy?.tool === "type" && typeof copy.text === "string") {
       copy.text = replaceExactValues(copy.text, rawEntries);
@@ -270,6 +314,13 @@ export function restoreBlanks(steps, blanks, values) {
     }
     return copy;
   });
+  const inAddress = usedBlanks([...kept, ...restored].filter((s) => s?.tool === "navigate"), blanks);
+  const pageEntries = valueEntries(inAddress, values, true);
+  for (const step of restored) {
+    const parts = step?.page && splitDestination(step.page);
+    if (parts) step.page = parts.scheme + parts.authority + replaceExactValues(parts.rest, pageEntries);
+  }
+  return restored;
 }
 
 /** Whether any typed text or navigate address in steps still contains a value given for a blank in this run. */
@@ -292,13 +343,22 @@ export function hasAnyBlankValue(steps, blanks, values) {
   return false;
 }
 
+const storedRoutines = async (storage) => {
+  const list = (await storage?.get([ROUTINES_KEY]))?.[ROUTINES_KEY];
+  return Array.isArray(list) ? list.filter((r) => r?.name && Array.isArray(r.steps) && r.steps.length) : [];
+};
+
 /** Saved routines, oldest first. */
 export async function readRoutines(storage = localStore()) {
-  try {
-    const list = (await storage?.get([ROUTINES_KEY]))?.[ROUTINES_KEY];
-    return Array.isArray(list) ? list.filter((r) => r?.name && Array.isArray(r.steps) && r.steps.length) : [];
-  } catch { return []; }
+  try { return await storedRoutines(storage); } catch { return []; }
 }
+
+/** One change at a time across the panel and Options, so none undoes another. A failed read throws and saves nothing. */
+const updateRoutines = (storage, change) => locked("aisp-routines", async () => {
+  const { list, result } = change(await storedRoutines(storage));
+  await storage.set({ [ROUTINES_KEY]: list });
+  return result;
+});
 
 /** Saves a routine; one with the same name is replaced. Throws a message for the user when a cap or blank rule fails. */
 export async function saveRoutine({ name, steps, blanks }, storage = localStore()) {
@@ -308,21 +368,25 @@ export async function saveRoutine({ name, steps, blanks }, storage = localStore(
   if (steps.length > MAX_ROUTINE_STEPS) throw new Error(`A routine can have at most ${MAX_ROUTINE_STEPS} steps; this one has ${steps.length}.`);
   if (JSON.stringify(steps).length > MAX_ROUTINE_CHARS) throw new Error("These steps are too long to save as a routine.");
   const keptBlanks = blanks === undefined ? [] : validateBlanks(blanks, steps);
-  const others = (await readRoutines(storage)).filter((r) => norm(r.name) !== norm(name));
-  if (others.length >= MAX_ROUTINES) throw new Error(`You have ${MAX_ROUTINES} routines, the most there can be. Delete one in Options first.`);
   const routine = { id: Date.now().toString(36), name, steps: steps.map(cloneStep) };
   if (keptBlanks.length) routine.blanks = keptBlanks;
-  await storage.set({ [ROUTINES_KEY]: [...others, routine] });
-  return routine;
+  return updateRoutines(storage, (list) => {
+    const others = list.filter((r) => norm(r.name) !== norm(name));
+    if (others.length >= MAX_ROUTINES) throw new Error(`You have ${MAX_ROUTINES} routines, the most there can be. Delete one in Options first.`);
+    return { list: [...others, routine], result: routine };
+  });
 }
 
 /**
  * Replaces a routine's steps from failedIndex to the end, keeping its id, name, earlier steps and still-used blanks.
  * Refuses to overwrite if the routine was deleted or changed since expected was captured.
  */
-export async function repairRoutine({ id, expected, failedIndex, newSteps }, storage = localStore()) {
-  if (!newSteps?.length) throw new Error("There are no new steps to save.");
-  const list = await readRoutines(storage);
+export async function repairRoutine(repair, storage = localStore()) {
+  if (!repair.newSteps?.length) throw new Error("There are no new steps to save.");
+  return updateRoutines(storage, (list) => repaired(list, repair));
+}
+
+function repaired(list, { id, expected, failedIndex, newSteps }) {
   const idx = list.findIndex((r) => r.id === id);
   if (idx < 0) throw new Error("This routine was deleted, so it was not updated.");
   const current = list[idx];
@@ -342,10 +406,9 @@ export async function repairRoutine({ id, expected, failedIndex, newSteps }, sto
   else delete updated.blanks;
   const next = [...list];
   next[idx] = updated;
-  await storage.set({ [ROUTINES_KEY]: next });
-  return updated;
+  return { list: next, result: updated };
 }
 
 export async function deleteRoutine(id, storage = localStore()) {
-  await storage.set({ [ROUTINES_KEY]: (await readRoutines(storage)).filter((r) => r.id !== id) });
+  await updateRoutines(storage, (list) => ({ list: list.filter((r) => r.id !== id) }));
 }

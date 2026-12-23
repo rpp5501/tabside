@@ -4,6 +4,7 @@
 import { executeTool, getPageText } from "./tools.js";
 import { scheduleStore } from "./schedules.js";
 import { runSchedule, RUN_LIMIT_MS } from "./schedule-runner.js";
+import { readChats } from "./chat-store.js";
 
 export const HOST_NAME = "com.aisidepanel.helper";
 export const PROTOCOL_VERSION = 1;
@@ -287,7 +288,7 @@ async function handleHelperMessage(msg, sourcePort) {
     // The helper replaced an open chat's agent session on its own: its panel must save the new id.
     if (msg.requestId === undefined && owner) {
       owner.remoteSessionId = msg.remoteSessionId;
-      postToOwner(owner.port, msg);
+      postToOwner(owner.port, { ...msg, replaced: true });
       return;
     }
     if (!operation || operation.source !== sourcePort || !isAcquisition(operation.msg) || operation.msg.provider !== msg.provider) {
@@ -520,16 +521,17 @@ async function armNextRun() {
   else await chrome.alarms.clear(scheduleAlarm);
 }
 
-async function processSchedules(id) {
+async function processSchedules(id, lastRun) {
   if (!id) refreshQueued = false;
   if (needsRecovery) {
-    if (await schedules.recover()) await chrome.action.setBadgeText({ text: "!" });
+    const saved = new Set((await readChats(chrome.storage.local).catch(() => [])).map(c => c.id));
+    if (await schedules.recover(saved)) await chrome.action.setBadgeText({ text: "!" });
     needsRecovery = false;
   }
   const dueBy = Date.now();
   try {
     do {
-      const schedule = await schedules.claim(id, dueBy);
+      const schedule = await schedules.claim(id, dueBy, lastRun);
       if (!schedule) break;
       needsRecovery = true;
       // A one-shot alarm has already fired. Leave a wake-up if this worker dies mid-run.
@@ -547,8 +549,8 @@ async function processSchedules(id) {
 }
 
 // Alarms, startup and explicit runs share one queue. Only storage transactions hold the lock.
-function enqueueSchedule(id) {
-  const work = scheduleQueue.then(() => processSchedules(id));
+function enqueueSchedule(id, lastRun) {
+  const work = scheduleQueue.then(() => processSchedules(id, lastRun));
   scheduleQueue = work.catch(err => console.error("Scheduled prompt failed:", err));
   return work;
 }
@@ -569,7 +571,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   if (msg?.type !== "run_schedule" || sender.id !== chrome.runtime.id || !sender.url?.startsWith(chrome.runtime.getURL(""))) return;
   if (typeof msg.id !== "string" || !msg.id) return;
-  enqueueSchedule(msg.id).then(() => reply({ ok: true }), err => reply({ error: err.message }));
+  enqueueSchedule(msg.id, msg.lastRun).then(() => reply({ ok: true }), err => reply({ error: err.message }));
   return true;
 });
 refreshSchedules();

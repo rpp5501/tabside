@@ -93,6 +93,7 @@ export async function runSchedule(schedule, deps) {
       if (msg.type === "sign_in_required") throw new Error(`Sign in to ${PROVIDERS[provider]} in the side panel first`);
       if (msg.type === "error") throw new Error(msg.message || "The AI could not answer.");
       if (msg.type === "session_started") {
+        if (!msg.unattended) throw new Error("Update the helper to the same version as the extension, then reload the extension.");
         sessionId = msg.sessionId;
         remoteSessionId = msg.remoteSessionId;
       }
@@ -129,12 +130,12 @@ export async function runSchedule(schedule, deps) {
     connection = connect(msg => {
       messages = messages.then(() => receive(msg)).catch(rejectTurn);
     });
-    connection.send({ type: "new_session", provider, noWeb: true }).catch(rejectTurn);
+    connection.send({ type: "new_session", provider, unattended: true }).catch(rejectTurn);
     await turn;
     signal.throwIfAborted();
     const updatedAt = Date.now();
     const chat = {
-      id: `chat_${crypto.randomUUID()}`, provider, remoteSessionId, title: `Scheduled: ${name}`,
+      id: schedule.runs[0].chatId, provider, remoteSessionId, title: `Scheduled: ${name}`,
       createdAt, updatedAt, docUrl: null,
       messages: [
         { role: "user", text: prompt, attachments: attachments.map(({ name, kind }) => ({ name, kind })), time: createdAt },

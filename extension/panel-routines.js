@@ -3,7 +3,7 @@
 // expect), so site rules, refusals, take-over and Esc twice apply; a step that can't be undone waits for a real click.
 import {
   newRecording, recordTool, findStepTarget, describeStep, describeTarget, handOffText, pageOf,
-  readRoutines, saveRoutine, findBlanks, getRoutineBlanks, fillStep, restoreBlanks, hasAnyBlankValue, repairRoutine,
+  readRoutines, saveRoutine, findBlanks, getRoutineBlanks, fillStep, restoreBlanks, hasAnyBlankValue, repairRoutine, movePages,
 } from "./routines.js";
 import { addSiteLessons, hostFromUrl } from "./site-notes.js";
 
@@ -62,7 +62,7 @@ export function createRoutinesUi({ stickyScroll, messagesEl, actionRow, setBusy,
       form.setAttribute("aria-label", "Save as a routine");
       save.onclick = async () => {
         try {
-          const editedSteps = steps.map((s, i) => (editors[i] ? editors[i]() : s));
+          const editedSteps = movePages(steps, steps.map((s, i) => (editors[i] ? editors[i]() : s)));
           const blanks = findBlanks(editedSteps);
           const r = await saveRoutine({ name: name.value, steps: editedSteps, blanks });
           const done = el("div", "note", `Saved "${r.name}". Type / to run it.`);
@@ -83,7 +83,7 @@ export function createRoutinesUi({ stickyScroll, messagesEl, actionRow, setBusy,
   function offerRepair(bubble, repair, rawNewSteps) {
     // Restore blanks right away and keep no reference to the run's values beyond this preview.
     const oldTail = repair.originalSteps.slice(repair.failedIndex);
-    const newSteps = restoreBlanks(rawNewSteps, repair.activeBlanks, repair.values);
+    const newSteps = restoreBlanks(rawNewSteps, repair.activeBlanks, repair.values, repair.originalSteps.slice(0, repair.failedIndex));
     const stillHasValue = hasAnyBlankValue(newSteps, repair.activeBlanks, repair.values);
     const expected = { name: repair.name, steps: repair.originalSteps, blanks: repair.originalBlanks };
     const btn = button("Update this routine", "msg-action");
@@ -260,6 +260,7 @@ export function createRoutinesUi({ stickyScroll, messagesEl, actionRow, setBusy,
     let handOff = null;
     let nextRepair = null;
     try {
+      const tabId = (await tab())?.id; // before asking for values: the user may look at another tab meanwhile
       const blanks = getRoutineBlanks(routine);
       let values = {};
       let steps = routine.steps;
@@ -273,7 +274,6 @@ export function createRoutinesUi({ stickyScroll, messagesEl, actionRow, setBusy,
         }
       }
       await endTakeover(); // starting a routine hands taken-over tabs back, as a new message does
-      const tabId = (await tab())?.id;
       const loaded = async () => { // a click may have started loading a new page
         for (let i = 0; i < 50; i++) {
           const t = await tab(tabId);
@@ -348,8 +348,10 @@ export function createRoutinesUi({ stickyScroll, messagesEl, actionRow, setBusy,
       }
       say(run.stopped ? "Stopped." : "Done.");
     } finally {
-      playing = null;
-      setBusy(false);
+      if (playing === run) {
+        playing = null;
+        setBusy(false);
+      }
       if (handOff) {
         pendingRepair = nextRepair && { ...nextRepair, question: handOff.trim() };
         ask(handOff);
@@ -383,6 +385,11 @@ export function createRoutinesUi({ stickyScroll, messagesEl, actionRow, setBusy,
       if (!playing) return;
       playing.stopped = true;
       playing.settle?.();
+    },
+    /** The chat is being replaced: stop, and leave the busy state to the new chat. */
+    leave() {
+      this.stop();
+      playing = null;
     },
     get playing() { return !!playing; },
   };

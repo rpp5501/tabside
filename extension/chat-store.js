@@ -28,8 +28,8 @@ export async function readChats(storage = localStore()) {
 }
 
 let queue = Promise.resolve(); // for a context without navigator.locks (tests): orders the writes of this page only
-const locked = (locks, run) => {
-  if (locks) return locks.request("aisp-chats", run);
+export const locked = (name, run, locks = globalThis.navigator?.locks) => {
+  if (locks) return locks.request(name, run);
   const result = queue.then(run);
   queue = result.catch(() => {});
   return result;
@@ -40,10 +40,27 @@ const locked = (locks, run) => {
  * all extension pages. Returns the saved list. Throws when reading or saving fails; what was stored then stays as it was.
  */
 export function updateChats(change, storage = localStore(), locks = globalThis.navigator?.locks) {
-  return locked(locks, async () => {
+  return locked("aisp-chats", async () => {
     const chats = await readChats(storage);
     const next = pruneChats((await change(chats)) ?? chats);
     await storage.set({ [CHATS_KEY]: next });
     return next;
-  });
+  }, locks);
 }
+
+// Ids of deleted chats, so another window that still has one open does not save it back. A pruned chat is not in here.
+const DELETED_KEY = "deletedChats";
+const readDeleted = async (storage) => (await storage.get([DELETED_KEY]))?.[DELETED_KEY] ?? [];
+
+/** Saves one chat. Throws an error named ChatDeletedError, saving nothing, when any window deleted it. */
+export const putChat = (chat, storage = localStore(), locks) => updateChats(async (chats) => {
+  const idx = chats.findIndex((c) => c.id === chat.id);
+  if (idx >= 0) { chats[idx] = chat; return; }
+  if ((await readDeleted(storage)).includes(chat.id)) throw Object.assign(new Error("This chat was deleted."), { name: "ChatDeletedError" });
+  chats.unshift(chat);
+}, storage, locks);
+
+export const removeChat = (id, storage = localStore(), locks) => updateChats(async (chats) => {
+  await storage.set({ [DELETED_KEY]: [id, ...(await readDeleted(storage)).filter((d) => d !== id)].slice(0, MAX_CHATS) });
+  return chats.filter((c) => c.id !== id);
+}, storage, locks);

@@ -59,7 +59,7 @@ import { CARRY_CHARS, buildTaskHandoff } from "./task-handoff.js";
 import { isTaskLike, updateTaskFromMessages, recordToolCall, recordSource, markInterrupted, markCompleted, setProgress, splitTaskProgress, formatTaskBrief, buildResumePrompt, TASK_BRIEF_MAX_CHARS } from "./task-state.js";
 import { VIEW_REUSE_NOTE, imageDigest, createViewReuse } from "./view-reuse.js";
 import { isUiHelpQuestion } from "./ui-help.js";
-import { CHATS_KEY, readChats, updateChats } from "./chat-store.js";
+import { putChat, readChats, removeChat, updateChats } from "./chat-store.js";
 
 // ---- state ----
 const state = {
@@ -342,7 +342,7 @@ const chatStorage = isMock ? {
     return raw === null ? {} : { [key]: JSON.parse(raw) };
   },
   set(values) {
-    localStorage.setItem(CHATS_KEY, JSON.stringify(values[CHATS_KEY]));
+    for (const [key, value] of Object.entries(values)) localStorage.setItem(key, JSON.stringify(value));
   },
 } : chrome.storage?.local;
 const pendingChatDeletes = new Map();
@@ -357,18 +357,15 @@ async function saveCurrentChat() {
     // A save queued during a delete can proceed only if the delete fails.
     const deletion = pendingChatDeletes.get(snapshot.id);
     if (deletion && await deletion.then(() => true, () => false)) return;
-    await updateChats((chats) => {
-      const idx = chats.findIndex((c) => c.id === snapshot.id);
-      if (idx >= 0) chats[idx] = snapshot;
-      else chats.unshift(snapshot);
-    }, chatStorage);
+    await putChat(snapshot, chatStorage);
     if (chatSaveErrors.has($("banner-text").textContent)) $("banner").hidden = true;
     chatSaveErrors.clear();
     if (state.currentChat === chat) {
       try { localStorage.setItem(OPEN_CHAT_KEY, snapshot.id); } catch {}
     }
   } catch (e) {
-    const message = e?.name === "QuotaExceededError" || /quota/i.test(e?.message || "")
+    const message = e?.name === "ChatDeletedError" ? "This chat was deleted in another window, so it is no longer saved. Start a new chat to keep new messages."
+      : e?.name === "QuotaExceededError" || /quota/i.test(e?.message || "")
       ? "Chat not saved. Back up your chats, then delete old chats and try again."
       : "Chat not saved. Try again.";
     if (!chatSaveErrors.has(message)) {
@@ -487,12 +484,7 @@ function showContextUsage({ used, size }) {
   meter.setAttribute("aria-valuenow", String(percent));
   meter.setAttribute("aria-label", `This chat uses ${percent}% of the AI's memory for one conversation`);
   meter.hidden = false;
-  const chat = state.currentChat;
-  if (used / size >= 0.8 && chat && !chat.contextOfferShown) {
-    chat.contextOfferShown = true;
-    $("context-offer").hidden = false;
-    void saveCurrentChat();
-  }
+  $("context-offer").hidden = used / size < 0.8 || !state.currentChat;
 }
 $("fresh-chat").onclick = async () => {
   const chat = state.currentChat, sessionId = state.sessionId;
@@ -910,6 +902,11 @@ function offerRetry() {
 }
 // A PDF viewer rewrites #page=N while the user scrolls; that is still the same page to ask about.
 const withoutPdfPage = (url) => String(url ?? "").replace(/#(?:[^#]*&)?page=\d+.*$/i, "");
+async function samePages(pages) {
+  const tabs = await queryTabs({}).catch(() => []);
+  return pages.every(page => tabs.some(tab => tab.id === page.id && withoutPdfPage(tab.url) === withoutPdfPage(page.url)));
+}
+const PAGE_CHANGED = "A page from this question changed or closed. Choose the pages and ask again.";
 async function retryWith(id) {
   const turn = retryTurn;
   if (!turn || state.running || state.disconnected) return;
@@ -921,11 +918,11 @@ async function retryWith(id) {
     return showError("The earlier screen image is no longer available. Attach it again to retry.");
   }
   if (msg.tabs?.length) {
-    const tabs = await queryTabs({}).catch(() => []);
+    const same = await samePages(msg.tabs);
     if (retryTurn !== turn) return;
-    if (!msg.tabs.every(page => tabs.some(tab => tab.id === page.id && withoutPdfPage(tab.url) === withoutPdfPage(page.url)))) {
+    if (!same) {
       clearRetry();
-      return showError("A page from this question changed or closed. Choose the pages and ask again.");
+      return showError(PAGE_CHANGED);
     }
   }
   try {
@@ -1873,7 +1870,7 @@ async function renameChat(id, newTitle) {
 async function deleteChat(id) {
   if (pendingChatDeletes.has(id)) return;
   try {
-    const deletion = updateChats((chats) => chats.filter((c) => c.id !== id), chatStorage);
+    const deletion = removeChat(id, chatStorage);
     pendingChatDeletes.set(id, deletion);
     await deletion;
   } catch {
@@ -1966,6 +1963,7 @@ async function openChat(chat) {
   finalizeTurnTrace("chat_switched");
   flushPendingTraceFrames();
   closeHistory();
+  routinesUi.leave();
   if (state.sessionId) send({ type: "close_session", sessionId: state.sessionId });
   state.queued = null;
   lastPrewarm = 0;
@@ -2088,6 +2086,7 @@ function newChat({ keepOpenChat = false } = {}) {
   flushPendingTraceFrames();
   closeHistory();
   $("banner").hidden = true;
+  routinesUi.leave();
   if (state.sessionId) send({ type: "close_session", sessionId: state.sessionId });
   state.queued = null;
   lastPrewarm = 0;
@@ -2212,6 +2211,7 @@ function onMessage(m) {
       renderSignIn();
       break;
     case "session_started":
+      if (m.replaced && m.sessionId !== state.sessionId) break; // about a chat this panel has already left
       if (state.sessionId && m.sessionId === state.sessionId) { // the agent replaced a chat it never stored: keep history pointing at the new one
         if (state.currentChat) { state.currentChat.remoteSessionId = m.remoteSessionId; saveCurrentChat(); }
         break;
@@ -3502,6 +3502,8 @@ async function submit() {
   const trace = startTurnTrace(state.provider);
   const captureGen = frameGateGen;
   const captureChat = state.currentChat;
+  // With no chat yet (the panel is still connecting), the one that opens meanwhile takes the question.
+  const leftChat = () => captureChat && state.currentChat !== captureChat;
   continueBtn?.remove(); continueBtn = null;
   input.value = "";
   autosize();
@@ -3542,12 +3544,12 @@ async function submit() {
 
   const uiHelp = isUiHelpQuestion(text);
   const view = isSharingScreen ? null : await captureActiveView({ uiHelp });
-  if (state.currentChat !== captureChat) return;
+  if (leftChat()) return;
   if (view?.attachment) processed.push(view.attachment);
 
   const isNewChatFirstTurn = !state.currentChat ? true : (!state.currentChat.messages.some((m) => m.role === "user") && !state.currentChat.carry);
   if (!state.siteNotesLoaded) await refreshSiteNotes();
-  if (state.currentChat !== captureChat) return;
+  if (leftChat()) return;
   const notesToSend = activeSiteNotes();
   state.skippedSiteNotes.clear();
   renderSiteNotes();
@@ -3556,7 +3558,7 @@ async function submit() {
     memoryBlock = formatMemoryBlock(await readMemory());
     if (text) await addRecentTask(text, { enabled: true });
   }
-  if (state.currentChat !== captureChat) return;
+  if (leftChat()) return;
 
   const quote = state.selection?.text;
 
@@ -3650,6 +3652,17 @@ async function submit() {
 function flushQueued() {
   if (!state.queued || !state.sessionId || state.pendingConfig.size > 0) return;
   const queued = state.queued;
+  // The other AI may have taken a while to start: a page that changed meanwhile must not go to it.
+  if (retryTurn?.replaying && queued.tabs?.length && !retryTurn.pagesChecked) {
+    const turn = retryTurn;
+    void samePages(queued.tabs).then((same) => {
+      if (state.queued !== queued) return;
+      if (!same) { showError(PAGE_CHANGED); return dropQueued("page_changed"); }
+      turn.pagesChecked = true;
+      flushQueued();
+    });
+    return;
+  }
   let strippedImages = false;
   // Queued before the session reported its capabilities: one image this provider can't take would fail the whole prompt.
   if (!state.promptCapabilities?.image && queued.attachments?.some((a) => a.kind === "image")) {

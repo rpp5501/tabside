@@ -4,7 +4,7 @@ import { runSchedule } from "../schedule-runner.js";
 
 const flush = () => new Promise(resolve => setImmediate(resolve));
 const url = "https://example.com/news";
-const schedule = { name: "News", provider: "claude", prompt: "What changed?" };
+const schedule = { name: "News", provider: "claude", prompt: "What changed?", runs: [{ chatId: "chat_run" }] };
 
 function harness() {
   const data = {}, messages = [], opened = [], closed = [], cancelled = [];
@@ -33,7 +33,7 @@ function harness() {
   const send = msg => receive({ sessionId: "local", ...msg });
   const start = async (options = []) => {
     await flush();
-    send({ type: "session_started", remoteSessionId: "remote" });
+    send({ type: "session_started", remoteSessionId: "remote", unattended: true });
     send({ type: "session_config", options });
     await flush();
   };
@@ -157,7 +157,7 @@ test("sign-in is never attempted and chat storage failures remain failures", asy
   h.send({ type: "sign_in_required", url: "https://example.org" });
   assert.deepEqual(await run, { status: "failed", error: "Sign in to Claude in the side panel first" });
   assert.deepEqual(h.messages.map(m => m.type), ["new_session"]);
-  assert.equal(h.messages[0].noWeb, true);
+  assert.equal(h.messages[0].unattended, true);
   const full = harness();
   const second = runSchedule(schedule, full.deps);
   await full.start();
@@ -185,4 +185,14 @@ test("unreadable permissions fail closed and cancelling a stalled read removes t
   await flush();
   assert.deepEqual(stalled.closed, [12]);
   assert.deepEqual(stalled.messages, []);
+});
+
+test("a helper that does not confirm the limits gets no prompt", async () => {
+  const h = harness();
+  const run = runSchedule(schedule, h.deps);
+  await flush();
+  h.send({ type: "session_started", remoteSessionId: "remote" });
+  h.send({ type: "session_config", options: [] });
+  assert.match((await run).error, /Update the helper/);
+  assert.equal(h.messages.some(m => m.type === "prompt"), false);
 });

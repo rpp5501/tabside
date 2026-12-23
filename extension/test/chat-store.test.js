@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readChats, updateChats } from "../chat-store.js";
+import { putChat, readChats, removeChat, updateChats } from "../chat-store.js";
 
 const chat = (id, updatedAt) => ({ id, updatedAt, messages: [{ role: "user", text: id }] });
 const tick = () => new Promise((resolve) => setTimeout(resolve, 2));
@@ -44,4 +44,15 @@ test("the browser's lock is held for the whole read and write", async () => {
   const locks = { async request(name, run) { events.push(`lock ${name}`); const r = await run(); events.push("release"); return r; } };
   await updateChats(() => { events.push("change"); }, s, locks);
   assert.deepEqual(events, ["lock aisp-chats", "change", "release"]);
+});
+
+test("a chat deleted in one window is not saved back by another, but a pruned one is", async () => {
+  const s = store({ chats: [chat("a", 1), chat("b", 2)] });
+  await Promise.all([removeChat("a", s, null), putChat(chat("b", 3), s, null)]);
+  await assert.rejects(putChat(chat("a", 9), s, null), { name: "ChatDeletedError" });
+  assert.deepEqual(ids(s), ["b"]);
+  await putChat(chat("pruned", 4), s, null); // open in this window, gone from the list, never deleted
+  await updateChats(add(chat("a", 5)), s, null); // imported again from a file
+  await putChat(chat("a", 6), s, null);
+  assert.deepEqual(ids(s), ["a", "pruned", "b"]);
 });

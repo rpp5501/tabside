@@ -40,6 +40,8 @@ test.describe("idle adapter", () => {
     await expect(panel.page.locator("#config-opt-model")).toHaveValue("claude-large");
     await expect(panel.page.locator("#config-opt-model")).toBeEnabled();
     expect((await panel.askTimed("which?")).text).toContain("claude-large");
+    expect(ext.agent("session/resume")).toHaveLength(0); // the chat was still empty: a fresh session, with the choice kept
+    expect(ext.agent("session/new")).toHaveLength(2);
   });
 
   test("a turn in progress is never suspended, even if it outlasts the idle time", async ({ ext }) => {
@@ -59,6 +61,7 @@ test.describe("idle adapter", () => {
     await panel.ready();
     await panel.press(panel.provider("gemini"));
     await panel.ready();
+    await panel.askTimed("first Gemini question"); // an empty chat would get a fresh session instead
     const [pid] = ext.adapterPids("gemini");
     expect(pid).toBeGreaterThan(0);
     const remote = ext.nm("session_started", "out").filter(r => r.msg.provider === "gemini").at(-1)!.msg.remoteSessionId;
@@ -82,6 +85,11 @@ test.describe("prewarm hides the wake-up", () => {
     const idleChat = async () => {
       await panel.press(panel.page.locator("#new-chat")); // resets the panel's 15 s prewarm throttle
       await panel.ready();
+      // Something to resume, sent without a typing event: that would use up the throttle.
+      await panel.input.evaluate((el: HTMLTextAreaElement) => { el.value = "first question"; });
+      await panel.arm();
+      await panel.input.press("Enter");
+      await panel.turnMarks();
       const pids = ext.adapterPids("claude");
       await ext.until("adapter idle exit", () => ext.adapterPids("claude").every(p => !pidAlive(p)) || pids.length === 0, 15_000);
     };
