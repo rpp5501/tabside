@@ -62,7 +62,7 @@ A real click or key press in a tab the AI acted in pauses acting there. Pressing
 
 ## Secrets
 
-Password, card and code fields are painted black in screenshots ([tools.js:1713-1738](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/extension/tools.js#L1713-L1738)), and selections in them are not read ([selection.js:11-16](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/extension/selection.js#L11-L16)). The screenshot rule covers only the top frame, so a card field inside a payment provider's frame stays visible ([tools.js:1716](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/extension/tools.js#L1716)).
+Password, card and code fields are painted black in screenshots ([tools.js:1713-1738](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/extension/tools.js#L1713-L1738)), and selections in them are not read ([selection.js:11-16](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/extension/selection.js#L11-L16)). An embedded frame that shows such a field, such as a payment provider's card form, is painted over whole. If its place on the page can't be found, no screenshot is taken ([tools.js:1779-1784](https://github.com/rpp5501/ai-side-panel/blob/804d2906fe1bbfada5cb2c8b3ee95b721790f564/extension/tools.js#L1779-L1784)).
 
 ## Known limits
 
