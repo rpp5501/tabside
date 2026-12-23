@@ -19,7 +19,7 @@ export type SignInState = "signed_in" | "signed_out" | "unknown";
 
 export interface ProviderStatus {
   id: ProviderId;
-  installed: boolean; // adapter binary found on PATH
+  installed: boolean; // the provider's adapter (bundled, configured, or run by the API key) can be started
   signIn: SignInState;
 }
 
@@ -145,7 +145,7 @@ export const BROWSER_TOOLS: ToolSpec[] = [
       name: { type: "string", description: "Optional accessible name substring filter (case-insensitive), applied before the 500-element cap." } } } },
   { name: "search_history", phase: 1, mutating: false, description: "Search browser history.",
     inputSchema: { type: "object", properties: { query: { type: "string" }, maxResults: { type: "integer" } }, required: ["query"] } },
-  // Action tools (phase 2): offered to agents only in dry-run and act mode (agentTools below); the helper rejects them in any other mode.
+  // Action tools (phase 2): offered to agents only in dry-run and act mode (browserToolsForMode below); the helper rejects them in any other mode.
   // Refs come from get_accessibility_tree. Just before acting, the extension checks the element is still there, visible and enabled and
   // still has the role and name the agent last saw (or `expect`); anything else is refused. Secret fields and browser pages are always refused.
   { name: "navigate", phase: 2, mutating: true, description: "Open an http(s) page. With no tabId it opens a new background tab and attaches it to this chat; with a tabId it loads the page in that attached tab. Afterwards call get_accessibility_tree again: refs from the old page are gone.",

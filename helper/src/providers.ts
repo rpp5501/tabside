@@ -60,7 +60,6 @@ export function apiKey(name: string): string | undefined {
   try { return new RegExp(`${name}\\s+REG_\\w+\\s+(\\S+)`).exec(execFileSync("reg", ["query", "HKCU\\Environment", "/v", name], { encoding: "utf8", windowsHide: true, stdio: ["ignore", "pipe", "ignore"] }))?.[1]; }
   catch { return undefined; }
 }
-export const nvidiaKey = () => apiKey("NVIDIA_API_KEY");
 
 export function providerCommand(id: ProviderId, config: Config): Command | undefined {
   if (config.providers?.[id]) return config.providers[id];
@@ -96,12 +95,24 @@ export async function providerStatuses(states: Map<ProviderId, SignInState>): Pr
   }));
 }
 
-// The MCP servers in the user's ~/.codex/config.toml: [mcp_servers.name], [mcp_servers."a name"] and their sub-tables.
+// The MCP servers in the user's ~/.codex/config.toml: [mcp_servers.name], [mcp_servers."a name"] and their sub-tables, and the
+// same servers written as keys: mcp_servers.name = {...} at the top, or name = {...} under [mcp_servers].
+// shortcut: one inline table for all of them (mcp_servers = { a = {...} }) is not read; `codex mcp add` never writes that.
 export function codexServerNames(path = join(homedir(), ".codex", "config.toml")): string[] {
   let toml: string;
   try { toml = readFileSync(path, "utf8"); }
   catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return []; throw error; }
-  return [...new Set([...toml.matchAll(/^\s*\[\s*mcp_servers\s*\.\s*(?:"([^"]+)"|'([^']+)'|([\w-]+))/gm)].map(m => m[1] ?? m[2] ?? m[3]))];
+  const name = `(?:"([^"]+)"|'([^']+)'|([\\w-]+))`;
+  const header = new RegExp(`^\\s*\\[\\s*mcp_servers\\s*\\.\\s*${name}`), topKey = new RegExp(`^\\s*mcp_servers\\s*\\.\\s*${name}\\s*[.=]`), ownKey = new RegExp(`^\\s*${name}\\s*[.=]`);
+  const names = new Set<string>();
+  let table: string | undefined = "";
+  for (const line of toml.split("\n")) {
+    const inTable = /^\s*\[\s*([^\[\]]+?)\s*\]/.exec(line)?.[1];
+    const m = header.exec(line) ?? (inTable !== undefined ? null : table === "" ? topKey.exec(line) : table === "mcp_servers" ? ownKey.exec(line) : null);
+    if (m) names.add(m[1] ?? m[2] ?? m[3]);
+    if (inTable !== undefined || /^\s*\[/.test(line)) table = inTable ?? undefined;
+  }
+  return [...names];
 }
 
 const versionParts = (text: string) => /(\d+)\.(\d+)\.(\d+)/.exec(text)?.slice(1).map(Number);

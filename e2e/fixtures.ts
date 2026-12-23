@@ -178,6 +178,7 @@ export class Ext {
     const created = this.context.waitForEvent("page");
     await this.sw.evaluate((url) => chrome.tabs.create({ url, active: false }), this.url("panel.html" + query));
     const page = await created;
+    await page.waitForURL(/panel\.html/); // the new tab can still be at about:blank, whose load state is already reached
     await page.waitForLoadState("domcontentloaded"); // panel.js (a module) has run: the attach button is no longer in its pre-script enabled state
     return new Panel(page, this, over ?? undefined);
   }

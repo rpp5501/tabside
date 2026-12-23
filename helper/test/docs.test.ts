@@ -292,7 +292,7 @@ async function docHarness(t: TestContext, mode = "normal", extraConfig: object =
   const command = { command: process.execPath, args: [stub, mode, log] };
   await writeFile(
     join(dir, "ai-side-panel/config.json"),
-    JSON.stringify({ idleSeconds: 0, ...extraConfig, providers: { claude: command, codex: command, gemini: command } }),
+    JSON.stringify({ idleSeconds: 0, ...extraConfig, providers: { claude: command, codex: command, gemini: command, nvidia: command, openrouter: command } }),
   );
   const p = spawn(process.execPath, [fileURLToPath(new URL("../src/index.js", import.meta.url))], {
     env: { ...process.env, LOCALAPPDATA: dir, TEMP: dir, TMP: dir },
@@ -342,7 +342,7 @@ async function docHarness(t: TestContext, mode = "normal", extraConfig: object =
     throw new Error(`Waiting for ${type}; queued ${JSON.stringify(messages)}; stderr ${stderr}; agent errors ${JSON.stringify(agentErrors)}`);
   }
 
-  async function session(provider: "claude" | "codex" = "codex") {
+  async function session(provider: "claude" | "codex" | "nvidia" = "codex") {
     send({ type: "new_session", provider });
     const started = await next("session_started");
     await next("session_config");
@@ -387,6 +387,20 @@ test("PDF attachment too big for the budget is converted, cached, emits document
   assert.ok(promptBlocks[1].text.length <= 6000);
 
   await h.next("turn_done");
+});
+
+test("a model without tools gets the start of a PDF that is over budget, once, not an outline and a tool to call", { timeout: 20_000 }, async t => {
+  const h = await docHarness(t, "normal", { contextChars: { nvidia: 600 } });
+  const { sessionId } = await h.session("nvidia");
+  const attachments = [{ kind: "file" as const, name: "ml-book.pdf", mimeType: "application/pdf", data: Buffer.from(await createSamplePdf(true)).toString("base64") }];
+  const ask = async () => { h.send({ type: "prompt", sessionId, text: "inspect-content", attachments }); const text = (await h.next("text_delta")).text; await h.next("turn_done"); return text; };
+  const first = await ask();
+  assert.ok(JSON.parse(first).some((b: any) => b.type === "resource" && b.resource.text.includes("<!-- p. 1")), first);
+  assert.match(first, /only the first part of this document is included/);
+  const second = await ask();
+  assert.match(second, /The first part of .* was sent earlier/);
+  assert.ok(!JSON.parse(second).some((b: any) => b.type === "resource"));
+  assert.doesNotMatch(first + second, /doc_/);
 });
 
 test("explicit PDF reference embeds the section before the agent can request tools", { timeout: 20_000 }, async t => {

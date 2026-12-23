@@ -49,6 +49,7 @@ test.describe("with the picker auto-answered", () => {
     const opened = ext.context.waitForEvent("page");
     await panel.press(panel.share);
     const share = await opened;
+    await share.waitForURL(/share\.html/);
     await share.waitForLoadState("domcontentloaded");
     expect(share.url()).toBe(ext.url("share.html"));
     // share.html tries to start at once, but without a user gesture Chrome refuses; the user then clicks "Select Screen".
@@ -81,6 +82,7 @@ test("when sharing was not actually started on share.html the panel must not cla
   const opened = ext.context.waitForEvent("page");
   await panel.press(panel.share);
   const share = await opened;
+  await share.waitForURL(/share\.html/);
   await share.waitForLoadState("domcontentloaded");
   await expect(share.locator("#start-btn")).toBeVisible(); // nothing is being shared yet
   // BUG panel.js:1376: setSharingScreenActive(true) right after tabs.create(share.html), before the user picked anything.

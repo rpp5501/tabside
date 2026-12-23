@@ -102,11 +102,11 @@ export function validateTool(name: string, args: unknown): asserts args is Recor
 
 function readJsonBody(req: IncomingMessage, response: ServerResponse): Promise<string | undefined> {
   return new Promise((resolve, reject) => {
-    let body = "";
+    let body = "", size = 0;
     req.setEncoding("utf8");
     req.on("data", chunk => {
       body += chunk;
-      if (Buffer.byteLength(body) > 800 * 1024) {
+      if ((size += Buffer.byteLength(chunk)) > 800 * 1024) {
         if (!response.writableEnded && !response.destroyed) response.writeHead(413).end();
         req.destroy();
         resolve(undefined);
@@ -689,9 +689,9 @@ function forward(tool: string, args: Record<string, unknown>, _signal?: AbortSig
     const sessionId = process.env.AI_SIDE_PANEL_SESSION;
     if (!Number.isInteger(port) || port < 1 || port > 65535 || !token || !sessionId) { reject(new Error("Browser MCP must be launched by the helper")); return; }
     const req = request({ hostname: "127.0.0.1", port, path: "/call", method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" } }, res => {
-      let body = "";
+      let body = "", size = 0;
       res.setEncoding("utf8");
-      res.on("data", chunk => { body += chunk; if (Buffer.byteLength(body) > 16 * 1024 * 1024) res.destroy(new Error("Browser result exceeds 16 MB")); });
+      res.on("data", chunk => { body += chunk; if ((size += Buffer.byteLength(chunk)) > 16 * 1024 * 1024) res.destroy(new Error("Browser result exceeds 16 MB")); });
       res.on("error", reject);
       res.on("end", () => {
         try {

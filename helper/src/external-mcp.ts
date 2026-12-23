@@ -185,11 +185,11 @@ export async function forwardExternal(
         headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
       },
       res => {
-        let body = "";
+        let body = "", size = 0;
         res.setEncoding("utf8");
         res.on("data", chunk => {
           body += chunk;
-          if (Buffer.byteLength(body) > 16 * 1024 * 1024) res.destroy(new Error("Browser result exceeds 16 MB"));
+          if ((size += Buffer.byteLength(chunk)) > 16 * 1024 * 1024) res.destroy(new Error("Browser result exceeds 16 MB"));
         });
         res.on("error", reject);
         res.on("end", () => {

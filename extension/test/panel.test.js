@@ -460,6 +460,40 @@ test("a page that changes while the other AI starts is not sent to it", async ()
   assert.equal(h.state.running, false);
 });
 
+test("a second Enter while a question is being prepared sends nothing and keeps its text", async () => {
+  const h = await liveChat();
+  const input = h.document.getElementById("input");
+  input.value = "first";
+  const sending = h.submit();
+  input.value = "second";
+  await h.submit();
+  await sending;
+  assert.deepEqual(h.sent.filter(m => m.type === "prompt").map(m => m.text), ["first"]);
+  assert.equal(input.value, "second");
+});
+
+test("a file that cannot be read gives the question and its files back", async () => {
+  const h = await liveChat();
+  h.document.getElementById("input").value = "summarize it";
+  h.state.attachments.push({ id: "a", isImg: false, file: { name: "gone.txt", type: "text/plain", size: 1, text: async () => { throw new Error("file not found"); } } });
+  await h.submit();
+  assert.equal(h.sent.some(m => m.type === "prompt"), false);
+  assert.match(h.document.getElementById("banner-text").textContent, /file not found/);
+  assert.equal(h.document.getElementById("input").value, "summarize it");
+  assert.deepEqual(plain(h.state.attachments.map(a => a.file.name)), ["gone.txt"]);
+});
+
+test("typing in the History search filters what is loaded instead of reading every chat again", async () => {
+  const h = await harness({ saved: { chats: [historyChat("alpha"), historyChat("beta")] } });
+  await h.document.getElementById("history-btn").onclick();
+  await new Promise(resolve => setImmediate(resolve));
+  const before = h.reads.length;
+  h.document.getElementById("history-search").value = "bet";
+  await h.renderHistoryList(true);
+  assert.equal(h.reads.length, before);
+  assert.match(serialize(h.document.getElementById("history-list")), /beta(?!.*alpha)/);
+});
+
 test("a question sent while the first chat is still opening is kept", async () => {
   const h = await harness();
   h.state.sessionPending = true;

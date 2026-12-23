@@ -609,6 +609,8 @@ export async function getPageText(args = {}) {
       text += part.text.slice(Math.max(0, offset - position), Math.max(0, rangeEnd - position));
       position += part.totalChars;
     }
+    // Never end inside a surrogate pair: half a character is invalid text to the AI's API. The next chunk starts with all of it.
+    if (offset + text.length < totalChars && text.length > 1 && /[\ud800-\udbff]$/.test(text)) text = text.slice(0, -1);
     const end = offset + text.length;
 
     return {
@@ -1074,8 +1076,14 @@ function extractAccessibilityTreeInContent(maxElements = 500, filter = null) {
     ) {
       return false;
     }
-    return true;
+    // A closed menu hides its items through an ancestor. An element without a box of its own (display: contents) shows if its parent does.
+    return (style.display === "contents" ? el.parentElement : el)?.checkVisibility?.() !== false;
   }
+
+  // Their text is not a name: it is everything inside them, which the list and get_page_text already have.
+  const CONTAINER_ROLES = new Set(["main", "navigation", "banner", "contentinfo", "complementary", "region", "search", "form", "group", "radiogroup",
+    "dialog", "article", "feed", "document", "application", "list", "listbox", "menu", "menubar", "tablist", "tabpanel", "toolbar", "tree", "treegrid",
+    "table", "grid", "rowgroup", "presentation", "none"]);
 
   function getAccessibleName(el) {
     // 1. aria-labelledby
@@ -1144,6 +1152,7 @@ function extractAccessibilityTreeInContent(maxElements = 500, filter = null) {
     }
 
     // 7. Subtree text for buttons, links, headings
+    if (CONTAINER_ROLES.has(getRole(el))) return "";
     const textContent = (el.innerText || el.textContent || "")
       .trim()
       .replace(/\s+/g, " ");

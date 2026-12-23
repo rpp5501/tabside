@@ -272,7 +272,7 @@ export class DocumentEngine {
         const cut = content.lastIndexOf("\n", MAX_CHARS);
         const cutIdx = cut > 0 ? cut : MAX_CHARS;
         content = content.slice(0, cutIdx).trimEnd();
-        content += `\n\n[Truncated at ~60,000 characters. To continue reading, call doc_read with fromPage=${fromPage + 1} toPage=${toPage}]`;
+        content += `\n\n[Truncated at ~60,000 characters: page ${fromPage} alone is longer than that. Use doc_search to find text in the rest of it.]`;
       }
     }
 

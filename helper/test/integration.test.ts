@@ -21,7 +21,7 @@ async function harness(t: TestContext, mode = "normal", windowsCommand = false, 
     await writeFile(launcher, `@echo off\r\n"${process.execPath}" "${stub}" %*\r\n`);
     command.command = launcher; command.args = [mode, log];
   }
-  await writeFile(join(dir, "ai-side-panel/config.json"), JSON.stringify({ idleSeconds, ...(pcAccess !== undefined ? { pcAccess } : {}), ...config, providers: { claude: command, codex: command, gemini: command } }));
+  await writeFile(join(dir, "ai-side-panel/config.json"), JSON.stringify({ idleSeconds, ...(pcAccess !== undefined ? { pcAccess } : {}), ...config, providers: { claude: command, codex: command, gemini: command, nvidia: command, openrouter: command } }));
   const p = spawn(process.execPath, [fileURLToPath(new URL("../src/index.js", import.meta.url))], { env: { ...process.env, LOCALAPPDATA: dir, TEMP: dir, TMP: dir, OPENAI_API_KEY: "must-not-reach-adapter" } });
   const messages: HelperToPanel[] = [];
   const received: HelperToPanel["type"][] = [];
@@ -406,6 +406,33 @@ for (const mode of ["normal", "load", "resume-config"]) test(`idle shutdown and 
   assert.equal(records.filter(r => r.method === "session/new").length, 1);
 });
 
+test("an API provider that forgot its settings while suspended gets the user's choice again", { timeout: 20_000 }, async t => {
+  const h = await harness(t, "resume-config", false, 0.15); // the agent comes back with effort "high"
+  const sessionId = await h.session("openrouter"); await h.next("session_config");
+  h.send({ type: "prompt", sessionId, text: "before idle" }); await h.next("turn_done");
+  const original = (await h.records()).find(r => r.method === "launch").pid;
+  await until(async () => !alive(original));
+  h.messages.length = 0;
+  h.send({ type: "prompt", sessionId, text: "after idle" }); await h.next("turn_done");
+  assert.equal(h.messages.some(m => m.type === "session_config"), false); // so the panel does not save "high" as the choice
+  const records = await h.records();
+  assert.deepEqual(records.filter(r => r.method === "session/set_config_option").map(r => r.params.value), ["low"]);
+  const methods = records.map(r => r.method);
+  assert.ok(methods.indexOf("session/set_config_option") < methods.lastIndexOf("session/prompt"));
+});
+
+test("a page address with a stray % does not fail the prompt", { timeout: 20_000 }, async t => {
+  const h = await harness(t); const sessionId = await h.session("nvidia");
+  h.send({ type: "prompt", sessionId, text: "inspect-content", contextTabIds: [7], tabs: [{ id: 7, url: "https://x.test/100%.html" }] });
+  for (let i = 0; i < 2; i++) { // neither its text nor a PDF can be read
+    const call = await h.next("tool_call");
+    h.send({ type: "tool_result", callId: call.callId, ok: false, error: "closed" });
+  }
+  const sent = (await h.next("text_delta")).text;
+  assert.match(sent, /could not be read, so say so instead of guessing: 100%\.html/);
+  assert.doesNotMatch(sent, /get_page_text/); // this provider has no tools
+});
+
 test("set_config resumes a suspended session and keeps its configuration", { timeout: 20_000 }, async t => {
   const h = await harness(t, "normal", false, 0.15);
   const sessionId = await h.session(); await h.next("session_config");
@@ -654,7 +681,7 @@ test("missing adapters give actionable errors and installed=false", { timeout: 2
   const h = await harness(t);
   await writeFile(join(h.dir, "ai-side-panel/config.json"), JSON.stringify({ providers: { codex: { command: join(h.dir, "missing.exe"), args: [] } } }));
   h.send({ type: "new_session", provider: "codex" });
-  assert.match((await h.next("error")).message, /Codex adapter not found: install Node 20\+/);
+  assert.match((await h.next("error")).message, /Codex adapter not found: install Node 22\+/);
   h.send({ type: "list_providers" }); assert.equal((await h.next("providers")).providers.find(p => p.id === "codex")?.installed, false);
   h.send({ type: "hello", version: 1 }); await h.next("hello_ack");
 });

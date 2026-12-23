@@ -44,6 +44,10 @@ test.describe("verified actions and scoped lookups (act mode)", () => {
     expect(note.ref).toBeUndefined();
     expect(note.name).toMatch(/^Showing the first 500 matching elements; there are more\. Call again with role and\/or name to narrow it\.$/);
     expect(tree.filter(e => e.name === "Apply coupon")).toHaveLength(0);
+    // What a closed menu hides is not listed, and a container is not named with all the text inside it.
+    expect(tree.map(e => e.name)).toContain("Open link");
+    expect(tree.map(e => e.name)).not.toContain("Closed menu link");
+    expect(tree.find(e => e.role === "region")!.name).toBe("");
 
     // Case-insensitive role + name filtering runs before the 500 cap and returns both duplicates without a note.
     await panel.askTimed(`#mcp:get_accessibility_tree:${JSON.stringify({ role: "BUTTON", name: "apply coupon" })}`);

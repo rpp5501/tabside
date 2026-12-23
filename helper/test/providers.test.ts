@@ -78,6 +78,8 @@ test("codexServerNames finds every MCP server in the user's Codex config, so eac
     assert.deepEqual(codexServerNames(resolve(dir, "missing.toml")), []);
     await writeFile(resolve(dir, "config.toml"), '[mcp_servers.node_repl]\r\ncommand = "x"\r\n[mcp_servers.node_repl.env]\r\n [ mcp_servers."my server" ]\r\n[mcp_servers.a-b]\r\n# [mcp_servers.off]\r\n[plugins."p"]\r\n');
     assert.deepEqual(codexServerNames(resolve(dir, "config.toml")), ["node_repl", "my server", "a-b"]);
+    await writeFile(resolve(dir, "config.toml"), 'model = "x"\nmcp_servers.top = { command = "a" }\nmcp_servers."q q".command = "b"\n[mcp_servers]\ninline = { command = "c" }\n[profiles.p]\nother = 1\n[[list]]\nname = "n"\n');
+    assert.deepEqual(codexServerNames(resolve(dir, "config.toml")), ["top", "q q", "inline"]);
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
 

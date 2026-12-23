@@ -10,11 +10,7 @@ These need a change to code or settings text, or a person's decision.
 
 | # | One source says | Another source says | Effect |
 | --- | --- | --- | --- |
-| 1 | An error tells the user to install Node 20+ ([acp.ts:97-99](https://github.com/rpp5501/ai-side-panel/blob/b6e2234df7579c74babcdcfb8bcdf3025da07e2c/helper/src/acp.ts#L97-L99)) | The Claude adapter 0.119.2 declares Node 22 or newer | Node 20 is not enough |
-| 2 | The API adapter has no tools ([openai-acp.ts:4](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/helper/src/openai-acp.ts#L4)) | When a page is cut, the prompt tells every model to call `get_page_text` for the rest ([helper.ts:266-268](https://github.com/rpp5501/ai-side-panel/blob/b6e2234df7579c74babcdcfb8bcdf3025da07e2c/helper/src/helper.ts#L266-L268)) ([helper.ts:1277](https://github.com/rpp5501/ai-side-panel/blob/b6e2234df7579c74babcdcfb8bcdf3025da07e2c/helper/src/helper.ts#L1277)) | NVIDIA and OpenRouter models are told to use a tool they do not have |
-| 3 | The manifest names Claude, ChatGPT and Gemini ([manifest.json:5](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/extension/manifest.json#L5)) | The panel has five providers ([panel.js:7-13](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/extension/panel.js#L7-L13)) | Wording only |
-| 4 | A comment points to `agentTools` "below" ([protocol.ts:144](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/shared/protocol.ts#L144)) | The function there is `browserToolsForMode` ([protocol.ts:179-185](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/shared/protocol.ts#L179-L185)) | Misleading comment |
-| 5 | A comment says `installed` means "found on PATH" ([protocol.ts:19](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/shared/protocol.ts#L19)) | Claude and Codex come from `node_modules` ([providers.ts:70-75](https://github.com/rpp5501/ai-side-panel/blob/b6e2234df7579c74babcdcfb8bcdf3025da07e2c/helper/src/providers.ts#L70-L75)) | Misleading comment |
+| 1 | The manifest names Claude, ChatGPT and Gemini ([manifest.json:5](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/extension/manifest.json#L5)) | The panel has five providers ([panel.js:7-13](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/extension/panel.js#L7-L13)) | Wording only |
 
 ## Plan against code
 
@@ -38,6 +34,9 @@ These were open when this page was first written.
 | A terminal agent could read the active tab after the panel closed | Refused when no panel is open ([background.js:315-321](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/extension/background.js#L315-L321)) |
 | The "Sending to" line named at most 3 tabs and left out notes, memory and earlier messages | All are listed ([panel.js:3394-3409](https://github.com/rpp5501/ai-side-panel/blob/aed7b95ea7b1e93b1576d45f9e59c1c11693cba3/extension/panel.js#L3394-L3409)) |
 | The panel labelled a `find_in_page` tool that did not exist | The tool exists ([protocol.ts:126-135](https://github.com/rpp5501/ai-side-panel/blob/e585770dadfd82f840171fff5a0bbc911deecd11/shared/protocol.ts#L126-L135)) |
+| An error told the user to install Node 20+ | It says Node 22+, which the Claude adapter needs ([acp.ts](../../helper/src/acp.ts)) |
+| Cut pages and documents told every model to call `get_page_text` or `doc_read` | NVIDIA and OpenRouter models, which have no tools, are told the rest was not sent ([helper.ts](../../helper/src/helper.ts)) |
+| Two comments in `protocol.ts` named `agentTools` and said `installed` means "found on PATH" | Both describe the code ([protocol.ts](../../shared/protocol.ts)) |
 
 ## Installed against main
 
