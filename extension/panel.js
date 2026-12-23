@@ -2060,6 +2060,7 @@ const GONE = "This answer is no longer in History.";
 const panelWindow = !isMock ? globalThis.chrome?.windows?.getCurrent().then((w) => w.id, () => null) : null;
 let opening = Promise.resolve(); // one open at a time, so a request never starts a second session beside the restore
 let runNotice = null;
+let earlyOpen = null; // chosen while still connecting: restoreOrNew opens it instead of the last chat
 const findChat = async (id) => (await readChats(chatStorage)).find((c) => c.id === id);
 
 async function openSavedChat(id) {
@@ -2100,7 +2101,8 @@ $("run-notice-dismiss").onclick = clearRunNotice;
 $("run-notice-open").onclick = () => {
   const { chatId } = runNotice;
   clearRunNotice();
-  queueOpen(() => openSavedChat(chatId));
+  if (state.started) queueOpen(() => openSavedChat(chatId));
+  else earlyOpen = chatId;
 };
 if (!isMock && globalThis.chrome?.storage?.session) {
   // Before the helper has started, restoreOrNew takes the request.
@@ -2118,7 +2120,8 @@ if (!isMock && globalThis.chrome?.storage?.local) {
 
 // ---- sessions ----
 async function restoreOrNew() {
-  const wanted = !isMock && globalThis.chrome?.storage?.session ? await takeOpenRequest() : null;
+  const wanted = earlyOpen ?? (!isMock && globalThis.chrome?.storage?.session ? await takeOpenRequest() : null);
+  earlyOpen = null;
   const asked = wanted ? await findChat(wanted).catch(() => null) : null;
   if (asked) return openChat(asked);
   await restoreLast();
@@ -2254,7 +2257,7 @@ function onMessage(m) {
         if (cur && !cur.installed) state.provider = m.providers.find((p) => p.installed)?.id ?? state.provider;
         if (m.providers.some((p) => p.installed)) {
           state.started = true;
-          opening = restoreOrNew();
+          opening = restoreOrNew().catch((err) => console.error("Could not restore the last chat:", err));
         } else {
           showError("No providers found. Install Claude, Codex or Gemini and check the helper setup.");
           state.sessionPending = false;

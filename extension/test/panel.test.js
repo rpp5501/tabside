@@ -1867,6 +1867,18 @@ test("an open panel handles a request for its window only, and ignores an old on
   assert.equal(session.openChatRequest, undefined);
 });
 
+test("Open answer pressed while the panel is still connecting wins over the automatic restore", async () => {
+  const saved = { scheduleNotice: { name: "News", chatId: "scheduled", ok: true, error: "", more: 0 }, chats: [answerChat("scheduled", { updatedAt: 0 }), answerChat("last")] };
+  const h = await harness({ saved, local: { openChat: "last" } });
+  await settled();
+  h.state.started = false;
+  h.document.getElementById("run-notice-open").onclick();
+  await settled();
+  await h.restoreOrNew();
+  assert.equal(h.state.currentChat.id, "scheduled");
+  assert.deepEqual(acquired(h), ["remote-scheduled"]);
+});
+
 test("a requested answer that is no longer saved says so and opens nothing", async () => {
   const session = {};
   const h = await harness({ session, saved: { chats: [] } });
