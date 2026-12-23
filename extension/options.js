@@ -20,6 +20,9 @@ export const DEFAULT_SETTINGS = {
 };
 
 let saveTimer = null;
+// The form's values as last loaded or stored; null until a load succeeds, so defaults never overwrite stored settings.
+let saved = null;
+let saveQueue = Promise.resolve();
 let selectedVoiceURI = "";
 
 function populateVoices(preferredURI = selectedVoiceURI) {
@@ -49,12 +52,30 @@ function populateVoices(preferredURI = selectedVoiceURI) {
   voiceEl.value = preferredURI || "";
 }
 
-function showSaved() {
+function setStatus(text, isError) {
   const statusEl = document.getElementById("status");
-  if (!statusEl) return;
-  statusEl.textContent = "Saved";
-  statusEl.classList.add("visible");
+  if (!statusEl) return null;
   clearTimeout(saveTimer);
+  statusEl.setAttribute("role", isError ? "alert" : "status");
+  statusEl.setAttribute("aria-live", isError ? "assertive" : "polite");
+  statusEl.classList.toggle("error", isError);
+  statusEl.textContent = text;
+  statusEl.classList.add("visible");
+  return statusEl;
+}
+
+function notSavedMessage([key, err]) {
+  if (/QUOTA_BYTES_PER_ITEM/.test(err?.message) && (key === "siteAllow" || key === "siteDeny")) {
+    const list = key === "siteAllow" ? "Only act on these sites" : "Never act on these sites";
+    return `Not saved: the list "${list}" is too long for Chrome sync storage (8 KB). Make it shorter.`;
+  }
+  if (/QUOTA_BYTES/.test(err?.message)) return "Not saved: Chrome sync storage is full.";
+  return `Not saved: ${err?.message || err}`;
+}
+
+function showSaved() {
+  const statusEl = setStatus("Saved", false);
+  if (!statusEl) return;
   saveTimer = setTimeout(() => {
     statusEl.classList.remove("visible");
   }, 1800);
@@ -62,6 +83,8 @@ function showSaved() {
 
 export async function loadSettings() {
   let settings = { ...DEFAULT_SETTINGS };
+  let failed = false;
+  saved = null;
 
   if (typeof chrome !== "undefined" && chrome?.storage?.sync) {
     try {
@@ -69,6 +92,7 @@ export async function loadSettings() {
       settings = { ...DEFAULT_SETTINGS, ...stored };
     } catch (err) {
       console.warn("Could not read settings from chrome.storage.sync:", err);
+      failed = true;
     }
   }
 
@@ -123,10 +147,20 @@ export async function loadSettings() {
   const focusSectionsEl = document.getElementById("focusSections");
   if (focusSectionsEl) focusSectionsEl.checked = Boolean(settings.focusSections);
 
+  if (failed) {
+    // What is on screen is not what is stored, so nothing here may be changed or saved.
+    for (const el of [...Object.keys(DEFAULT_SETTINGS).map((id) => document.getElementById(id)), ...document.querySelectorAll('input[name="agentMode"]')]) {
+      if (el) el.disabled = true;
+    }
+    setStatus("Could not load your settings, so they cannot be changed here. Reload the page to try again.", true);
+  } else {
+    saved = readForm();
+  }
+
   return settings;
 }
 
-export async function saveSettings() {
+function readForm() {
   const pcAccessEl = document.getElementById("pcAccess");
   const autoAllowReadToolsEl = document.getElementById("autoAllowReadTools");
   const keepReadyEl = document.getElementById("keepReady");
@@ -141,7 +175,7 @@ export async function saveSettings() {
   const memoryEnabledEl = document.getElementById("memoryEnabled");
   const externalMcpEl = document.getElementById("externalMcp");
 
-  const settings = {
+  return {
     pcAccess: pcAccessEl ? pcAccessEl.checked : DEFAULT_SETTINGS.pcAccess,
     autoAllowReadTools: autoAllowReadToolsEl
       ? autoAllowReadToolsEl.checked
@@ -160,33 +194,116 @@ export async function saveSettings() {
     siteAllow: document.getElementById("siteAllow")?.value ?? "",
     siteDeny: document.getElementById("siteDeny")?.value ?? "",
   };
+}
 
-  if (typeof chrome !== "undefined" && chrome?.storage?.sync) {
+/** Writes only what changed, one key at a time, so one rejected value cannot block the others. */
+export function saveSettings() {
+  return (saveQueue = saveQueue.then(writeChanges));
+}
+
+async function writeChanges() {
+  const settings = readForm();
+  const store = globalThis.chrome?.storage?.sync;
+  if (!saved || !store) return settings;
+  const failed = [];
+  let wrote = false;
+  for (const [key, value] of Object.entries(settings)) {
+    if (value === saved[key]) continue;
     try {
-      await chrome.storage.sync.set(settings);
+      await store.set({ [key]: value });
+      saved[key] = value;
+      wrote = true;
     } catch (err) {
       console.error("Failed to save settings to chrome.storage.sync:", err);
+      failed.push([key, err]);
     }
   }
-
-  showSaved();
+  if (failed.length) setStatus(notSavedMessage(failed[0]), true);
+  else if (wrote || document.getElementById("status")?.classList.contains("error")) showSaved();
   return settings;
 }
 
-function init() {
-  const form = document.getElementById("settings-form");
-  if (form) {
-    form.addEventListener("change", () => {
-      saveSettings();
-    });
-  }
+// ---- Search ----
+export function matchesSearch(text, query) {
+  const haystack = text.toLowerCase();
+  return query.toLowerCase().split(/\s+/).every((word) => haystack.includes(word));
+}
 
-  loadSettings();
+/** Hides (by class, so typed text and each element's own hidden state survive) what does not match. */
+export function applySearch(query, root = document) {
+  const q = query.trim();
+  const textOf = (el) => [...el.querySelectorAll(".card-title, .setting-label, .setting-hint")].map((n) => n.textContent).join(" ") || el.textContent;
+  let found = false;
+  for (const group of root.querySelectorAll(".group")) {
+    let groupShown = false;
+    for (const card of group.querySelectorAll(".card")) {
+      const items = [...card.querySelectorAll(".setting")];
+      const whole = !q || matchesSearch([...card.querySelectorAll(".card-title")].map((n) => n.textContent).join(" "), q)
+        || Boolean(card.querySelector(".skill-error:not([hidden])")) // never hide an unsaved error
+        || (!items.length && matchesSearch(textOf(card), q));
+      let shown = whole;
+      for (const item of items) {
+        const match = whole || matchesSearch(textOf(item), q);
+        item.classList.toggle("no-match", !match);
+        shown ||= match;
+      }
+      card.classList.toggle("no-match", !shown);
+      groupShown ||= shown && !card.hidden;
+    }
+    group.classList.toggle("no-match", Boolean(q) && !groupShown);
+    found ||= groupShown;
+  }
+  return !q || found;
+}
+
+function initSearch() {
+  const input = document.getElementById("settings-search");
+  const empty = document.getElementById("search-empty");
+  if (!input || !empty) return;
+  const run = () => { empty.textContent = applySearch(input.value) ? "" : "No settings match your search."; };
+  const clear = () => { input.value = ""; run(); };
+  input.addEventListener("input", run);
+  input.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape") return;
+    e.preventDefault();
+    clear();
+  });
+  // A menu link must always reach its group, even one the search has hidden.
+  document.querySelector(".side-menu")?.addEventListener("click", (e) => { if (e.target.closest("a")) clear(); });
+}
+
+// ---- Helper status ----
+/** Asking starts the helper; it needs a moment to answer, so ask a few times before giving up. */
+export async function checkHelper(wait = 500) {
+  const out = document.getElementById("helper-status");
+  if (!out) return;
+  out.textContent = "Checking…";
+  let path = null;
+  for (let attempt = 0; attempt < 6 && !path; attempt++) {
+    if (attempt) await new Promise((resolve) => setTimeout(resolve, wait));
+    try {
+      path = (await chrome.runtime.sendMessage({ type: "get_helper_path" }))?.helperPath;
+    } catch { break; }
+  }
+  out.textContent = path ? `Connected: ${path}` : "Not running";
+}
+
+function init() {
+  // The other forms on the page sit inside this wrapper, so save only for the settings themselves.
+  document.getElementById("settings-form")?.addEventListener("change", (e) => {
+    if (e.target.name === "agentMode" || Object.hasOwn(DEFAULT_SETTINGS, e.target.id)) saveSettings();
+  });
+
+  initSearch();
+  document.getElementById("helper-check")?.addEventListener("click", () => checkHelper());
+  const openedGroup = () => { if (location.hash === "#data") checkHelper(); };
+  window.addEventListener("hashchange", openedGroup);
+  openedGroup();
+
   globalThis.speechSynthesis?.addEventListener?.("voiceschanged", () => populateVoices(selectedVoiceURI));
-  initSkills();
-  initSiteNotesOptions();
-  initMemoryOptions();
-  void initExternalMcpOptions();
+  // Lists render late and push groups down, so go to the linked group again once they have.
+  Promise.allSettled([loadSettings(), initSkills(), initSiteNotesOptions(), initMemoryOptions(), initExternalMcpOptions()])
+    .then(() => { if (location.hash) document.getElementById(location.hash.slice(1))?.scrollIntoView(); });
 }
 
 // ---- Skills (saved prompts) ----
