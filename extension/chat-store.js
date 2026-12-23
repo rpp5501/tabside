@@ -12,7 +12,7 @@ const KEEP_COPY_MS = 14 * 24 * 60 * 60_000;
 const localStore = () => globalThis.chrome?.storage?.local;
 const keyOf = (id) => RECORD_PREFIX + id;
 const sizeOf = (value) => new Blob([JSON.stringify(value)]).size;
-const timeOf = (chat) => chat.updatedAt || chat.createdAt || 0;
+const timeOf = (chat) => [chat.updatedAt, chat.createdAt].find((t) => Number.isFinite(t) && t) ?? 0;
 const newestFirst = (a, b) => b.updatedAt - a.updatedAt;
 const isChat = (chat) => !!chat && typeof chat === "object" && typeof chat.id === "string";
 
@@ -35,6 +35,10 @@ export function pruneEntries(entries) {
   }
   return dropped;
 }
+
+// Ids of deleted chats, so another window that still has one open does not save it back. A pruned chat is not in here.
+const DELETED_KEY = "deletedChats";
+const readDeleted = async (storage) => (await storage.get([DELETED_KEY]))?.[DELETED_KEY] ?? [];
 
 let queue = Promise.resolve(); // for a context without navigator.locks (tests): orders the writes of this page only
 export const locked = (name, run, locks = globalThis.navigator?.locks) => {
@@ -85,7 +89,9 @@ async function load(storage) {
   let index = (await storage.get([INDEX_KEY]))?.[INDEX_KEY];
   const lost = !isIndex(index);
   if (lost) {
-    const records = Object.entries(await storage.get(null)).filter(([key, chat]) => isChat(chat) && key === keyOf(chat.id));
+    const deleted = await readDeleted(storage); // a record can outlive its delete when the browser stops in between
+    const records = Object.entries(await storage.get(null))
+      .filter(([key, chat]) => isChat(chat) && key === keyOf(chat.id) && !deleted.includes(chat.id));
     index = { version: 1, chats: records.map(([, chat]) => entryOf(chat)) };
   }
   const size = await arraySize(storage);
@@ -111,8 +117,7 @@ const write = (edit, storage, locks) => withIndex(async (index) => {
   if (index.legacyAt && Date.now() - index.legacyAt > KEEP_COPY_MS) {
     // One last look: the old version can change the array without changing its size.
     expired = merge(index, records, await readArray(storage));
-    index.legacyAt = expired ? undefined : Date.now();
-    if (expired) index.legacyBytes = 0;
+    if (!expired) index.legacyAt = Date.now(); // else load() clears it once the copy is gone
   }
   await edit(index, records);
   const gone = pruneEntries(index.chats).map((e) => keyOf(e.id));
@@ -147,10 +152,6 @@ export const readChat = (id, storage = localStore(), locks) =>
 
 export const chatIds = (storage = localStore(), locks) => withIndex((index) => index.chats.map((e) => e.id), storage, locks);
 
-// Ids of deleted chats, so another window that still has one open does not save it back. A pruned chat is not in here.
-const DELETED_KEY = "deletedChats";
-const readDeleted = async (storage) => (await storage.get([DELETED_KEY]))?.[DELETED_KEY] ?? [];
-
 /** Saves one chat. Throws an error named ChatDeletedError, saving nothing, when any window deleted it. */
 export const putChat = (chat, storage = localStore(), locks) => write(async (index, records) => {
   if (!index.chats.some((e) => e.id === chat.id) && (await readDeleted(storage)).includes(chat.id)) {
@@ -162,7 +163,8 @@ export const putChat = (chat, storage = localStore(), locks) => write(async (ind
 /** Adds the chats whose id is not saved yet and returns the ids kept. check() may throw, under the lock, to stop it. */
 export async function addChats(list, storage = localStore(), locks, check) {
   const added = [];
-  const index = await write((index, records) => {
+  const index = await write(async (index, records) => {
+    const deleted = await readDeleted(storage);
     check?.();
     const have = new Set(index.chats.map((e) => e.id));
     for (const chat of list) {
@@ -172,6 +174,7 @@ export async function addChats(list, storage = localStore(), locks, check) {
       index.chats.push(entryOf(chat));
       records[keyOf(chat.id)] = chat;
     }
+    if (deleted.some((id) => added.includes(id))) records[DELETED_KEY] = deleted.filter((id) => !added.includes(id)); // imported again
   }, storage, locks);
   const kept = new Set(index.chats.map((e) => e.id));
   return added.filter((id) => kept.has(id));
@@ -191,12 +194,16 @@ export async function patchChat(id, change, storage = localStore(), locks) {
 }
 
 export const removeChat = (id, storage = localStore(), locks) => withIndex(async (index) => {
-  await storage.set({ [DELETED_KEY]: [id, ...(await readDeleted(storage)).filter((d) => d !== id)].slice(0, MAX_CHATS) });
+  const values = { [DELETED_KEY]: [id, ...(await readDeleted(storage)).filter((d) => d !== id)].slice(0, MAX_CHATS), [INDEX_KEY]: index };
   if (index.legacyAt) { // a deleted chat must not stay on disk in the old array either
-    await storage.set({ [CHATS_KEY]: (await readArray(storage)).filter((c) => c?.id !== id) });
-    index.legacyBytes = await arraySize(storage);
+    const chats = await readArray(storage);
+    const kept = chats.filter((c) => c?.id !== id);
+    if (kept.length < chats.length) {
+      values[CHATS_KEY] = kept;
+      index.legacyBytes -= sizeOf(chats) - sizeOf(kept); // should Chrome count differently, load() only merges once more
+    }
   }
   index.chats = index.chats.filter((e) => e.id !== id);
-  await storage.set({ [INDEX_KEY]: index });
-  await storage.remove([keyOf(id)]);
+  await storage.set(values);
+  await storage.remove([keyOf(id)]).catch(() => {}); // the delete is saved; load() skips a leftover
 }, storage, locks);

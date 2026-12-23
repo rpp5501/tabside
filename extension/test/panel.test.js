@@ -1868,8 +1868,11 @@ test("an open panel handles a request for its window only, and ignores an old on
   h.document.getElementById("input").value = "draft";
   h.setRunning(true);
   await ask(request("scheduled"));
+  assert.notEqual(h.state.currentChat.id, "scheduled", "an answer in progress is not cut off");
+  assert.match(h.document.getElementById("banner-text").textContent, /^Wait for this answer/);
+  h.setRunning(false);
+  await ask(request("scheduled"));
   assert.equal(h.state.currentChat.id, "scheduled");
-  assert.equal(h.state.running, false);
   assert.equal(h.document.getElementById("input").value, "draft");
   assert.equal(session.openChatRequest, undefined);
 });
@@ -1917,6 +1920,10 @@ test("the finished run notice shows names as text, and Open answer and Dismiss c
   assert.equal(text.children.length, 0);
   assert.equal(open.hidden, false);
   h.state.started = true;
+  h.setRunning(true);
+  open.onclick();
+  assert.equal(bar.hidden, false, "the notice stays while an answer is in progress");
+  h.setRunning(false);
   open.onclick();
   await settled();
   assert.equal(bar.hidden, true);

@@ -2057,7 +2057,13 @@ let opening = Promise.resolve(); // one open at a time, so a request never start
 let runNotice = null;
 let earlyOpen = null; // chosen while still connecting: restoreOrNew opens it instead of the last chat
 
+const answering = () => { // unlike a click in History, a result can be opened from outside the chat: never cut an answer off
+  if (state.running) showError("Wait for this answer to finish or press Stop, then open the result.");
+  return state.running;
+};
+
 async function openSavedChat(id) {
+  if (answering()) return;
   const chat = await readChat(id, chatStorage);
   if (!chat) return showError(GONE);
   await openChat(chat);
@@ -2093,6 +2099,7 @@ function clearRunNotice() {
 }
 $("run-notice-dismiss").onclick = clearRunNotice;
 $("run-notice-open").onclick = () => {
+  if (answering()) return;
   const { chatId } = runNotice;
   clearRunNotice();
   if (state.started) queueOpen(() => openSavedChat(chatId));
@@ -2547,7 +2554,7 @@ async function tabActivated(tab) {
       }
       return;
     }
-    if (shownTabId !== tab.id) return;
+    if (shownTabId !== tab.id || state.running) return;
     if (chat) {
       await openChat(chat);
       for (const t of await Promise.all(own.tabs.map((id) => chrome.tabs.get(id).catch(() => null)))) if (t && state.chips.size < MAX_TABS) state.chips.set(t.id, t);

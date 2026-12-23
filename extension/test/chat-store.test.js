@@ -204,3 +204,49 @@ test("scheduled answers make room for each other and never push out the user's o
   assert.ok(kept.includes("replied"));
   assert.deepEqual([kept[0], kept.includes("run71"), kept.includes("run72")], ["run120", false, true]);
 });
+
+test("a delete that cannot be saved changes nothing, and one whose record stays behind does not come back", async () => {
+  const s = store({ chats: [chat("a", 1), chat("b", 2)] });
+  await readChats(s, null);
+  const before = structuredClone(s.data), { set, remove } = s;
+  s.set = async () => { throw new Error("write failed"); };
+  await assert.rejects(removeChat("a", s, null), /write failed/);
+  assert.deepEqual(s.data, before);
+  s.set = set;
+  s.remove = async () => { throw new Error("browser stopped"); };
+  await removeChat("a", s, null);
+  assert.deepEqual(ids(s), ["b"]);
+  assert.deepEqual(records(s), ["a", "b"]);
+  s.remove = remove;
+  delete s.data.chatIndex;
+  assert.deepEqual((await readChats(s, null)).map((c) => c.id), ["b"]);
+});
+
+test("a chat imported again after a delete is no longer treated as deleted", async () => {
+  const s = store({ chats: [chat("a", 1)] });
+  await removeChat("a", s, null);
+  await add(s, chat("a", 2));
+  assert.deepEqual(s.data.deletedChats, []);
+  delete s.data.chatIndex;
+  assert.deepEqual((await readChats(s, null)).map((c) => c.id), ["a"]);
+});
+
+test("an old array that could not be removed after 14 days is removed by the next save", async () => {
+  const s = store({ chats: [chat("a", 1)] });
+  await readChats(s, null);
+  s.data.chatIndex.legacyAt -= 15 * DAY;
+  const { remove } = s;
+  s.remove = async () => { throw new Error("browser stopped"); };
+  await putChat(chat("b", 2), s, null);
+  assert.ok(s.data.chats);
+  s.remove = remove;
+  await putChat(chat("c", 3), s, null);
+  assert.equal(s.data.chats, undefined);
+  assert.deepEqual((await readChats(s, null)).map((c) => c.id), ["c", "b", "a"]);
+  assert.equal(s.data.chatIndex.legacyAt, undefined);
+});
+
+test("a time that is not a number does not disturb the order", async () => {
+  const s = store({ chats: [chat("text", "2026-01-01"), chat("old", 1), chat("new", 9)] });
+  assert.deepEqual((await readChats(s, null)).map((c) => c.id), ["new", "old", "text"]);
+});
