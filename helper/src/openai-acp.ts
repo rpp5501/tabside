@@ -193,6 +193,7 @@ async function prompt(sessionId: string, blocks: PromptBlock[]): Promise<{ stopR
       headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json", Accept: "text/event-stream" },
       body: JSON.stringify({ model, messages: session.system ? [{ role: "system", content: session.system }, ...outbound] : outbound, stream: true, max_tokens: MAX_TOKENS, temperature: 0.5, top_p: 1, ...(reasoning ? { reasoning: { enabled: true, effort: session.effort ?? DEFAULT_EFFORT } } : {}), ...extra }),
     });
+    if (response.status === 401) throw new Error(`The API key was refused: it may have expired or been deleted. Create a new one, put it in the ${keyVar} environment variable, then restart Chrome`);
     if (!response.ok || !response.body) throw new Error(`${model}: HTTP ${response.status} ${(await response.text()).slice(0, 300)}`);
     for await (const raw of linesOf(response.body as unknown as AsyncIterable<Uint8Array>)) {
       if (abort.signal.aborted) return { stopReason: "cancelled" };

@@ -15,6 +15,7 @@ test("openai-acp streams answers and thoughts, sends images and history, reports
     let raw = ""; req.on("data", c => (raw += c)); req.on("end", () => {
       const body = JSON.parse(raw); bodies.push({ body, auth: req.headers.authorization });
       if (body.messages.at(-1).content[0]?.text === "fail") { res.writeHead(429); res.end("rate limited"); return; }
+      if (body.messages.at(-1).content[0]?.text === "expired") { res.writeHead(401); res.end('{"error":{"message":"API key expired."}}'); return; }
       if (body.messages.at(-1).content[0]?.text === "silence") return; // accepts the question and never answers
       res.writeHead(200, { "Content-Type": "text/event-stream" });
       if (body.messages.at(-1).content[0]?.text === "hard sum") { // reasoning uses up max_tokens before any answer
@@ -66,6 +67,7 @@ test("openai-acp streams answers and thoughts, sends images and history, reports
   assert.match(lines.slice(cut).find(l => l.params?.update?.sessionUpdate === "agent_message_chunk").params.update.content.text, /output budget/);
   const failed = await call("session/prompt", { sessionId, prompt: [{ type: "text", text: "fail" }] });
   assert.match(failed.error.message, /HTTP 429 rate limited/);
+  assert.match((await call("session/prompt", { sessionId, prompt: [{ type: "text", text: "expired" }] })).error.message, /key was refused.*TEST_KEY environment variable/);
   assert.match((await call("session/prompt", { sessionId, prompt: [{ type: "text", text: "silence" }] })).error.message, /did not answer within 2 seconds/);
   assert.doesNotMatch(failed.error.message, /k123/); // the key never appears in errors
 
