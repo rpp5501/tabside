@@ -24,6 +24,7 @@ async function harness(t: TestContext) {
         new Promise((resolve, reject) => requests.push({ method, params, resolve, reject })),
       notify: async () => {},
     } }, close() {}, stopped: Promise.resolve(),
+    authenticate: () => adapter.connection.agent.request("authenticate", { methodId: "chat-gpt" }),
   } as unknown as Adapter;
   const bridge = { http: () => ({ type: "http", name: "stub", url: "http://localhost/unused" }), close() {}, cancelSession() {} } as unknown as BrowserBridge;
   const helper = new Helper(message => messages.push(message));
@@ -82,6 +83,43 @@ test("startup errors and account gates preserve request correlation and always f
   await h.requested(2); h.requests[1].reject(Object.assign(new Error("login"), { code: -32000 })); await auth;
   assert.deepEqual(h.messages.filter(m => m.type === "sign_in_required"), [{ type: "sign_in_required", requestId: "auth", provider: "codex" }]);
   assert.deepEqual(h.messages.filter(m => m.type === "operation_done").map(m => m.requestId), ["failed", "auth"]);
+});
+
+for (const [when, order] of [["after the sign-in finished", ["sign-in", "refusal"]], ["just before the sign-in finished", ["refusal", "sign-in"]]] as const) {
+  test(`a new session refused ${when} does not undo it: the session starts`, async t => {
+    const h = await harness(t);
+    const signIn = h.helper.handle({ type: "sign_in", provider: "codex", requestId: "login" }); await h.requested(1);
+    const started = h.helper.handle({ type: "new_session", provider: "codex", requestId: "new" }); await h.requested(2);
+    for (const step of order) {
+      if (step === "sign-in") h.requests[0].resolve({});
+      else h.requests[1].reject(Object.assign(new Error("Authentication required"), { code: -32000 }));
+    }
+    await signIn;
+    await h.requested(3);
+    assert.equal(h.requests[2].method, "session/new");
+    h.requests[2].resolve({ sessionId: "remote" }); await started;
+    const statuses = h.messages.filter(m => m.type === "providers");
+    assert.deepEqual(statuses.map(m => m.providers.find(p => p.id === "codex")?.signIn), ["signed_in"]);
+    assert.deepEqual(h.messages.filter(m => m.type === "session_started").map(m => m.requestId), ["new"]);
+    assert.deepEqual(h.messages.filter(m => m.type === "sign_in_required"), []);
+  });
+}
+
+test("a new session refused while the sign-in is still open asks for sign-in, and one refused after it signs out again", async t => {
+  const h = await harness(t);
+  const signIn = h.helper.handle({ type: "sign_in", provider: "codex", requestId: "login" }); await h.requested(1);
+  const refuse = async (requestId: string, count: number) => {
+    const start = h.helper.handle({ type: "new_session", provider: "codex", requestId }); await h.requested(count);
+    h.requests[count - 1].reject(Object.assign(new Error("Authentication required"), { code: -32000 })); await start;
+  };
+  const status = () => { const m = h.messages.filter(m => m.type === "providers").at(-1); return m?.providers.find(p => p.id === "codex")?.signIn; };
+  await refuse("during", 2);
+  h.requests[0].resolve({}); await signIn;
+  assert.equal(status(), "signed_in");
+  await refuse("after", 3);
+  await h.helper.handle({ type: "list_providers" });
+  assert.equal(status(), "signed_out");
+  assert.deepEqual(h.messages.filter(m => m.type === "sign_in_required").map(m => m.requestId), ["during", "after"]);
 });
 
 test("cold resumes of one remote cannot overlap while unrelated resumes remain concurrent", async t => {
