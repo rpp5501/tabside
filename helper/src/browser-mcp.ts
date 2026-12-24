@@ -137,7 +137,9 @@ const grantKey = (tool: string, args?: Record<string, unknown>) =>
 
 type McpContentBlock =
   | { type: "text"; text: string }
-  | { type: "image"; data: string; mimeType: string };
+  | ImageBlock;
+type ImageBlock = { type: "image"; data: string; mimeType: string };
+const HELD_IMAGE_NOTE = "The picture is ready, but this program shows you pictures only at the start of a message. End your reply now, without an answer and without opening any file: the next message brings the picture, and you go on from there.";
 
 const asArgs = (args: unknown): Record<string, unknown> =>
   args && typeof args === "object" && !Array.isArray(args) ? args as Record<string, unknown> : {};
@@ -167,6 +169,8 @@ export class BrowserBridge {
   private asking = new Map<string, Promise<void>>(); // session and action -> the Allow card on screen for it
   // Shows an Allow card and says what the user answered; the helper sets it.
   askToAct?: (sessionId: string, tool: string, args: Record<string, unknown>) => Promise<boolean>;
+  // Takes a screenshot the agent's program would not show to its model; the helper sets it and sends the picture itself.
+  holdImage?: (sessionId: string, image: ImageBlock) => boolean;
   askWaitMs = 45_000; // agents give up on a tool call after about a minute
   mode: AgentMode = "guide"; // the user's setting (Options); the helper sets it from the panel's settings message
   private server = createServer((req, response) => {
@@ -299,6 +303,7 @@ export class BrowserBridge {
         images,
         () => this.mode,
         (tool, args, error) => this.loops.observe(sessionId, tool, asArgs(args), { ok: false, error }),
+        image => this.holdImage?.(sessionId, image) ?? false,
       );
       const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
       this.mcpRequests.add(server);
@@ -746,6 +751,7 @@ async function browserServer(
   images: boolean,
   mode: () => AgentMode,
   onError?: (tool: string, args: unknown, error: string) => string | undefined,
+  holdImage?: (image: ImageBlock) => boolean,
 ): Promise<Server> {
   const { Server, types: { CallToolRequestSchema, ListToolsRequestSchema } } = await mcpSdk();
   const server = new Server({ name: "aisp_browser", version: "1.0.0" }, { capabilities: { tools: {} } });
@@ -763,6 +769,7 @@ async function browserServer(
       enteredCall = true;
       const result = await call(req.params.name, args, extra.signal, h => { hint = h; });
       const formatted = formatMcpToolResult(req.params.name, result);
+      formatted.content = (formatted.content as McpContentBlock[]).map(b => b.type === "image" && holdImage?.(b) ? { type: "text", text: HELD_IMAGE_NOTE } : b) as typeof formatted.content;
       if (!hint) return formatted;
       const content: McpContentBlock[] = [...(formatted.content as McpContentBlock[]), { type: "text", text: hint }];
       return { ...formatted, content };

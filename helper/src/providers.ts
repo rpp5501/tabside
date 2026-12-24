@@ -17,7 +17,9 @@ export interface Config { pcAccess?: boolean; geminiAcpPath?: string; idleSecond
   assistantPrompt?: "off" | "append" | "replace" } // the panel guide; "off" is the quality bench's A/B baseline
 
 // Characters of page/PDF text inlined per turn: Claude's window is 1M tokens, Codex's about 258k usable.
-const DEFAULT_CONTEXT_CHARS: Record<ProviderId, number> = { claude: 400_000, codex: 300_000, gemini: 400_000, nvidia: 100_000, openrouter: 100_000 };
+// Gemini's adapter drops everything after about 180,000 bytes of a message (measured 2026-12-24), so its pages stop well before that.
+export const GEMINI_MESSAGE_BYTES = 175_000;
+const DEFAULT_CONTEXT_CHARS: Record<ProviderId, number> = { claude: 400_000, codex: 300_000, gemini: 160_000, nvidia: 100_000, openrouter: 100_000 };
 export function contextBudget(config: Config, provider: ProviderId): number { return config.contextChars?.[provider] ?? DEFAULT_CONTEXT_CHARS[provider]; }
 
 export async function loadConfig(): Promise<Config> {
