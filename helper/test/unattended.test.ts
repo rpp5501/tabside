@@ -29,12 +29,15 @@ test("a scheduled prompt's Claude session gets no web search; an ordinary one ke
 });
 
 test("without PC access Gemini gets none of its own file or command tools, no mode setting, and only the panel's tools are allowed", async t => {
-  const requests: any[] = [], messages: HelperToPanel[] = [];
+  const requests: any[] = [], modes: any[] = [], messages: HelperToPanel[] = [];
   const helper = new Helper(message => messages.push(message));
-  const mode = { id: "mode", name: "Session Mode", category: "mode", type: "select", currentValue: "default", options: [{ value: "default", name: "Default" }, { value: "yolo", name: "YOLO" }] };
+  const mode = { id: "mode", name: "Session Mode", category: "mode", type: "select", currentValue: "yolo", options: [{ value: "default", name: "Default" }, { value: "yolo", name: "YOLO" }] };
   const adapter = {
     provider: "gemini", idleMs: 0, capabilities: {}, promptCapabilities: {}, close() {}, stopped: Promise.resolve(),
-    connection: { signal: new AbortController().signal, agent: { request: async (_method: string, params: unknown) => { requests.push(params); return { sessionId: `s${requests.length}`, configOptions: [mode] }; } } },
+    connection: { signal: new AbortController().signal, agent: { request: async (method: string, params: unknown) => {
+      if (method === "session/set_config_option") { modes.push(params); return { configOptions: [{ ...mode, currentValue: "default" }] }; }
+      requests.push(params); return { sessionId: `s${requests.length}`, configOptions: [mode] };
+    } } },
   } as unknown as Adapter;
   (helper as unknown as { adapters: Map<ProviderId, Promise<Adapter>> }).adapters.set("gemini", Promise.resolve(adapter));
   t.after(() => helper.close());
@@ -46,11 +49,22 @@ test("without PC access Gemini gets none of its own file or command tools, no mo
   await helper.handle({ type: "new_session", provider: "gemini" });
   assert.deepEqual(requests[0]._meta.antigravity, { enabledTools: ["search_web"], eagerMcpServers: ["aisp_browser"] });
   assert.deepEqual(offered(), []);
+  assert.deepEqual(modes, [{ sessionId: "s1", configId: "mode", value: "default" }]);
+  assert.equal(await ask("s1", "Run search_web?"), "yes");
   assert.equal(await ask("s1", "Run find_in_page?"), "yes");
   for (const title of ["Run view_file?", "Run run_command?", "Run find_in_page? && del x", "Get-ChildItem"]) assert.equal(await ask("s1", title), "no", title);
 
+  await helper.handle({ type: "resume_session", provider: "gemini", remoteSessionId: "old" });
+  assert.deepEqual(requests[1]._meta, requests[0]._meta);
+  assert.equal(modes[1].sessionId, "old");
+
+  await helper.handle({ type: "new_session", provider: "gemini", unattended: true });
+  assert.deepEqual(requests[2]._meta.antigravity.enabledTools, []);
+  assert.equal(await ask("s3", "Run search_web?"), "no");
+
   await helper.handle({ type: "settings", pcAccess: true, autoAllowReadTools: true });
   await helper.handle({ type: "new_session", provider: "gemini" });
-  assert.equal(requests[1]._meta, undefined);
+  assert.equal(requests[3]._meta, undefined);
   assert.deepEqual(offered(), ["mode"]);
+  assert.equal(modes.length, 3);
 });
