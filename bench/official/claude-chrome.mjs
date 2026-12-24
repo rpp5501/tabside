@@ -1,4 +1,4 @@
-// Runs the tasks in Claude in Chrome through Claude Code: node bench/official/claude-chrome.mjs [task,task]
+// Runs the tasks in Claude in Chrome through Claude Code: node bench/official/claude-chrome.mjs <browser deviceId> [task,task]
 // Claude starts in an empty folder with only the browser tools, so it can't find the right answers here.
 import { spawnSync } from "node:child_process";
 import { appendFileSync, mkdirSync, mkdtempSync } from "node:fs";
@@ -7,11 +7,12 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { TASKS, score } from "./tasks.mjs";
 
-const OUT = join(fileURLToPath(new URL(".", import.meta.url)), "../../work/official"), only = process.argv[2]?.split(",");
+const OUT = join(fileURLToPath(new URL(".", import.meta.url)), "../../work/official"), [browser, tasks] = process.argv.slice(2), only = tasks?.split(",");
+if (!/^[0-9a-f-]{36}$/.test(browser ?? "")) throw new Error("Give the deviceId of the browser the person picked");
 const cwd = mkdtempSync(join(tmpdir(), "claude-chrome-"));
 mkdirSync(OUT, { recursive: true });
 for (const t of TASKS.filter((x) => !only || only.includes(x.id))) {
-  const input = `Use Google Chrome through Claude in Chrome for this, in new tabs. If several browsers are connected, use the one that is Google Chrome, not Brave. Open ${t.urls.join(" and ")} first.\n\n${t.prompt}\n\nClose the tabs you opened when you are done.`;
+  const input = `Use Claude in Chrome for this, in new tabs. I have picked the browser with deviceId ${browser}: select it without asking. Open ${t.urls.join(" and ")} first.\n\n${t.prompt}\n\nClose the tabs you opened when you are done.`;
   const start = Date.now();
   const r = spawnSync("claude", ["-p", "--chrome", "--model", "sonnet", "--effort", "medium", "--output-format", "stream-json", "--verbose", "--no-session-persistence", "--strict-mcp-config",
     "--allowedTools", "mcp__claude-in-chrome", "--disallowedTools", "Bash,PowerShell,WebFetch,WebSearch,Read,Edit,Write,Glob,Grep,Agent"], { cwd, input, encoding: "utf8", shell: process.platform === "win32", timeout: 600_000, maxBuffer: 1e9, windowsHide: true });
