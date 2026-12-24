@@ -11,6 +11,7 @@ import { pruneSupersededAutoImages, shouldPrune, type Message, type MessageTags,
 const [, , url = "", model = "", keyVar = "", optionArg = "images"] = process.argv;
 const options = new Set(optionArg.split(","));
 const images = options.has("images"), reasoning = options.has("reasoning");
+const SILENCE_MS = Number(process.env.AISP_API_SILENCE_MS) || 90_000;
 const extra = (() => { try { return JSON.parse(process.env.AISP_API_EXTRA || "{}"); } catch { return {}; } })(); // merged into every request body
 const pruneEvery = Number(process.env.AISP_PRUNE_AUTO_IMAGES_EVERY) || 0;
 type SessionState = { messages: Message[]; tags: MessageTags; abort?: AbortController; effort?: string; system?: string; closed?: boolean };
@@ -162,6 +163,8 @@ async function prompt(sessionId: string, blocks: PromptBlock[]): Promise<{ stopR
   const userMessage: Message = { role: "user", content };
   const abort = session.abort = new AbortController();
   let answer = "", finish = "", committed = false;
+  // A service that is down can hold the request open for minutes: give up when nothing at all has come by then.
+  const silence = new AbortController(), silent = setTimeout(() => silence.abort(), SILENCE_MS);
   const details: unknown[] = [];
   const commit = () => {
     if (committed || abort.signal.aborted || session.closed || sessions.get(sessionId) !== session || !answer) return;
@@ -186,7 +189,7 @@ async function prompt(sessionId: string, blocks: PromptBlock[]): Promise<{ stopR
   try {
     const outbound = [...session.messages, userMessage];
     const response = await fetch(url, {
-      method: "POST", signal: abort.signal,
+      method: "POST", signal: AbortSignal.any([abort.signal, silence.signal]),
       headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json", Accept: "text/event-stream" },
       body: JSON.stringify({ model, messages: session.system ? [{ role: "system", content: session.system }, ...outbound] : outbound, stream: true, max_tokens: MAX_TOKENS, temperature: 0.5, top_p: 1, ...(reasoning ? { reasoning: { enabled: true, effort: session.effort ?? DEFAULT_EFFORT } } : {}), ...extra }),
     });
@@ -195,6 +198,7 @@ async function prompt(sessionId: string, blocks: PromptBlock[]): Promise<{ stopR
       if (abort.signal.aborted) return { stopReason: "cancelled" };
       const line = raw.trim();
       if (!line.startsWith("data:") || line === "data: [DONE]") continue;
+      clearTimeout(silent);
       const event = JSON.parse(line.slice(5));
       if (event.error) throw new Error(`${model}: ${event.error.message ?? JSON.stringify(event.error).slice(0, 300)}`); // sent mid-stream, after HTTP 200
       const choice = event.choices?.[0] ?? {}, delta = choice.delta ?? {};
@@ -217,8 +221,10 @@ async function prompt(sessionId: string, blocks: PromptBlock[]): Promise<{ stopR
     return { stopReason: "max_tokens" };
   } catch (error) {
     if (abort.signal.aborted) return { stopReason: "cancelled" };
+    if (silence.signal.aborted) throw new Error(`${model} did not answer within ${Math.round(SILENCE_MS / 1000)} seconds. The service may be busy or down; try again later or pick another AI`);
     throw error;
   } finally {
+    clearTimeout(silent);
     if (session.abort === abort) session.abort = undefined;
   }
 }
