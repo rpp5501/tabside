@@ -209,9 +209,9 @@ test("panel retains stable markdown nodes and appends thought text without repla
 test("new chat clears pending stream redraw", async () => {
   const h = await harness();
   h.appendDelta("text", "old");
-  assert.equal(h.timers.size, 1);
+  assert.equal(h.timers.size, 2); // the redraw, and the scroll that follows the answer
   h.newChat();
-  assert.equal(h.timers.size, 0);
+  assert.equal(h.timers.size, 1);
   assert.equal(h.state.cur, null);
 });
 
@@ -240,7 +240,7 @@ test("history reopening preserves messages, PDF links and remote session identit
   h.state.sessionId = "old";
   h.appendDelta("text", "pending");
   await h.openChat({ id: "saved", provider: "codex", remoteSessionId: "remote", docUrl: "file:///C:/paper.pdf", messages: [{ role: "assistant", text: "Read [p. 2]." }] });
-  assert.equal(h.timers.size, 0);
+  assert.equal(h.timers.size, 1); // only the scroll is left, not the old chat's redraw
   assert.deepEqual(h.sent.slice(-2).map(m => m.type), ["close_session", "resume_session"]);
   assert.equal(h.sent.at(-1).remoteSessionId, "remote");
   assert.ok(serialize(h.document.getElementById("messages")).includes("file:///C:/paper.pdf#page=2"));
@@ -408,7 +408,7 @@ async function pendingQuestion(attachment, tabs) {
     { id: "openrouter", installed: true, signIn: "signed_out" },
   ] });
   h.state.chips.set(8, page);
-  h.state.attachments.push(attachment ?? { file: { name: "note.txt", type: "text/plain", text: async () => "original file" } });
+  h.state.attachments.push(attachment ?? { file: { name: "note.txt", type: "text/plain", size: 13, text: async () => "original file" } });
   h.document.getElementById("input").value = "Which detail matters?";
   await h.submit();
   return h;
@@ -1042,11 +1042,11 @@ test("Back up downloads every saved chat in a file Import can restore", async ()
 });
 
 test("import reports a failed write and counts only new chats that survive pruning", async () => {
-  const chats = Array.from({ length: 200 }, (_, i) => historyChat(String(i), i + 1));
+  const chats = Array.from({ length: 1000 }, (_, i) => historyChat(String(i), i + 1));
   const saved = { chats };
   let fail = true;
   const h = await harness({ saved, set: () => { if (fail) throw new Error("write failed"); } });
-  const file = chatFile(historyChat("recent", 201), historyChat("recent", 201), historyChat("too old", 0));
+  const file = chatFile(historyChat("recent", 1001), historyChat("recent", 1001), historyChat("too old", 0));
   const note = h.document.getElementById("history-note");
   await h.importChats(file);
   assert.equal(saved.chats, chats);
@@ -1054,7 +1054,7 @@ test("import reports a failed write and counts only new chats that survive pruni
   assert.match(note.textContent, /could not import.*no chats changed/i);
   fail = false;
   await h.importChats(file);
-  assert.equal(chatsOf(saved).length, 200);
+  assert.equal(chatsOf(saved).length, 1000);
   assert.equal(chatsOf(saved).filter(c => c.id === "recent").length, 1);
   assert.equal(chatsOf(saved).some(c => c.id === "too old"), false);
   assert.equal(note.textContent, "Imported 1 of 3 chats.");

@@ -2,6 +2,7 @@ import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { readFile, stat } from "node:fs/promises";
 import { createServer, request, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import type { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { BROWSER_TOOLS, DOC_TOOLS, browserToolsForMode, type AgentMode, type BrowserToolName, type ExternalToolName, type HelperToPanel } from "../../shared/protocol.js";
@@ -163,6 +164,10 @@ export class BrowserBridge {
   private attached = new Map<string, Set<number>>(); // sessionId -> tabs the agent may read
   private grants = new Map<string, Map<string, number>>(); // sessionId -> action tool -> Allows the user gave and the agent has not used yet
   private loops = new LoopGuard();
+  private asking = new Map<string, Promise<void>>(); // session and action -> the Allow card on screen for it
+  // Shows an Allow card and says what the user answered; the helper sets it.
+  askToAct?: (sessionId: string, tool: string, args: Record<string, unknown>) => Promise<boolean>;
+  askWaitMs = 45_000; // agents give up on a tool call after about a minute
   mode: AgentMode = "guide"; // the user's setting (Options); the helper sets it from the panel's settings message
   private server = createServer((req, response) => {
     if (req.url === "/external/call") {
@@ -254,6 +259,25 @@ export class BrowserBridge {
       if (n > 0) { tools!.set(key, n - 1); return true; }
     }
     return false;
+  }
+
+  // An agent that approves its own tools (Claude's auto mode) calls an action no card was shown for: ask now, before anything happens.
+  private async approved(sessionId: string, tool: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<void> {
+    if (this.useGrant(sessionId, tool, args)) return;
+    if (this.askToAct) {
+      const key = `${sessionId}|${grantKey(tool, args)}`;
+      let card = this.asking.get(key);
+      if (!card) {
+        card = this.askToAct(sessionId, tool, args).then(ok => { if (ok) this.grant(sessionId, tool, args); }).finally(() => this.asking.delete(key));
+        this.asking.set(key, card);
+      }
+      // The card stays: an Allow pressed after this wait counts for the same call made again in this turn.
+      if (await Promise.race([card, delay(this.askWaitMs, "waiting", { signal, ref: false })]) === "waiting") {
+        throw new Error(`The Allow card for this action is still on the user's screen, unanswered, and nothing was done. Call ${tool} again with the same arguments to keep waiting. After three tries, stop and tell the user it is waiting for them.`);
+      }
+      if (this.mode === "act" && this.useGrant(sessionId, tool, args)) return;
+    }
+    throw new Error("The user has not approved this action. Each click, entry and page load needs their Allow; ask in words what you want to do, then wait for their answer.");
   }
 
   // What an action would do, for its Allow card; undefined when the extension cannot say. Gated like the action itself.
@@ -587,13 +611,11 @@ export class BrowserBridge {
   private async guarded(sessionId: string, tool: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<unknown> {
     const allowed = this.attached.get(sessionId) ?? new Set<number>();
     const asked = args;
-    // Dry run never changes a page and needs no Allow; act needs an Allow card answered for each mutating call (see Helper.permission).
-    const gate = () => {
+    // Dry run never changes a page and needs no Allow; act needs an Allow card answered for each mutating call (see Helper.permission and approved()).
+    const gate = async () => {
       if (browserSpec(tool)?.phase !== 2) return;
       if (this.mode === "dryrun") args = { ...args, dryRun: true };
-      else if (browserSpec(tool)?.mutating && !this.useGrant(sessionId, tool, asked)) {
-        throw new Error("The user has not approved this action. Each click, entry and page load needs their Allow; ask in words what you want to do, then wait for their answer.");
-      }
+      else if (browserSpec(tool)?.mutating) await this.approved(sessionId, tool, asked, signal);
     };
     const run = () => DOC_TOOLS.some(t => t.name === tool) ? this.handleDocTool(sessionId, tool, args, signal) : this.callBrowserTool(sessionId, tool, args, signal);
     if (tool === "list_tabs") {
@@ -603,7 +625,7 @@ export class BrowserBridge {
     const readsTab = typeof args.docId !== "string" && "tabId" in (allTools.find(t => t.name === tool)?.inputSchema.properties ?? {});
     const opensNewTab = (tool === "navigate" || (tool === "describe_action" && args.tool === "navigate")) && args.tabId === undefined;
     if (!readsTab || opensNewTab) {
-      gate();
+      await gate();
       const result = await run();
       // A tab the agent opened is attached to the chat, so it can read and act in it from now on.
       const opened = tool === "navigate" && (result as { tabId?: unknown } | null)?.tabId;
@@ -621,7 +643,7 @@ export class BrowserBridge {
     if (typeof tabId !== "number" || !allowed.has(tabId)) {
       throw new Error(`${args.tabId === undefined ? "The active tab is" : `Tab ${tabId} is`} not attached to this chat, so it cannot be read. Ask the user to attach it by typing @ in the message box and choosing the tab, then try again.`);
     }
-    gate();
+    await gate();
     args = { ...args, tabId };
     return run();
   }

@@ -62,7 +62,7 @@ When the question asks for a comparison and at least two sources are shared, the
 | --- | --- | --- |
 | The only PDF | `[p. 12]` | That page |
 | One of several PDFs | `[p. 12 \| d-<12 characters>]` | That page of that PDF ([helper.ts:1070-1100](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/helper.ts#L1070-L1100)) |
-| Web page | `[w-<tab id>: exact words]` | The page |
+| Web page | `[w-<tab id>: exact words]`, shown as the page's title | The page |
 
 The panel links a citation only to a source the helper named, never to an address from the model ([panel.js:1516-1529](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/extension/panel.js#L1516-L1529)) ([markdown.js:59-65](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/extension/markdown.js#L59-L65)).
 

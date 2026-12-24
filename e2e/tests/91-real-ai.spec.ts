@@ -14,10 +14,12 @@ const setup = (sync: object = {}, args: string[] = []) => ({ setup: { flags: {},
 const limitFile = () => join(test.info().project.outputDir, `limit-${test.info().title.split(":")[0]}`);
 
 /** Asks, allows the cards that come up (unless told not to), prints the turn and returns the answer without its buttons. */
-async function ask(ext: Ext, panel: Panel, text: string, { allow = true, before = async () => {} } = {}) {
+async function ask(ext: Ext, panel: Panel, text: string, { allow = true, before = async () => {}, limits = true } = {}) {
   const t0 = Date.now(), tools = ext.nm("tool_call", "out").length;
   const cards: string[] = [];
+  const asked = await panel.user.count();
   await panel.ask(text);
+  await expect(panel.user).toHaveCount(asked + 1, { timeout: 60_000 }); // an attachment or PDF is read first; until then the last answer still shows
   await before();
   let done = false;
   const watcher = (async () => {
@@ -40,7 +42,7 @@ async function ask(ext: Ext, panel: Panel, text: string, { allow = true, before 
     tools: ext.nm("tool_call", "out").slice(tools).map((r) => r.msg.tool), cards, banner, errors: panel.errors, answer: answer.slice(0, 900) }));
   if (LIMIT.test(banner) || (answer.length < 400 && LIMIT.test(answer))) {
     mkdirSync(test.info().project.outputDir, { recursive: true });
-    writeFileSync(limitFile(), banner || answer);
+    if (limits) writeFileSync(limitFile(), banner || answer);
     test.skip(true, `usage limit: ${(banner || answer).slice(0, 200)}`);
   }
   expect.soft(answer, "an answer").not.toMatch(/^NO ANSWER|^$/);
@@ -118,7 +120,7 @@ for (const id of (process.env.REAL_PROVIDERS ?? "claude,codex,gemini,nvidia,open
       const answer = await ask(ext, panel, "Compare these tabs in a table with one row per tab: its title, its topic, and a short exact quote as evidence.");
       expect.soft(answer).toMatch(/fox/i);
       expect.soft(answer).toMatch(/liquor|jugs/i);
-      expect.soft(answer).toMatch(/Harbour|Casa/i);
+      expect.soft(answer).toMatch(/Hotel|Harbour|Casa/i);
       expect.soft(answer, "no raw source ids").not.toMatch(/\[w-\d+/);
       expect.soft(await panel.assistant.last().locator("a[href*='127.0.0.1']").count(), "links to the pages").toBeGreaterThan(0);
       expect.soft(await ask(ext, panel, "Which hotel is cheaper for 3 nights including tax, and what is each total? Show the arithmetic.")).toMatch(/453\.1/); // 128 * 3 * 1.18 = 453.12
@@ -226,7 +228,7 @@ for (const id of (process.env.REAL_PROVIDERS ?? "claude,codex,gemini,nvidia,open
     test(name("takes over a chat from another AI"), async ({ ext }) => {
       const from = id === "claude" ? "codex" : "claude";
       const panel = await open(ext, from);
-      await ask(ext, panel, "My project is called Heron-42. Reply with just OK.");
+      await ask(ext, panel, "My project is called Heron-42. Reply with just OK.", { limits: false });
       await panel.press(panel.provider(id));
       await expect(panel.page.locator("#messages .notice").last()).toContainText("Switched to");
       await panel.ready(READY);

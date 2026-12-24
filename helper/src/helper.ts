@@ -360,6 +360,7 @@ export class Helper {
       const { BrowserBridge } = await import("./browser-mcp.js");
       this.lifetime.signal.throwIfAborted();
       const bridge = this.bridge = new BrowserBridge(this.send, id => this.sessions.has(id));
+      bridge.askToAct = (id, tool, args) => this.askToAct(id, tool, args);
       bridge.mode = this.agentMode;
       try {
         await bridge.start();
@@ -956,7 +957,7 @@ export class Helper {
         if (!a || typeof a !== "object" || typeof a.uploadId !== "string") return a;
         const bytes = this.takeUpload(a.uploadId, String(a.name));
         if (typeof a.mimeType === "string" && a.mimeType.toLowerCase() === "application/pdf") return { kind: "file", name: a.name, mimeType: a.mimeType, bytes };
-        if (!a.asText) return { kind: "file", name: a.name, mimeType: a.mimeType, data: bytes.toString("base64") };
+        if (!a.asText) return { kind: a.kind === "image" ? "image" : "file", name: a.name, mimeType: a.mimeType, data: bytes.toString("base64") };
         const text = bytes.toString("utf8");
         return { kind: "file", name: a.name, mimeType: a.mimeType, text: text.length > budget ? `${safeSlice(text, budget)}\n[Truncated: the first ${budget} of ${text.length} characters of ${a.name}.]` : text };
       }) : msg.attachments;
@@ -1383,6 +1384,8 @@ export class Helper {
       session.busy = false; session.turnAbort = undefined; session.promptStarted = undefined;
       if (session.turnTrace === turnTrace) session.turnTrace = undefined;
       this.cancelPending(msg.sessionId);
+      // Its adapter stopped during this turn, when dead() above stayed silent. The panel reopens the chat on these words.
+      if (!this.closing && !session.closing && this.sessions.get(msg.sessionId) !== session) this.send({ type: "error", sessionId: msg.sessionId, message: `${PROVIDER_LABELS[session.adapter.provider]} disconnected; start a new session.` });
       if (session.closing) { this.sessions.delete(msg.sessionId); await rm(session.cwd, { recursive: true, force: true }).catch(() => {}); }
     }
   }
@@ -1465,16 +1468,27 @@ export class Helper {
         granted = args;
       } else card = { title: `Allow the AI to ${action} on a page?`, detail: "This adapter did not say what it wants to act on, so it cannot be shown. Treat it as an action that can't be undone.", risk: "irreversible" };
     }
+    const allow = await this.showCard(sessionId, card);
+    const option = params.options.find(o => o.kind === "allow_once") ?? params.options.find(o => o.kind === "allow_always");
+    if (allow && option && action) this.bridge?.grant(sessionId, action, granted);
+    return { outcome: allow && option ? { outcome: "selected", optionId: option.optionId } : { outcome: "cancelled" } };
+  }
+
+  private showCard(sessionId: string, card: { title: string; detail?: string; risk?: "low" | "irreversible" }): Promise<boolean> {
     const requestId = randomUUID();
     return new Promise(resolve => {
-      this.permissions.set(requestId, { sessionId, finish: allow => {
-        this.permissions.delete(requestId);
-        const option = params.options.find(o => o.kind === "allow_once") ?? params.options.find(o => o.kind === "allow_always");
-        if (allow && option && action) this.bridge?.grant(sessionId, action, granted);
-        resolve({ outcome: allow && option ? { outcome: "selected", optionId: option.optionId } : { outcome: "cancelled" } });
-      } });
+      this.permissions.set(requestId, { sessionId, finish: allow => { this.permissions.delete(requestId); resolve(allow); } });
       this.send({ type: "permission_request", sessionId, requestId, ...card });
     });
+  }
+
+  // The bridge asks here when the agent acts without having asked (Claude's auto mode).
+  private async askToAct(sessionId: string, tool: string, args: Record<string, unknown>): Promise<boolean> {
+    const info = await this.bridge!.describeAction(sessionId, tool, args);
+    if (info.refusal) throw new Error(info.refusal);
+    const session = this.sessions.get(sessionId);
+    if (!session || session.cancelled) return false;
+    return this.showCard(sessionId, { title: info.summary, risk: info.risk, ...(info.reason ? { detail: info.reason } : {}) });
   }
 
   // ended: the session is gone (not just a turn), so the bridge also forgets which documents it announced.

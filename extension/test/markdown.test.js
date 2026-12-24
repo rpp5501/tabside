@@ -242,13 +242,13 @@ test("web citations render compact accessible anchors with hyphen-escaped text f
   assert.equal(links[0].dataset.status, undefined);
   assert.equal(links[0].target, "_blank");
   assert.equal(links[0].rel, "noopener noreferrer");
-  assert.equal(links[0].textContent, "[w-42]");
+  assert.equal(links[0].textContent, "[Acme Docs]");
   assert.equal(links[0].attributes.get("title"), 'Acme Docs: "SAML 2.0-ready, $10 & 50%"');
   assert.equal(links[0].attributes.get("aria-label"), 'Source Acme Docs: "SAML 2.0-ready, $10 & 50%"');
   assert.equal(links[1].href, "http://beta.example/docs#:~:text=beta%2Donly");
   assert.equal(links[1].dataset.source, "w-7");
   assert.equal(links[1].dataset.status, "partial");
-  assert.equal(links[1].textContent, "[w-7]");
+  assert.equal(links[1].textContent, "[Beta Docs]");
   assert.equal(links[1].attributes.get("title"), 'Beta Docs (partial): "beta-only"');
   assert.equal(links[1].attributes.get("aria-label"), 'Source Beta Docs (partial): "beta-only"');
 });
@@ -329,7 +329,7 @@ test("web citations preserve PDFs, ordinary markdown, code, streaming, and do no
   assert.equal(noWeb.querySelectorAll(".web-citation").length, 0);
   assert.equal(serialize(noWeb).includes(":~:text="), false);
   assert.ok(serialize(noWeb).includes("href=https://unrelated.example/"));
-  assert.ok(serialize(noWeb).includes("[w-42: secret-phrase]"));
+  assert.ok(serialize(noWeb).includes("See secret-phrase and"));
 
   const codeRoot = document.createElement("div");
   codeRoot.append(renderMarkdown("Inline `[w-42: code-phrase]`.\n\n```\n[w-42: fence-phrase]\n```", {

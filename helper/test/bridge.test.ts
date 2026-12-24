@@ -110,6 +110,28 @@ test("act mode needs an Allow for each mutating call; dry run needs none and nev
   assert.equal(calls.length, 1); assert.equal(calls[0].dryRun, true);
 });
 
+test("an action nobody asked about waits for its card, and a late Allow counts for the same call made again", async t => {
+  const alive = setInterval(() => {}, 1_000); t.after(() => clearInterval(alive)); // the wait does not keep a process up by itself
+  let acted = 0, cards = 0, answer!: (ok: boolean) => void;
+  const bridge: BrowserBridge = new BrowserBridge(msg => { if (msg.type === "tool_call") { acted++; queueMicrotask(() => bridge.result(msg.callId, true, { ok: 1 })); } }, () => true);
+  const click = () => (bridge as any).call("s", "click", { ref: "3", tabId: 7 });
+  bridge.attachTabs("s", [7]);
+  bridge.mode = "act"; bridge.askWaitMs = 20;
+  bridge.askToAct = () => { cards++; return new Promise(resolve => { answer = resolve; }); };
+  await assert.rejects(click(), /still on the user's screen/);
+  await assert.rejects(click(), /still on the user's screen/);
+  assert.deepEqual([cards, acted], [1, 0]); // the same card, not a second one
+  answer(true);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(await click(), { ok: 1 });
+  bridge.askWaitMs = 5_000;
+  const denied = click(); await new Promise(resolve => setImmediate(resolve)); answer(false);
+  await assert.rejects(denied, /not approved/);
+  const switched = click(); await new Promise(resolve => setImmediate(resolve)); bridge.mode = "guide"; answer(true);
+  await assert.rejects(switched, /not approved/); // Act was turned off while the card waited
+  assert.equal(acted, 1);
+});
+
 test("a tab the agent opens is attached to the chat", async () => {
   const bridge: BrowserBridge = new BrowserBridge(msg => { if (msg.type === "tool_call") queueMicrotask(() => bridge.result(msg.callId, true, msg.tool === "navigate" ? { tabId: 41 } : { text: "ok" })); }, () => true);
   const call = (tool: string, args: object) => (bridge as any).call("s", tool, args);

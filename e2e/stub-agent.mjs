@@ -94,6 +94,23 @@ async function prompt(sessionId, blocks) {
   let m;
   if (body.includes("#die")) process.exit(3);
   if (body.includes("[Watch check]")) { text(sessionId, /Grade: \d+/.test(body) ? "MET: the grade is posted" : "NOT MET"); return "end_turn"; } // watch-tab: met once the page shows a numeric grade
+  // #bulk:<kind>:<KB>: one very large answer, 2 KB at a time, about 400 KB/s. #steps:<n>: a turn with that many tool steps.
+  if ((m = /#bulk:(\w+):(\d+)/.exec(body))) {
+    const piece = { prose: "Some **bold** words with `code` and $x_1^2$ in an ordinary paragraph that wraps.\n\n", paragraph: "one endless paragraph without a break ", code: "const value = compute(1, 2); // a line\n", table: "| cell | another cell | $x^2$ |\n", list: "- item with **bold**\n" }[m[1]];
+    const head = { code: "```js\n", table: "| A | B | C |\n|---|---|---|\n" }[m[1]] ?? "", size = m[2] * 1024;
+    const full = head + piece.repeat(Math.ceil(size / piece.length)) + (m[1] === "code" ? "```\n" : "\n") + "\nEND-OF-BULK";
+    return (await stream(sessionId, chunked(full, 2048), 5)) ? "end_turn" : "cancelled";
+  }
+  if ((m = /#steps:(\d+)/.exec(body))) {
+    for (let i = 1; i <= m[1]; i++) {
+      update(sessionId, { sessionUpdate: "tool_call", toolCallId: `step-${i}`, title: `Step ${i}`, status: "in_progress", kind: "read" });
+      update(sessionId, { sessionUpdate: "tool_call_update", toolCallId: `step-${i}`, status: "completed" });
+      text(sessionId, `Step ${i} is done. `);
+      if (i % 10 === 0) await sleep(5);
+    }
+    text(sessionId, "END-OF-STEPS");
+    return "end_turn";
+  }
   if (body.includes("#slow")) {
     update(sessionId, { sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "pondering" } });
     return (await stream(sessionId, Array.from({ length: 50 }, (_, i) => `tick${i} `), 100)) ? "end_turn" : "cancelled";

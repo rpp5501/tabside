@@ -151,10 +151,24 @@ test.describe("act mode", () => {
     expect(await page.evaluate(() => (window as any).decoyClicks ?? 0)).toBe(0);
   });
 
-  test("a call without an Allow is refused", async ({ ext }) => {
+  test("an AI that acts without asking (Claude's auto mode) gets the Allow card from the helper", async ({ ext }) => {
     const { page, panel, ref } = await setUp(ext);
-    expect((await panel.askTimed(`#mcp:click:{"ref":"${ref("Next")}"}`)).text).toContain("The user has not approved this action");
+    const unasked = async (name: string, decision: string) => {
+      await panel.ask(`#mcp:click:{"ref":"${ref(name)}"}`);
+      const button = panel.page.locator(".perm button:not([disabled])", { hasText: decision });
+      await expect(button).toHaveCount(1);
+      expect((await counts(page))[0]).toBe("0"); // nothing happens before the answer
+      await panel.press(button);
+      return panel.answer();
+    };
+    expect(await unasked("Next", "Deny")).toContain("The user has not approved this action");
     expect((await counts(page))[0]).toBe("0");
+    expect(await unasked("Next", "Allow")).toContain("mcp-result:");
+    expect((await counts(page))[0]).toBe("1");
+    // Something the panel refuses whatever the user says gets no card.
+    const asked = ext.nm("permission_request").length;
+    expect((await panel.askTimed(`#mcp:type:{"ref":"${ref("Password")}","text":"hunter2"}`)).text).toContain("never types into those");
+    expect(ext.nm("permission_request").length).toBe(asked);
   });
 
   test("password fields are refused, and no card is shown", async ({ ext }) => {

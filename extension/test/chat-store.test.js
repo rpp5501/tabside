@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { addChats, chatIds, patchChat, putChat, readChat, readChats, removeChat } from "../chat-store.js";
+import { MAX_CHATS, addChats, chatIds, patchChat, putChat, readChat, readChats, removeChat } from "../chat-store.js";
 
 const DAY = 24 * 60 * 60_000;
 const chat = (id, updatedAt) => ({ id, updatedAt, messages: [{ role: "user", text: id }] });
@@ -151,17 +151,17 @@ test("rename changes one chat; a missing one is not created", async () => {
 
 test("added chats skip saved ids and report only the ones kept", async () => {
   const s = store({});
-  await add(s, chat("a", 500));
-  const many = Array.from({ length: 201 }, (_, i) => chat(`n${i}`, i + 1));
-  const kept = await add(s, chat("a", 999), ...many);
-  assert.equal(kept.length, 199);
+  await add(s, chat("a", 5000));
+  const many = Array.from({ length: MAX_CHATS + 1 }, (_, i) => chat(`n${i}`, i + 1));
+  const kept = await add(s, chat("a", 9999), ...many);
+  assert.equal(kept.length, MAX_CHATS - 1);
   assert.ok(!kept.includes("a") && !kept.includes("n1") && kept.includes("n2"));
-  assert.equal(s.data["savedChat:a"].updatedAt, 500);
-  assert.equal(records(s).length, 200);
+  assert.equal(s.data["savedChat:a"].updatedAt, 5000);
+  assert.equal(records(s).length, MAX_CHATS);
 });
 
-test("pruning removes the records of old chats over 8 MB, never the newest", async () => {
-  const big = (id, t) => ({ id, updatedAt: t, messages: [{ role: "user", text: "x".repeat(3 * 1024 * 1024) }] });
+test("pruning removes the records of old chats over 32 MB, never the newest", async () => {
+  const big = (id, t) => ({ id, updatedAt: t, messages: [{ role: "user", text: "x".repeat(12 * 1024 * 1024) }] });
   const s = store({});
   for (const [i, id] of ["a", "b", "c"].entries()) await putChat(big(id, i + 1), s, null);
   assert.deepEqual([ids(s), records(s)], [["c", "b"], ["b", "c"]]);
@@ -193,14 +193,14 @@ test("a chat deleted in one window is not saved back by another, but a pruned on
 });
 
 test("scheduled answers make room for each other and never push out the user's own chats", async () => {
-  const mine = Array.from({ length: 150 }, (_, i) => chat(`mine${i}`, i + 1));
-  const replied = { ...chat("replied", 500), scheduled: true, messages: Array(4).fill({ role: "user", text: "x" }) };
+  const mine = Array.from({ length: MAX_CHATS - 50 }, (_, i) => chat(`mine${i}`, i + 1));
+  const replied = { ...chat("replied", 5000), scheduled: true, messages: Array(4).fill({ role: "user", text: "x" }) };
   const s = store({ chats: [...mine, replied] });
-  for (let i = 1; i <= 120; i++) await add(s, { ...chat(`run${i}`, 1000 + i), scheduled: true });
+  for (let i = 1; i <= 120; i++) await add(s, { ...chat(`run${i}`, 10000 + i), scheduled: true });
   const kept = ids(s);
-  assert.equal(kept.length, 200);
-  assert.equal(records(s).length, 200);
-  assert.equal(kept.filter((id) => id.startsWith("mine")).length, 150);
+  assert.equal(kept.length, MAX_CHATS);
+  assert.equal(records(s).length, MAX_CHATS);
+  assert.equal(kept.filter((id) => id.startsWith("mine")).length, MAX_CHATS - 50);
   assert.ok(kept.includes("replied"));
   assert.deepEqual([kept[0], kept.includes("run71"), kept.includes("run72")], ["run120", false, true]);
 });

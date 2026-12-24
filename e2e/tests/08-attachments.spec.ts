@@ -129,6 +129,23 @@ test("limits: more than 10 files and files over 100 MB are refused with a messag
   await expect(panel.banner).toContainText("Maximum 10 attachments");
 });
 
+test("ten 8 MB files, and images behind them, fit through the native-message cap together", async ({ ext }) => {
+  test.setTimeout(120_000);
+  const panel = await ext.openPanel();
+  await panel.ready();
+  await panel.page.locator("#file-input").setInputFiles(Array.from({ length: 9 }, (_, i) => bigFile(`f${i}.txt`, 8_000_000, 97, Buffer.from(`FILE-${i}-START `))));
+  await expect(panel.page.locator("#attachment-chips .att-chip")).toHaveCount(9);
+  await panel.page.locator("#file-input").setInputFiles({ name: "dot.png", mimeType: "image/png", buffer: Buffer.concat([PNG, Buffer.alloc(5_000_000)]) });
+  await expect(panel.page.locator("#attachment-chips .att-chip")).toHaveCount(10);
+  await panel.input.fill("read them");
+  await panel.input.press("Enter");
+  await panel.answer(90_000);
+  const blocks = ext.prompts().at(-1)!.blocks, sent = JSON.stringify(blocks);
+  for (let i = 0; i < 9; i++) expect(sent).toContain(`FILE-${i}-START`);
+  expect(blocks.filter((b: any) => b.type === "image")).toHaveLength(1);
+  expect(panel.errors).toEqual([]);
+});
+
 test.describe("provider without image input", () => {
   test.use({ setup: { flags: { claude: "no-image" }, config: {}, sync: {}, noHost: false, args: [] } });
   test("images are refused up front and the attach button says why", async ({ ext }) => {

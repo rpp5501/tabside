@@ -35,6 +35,7 @@ An adapter gets a short list of operating system variables. The two API provider
 
 - A new session gets an empty temporary folder as its working directory ([helper.ts:694-706](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/helper.ts#L694-L706)).
 - Reopening a chat uses the adapter's `session/resume`, or `session/load` where resume is missing ([helper.ts:785-787](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/helper.ts#L785-L787)).
+- When the helper or an AI program stops, the panel starts it again, reopens the chat and says so (`reconnectChat` in `extension/panel.js`). An answer that was being written keeps what had arrived.
 - When a stopped adapter starts again, a chat that never got a message gets a new agent session instead of a resume. So does one whose first turn never finished, if the agent cannot find it ([helper.ts:631-681](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/helper.ts#L631-L681)).
 - What a chat has already sent is recorded only when a turn ends normally. After Stop or an error, the next question sends the pages again ([helper.ts:1336-1344](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/helper.ts#L1336-L1344)).
 - If an API provider's saved chat is missing or damaged when it is reopened, the panel sends its own saved messages, as text, to a new session ([helper.ts:795-798](https://github.com/rpp5501/ai-side-panel/blob/9a3d2f0fc7b0152b8de0fd6c3b96a850a1c7ea03/helper/src/helper.ts#L795-L798)) ([panel.js:2395-2411](https://github.com/rpp5501/ai-side-panel/blob/9a3d2f0fc7b0152b8de0fd6c3b96a850a1c7ea03/extension/panel.js#L2395-L2411)). If that happens to a chat that is open, after its adapter stopped, the user is told, and the model is told once ([helper.ts:598-611](https://github.com/rpp5501/ai-side-panel/blob/9a3d2f0fc7b0152b8de0fd6c3b96a850a1c7ea03/helper/src/helper.ts#L598-L611)) ([openai-acp.ts:243-267](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/openai-acp.ts#L243-L267)).
@@ -57,6 +58,8 @@ The helper answers the adapter's permission requests in this order ([helper.ts:1
 2. Reading tools are allowed without asking, unless the user turned that off.
 3. Dry run actions are allowed, because they change nothing. Scrolling is allowed in Act mode.
 4. Other actions in Act mode show an Allow card.
+
+Some AIs do not ask before an action, such as Claude in its `auto` mode, which is the default. The helper then shows the same card itself when the action arrives, and nothing happens on the page until the user answers (`approved` in `helper/src/browser-mcp.ts`).
 
 A tool is recognised only by the name the adapter supplies, never by the model's own arguments ([helper.ts:156-166](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/helper.ts#L156-L166)).
 

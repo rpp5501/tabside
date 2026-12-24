@@ -188,6 +188,7 @@ body.controls-collapsed :is(#providers, .settings-bar) { display: none !importan
 }
 .empty { color: var(--muted); text-align: center; margin: auto; padding: 16px; }
 .msg { max-width: 100%; overflow-wrap: anywhere; }
+.msg.assistant:not(:nth-last-child(-n + 20)) { content-visibility: auto; contain-intrinsic-size: auto 200px; } /* a very long chat: lay out only what is near the view */
 .msg.user {
   align-self: flex-end;
   background: var(--user);
