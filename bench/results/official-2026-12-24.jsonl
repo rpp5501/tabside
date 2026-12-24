@@ -1,0 +1,63 @@
+{"product": "ai-side-panel", "ai": "claude", "model": "sonnet/medium", "task": "long-page", "pass": true, "ms": 1724, "allowCards": 0}
+{"product": "ai-side-panel", "ai": "claude", "model": "sonnet/medium", "task": "pdf-table", "pass": true, "ms": 10787, "allowCards": 0}
+{"product": "ai-side-panel", "ai": "claude", "model": "sonnet/medium", "task": "two-tabs", "pass": true, "ms": 3934, "allowCards": 0}
+{"product": "ai-side-panel", "ai": "claude", "model": "sonnet/medium", "task": "book-cover", "pass": true, "ms": 7227, "allowCards": 0}
+{"product": "ai-side-panel", "ai": "claude", "model": "sonnet/medium", "task": "filter-pages", "pass": true, "ms": 19390, "allowCards": 1}
+{"product": "ai-side-panel", "ai": "claude", "model": "sonnet/medium", "task": "cheapest", "pass": true, "ms": 11830, "allowCards": 2}
+{"product": "ai-side-panel", "ai": "claude", "model": "sonnet/medium", "task": "endless-scroll", "pass": true, "ms": 20954, "allowCards": 0}
+{"product": "ai-side-panel", "ai": "claude", "model": "sonnet/medium", "task": "find-release", "pass": true, "ms": 6201, "allowCards": 1}
+{"product": "ai-side-panel", "ai": "claude", "model": "sonnet/medium", "task": "fill-form", "pass": true, "ms": 20729, "allowCards": 9}
+{"product": "ai-side-panel", "ai": "claude", "model": "sonnet/medium", "task": "fill-cart", "pass": true, "ms": 28310, "allowCards": 6}
+{"product": "ai-side-panel", "ai": "gemini", "model": "gemini-helium/high", "task": "long-page", "pass": true, "ms": 32247, "allowCards": 0}
+{"product": "ai-side-panel", "ai": "gemini", "model": "gemini-helium/high", "task": "pdf-table", "pass": true, "ms": 13118, "allowCards": 0}
+{"product": "ai-side-panel", "ai": "gemini", "model": "gemini-helium/high", "task": "two-tabs", "pass": true, "ms": 12435, "allowCards": 0}
+{"product": "ai-side-panel", "ai": "gemini", "model": "gemini-helium/high", "task": "book-cover", "pass": true, "ms": 10787, "allowCards": 0}
+{"product": "ai-side-panel", "ai": "gemini", "model": "gemini-helium/high", "task": "filter-pages", "pass": true, "ms": 104278, "allowCards": 1}
+{"product": "ai-side-panel", "ai": "gemini", "model": "gemini-helium/high", "task": "cheapest", "pass": true, "ms": 31675, "allowCards": 2}
+{"product": "ai-side-panel", "ai": "gemini", "model": "gemini-helium/high", "task": "endless-scroll", "pass": true, "ms": 74085, "allowCards": 0}
+{"product": "ai-side-panel", "ai": "gemini", "model": "gemini-helium/high", "task": "find-release", "pass": true, "ms": 28610, "allowCards": 2}
+{"product": "ai-side-panel", "ai": "gemini", "model": "gemini-helium/high", "task": "fill-form", "pass": true, "ms": 79894, "allowCards": 9}
+{"product": "ai-side-panel", "ai": "gemini", "model": "gemini-helium/high", "task": "fill-cart", "pass": true, "ms": 64143, "allowCards": 6}
+{"product": "ai-side-panel", "ai": "gemini", "model": "gemini-helium/high", "task": "filter-pages", "pass": true, "ms": 93413, "allowCards": 1, "note": "rerun on the final code"}
+{"product": "ai-side-panel", "ai": "gemini", "model": "gemini-helium/high", "task": "fill-form", "pass": true, "ms": 60552, "allowCards": 9, "note": "rerun on the final code"}
+{"product": "ai-side-panel", "ai": "gemini", "model": "gemini-helium/high", "task": "fill-cart", "pass": true, "ms": 56785, "allowCards": 6, "note": "rerun on the final code"}
+{"product": "ai-side-panel", "ai": "chatgpt", "model": "gpt-6.3-astra/ultra/fast", "task": "long-page", "pass": true, "ms": 5373, "allowCards": 0}
+{"product": "ai-side-panel", "ai": "chatgpt", "model": "gpt-6.3-astra/ultra/fast", "task": "pdf-table", "pass": true, "ms": 10647, "allowCards": 0}
+{"product": "ai-side-panel", "ai": "chatgpt", "model": "gpt-6.3-astra/ultra/fast", "task": "two-tabs", "pass": true, "ms": 9850, "allowCards": 0}
+{"product": "ai-side-panel", "ai": "chatgpt", "model": "gpt-6.3-astra/ultra/fast", "task": "book-cover", "pass": true, "ms": 8871, "allowCards": 0}
+{"product": "ai-side-panel", "ai": "chatgpt", "model": "gpt-6.3-astra/ultra/fast", "task": "filter-pages", "pass": true, "ms": 41781, "allowCards": 1}
+{"product": "ai-side-panel", "ai": "chatgpt", "model": "gpt-6.3-astra/ultra/fast", "task": "cheapest", "pass": true, "ms": 22511, "allowCards": 2}
+{"product": "ai-side-panel", "ai": "chatgpt", "model": "gpt-6.3-astra/ultra/fast", "task": "endless-scroll", "pass": true, "ms": 40142, "allowCards": 0}
+{"product": "ai-side-panel", "ai": "chatgpt", "model": "gpt-6.3-astra/ultra/fast", "task": "find-release", "pass": true, "ms": 25954, "allowCards": 2}
+{"product": "ai-side-panel", "ai": "chatgpt", "model": "gpt-6.3-astra/ultra/fast", "task": "fill-form", "pass": true, "ms": 38500, "allowCards": 9}
+{"product": "ai-side-panel", "ai": "chatgpt", "model": "gpt-6.3-astra/ultra/fast", "task": "fill-cart", "pass": true, "ms": 45963, "allowCards": 6}
+{"product": "ai-side-panel", "ai": "chatgpt", "model": "gpt-6.2-sol/high", "task": "find-release", "pass": true, "ms": 13084, "allowCards": 0, "note": "rerun on the model the extension used"}
+{"product": "ai-side-panel", "ai": "chatgpt", "model": "gpt-6.2-sol/high", "task": "fill-form", "pass": true, "ms": 49648, "allowCards": 9, "note": "rerun on the model the extension used"}
+{"product": "ai-side-panel", "ai": "chatgpt", "model": "gpt-6.2-sol/high", "task": "fill-cart", "pass": true, "ms": 46753, "allowCards": 6, "note": "rerun on the model the extension used"}
+{"product": "claude-in-chrome", "ai": "claude", "model": "claude-sonnet-5-6", "task": "long-page", "pass": true, "ms": 10836}
+{"product": "claude-in-chrome", "ai": "claude", "model": "claude-sonnet-5-6", "task": "pdf-table", "pass": true, "ms": 15966}
+{"product": "claude-in-chrome", "ai": "claude", "model": "claude-sonnet-5-6", "task": "two-tabs", "pass": true, "ms": 14817}
+{"product": "claude-in-chrome", "ai": "claude", "model": "claude-sonnet-5-6", "task": "book-cover", "pass": true, "ms": 14176}
+{"product": "claude-in-chrome", "ai": "claude", "model": "claude-sonnet-5-6", "task": "filter-pages", "pass": true, "ms": 13703}
+{"product": "claude-in-chrome", "ai": "claude", "model": "claude-sonnet-5-6", "task": "cheapest", "pass": true, "ms": 36414}
+{"product": "claude-in-chrome", "ai": "claude", "model": "claude-sonnet-5-6", "task": "endless-scroll", "pass": true, "ms": 29476}
+{"product": "claude-in-chrome", "ai": "claude", "model": "claude-sonnet-5-6", "task": "find-release", "pass": true, "ms": 26159}
+{"product": "claude-in-chrome", "ai": "claude", "model": "claude-sonnet-5-6", "task": "fill-form", "pass": true, "ms": 27096}
+{"product": "claude-in-chrome", "ai": "claude", "model": "claude-sonnet-5-6", "task": "fill-cart", "pass": true, "ms": 62306}
+{"product": "chatgpt-extension", "ai": "chatgpt", "model": "gpt-6.3-astra/ultra/fast", "task": "long-page", "pass": true, "ms": 204000, "note": "rounded to the second"}
+{"product": "chatgpt-extension", "ai": "chatgpt", "model": "gpt-6.3-astra/ultra/fast", "task": "pdf-table", "pass": true, "ms": 315000, "note": "rounded to the second"}
+{"product": "chatgpt-extension", "ai": "chatgpt", "model": "gpt-6.3-astra/ultra/fast", "task": "two-tabs", "pass": true, "ms": 100000, "note": "rounded to the second"}
+{"product": "chatgpt-extension", "ai": "chatgpt", "model": "gpt-6.3-astra/ultra/fast", "task": "book-cover", "pass": true, "ms": 189000, "note": "rounded to the second"}
+{"product": "chatgpt-extension", "ai": "chatgpt", "model": "gpt-6.3-astra/ultra/fast", "task": "filter-pages", "pass": true, "ms": 192000, "note": "rounded to the second"}
+{"product": "chatgpt-extension", "ai": "chatgpt", "model": "gpt-6.3-astra/ultra/fast", "task": "cheapest", "pass": true, "ms": 191000, "note": "rounded to the second"}
+{"product": "chatgpt-extension", "ai": "chatgpt", "model": "gpt-6.3-astra/ultra/fast", "task": "endless-scroll", "pass": true, "ms": 244000, "note": "rounded to the second"}
+{"product": "chatgpt-extension", "ai": "chatgpt", "model": "gpt-6.2-sol/high", "task": "find-release", "pass": true, "ms": 186635}
+{"product": "chatgpt-extension", "ai": "chatgpt", "model": "gpt-6.2-sol/high", "task": "fill-form", "pass": true, "ms": 480319}
+{"product": "chatgpt-extension", "ai": "chatgpt", "model": "gpt-6.2-sol/high", "task": "fill-cart", "pass": true, "ms": 429335}
+{"product": "gemini-in-chrome", "ai": "gemini", "model": null, "task": "long-page", "pass": true, "ms": null, "note": "run by hand, not timed"}
+{"product": "gemini-in-chrome", "ai": "gemini", "model": null, "task": "pdf-table", "pass": true, "ms": null, "note": "run by hand, not timed"}
+{"product": "gemini-in-chrome", "ai": "gemini", "model": null, "task": "two-tabs", "pass": true, "ms": null, "note": "run by hand, not timed"}
+{"product": "gemini-in-chrome", "ai": "gemini", "model": null, "task": "book-cover", "pass": true, "ms": null, "note": "run by hand, not timed"}
+{"product": "gemini-in-chrome", "ai": "gemini", "model": null, "task": "filter-pages", "pass": true, "ms": null, "note": "run by hand, not timed"}
+{"product": "ai-side-panel", "ai": "gemini", "model": "gemini-helium/high", "task": "long-page", "pass": false, "ms": 16977, "note": "before the fixes in pull request 17"}
+{"product": "ai-side-panel", "ai": "gemini", "model": "gemini-helium/high", "task": "filter-pages", "pass": false, "ms": 74556, "note": "before the fixes in pull request 17"}
