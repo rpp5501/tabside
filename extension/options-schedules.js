@@ -33,6 +33,16 @@ export async function initSchedules(root) {
   const prompt = element("textarea", "", "select-input");
   const url = element("input", "", "select-input");
   const provider = select(PROVIDERS);
+  // An AI without a saved key is left out, unless the schedule being edited already uses it.
+  async function markKeys() {
+    const fields = { nvidia: "nvidiaKey", openrouter: "openrouterKey" };
+    const saved = await chrome.storage.local.get(Object.values(fields));
+    for (const option of provider.options) {
+      const missing = option.value in fields && !saved[fields[option.value]];
+      option.hidden = missing;
+      option.textContent = PROVIDERS[option.value] + (missing ? " (needs an API key)" : "");
+    }
+  }
   const repeat = select({ daily: "Daily", hourly: "Every 1 to 24 hours" });
   const time = element("input", "", "select-input");
   const hours = element("input", "", "select-input");
@@ -177,9 +187,11 @@ export async function initSchedules(root) {
   }
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area === "local" && changes.schedules) void attempt(render);
+    if (area === "local" && (changes.nvidiaKey || changes.openrouterKey)) void attempt(markKeys);
   });
   const findWindow = () => attempt(async () => { windowId = (await chrome.windows.getCurrent()).id; });
   chrome.tabs.onAttached.addListener(findWindow); // Settings dragged into another window
   await findWindow();
+  await attempt(markKeys);
   await attempt(render);
 }

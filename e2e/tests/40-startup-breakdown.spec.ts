@@ -181,7 +181,7 @@ test.describe("bounded startup/provider switch benchmark: local UI overhead with
       test(`${source} open/reopen; ${source} -> ${target} cold/warm switch; sample ${sample}/${SAMPLES}`, async ({ ext }) => {
         await installMarks(ext);
         const over = await ext.openTab("/site/alpha.html"); // fixture navigation is outside the opening measurement
-        await ext.sw.evaluate(provider => (globalThis as any).chrome.storage.local.set({ lastProvider: provider }), source);
+        await ext.sw.evaluate(provider => (globalThis as any).chrome.storage.local.set({ lastProvider: provider, nvidiaKey: "test", openrouterKey: "test" }), source);
         expect(ext.agent("launch")).toHaveLength(0);
         expect(ext.nm("helper_launch")).toHaveLength(0);
 

@@ -5,7 +5,7 @@ import { createRequire } from "node:module";
 import { dirname, resolve } from "node:path";
 import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { adapterEnvironment, codexServerNames, loadConfig, newerCli, newestCli, providerCommand } from "../src/providers.js";
+import { adapterEnvironment, codexServerNames, loadConfig, newerCli, newestCli, providerCommand, setProviderSetup } from "../src/providers.js";
 import { GUIDE } from "../src/guide.js";
 import { DOC_TOOLS, browserToolsForMode } from "../../shared/protocol.js";
 import { adapterInitTimeout } from "../src/acp.js";
@@ -185,4 +185,17 @@ test("the guide's Skills section names every built-in panel skill, so the model 
     if (!general.has(s.id)) assert.ok(skills.includes(`- ${s.name} (`), `${s.name} is in the guide's Skills section`);
   assert.match(skills, /ADHD-friendly answer style only when the user picks it/);
   assert.match(GUIDE, /search term/, "sources without a known-good link come with a search term");
+});
+
+test("the key and Gemini location from Options win, and only changes are reported", async t => {
+  const previous = process.env.OPENROUTER_API_KEY;
+  process.env.OPENROUTER_API_KEY = "from-env";
+  t.after(() => { setProviderSetup({}); if (previous === undefined) delete process.env.OPENROUTER_API_KEY; else process.env.OPENROUTER_API_KEY = previous; });
+  assert.deepEqual(setProviderSetup({}), []);
+  assert.equal(adapterEnvironment(false, "openrouter").OPENROUTER_API_KEY, "from-env");
+  assert.deepEqual(setProviderSetup({ openrouterKey: "from-options", geminiPath: "C:\\agy.exe" }), ["openrouter", "gemini"]);
+  assert.equal(adapterEnvironment(false, "openrouter").OPENROUTER_API_KEY, "from-options");
+  assert.equal(adapterEnvironment(false, "nvidia").OPENROUTER_API_KEY, undefined);
+  assert.equal((await loadConfig()).geminiAcpPath, "C:\\agy.exe");
+  assert.deepEqual(setProviderSetup({ openrouterKey: "from-options", geminiPath: "C:\\agy.exe" }), []);
 });

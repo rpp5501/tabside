@@ -648,3 +648,25 @@ test("Run now does nothing when the schedule ran since the button was shown", as
   assert.match(replies[0].error, /just run/);
   assert.equal(h.natives.length, 0);
 });
+
+test("saved keys reach the helper before Options is told how each AI is doing", async () => {
+  const h = harness({ data: { openrouterKey: "sk-1", nvidiaKey: "" } });
+  const ask = (url) => { let reply; h.chrome.runtime.onMessage.emit({ type: "get_providers" }, { id: "test", url }, r => { reply = r; }); return () => reply; };
+  ask("https://example.test/");
+  await flush();
+  assert.equal(h.natives.length, 0, "a web page's content script gets no answer");
+  const reply = ask("chrome-extension://test/options.html");
+  await flush(); await flush(); await flush();
+  const sent = h.natives[0].messages;
+  assert.equal(sent.at(-1).type, "list_providers");
+  assert.equal(sent.at(-2).openrouterKey, "sk-1");
+  assert.equal("nvidiaKey" in sent.at(-2), false);
+  assert.equal(reply(), undefined);
+  h.natives[0].onMessage.emit({ type: "providers", providers: [] });
+  await flush();
+  assert.equal(JSON.stringify(reply()), '{"providers":[]}');
+  const second = ask("chrome-extension://test/options.html");
+  await flush();
+  h.natives[0].disconnect();
+  assert.equal(JSON.stringify(second()), "{}");
+});

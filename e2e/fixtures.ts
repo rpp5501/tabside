@@ -391,6 +391,10 @@ async function launch(site: Site, setup: Setup, testInfo: TestInfo): Promise<Ext
   if (!setup.noHost) ext.installHost();
   // Tests drive the provider pills and setting selects directly: start with the controls expanded (users get them collapsed).
   await ext.until("expanded controls", () => ext.sw.evaluate(() => chrome.storage.local.set({ controlsCollapsed: false }).then(() => true)).catch(() => false));
+  if (REAL) { // Step 5 and DeepSeek have a tab only with a key saved in Options
+    const { apiKey } = await import(pathToFileURL(join(ROOT, "dist/helper/src/providers.js")).href);
+    await ext.sw.evaluate((keys) => chrome.storage.local.set(keys), { nvidiaKey: apiKey("NVIDIA_API_KEY") ?? "", openrouterKey: apiKey("OPENROUTER_API_KEY") ?? "" });
+  }
   if (Object.keys(setup.sync).length) await ext.until("extension storage", () => ext.sw.evaluate((s) => chrome.storage.sync.set(s).then(() => true), setup.sync).catch(() => false));
   // Fixture-site tabs only: block anything else so a test can never reach the real internet.
   await context.route(/^https?:\/\/(?!127\.0\.0\.1)/, route => route.fulfill({ status: 200, contentType: "text/html", body: "<title>external stub</title>external" }));

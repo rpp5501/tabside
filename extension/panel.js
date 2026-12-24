@@ -8,8 +8,8 @@ const PROVIDERS = [
   { id: "claude", label: "Claude" },
   { id: "codex", label: "ChatGPT" },
   { id: "gemini", label: "Gemini" },
-  { id: "nvidia", label: "Step 5 (NIM)" },
-  { id: "openrouter", label: "DeepSeek V4.1 Flash" },
+  { id: "nvidia", label: "Step 5 (NIM)", key: "nvidiaKey" }, // key: shown only once this is saved in Settings
+  { id: "openrouter", label: "DeepSeek V4.1 Flash", key: "openrouterKey" },
 ];
 const SIGN_IN_LABEL = { signed_in: "signed in", signed_out: "signed out", unknown: "sign-in unknown" };
 
@@ -593,6 +593,8 @@ function renderSettings() {
       }
       select.value = state.pendingConfig.get(opt.id) ?? opt.currentValue;
 
+      select.title = `${labelText}: ${select.selectedOptions?.[0]?.textContent ?? select.value}`;
+
       if (state.pendingConfig.has(opt.id)) {
         select.disabled = true;
       }
@@ -642,10 +644,15 @@ async function handleSessionConfig(m) {
 }
 
 // ---- providers + sign-in ----
+const KEY_NAMES = PROVIDERS.flatMap((p) => p.key ?? []);
+const savedKeys = new Set(); // which keys Settings has; never the keys themselves
+const keyMissing = () => { const { key } = PROVIDERS.find((p) => p.id === state.provider); return Boolean(key) && !savedKeys.has(key); };
+let awaitingKey = null; // the chat that opens again once its AI's key is saved
+const shownProviders = () => PROVIDERS.filter((p) => !p.key || savedKeys.has(p.key));
 function renderProviders() {
   const box = $("providers");
   box.replaceChildren(
-    ...PROVIDERS.map((p) => {
+    ...shownProviders().map((p) => {
       const st = state.status[p.id];
       const missing = st && !st.installed;
       const dot = el("span", `dot ${missing ? "missing" : (st?.signIn ?? "unknown")}`);
@@ -679,12 +686,14 @@ function renderProviders() {
 function renderSignIn() {
   const st = state.status[state.provider];
   const label = PROVIDERS.find((p) => p.id === state.provider).label;
-  const need = state.signInNote || (st?.installed && st.signIn === "signed_out" ? `Sign in required for ${label}.` : "");
+  const noKey = keyMissing() && !state.running && state.currentChat?.messages?.length > 0; // a reply on its way may finish
+  $("signin-btn").textContent = noKey ? "Open Settings" : "Sign in";
+  const need = noKey ? `${label} needs an API key.` : state.signInNote || (st?.installed && st.signIn === "signed_out" ? `Sign in required for ${label}.` : "");
   $("signin").hidden = !need;
   $("signin-text").textContent = need;
 }
 
-$("signin-btn").onclick = () => send({ type: "sign_in", provider: state.provider });
+$("signin-btn").onclick = () => keyMissing() ? openSettings?.() : send({ type: "sign_in", provider: state.provider });
 // Coming back from the vendor sign-in tab: refresh the status dots.
 window.addEventListener("focus", () => send({ type: "list_providers" }));
 
@@ -694,12 +703,15 @@ function showError(message) {
   $("banner").hidden = false;
 }
 $("banner-close").onclick = () => ($("banner").hidden = true);
+const openSettings = !isMock && globalThis.chrome?.runtime?.openOptionsPage ? () => chrome.runtime.openOptionsPage() : null;
+$("settings-btn").hidden = !openSettings;
+$("settings-btn").onclick = openSettings;
 const externalReadNotice = typeof createExternalReadNotice === "function"
   ? createExternalReadNotice({
       bar: $("external-read"),
       textEl: $("external-read-text"),
       settingsBtn: $("external-read-settings"),
-      openSettings: !isMock && globalThis.chrome?.runtime?.openOptionsPage ? () => chrome.runtime.openOptionsPage() : null,
+      openSettings,
       setTimeout: (fn, ms) => setTimeout(fn, ms),
       clearTimeout: (id) => clearTimeout(id),
     })
@@ -923,7 +935,7 @@ function clearRetry() {
   removeRetryButtons();
   retryTurn = null;
 }
-const retryProviders = () => PROVIDERS.filter(p => p.id !== state.provider && state.status[p.id]?.installed && state.status[p.id].signIn !== "signed_out").slice(0, 3);
+const retryProviders = () => shownProviders().filter(p => p.id !== state.provider && state.status[p.id]?.installed && state.status[p.id].signIn !== "signed_out").slice(0, 3);
 function offerRetry() {
   const providers = retryProviders();
   removeRetryButtons();
@@ -1413,7 +1425,7 @@ function updateSendEnabled() {
   const hasText = Boolean(input.value.trim().length > 0);
   const hasAttachments = state.attachments.length > 0;
   // A prompt may wait for a session that is starting, but not for one that will never come (signed out, failed).
-  $("send").disabled = (!state.sessionId && !state.sessionPending) || (!hasText && !hasAttachments && !isSharingScreen);
+  $("send").disabled = keyMissing() || (!state.sessionId && !state.sessionPending) || (!hasText && !hasAttachments && !isSharingScreen);
   updateAttachCapabilities();
   updateShareCapabilities();
 }
@@ -1956,9 +1968,11 @@ async function openChat(chat) {
   queryTabs({ active: true, lastFocusedWindow: true }).then((t) => setAutoTab(t[0]), () => {});
   // The helper can resume while this window rebuilds the saved transcript.
   // Rendering is synchronous, so session callbacks still see the complete history.
-  state.sessionPending = true;
+  awaitingKey = keyMissing() ? chat : null;
+  state.sessionPending = !awaitingKey;
   try {
-    if (chat.remoteSessionId) {
+    if (!state.sessionPending) state.resuming = false; // the bar asks for the key
+    else if (chat.remoteSessionId) {
       send({ type: "resume_session", provider: chat.provider, remoteSessionId: chat.remoteSessionId });
     } else {
       if (chat.messages?.length) chat.carry ??= transcript(chat.messages, { taskBrief: taskBriefOf(chat) }); // nothing to resume: the new session gets them once
@@ -2110,6 +2124,7 @@ function newChat({ keepOpenChat = false } = {}) {
   clearTimeout(renderTimer);
   renderTimer = 0;
   keepPartialAnswer();
+  if (keyMissing()) state.provider = (shownProviders().find((p) => state.status[p.id]?.installed) ?? PROVIDERS[0]).id;
   const early = !state.currentChat && state.queued; // sent while the panel still said "Connecting…"
   const earlyRetry = early && retryTurn;
   resetSessionControls();
@@ -2210,12 +2225,12 @@ function onMessage(m) {
       if (retryTurn?.bubble) offerRetry();
       const cur = state.status[state.provider];
       if (!state.started) {
-        if (cur && !cur.installed) state.provider = m.providers.find((p) => p.installed)?.id ?? state.provider;
-        if (m.providers.some((p) => p.installed)) {
+        if (cur && !cur.installed) state.provider = shownProviders().find((p) => state.status[p.id]?.installed)?.id ?? state.provider;
+        if (shownProviders().some((p) => state.status[p.id]?.installed)) {
           state.started = true;
           opening = restoreOrNew().catch((err) => console.error("Could not restore the last chat:", err));
         } else {
-          showError("No providers found. Install Claude, Codex or Gemini and check the helper setup.");
+          showError("No AI is ready yet. Set one up in Settings.");
           state.sessionPending = false;
           dropQueued("no_providers");
           setEmpty("");
@@ -2224,6 +2239,8 @@ function onMessage(m) {
       // Signed in for a chat that was waiting on it: carry on. An empty chat waits for New chat, as it always has.
       if (cur?.signIn === "signed_in" && state.signInNote && !state.sessionId && !state.sessionPending && state.currentChat?.messages?.length) switchProvider(state.provider);
       if (cur?.signIn === "signed_in") state.signInNote = "";
+      // The list comes after the helper has the new key, so the chat that waited for it can open now.
+      if (awaitingKey && awaitingKey === state.currentChat && !keyMissing() && !state.sessionId && !state.sessionPending) void openChat(awaitingKey);
       renderProviders();
       break;
     }
@@ -3551,7 +3568,7 @@ async function submit() {
 }
 
 async function prepareAndSend() {
-  if (state.isReadOnly || state.disconnected) return;
+  if (state.isReadOnly || state.disconnected || keyMissing()) return;
   const watching = /^\/watch\s+(\S[\s\S]*)$/i.exec(input.value.trim()); // "/watch <condition>" starts a watch instead of asking
   if (watching) { input.value = ""; autosize(); closeMention(); return void watchUi().then((w) => w.start(watching[1])).catch(() => {}); }
   voice.stopSpeaking();
@@ -3833,7 +3850,7 @@ async function captureActiveView({ uiHelp = false } = {}) {
 // The user is about to send: wake a suspended session and prepare PDF tabs while they type.
 let lastPrewarm = 0;
 function prewarm(minGapMs = 15_000) {
-  if (!state.sessionId || state.running || Date.now() - lastPrewarm < minGapMs) return;
+  if (!state.sessionId || state.running || keyMissing() || Date.now() - lastPrewarm < minGapMs) return;
   lastPrewarm = Date.now();
   // provider too: relaunches an adapter that idled out even when its session cannot be resumed (slow Gemini cold start).
   send({ type: "prewarm", provider: state.provider, sessionId: state.sessionId, ...(state.chips.size ? { contextTabIds: [...state.chips.keys()] } : {}) });
@@ -3999,7 +4016,6 @@ if (!isMock && chrome.storage?.session) {
 addEventListener("pagehide", () => { clearPendingFrame(); finalizeTurnTrace("pagehide"); flushPendingTraceFrames(); voice.dispose(); if (state.sessionId) send({ type: "close_session", sessionId: state.sessionId }); });
 
 // ---- start ----
-renderProviders();
 renderSettings();
 renderChips();
 renderAttachmentChips();
@@ -4012,6 +4028,14 @@ if (!isMock) chrome.storage?.sync?.get({ focusSections: false }).then((s) => { s
 if (!isMock && globalThis.chrome?.storage?.onChanged) {
   chrome.storage.onChanged.addListener((changes, areaName) => {
     if (areaName === "local" && changes.scheduleNotice) showRunNotice(changes.scheduleNotice.newValue);
+    if (areaName === "local" && KEY_NAMES.some((k) => k in changes)) {
+      for (const k of KEY_NAMES) if (k in changes) savedKeys[changes[k].newValue ? "add" : "delete"](k);
+      if (retryTurn?.bubble) offerRetry();
+      // An empty chat on the tab that just went away moves to one that is still there.
+      if (state.started && !state.currentChat?.messages?.length && keyMissing()) newChat();
+      renderProviders();
+      updateSendEnabled();
+    }
     if (areaName !== "sync") return;
     if (Object.keys(changes).some((k) => k.startsWith("sitenote:"))) void refreshSiteNotes();
     if ("focusSections" in changes) state.focusSections = changes.focusSections.newValue === true;
@@ -4026,9 +4050,11 @@ if (isMock) send({ type: "hello", version: PROTOCOL_VERSION });
 // Reopen on the provider used last (a Gemini user otherwise waits for Claude's default, then for Gemini's slow cold start).
 (async () => {
   try {
-    const { lastProvider } = (!isMock && await chrome.storage?.local?.get(["lastProvider"])) || {};
-    if (PROVIDERS.some((p) => p.id === lastProvider)) state.provider = lastProvider;
+    const { lastProvider, ...keys } = (!isMock && await chrome.storage?.local?.get(["lastProvider", ...KEY_NAMES])) || {};
+    for (const k of KEY_NAMES) if (keys[k]) savedKeys.add(k);
+    if (shownProviders().some((p) => p.id === lastProvider)) state.provider = lastProvider;
   } catch { /* keep the default */ }
+  renderProviders(); // first drawn once the saved keys are known, so no tab flashes in or out
   send({ type: "prewarm", provider: state.provider }); // launch the selected adapter now; the provider list round trip comes after
   send({ type: "list_providers" });
 })();

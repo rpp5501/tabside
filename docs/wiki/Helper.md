@@ -21,11 +21,11 @@ This page covers the Node process that runs the AI adapters: providers, sessions
 | --- | --- | --- | --- |
 | `claude` | Claude | `claude-agent-acp` from `node_modules` | Dependencies are installed |
 | `codex` | ChatGPT | `codex-acp` from `node_modules` | Dependencies are installed |
-| `gemini` | Gemini | The executable named in `geminiAcpPath` | That setting exists |
-| `nvidia` | Step 5 (NIM) | `openai-acp.js` | `NVIDIA_API_KEY` is set |
-| `openrouter` | DeepSeek V4.1 Flash | `openai-acp.js` | `OPENROUTER_API_KEY` is set |
+| `gemini` | Gemini | The executable named in Settings or `geminiAcpPath` | A program is there |
+| `nvidia` | Step 5 (NIM) | `openai-acp.js` | A key is saved in Settings, or `NVIDIA_API_KEY` is set |
+| `openrouter` | DeepSeek V4.1 Flash | `openai-acp.js` | A key is saved in Settings, or `OPENROUTER_API_KEY` is set |
 
-Sources: ([providers.ts:49-75](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/providers.ts#L49-L75)) ([panel.js:7-13](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/extension/panel.js#L7-L13)). A key can come from the environment or, on Windows, from the user's registry environment ([providers.ts:56-62](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/providers.ts#L56-L62)).
+Sources: ([providers.ts:49-75](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/providers.ts#L49-L75)) ([panel.js:7-13](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/extension/panel.js#L7-L13)). What the user enters under "AI providers" in Settings comes with the `settings` message and wins (`setProviderSetup` in `helper/src/providers.ts`). A change replaces that provider's adapter, and open chats move to the new one with their next message. The panel shows a tab for the two API providers only while their key is saved in Settings. Without a saved key the helper still finds one in the environment or, on Windows, from the user's registry environment ([providers.ts:56-62](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/providers.ts#L56-L62)).
 
 An adapter gets a short list of operating system variables. The two API providers also get their own key ([providers.ts:175-184](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/providers.ts#L175-L184)).
 
@@ -125,7 +125,7 @@ A missing file means defaults. An invalid one is an error ([providers.ts:21-47](
 
 | Field | Meaning | Default |
 | --- | --- | --- |
-| `geminiAcpPath` | Path to the Gemini adapter | none |
+| `geminiAcpPath` | Path to the Gemini adapter. The location saved in Settings wins | none |
 | `idleSeconds` | Adapter idle time | 60, Gemini 600 |
 | `pcAccess` | PC access until the extension sends its setting, which then wins | `false` |
 | `contextChars` | Characters of page and PDF text per turn, by provider | see [Documents and context](Documents-and-context.md#budget) |

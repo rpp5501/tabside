@@ -22,6 +22,12 @@ History belongs to the extension's ID. A build with another ID starts empty. The
 - `@` adds more tabs, up to 10 ([panel.js:2450-2451](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/extension/panel.js#L2450-L2451)).
 - The helper keeps a tab readable until the chat ends, even after its chip is removed ([browser-mcp.ts:229-235](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/browser-mcp.ts#L229-L235)).
 
+## AI tabs and Settings
+
+The Settings button in the header opens the Options page. Its first group, "AI providers", shows whether each AI is ready and holds the API keys and Gemini's program location (`extension/options-providers.js`). They are kept in `chrome.storage.local`, never in sync storage, and a saved key is not shown again. Content scripts cannot read that storage (`setAccessLevel` in `extension/background.js`).
+
+Step 5 and DeepSeek have a tab only while their key is saved there. An open panel follows a change at once. A chat whose AI has lost its key stays readable and asks for a key.
+
 ## Changing provider
 
 The chat stays open. The new provider gets the messages once, in at most 60,000 characters. A longer chat is shortened: the original goal, the user's rules and corrections, the task state and the newest messages stay, and a note says what was left out ([task-handoff.js:266-420](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/extension/task-handoff.js#L266-L420)) ([panel.js:770-772](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/extension/panel.js#L770-L772)) ([panel.js:843-884](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/extension/panel.js#L843-L884)). Fork works the same way ([panel.js:810-842](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/extension/panel.js#L810-L842)). Page text is read again, not copied.

@@ -32,8 +32,8 @@ The script writes one manifest and points Chrome, Edge and Chromium at it ([inst
 | --- | --- |
 | Claude | Sign in with the Claude Code CLI first ([helper.ts:442-444](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/helper.ts#L442-L444)) |
 | ChatGPT, Gemini | Press Sign in in the panel ([acp.ts:178-184](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/acp.ts#L178-L184)) |
-| Gemini, before that | Set `geminiAcpPath` in [config.json](Helper.md#configjson) |
-| NVIDIA, OpenRouter | Set the API key as a user environment variable |
+| Gemini, before that | Enter its program location in Settings, "AI providers", or set `geminiAcpPath` in [config.json](Helper.md#configjson) |
+| NVIDIA, OpenRouter | Save the API key in Settings, "AI providers". Their tabs appear only then, even if the key is in an environment variable |
 
 ## Troubleshooting
 
@@ -41,11 +41,12 @@ The script writes one manifest and points Chrome, Edge and Chromium at it ([inst
 | --- | --- | --- |
 | "Native messaging helper is not installed or failed to connect" | Not registered, registered for another extension ID, or not built | Compare the ID on `chrome://extensions` with `allowed_origins` in `%LOCALAPPDATA%\ai-side-panel\com.aisidepanel.helper.json`. Build, then run the install script with the ID you see |
 | History is empty after an update | The new build has another extension ID | Do not remove the old extension: that deletes its chats. Use a build whose manifest has the key |
-| Gemini button is greyed out | `geminiAcpPath` is missing or wrong ([providers.ts:66](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/providers.ts#L66)) | Correct the path |
+| Gemini button is greyed out | Its location is missing or wrong | Correct it in Settings, "AI providers" |
+| No Step 5 or DeepSeek tab | No key is saved in Settings (`shownProviders` in `extension/panel.js`) | Save one in Settings, "AI providers" |
 | First Gemini chat takes up to a minute | Its adapter is being unpacked | Wait once, or run `node dist\helper\src\index.js --prepare-gemini` |
 | "Adapter not found … install Node 22+" | A dependency or provider command is missing ([acp.ts:99-102](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/acp.ts#L99-L102)) | Run `npm.cmd ci` with Node 22 or newer |
-| "NVIDIA_API_KEY is not set" or "OPENROUTER_API_KEY is not set" | The key is not in your user environment ([acp.ts:99-102](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/acp.ts#L99-L102)) | Set it for your user account, then try again |
-| "The API key was refused" (Step 5, DeepSeek) | The key expired or was deleted | Create a new key, put it in the same environment variable, and restart Chrome |
+| "needs an API key" (Step 5, DeepSeek) | The chat uses an AI whose key was removed | Save a key in Settings, "AI providers", or choose another AI |
+| "did not accept your key" (Step 5, DeepSeek) | The key expired or was deleted | Create a new key and save it in Settings, "AI providers" |
 | "did not answer within 90 seconds" (Step 5, DeepSeek) | NVIDIA or OpenRouter accepted the question and sent nothing (`SILENCE_MS` in `helper/src/openai-acp.ts`) | Try again later or pick another AI |
 | The screenshot of a local PDF is missing | File access is off for the extension ([panel.js:3834-3840](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/extension/panel.js#L3834-L3840)) | Turn on "Allow access to file URLs" in `chrome://extensions` |
 | "The active tab is not attached to this chat" | The AI asked for a tab that is not shared ([browser-mcp.ts:621-623](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/browser-mcp.ts#L621-L623)) | Add the tab with `@` |

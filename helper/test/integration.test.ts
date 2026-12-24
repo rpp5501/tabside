@@ -987,3 +987,18 @@ for (const mode of ["resume-missing", "resume-corrupt"] as const) {
     assert.doesNotMatch(followUp[0].text, /<answer-style>/);
   });
 }
+
+test("a new API key restarts that provider's adapter and keeps its open chat", { timeout: 20_000 }, async t => {
+  const h = await harness(t);
+  const key = (openrouterKey: string) => ({ type: "settings", pcAccess: false, autoAllowReadTools: true, openrouterKey });
+  h.send(key("old")); const sessionId = await h.session("openrouter");
+  h.send(key("old"));
+  h.send({ type: "prompt", sessionId, text: "one" }); await h.next("turn_done");
+  assert.equal((await launches(h)).length, 1);
+  h.send(key("new"));
+  h.send({ type: "prompt", sessionId, text: "two" }); await h.next("turn_done");
+  const pids = (await launches(h)).map(l => l.pid);
+  assert.equal(pids.length, 2);
+  assert.deepEqual((await h.records()).filter(r => r.method === "session/prompt").map(r => r.pid), pids);
+  assert.equal(h.messages.some(m => m.type === "error"), false);
+});

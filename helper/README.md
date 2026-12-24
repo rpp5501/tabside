@@ -47,8 +47,8 @@ Login status starts as `unknown`
 and changes after authentication or session creation. Claude uses the existing
 Claude Code CLI login; Gemini and Codex use ACP interactive authentication.
 The helper does not handle the logins of these three. The NVIDIA and OpenRouter
-adapters each get their own API key (`NVIDIA_API_KEY`, `OPENROUTER_API_KEY`) from
-the user's environment.
+adapters each get their own API key, saved in Settings or else taken from
+`NVIDIA_API_KEY` or `OPENROUTER_API_KEY` in the user's environment.
 
 Configure `%LOCALAPPDATA%\ai-side-panel\config.json`:
 

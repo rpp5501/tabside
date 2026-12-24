@@ -15,12 +15,16 @@ export type KeepReady = "1m" | "15m" | "always";
 export type AgentMode = "read" | "guide" | "dryrun" | "act";
 export const AGENT_MODES: AgentMode[] = ["read", "guide", "dryrun", "act"];
 
+// What the user entered under Options > AI providers. It wins over the environment and config.json.
+export interface ProviderSetup { nvidiaKey?: string; openrouterKey?: string; geminiPath?: string }
+
 export type SignInState = "signed_in" | "signed_out" | "unknown";
 
 export interface ProviderStatus {
   id: ProviderId;
   installed: boolean; // the provider's adapter (bundled, configured, or run by the API key) can be started
   signIn: SignInState;
+  path?: string; // Gemini's program location in use, for the Options page
 }
 
 // A setting the agent exposes (ACP session configOptions): model, reasoning effort, mode, ...
@@ -52,7 +56,7 @@ export type PanelToHelper =
   | { type: "sign_in"; provider: ProviderId; requestId?: string } // run the vendor's own sign-in flow (e.g. Gemini oauth-personal)
   | { type: "new_session"; provider: ProviderId; unattended?: boolean; requestId?: string } // unattended: a scheduled prompt nobody watches. Refused with PC access on; Claude gets no WebSearch (the other adapters have no per-chat switch)
   | { type: "resume_session"; provider: ProviderId; remoteSessionId: string; requestId?: string } // reopen a saved chat (ACP session/resume or session/load)
-  | { type: "settings"; pcAccess: boolean; autoAllowReadTools: boolean; externalMcp?: boolean; agentMode?: AgentMode; keepReady?: KeepReady } // from the Options page; sent after hello and on change
+  | { type: "settings"; pcAccess: boolean; autoAllowReadTools: boolean; externalMcp?: boolean; agentMode?: AgentMode; keepReady?: KeepReady } & ProviderSetup // from the Options page; sent after hello and on change
   | { type: "prompt"; sessionId: string; text: string; contextTabIds?: number[]; attachments?: Attachment[]; instructions?: string; traceId?: string; focusQuestion?: string; uiHelp?: boolean } // instructions: answer styles on for this chat ("" = turned off); traceId: optional opaque per-turn trace ID unless panel tracing is turned off; focusQuestion: opt-in (Options), the user's own words, read to send only the asked section of a PDF for a narrow question (text also carries notes the panel adds); uiHelp: the question asks where/how something is done in an app's interface
   | { type: "upload_part"; uploadId: string; index: number; total: number; data: string } // base64 piece of a large attachment, sent before its prompt
   | { type: "set_config"; sessionId: string; optionId: string; value: string } // change model / effort / mode
