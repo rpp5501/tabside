@@ -287,7 +287,9 @@ test.describe("what you are approving", () => {
 
 /** Like act(), for a request that is refused before any card (the agent just sees the denial). */
 async function act2(panel: Panel, tool: string, args: object) {
+  const asked = await panel.user.count();
   await panel.ask(`#act:${tool}:${JSON.stringify(args)}`);
+  await expect(panel.user).toHaveCount(asked + 1); // until then the last answer still shows
   return panel.answer();
 }
 

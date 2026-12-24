@@ -390,7 +390,8 @@ export function inline(parent, text, ctx) {
               a.setAttribute("aria-label", `Source ${title}`);
               a.target = "_blank";
               a.rel = "noopener noreferrer";
-              a.textContent = `[${sourceLabel.length > 30 ? `${sourceLabel.slice(0, 29).trimEnd()}…` : sourceLabel}]`;
+              // Alone in its table cell or line, the quote is the content; beside a claim it is only the source.
+              a.textContent = text.trim() === citText ? `"${webQuote}"` : `[${sourceLabel.length > 30 ? `${sourceLabel.slice(0, 29).trimEnd()}…` : sourceLabel}]`;
               append(a);
             } else {
               const sourceLabel = source?.title || "Source unavailable";

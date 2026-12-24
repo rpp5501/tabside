@@ -1413,6 +1413,7 @@ export class Helper {
         traceTiming(session.turnTrace.id, "first_words", { provider, dtMs: performance.now() - session.turnTrace.receivedAt });
       }
       let text = u.content.text;
+      if (session.cancelled && text.trim() === "The request was cancelled by the client.") return; // Gemini writes this into the answer after Stop
       if (u.sessionUpdate === "agent_message_chunk" && u.messageId) {
         // A second message in one turn (Codex sends a progress note, then the answer) starts a new paragraph instead of running on.
         if (session.messageId && session.messageId !== u.messageId) text = "\n\n" + text;

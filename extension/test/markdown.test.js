@@ -251,6 +251,8 @@ test("web citations render compact accessible anchors with hyphen-escaped text f
   assert.equal(links[1].textContent, "[Beta Docs]");
   assert.equal(links[1].attributes.get("title"), 'Beta Docs (partial): "beta-only"');
   assert.equal(links[1].attributes.get("aria-label"), 'Source Beta Docs (partial): "beta-only"');
+  root.append(renderMarkdown("| Tab | Evidence |\n|---|---|\n| Acme | [w-42: SAML ready] |", ctx)); // the quote is all the cell says
+  assert.equal(root.querySelectorAll(".citation-link")[2].textContent, '"SAML ready"');
 });
 
 test("missing, unsafe, unsupported, unavailable, and invalid web sources stay unlinked", () => {
