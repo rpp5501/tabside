@@ -74,7 +74,7 @@ async function harness({ session, saved = {}, sync, get, set, render = renderMar
         remove: async key => { delete saved[key]; },
         get: async keys => {
           if (keys === null) return structuredClone(get ? await get(keys) : saved);
-          if (keys[0] === "lastProvider") return { lastProvider: saved.lastProvider }; // panel startup; not a settings read
+          if (keys[0] === "lastProvider") return Object.fromEntries(keys.filter(k => k in saved).map(k => [k, saved[k]])); // panel startup; not a settings read
           if (keys[0] === "controlsCollapsed") return {}; // panel startup (collapsed header); not a settings read
           if (keys[0] === "panelZoom") return {}; // panel startup (saved zoom); not a settings read
           if (keys[0] === "composerHeight") return {}; // panel startup (saved message box height); not a settings read
@@ -534,6 +534,7 @@ test("empty answers offer retry until another question or a reopened chat", asyn
 
 test("a partial answer that failed offers at most three currently available alternatives", async () => {
   const h = await pendingQuestion();
+  h.emitLocal({ nvidiaKey: { newValue: "a" }, openrouterKey: { newValue: "b" } });
   h.appendDelta("text", "Partial answer");
   h.turnDone({ stopReason: "error" });
   const providers = ["claude", "codex", "gemini", "nvidia", "openrouter"].map(id => ({ id, installed: true, signIn: "unknown" }));
@@ -789,7 +790,8 @@ test("switching while a chat is still reopening: a late failure neither restarts
 });
 
 test("a question typed while a chat the AI lost is reopening goes out with the earlier messages, once", async () => {
-  const h = await harness();
+  const h = await harness({ saved: { openrouterKey: "k" } });
+  await new Promise(r => setTimeout(r, 0));
   await h.openChat({ id: "c1", provider: "openrouter", remoteSessionId: "r1", messages: structuredClone(EXCHANGE) });
   h.document.getElementById("input").value = "and now?";
   await h.submit();
@@ -1992,4 +1994,43 @@ test("the finished run notice shows names as text, and Open answer and Dismiss c
   h.emitLocal({ scheduleNotice: { newValue: notice } });
   h.emitLocal({ scheduleNotice: { oldValue: notice } }); // dismissed in another panel
   assert.equal(bar.hidden, true);
+});
+
+const API_STATUSES = ["claude", "codex", "gemini", "nvidia", "openrouter"].map(id => ({ id, installed: true, signIn: "unknown" }));
+const tabNames = h => h.document.getElementById("providers").children.map(b => serialize(b).match(/Claude|ChatGPT|Gemini|Step 5|DeepSeek/)?.[0]);
+
+test("Step 5 and DeepSeek have a tab only while their key is saved, also in an open panel", async () => {
+  const h = await harness({ saved: { lastProvider: "openrouter" } });
+  await new Promise(r => setTimeout(r, 0));
+  assert.equal(h.state.provider, "claude", "the last used AI is hidden, so the panel starts on another");
+  h.onMessage({ type: "providers", providers: API_STATUSES }); // installed: the helper found a key in the environment
+  assert.deepEqual(tabNames(h), ["Claude", "ChatGPT", "Gemini"]);
+  h.emitLocal({ openrouterKey: { newValue: "sk-1" } });
+  assert.deepEqual(tabNames(h), ["Claude", "ChatGPT", "Gemini", "DeepSeek"]);
+  h.emitLocal({ openrouterKey: { oldValue: "sk-1" } });
+  assert.deepEqual(tabNames(h), ["Claude", "ChatGPT", "Gemini"]);
+});
+
+test("a chat whose key was removed waits for a new key, and an empty one moves to another AI", async () => {
+  const h = await harness({ saved: { openrouterKey: "sk-1" } });
+  await new Promise(r => setTimeout(r, 0));
+  h.onMessage({ type: "providers", providers: API_STATUSES });
+  const opens = () => h.sent.filter(m => m.type === "resume_session").length;
+  h.emitLocal({ openrouterKey: { oldValue: "sk-1" } });
+  await h.openChat({ id: "c1", provider: "openrouter", remoteSessionId: "r1", messages: structuredClone(EXCHANGE) });
+  assert.equal(opens(), 0);
+  assert.equal(h.document.getElementById("signin").hidden, false);
+  assert.equal(h.document.getElementById("signin-text").textContent, "DeepSeek V4.1 Flash needs an API key.");
+  assert.equal(h.document.getElementById("signin-btn").textContent, "Open Settings");
+  h.document.getElementById("input").value = "hello";
+  await h.submit();
+  assert.equal(h.sent.some(m => m.type === "prompt"), false);
+  h.emitLocal({ openrouterKey: { newValue: "sk-2" } });
+  assert.equal(opens(), 0, "not before the helper has the key");
+  h.onMessage({ type: "providers", providers: API_STATUSES });
+  assert.equal(opens(), 1);
+  assert.equal(h.document.getElementById("signin").hidden, true);
+  h.emitLocal({ openrouterKey: { oldValue: "sk-2" } });
+  h.newChat();
+  assert.equal(h.state.provider, "claude");
 });

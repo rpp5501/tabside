@@ -4,6 +4,7 @@ import { readRoutines, deleteRoutine } from "./routines.js";
 import { VOICE_DEFAULTS, sortVoices, formatVoiceLabel } from "./voice.js";
 import { initSiteNotesOptions, initMemoryOptions } from "./options-site-memory.js";
 import { initExternalMcpOptions } from "./external-mcp-options.js";
+import { initProviders } from "./options-providers.js";
 import { initSchedules } from "./options-schedules.js";
 
 export const DEFAULT_SETTINGS = {
@@ -74,8 +75,8 @@ function notSavedMessage([key, err]) {
   return `Not saved: ${err?.message || err}`;
 }
 
-function showSaved() {
-  const statusEl = setStatus("Saved", false);
+function showSaved(text = "Saved") {
+  const statusEl = setStatus(text, false);
   if (!statusEl) return;
   saveTimer = setTimeout(() => {
     statusEl.classList.remove("visible");
@@ -242,7 +243,7 @@ function init() {
 
   globalThis.speechSynthesis?.addEventListener?.("voiceschanged", () => populateVoices(selectedVoiceURI));
   // Lists render late and push groups down, so go to the linked group again once they have.
-  Promise.allSettled([loadSettings(), initSkills(), initSiteNotesOptions(), initMemoryOptions(), initExternalMcpOptions(), initSchedules(document.getElementById("schedules-root"))])
+  Promise.allSettled([loadSettings(), initProviders(document.getElementById("providers-root"), showSaved), initSkills(), initSiteNotesOptions(), initMemoryOptions(), initExternalMcpOptions(), initSchedules(document.getElementById("schedules-root"))])
     .then(() => { if (location.hash) document.getElementById(location.hash.slice(1))?.scrollIntoView(); });
 }
 

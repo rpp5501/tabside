@@ -28,6 +28,9 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
   void chrome.storage.session.set({ askSelection: { text: info.selectionText, tabId: tab.id } });
 });
 
+// Local storage holds the API keys, so the content script (selection.js, which uses no storage) cannot read it.
+chrome.storage.local.setAccessLevel?.({ accessLevel: "TRUSTED_CONTEXTS" })?.catch?.(() => {});
+
 // Active panel connections (one per window)
 const panelPorts = new Set();
 let scheduledOwner = null;
@@ -85,14 +88,31 @@ export function getIdleDelayMs(keepReady) {
   }
 }
 
+// What the user entered under Options > AI providers. Kept in local storage: sync would copy the keys to their Google account.
+const PROVIDER_SETUP = ["nvidiaKey", "openrouterKey", "geminiPath"];
+async function helperSettings() {
+  const [settings, stored] = await Promise.all([getSettings(), chrome.storage.local.get(PROVIDER_SETUP)]);
+  const setup = Object.fromEntries(PROVIDER_SETUP.filter(k => typeof stored?.[k] === "string" && stored[k]).map(k => [k, stored[k]]));
+  return { type: "settings", ...settings, ...setup };
+}
+
+// The Options page, waiting for the next provider list.
+const providerWaiters = [];
+const answerProviders = (reply) => { for (const answer of providerWaiters.splice(0)) answer(reply); };
+async function askProviders() {
+  ensureNativeConnected();
+  await sendSettingsToHelper(); // a key saved a moment ago has to be there first
+  await sendToHelper({ type: "list_providers" });
+}
+
 async function sendSettingsToHelper() {
   const port = nativePort;
   if (!port) return;
   await nativeReady;
-  const settings = await getSettings();
+  const settings = await helperSettings();
   if (nativePort === port) {
     try {
-      port.postMessage({ type: "settings", ...settings });
+      port.postMessage(settings);
     } catch (err) {
       console.error("Failed to post settings to native helper:", err);
     }
@@ -101,9 +121,9 @@ async function sendSettingsToHelper() {
 
 async function sendHelloAndSettings(port) {
   port.postMessage({ type: "hello", version: PROTOCOL_VERSION });
-  const settings = await getSettings();
+  const settings = await helperSettings();
   if (nativePort !== port) throw new Error("Helper disconnected during initialization");
-  port.postMessage({ type: "settings", ...settings });
+  port.postMessage(settings);
 }
 
 chrome.storage.onChanged.addListener((changes, areaName) => {
@@ -125,6 +145,7 @@ function isBusy() {
 }
 
 function clearConnections() {
+  answerProviders({}); // not running
   scheduledOwner?.postMessage({ type: "error", message: "The helper disconnected." });
   activeTurns.clear();
   pendingOperations.clear();
@@ -202,6 +223,11 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     ensureNativeConnected();
     sendResponse({ helperPath: null });
   }
+  if (msg?.type === "get_providers" && sender.id === chrome.runtime.id && sender.url?.startsWith(chrome.runtime.getURL(""))) {
+    providerWaiters.push(sendResponse);
+    askProviders().catch(() => answerProviders({}));
+    return true;
+  }
 });
 
 async function sendToHelper(msg, expectedPort, origin = null) {
@@ -256,6 +282,8 @@ async function handleHelperMessage(msg, sourcePort) {
       chrome.storage?.local?.set?.({ helperPath: msg.helperPath })?.catch?.(() => {});
     }
   }
+  if (msg.type === "providers") answerProviders({ providers: msg.providers });
+  if (msg.type === "error" && msg.requestId === undefined && msg.sessionId === undefined) answerProviders({ error: msg.message });
   if (msg.type === "turn_done") activeTurns.delete(msg.sessionId);
   if (msg.type === "operation_done") {
     const operation = pendingOperations.get(msg.requestId);

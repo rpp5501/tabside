@@ -67,7 +67,7 @@ test("openai-acp streams answers and thoughts, sends images and history, reports
   assert.match(lines.slice(cut).find(l => l.params?.update?.sessionUpdate === "agent_message_chunk").params.update.content.text, /output budget/);
   const failed = await call("session/prompt", { sessionId, prompt: [{ type: "text", text: "fail" }] });
   assert.match(failed.error.message, /HTTP 429 rate limited/);
-  assert.match((await call("session/prompt", { sessionId, prompt: [{ type: "text", text: "expired" }] })).error.message, /key was refused.*TEST_KEY environment variable/);
+  assert.match((await call("session/prompt", { sessionId, prompt: [{ type: "text", text: "expired" }] })).error.message, /did not accept your key.*Settings/);
   assert.match((await call("session/prompt", { sessionId, prompt: [{ type: "text", text: "silence" }] })).error.message, /did not answer within 2 seconds/);
   assert.doesNotMatch(failed.error.message, /k123/); // the key never appears in errors
 

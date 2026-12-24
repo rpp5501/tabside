@@ -36,6 +36,7 @@ The helper checks the type and required fields of every incoming message ([helpe
 - A saved chat can be open in one panel at a time ([background.js:451-456](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/extension/background.js#L451-L456)).
 - `tool_call` never reaches the panel. The service worker runs the tool, answers, and tells the panel that owns the chat how it went (`tool_event`) ([background.js:328-374](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/extension/background.js#L328-L374)).
 - `settings` goes to the helper right after `hello`, and again when a setting changes ([background.js:111-137](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/extension/background.js#L111-L137)).
+- The Options page asks the service worker for the provider list (`get_providers`). The service worker sends `settings` first, so the answer already counts a key saved a moment ago.
 - A scheduled prompt has no panel, so the service worker owns its session. It answers that session's tool calls with an error and its permission requests with a denial ([background.js:317-326](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/extension/background.js#L317-L326)).
 
 ## Framing and limits

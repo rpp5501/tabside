@@ -7,7 +7,7 @@ import type { ContentBlock, McpServer, NewSessionRequest, RequestPermissionReque
 import { ACTION_TOOLS, AGENT_MODES, PROTOCOL_VERSION, type AgentMode, type ComparisonSource, type ConfigOption, type KeepReady, type PanelToHelper, type HelperToPanel, type ProviderId, type SignInState, type Attachment } from "../../shared/protocol.js";
 import { Adapter } from "./acp.js";
 import type { BrowserBridge } from "./browser-mcp.js";
-import { contextBudget, GEMINI_MESSAGE_BYTES, loadConfig, PROVIDER_IDS, PROVIDER_LABELS, providerStatuses, type Config } from "./providers.js";
+import { contextBudget, GEMINI_MESSAGE_BYTES, loadConfig, PROVIDER_IDS, PROVIDER_LABELS, providerStatuses, setProviderSetup, type Config } from "./providers.js";
 import { buildDocumentContext, buildFocusedDocument, buildPageImageBlocks, buildWholeDocument, focusCoverageKey, MAX_PAGE_IMAGES, selectFocusedRange, type FocusedRange } from "./docs/context.js";
 import { allocateSourceBudget } from "./docs/source-budget.js";
 import { isValidTraceId, since, timing, traceTiming } from "./timing.js";
@@ -221,7 +221,8 @@ function validateMessage(value: unknown): asserts value is PanelToHelper {
     case "sign_in": valid = PROVIDER_IDS.includes(m.provider as ProviderId); break;
     case "new_session": valid = PROVIDER_IDS.includes(m.provider as ProviderId) && (m.unattended === undefined || typeof m.unattended === "boolean"); break;
     case "resume_session": valid = PROVIDER_IDS.includes(m.provider as ProviderId) && string("remoteSessionId"); break;
-    case "settings": valid = typeof m.pcAccess === "boolean" && typeof m.autoAllowReadTools === "boolean" && (m.externalMcp === undefined || typeof m.externalMcp === "boolean") && (m.agentMode === undefined || AGENT_MODES.includes(m.agentMode as AgentMode)) && (m.keepReady === undefined || Object.keys(KEEP_READY_MS).includes(m.keepReady as string)); break;
+    case "settings": valid = typeof m.pcAccess === "boolean" && typeof m.autoAllowReadTools === "boolean" && (m.externalMcp === undefined || typeof m.externalMcp === "boolean") && (m.agentMode === undefined || AGENT_MODES.includes(m.agentMode as AgentMode)) && (m.keepReady === undefined || Object.keys(KEEP_READY_MS).includes(m.keepReady as string)) &&
+      [m.nvidiaKey, m.openrouterKey, m.geminiPath].every(v => v === undefined || typeof v === "string"); break;
     case "prompt": valid = string("sessionId") && typeof m.text === "string" && (m.contextTabIds === undefined || (Array.isArray(m.contextTabIds) && m.contextTabIds.every(Number.isSafeInteger))) &&
       (m.instructions === undefined || (typeof m.instructions === "string" && m.instructions.length <= 20_000)); break;
     case "set_config": valid = string("sessionId") && string("optionId") && typeof m.value === "string"; break;
@@ -451,6 +452,11 @@ export class Helper {
         case "settings": {
           this.runtimePcAccess = value.pcAccess;
           void this.adapters.get("codex")?.then(adapter => { if (this.stale(adapter)) this.retire(adapter); }, () => {});
+          // These adapters read their key or location only when they start: open chats move to a new one with their next message.
+          for (const id of setProviderSetup(value)) {
+            for (const { adapter } of this.sessions.values()) if (adapter.provider === id) this.retire(adapter); // at once: a prompt may be right behind
+            void this.adapters.get(id)?.then(adapter => this.retire(adapter), () => {});
+          }
           this.autoAllowReadTools = value.autoAllowReadTools;
           const keepReadyMs = value.keepReady ? KEEP_READY_MS[value.keepReady] : 0;
           if (keepReadyMs !== this.keepReadyMs) {

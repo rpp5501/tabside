@@ -6,7 +6,7 @@ import { execFile, execFileSync } from "node:child_process";
 import { homedir } from "node:os";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
-import type { ProviderId, ProviderStatus, SignInState } from "../../shared/protocol.js";
+import type { ProviderId, ProviderSetup, ProviderStatus, SignInState } from "../../shared/protocol.js";
 import { GUIDE } from "./guide.js";
 
 export const PROVIDER_IDS: ProviderId[] = ["claude", "codex", "gemini", "nvidia", "openrouter"];
@@ -22,7 +22,21 @@ export const GEMINI_MESSAGE_BYTES = 175_000;
 const DEFAULT_CONTEXT_CHARS: Record<ProviderId, number> = { claude: 400_000, codex: 300_000, gemini: 160_000, nvidia: 100_000, openrouter: 100_000 };
 export function contextBudget(config: Config, provider: ProviderId): number { return config.contextChars?.[provider] ?? DEFAULT_CONTEXT_CHARS[provider]; }
 
+let setup: ProviderSetup = {};
+/** Takes the Options page's keys and Gemini location. Returns the providers whose running adapter now has an old value. */
+export function setProviderSetup({ nvidiaKey, openrouterKey, geminiPath }: ProviderSetup): ProviderId[] {
+  const old = setup;
+  setup = { nvidiaKey, openrouterKey, geminiPath };
+  return ([["nvidia", "nvidiaKey"], ["openrouter", "openrouterKey"], ["gemini", "geminiPath"]] as const)
+    .filter(([, field]) => (old[field] || undefined) !== (setup[field] || undefined)).map(([id]) => id);
+}
+
 export async function loadConfig(): Promise<Config> {
+  const config = await readConfig();
+  return setup.geminiPath ? { ...config, geminiAcpPath: setup.geminiPath } : config;
+}
+
+async function readConfig(): Promise<Config> {
   const path = join(process.env.LOCALAPPDATA ?? "", "ai-side-panel", "config.json");
   try {
     const config = JSON.parse(await readFile(path, "utf8"));
@@ -51,14 +65,16 @@ export async function loadConfig(): Promise<Config> {
 }
 
 // Comparison providers on OpenAI-compatible APIs (helper/src/openai-acp.ts), offered only when the user has set the key.
-const API_PROVIDERS: Partial<Record<ProviderId, { url: string; model: string; key: string; options: string; extra?: object }>> = {
-  nvidia: { url: "https://integrate.api.nvidia.com/v1/chat/completions", model: "stepfun-ai/step-5-preview", key: "NVIDIA_API_KEY", options: "images" },
+const API_PROVIDERS: Partial<Record<ProviderId, { url: string; model: string; key: string; setting: "nvidiaKey" | "openrouterKey"; options: string; extra?: object }>> = {
+  nvidia: { url: "https://integrate.api.nvidia.com/v1/chat/completions", model: "stepfun-ai/step-5-preview", key: "NVIDIA_API_KEY", setting: "nvidiaKey", options: "images" },
   // DeepSeek V4.1 Flash through OpenRouter, pinned to the Relace endpoint (no fallbacks); reasoning on and handed back each turn.
-  openrouter: { url: "https://openrouter.ai/api/v1/chat/completions", model: "deepseek/deepseek-v4.1-flash-1017", key: "OPENROUTER_API_KEY", options: "reasoning",
+  openrouter: { url: "https://openrouter.ai/api/v1/chat/completions", model: "deepseek/deepseek-v4.1-flash-1017", key: "OPENROUTER_API_KEY", setting: "openrouterKey", options: "reasoning",
     extra: { provider: { only: ["relace"], allow_fallbacks: false } } },
 };
-// The key from the environment, or (Windows) from the user's registry environment, so `setx` works without restarting Chrome.
+// The key from Options, else from the environment, or (Windows) from the user's registry environment, so `setx` works without restarting Chrome.
 export function apiKey(name: string): string | undefined {
+  const setting = Object.values(API_PROVIDERS).find(api => api.key === name)?.setting;
+  if (setting && setup[setting]) return setup[setting];
   if (process.env[name]) return process.env[name];
   if (process.platform !== "win32") return undefined;
   try { return new RegExp(`${name}\\s+REG_\\w+\\s+(\\S+)`).exec(execFileSync("reg", ["query", "HKCU\\Environment", "/v", name], { encoding: "utf8", windowsHide: true, stdio: ["ignore", "pipe", "ignore"] }))?.[1]; }
@@ -95,7 +111,7 @@ export async function providerStatuses(states: Map<ProviderId, SignInState>): Pr
   const config = await loadConfig();
   return Promise.all(PROVIDER_IDS.map(async id => {
     const cmd = providerCommand(id, config);
-    return { id, installed: !!cmd && !!await resolveCommand(cmd.command), signIn: states.get(id) ?? "unknown" };
+    return { id, installed: !!cmd && !!await resolveCommand(cmd.command), signIn: states.get(id) ?? "unknown", ...(id === "gemini" && config.geminiAcpPath ? { path: config.geminiAcpPath } : {}) };
   }));
 }
 

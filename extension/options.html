@@ -10,6 +10,7 @@
 <body>
   <nav class="side-menu" aria-label="Settings groups">
     <ul>
+      <li><a href="#ai-providers">AI providers</a></li>
       <li><a href="#ai-speed">AI and speed</a></li>
       <li><a href="#permissions">Permissions</a></li>
       <li><a href="#content">Your content</a></li>
@@ -30,6 +31,15 @@
     </div>
 
     <div id="settings-form" class="settings-form">
+        <section class="group" id="ai-providers" aria-labelledby="ai-providers-title">
+          <h2 class="group-title" id="ai-providers-title">AI providers</h2>
+          <section class="settings-section card">
+            <h3 class="card-title">Your AIs</h3>
+            <p class="setting-hint">Choose which AIs the panel can use. Claude, ChatGPT and Gemini use your own sign-in. DeepSeek and Step 5 need an API key.</p>
+            <div id="providers-root"></div>
+          </section>
+        </section>
+
         <section class="group" id="ai-speed" aria-labelledby="ai-speed-title">
           <h2 class="group-title" id="ai-speed-title">AI and speed</h2>
           <section class="settings-section card">

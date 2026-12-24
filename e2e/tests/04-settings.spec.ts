@@ -64,6 +64,8 @@ test("saved choices are per provider and applied automatically to the next sessi
   await panel.press(panel.provider("claude"));
   await panel.ready();
   await expect(panel.page.locator("#config-opt-model")).toHaveValue("claude-large");
+  // The menu can show the saved choice just before the agent logs the call.
+  await ext.until("the re-applied choice", () => ext.agent("session/set_config_option").length > before);
   const applied = ext.agent("session/set_config_option").slice(before);
   expect(applied.map(r => [r.provider, r.params.configId, r.params.value])).toEqual([["claude", "model", "claude-large"]]);
   expect((await panel.askTimed("check")).text).toContain("echo(claude claude-large low)");

@@ -9,6 +9,7 @@
   --accent-color: #0969da;
   --saved-color: #1a7f37;
   --saved-bg: #dafbe1;
+  --warn-color: #8f5d12;
   --saved-border: #4ac26b;
   --error-color: #d1242f;
   --error-bg: #ffebe9;
@@ -31,6 +32,7 @@
     --accent-color: #2f81f7;
     --saved-color: #3fb950;
     --saved-bg: #13231b;
+    --warn-color: #e0a64a;
     --saved-border: #238636;
     --error-color: #ff7b72;
     --error-bg: #2d1315;
@@ -324,3 +326,25 @@ body {
 .mode-group { border: 0; margin-bottom: 12px; }
 .mode-group .setting-item input[type="radio"] { margin-top: 5px; width: 16px; height: 16px; accent-color: var(--accent-color); }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+.provider { padding: 16px 0; border-top: 1px solid var(--section-border); }
+.provider:last-child { padding-bottom: 0; }
+#providers-root { margin-top: 16px; }
+.provider-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 16px; }
+.provider-name { font-weight: 600; cursor: auto; }
+.provider-status { display: inline-flex; align-items: center; gap: 4px; font-size: 0.85rem; }
+.provider-dot { width: 8px; height: 8px; border: 1px solid var(--text-muted); border-radius: 50%; }
+.provider-dot.good { background: var(--saved-color); border-color: var(--saved-color); }
+.provider-dot.warn { background: var(--warn-color); border-color: var(--warn-color); }
+.provider a { color: var(--focus-ring); }
+.provider-form { display: grid; gap: 4px; margin-top: 8px; }
+.provider-field { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.provider-field input { flex: 1; min-width: 0; height: 32px; cursor: text; }
+.provider-field span { flex: 1 1 200px; }
+.provider-field button { height: 32px; padding: 0 12px; border: 1px solid var(--border-color); border-radius: 6px; background: var(--card-bg); color: var(--text-color); cursor: pointer; }
+.provider-field button.danger-btn { border-color: var(--error-color); color: var(--error-color); }
+.provider-field button:disabled { opacity: 0.55; cursor: default; }
+.provider a:focus-visible, .provider button:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+@media (max-width: 480px) {
+  .provider-status, .provider-field input { flex-basis: 100%; }
+}

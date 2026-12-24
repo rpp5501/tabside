@@ -3,6 +3,7 @@ import { test, expect, metric, startBreakdown, pidAlive } from "../fixtures";
 
 test("cold start: helper connects, providers are listed, a session starts, the first question is answered", async ({ ext }) => {
   expect(ext.helperPid()).toBeUndefined(); // the helper is not running before the first panel connects
+  await ext.sw.evaluate(() => chrome.storage.local.set({ nvidiaKey: "test", openrouterKey: "test" })); // these two have a tab only with a key
   const panel = await ext.openPanel();
   await panel.ready();
 
