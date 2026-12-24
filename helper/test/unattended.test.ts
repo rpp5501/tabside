@@ -27,3 +27,30 @@ test("a scheduled prompt's Claude session gets no web search; an ordinary one ke
   assert.equal(requests.length, 2);
   assert.match((messages.filter(m => m.type === "error").at(-1) as { message: string }).message, /Scheduled prompts do not run/);
 });
+
+test("without PC access Gemini gets none of its own file or command tools, no mode setting, and only the panel's tools are allowed", async t => {
+  const requests: any[] = [], messages: HelperToPanel[] = [];
+  const helper = new Helper(message => messages.push(message));
+  const mode = { id: "mode", name: "Session Mode", category: "mode", type: "select", currentValue: "default", options: [{ value: "default", name: "Default" }, { value: "yolo", name: "YOLO" }] };
+  const adapter = {
+    provider: "gemini", idleMs: 0, capabilities: {}, promptCapabilities: {}, close() {}, stopped: Promise.resolve(),
+    connection: { signal: new AbortController().signal, agent: { request: async (_method: string, params: unknown) => { requests.push(params); return { sessionId: `s${requests.length}`, configOptions: [mode] }; } } },
+  } as unknown as Adapter;
+  (helper as unknown as { adapters: Map<ProviderId, Promise<Adapter>> }).adapters.set("gemini", Promise.resolve(adapter));
+  t.after(() => helper.close());
+  const options = [{ optionId: "yes", kind: "allow_once", name: "Allow" }, { optionId: "no", kind: "reject_once", name: "Reject" }];
+  const ask = async (sessionId: string, title: string) => (await (helper as any).permission("gemini", { sessionId, toolCall: { toolCallId: "1", title }, options })).outcome.optionId;
+  const offered = () => (messages.filter(m => m.type === "session_config").at(-1) as { options: { id: string }[] }).options.map(o => o.id);
+
+  await helper.handle({ type: "settings", pcAccess: false, autoAllowReadTools: true });
+  await helper.handle({ type: "new_session", provider: "gemini" });
+  assert.deepEqual(requests[0]._meta.antigravity, { enabledTools: ["search_web"], eagerMcpServers: ["aisp_browser"] });
+  assert.deepEqual(offered(), []);
+  assert.equal(await ask("s1", "Run find_in_page?"), "yes");
+  for (const title of ["Run view_file?", "Run run_command?", "Run find_in_page? && del x", "Get-ChildItem"]) assert.equal(await ask("s1", title), "no", title);
+
+  await helper.handle({ type: "settings", pcAccess: true, autoAllowReadTools: true });
+  await helper.handle({ type: "new_session", provider: "gemini" });
+  assert.equal(requests[1]._meta, undefined);
+  assert.deepEqual(offered(), ["mode"]);
+});
