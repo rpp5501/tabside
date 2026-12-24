@@ -1357,6 +1357,7 @@ export class Helper {
       session.heldImages = [];
       let result = await session.adapter.connection.agent.request("session/prompt", { sessionId: session.remoteId, prompt });
       while (session.heldImages.length && result.stopReason === "end_turn" && !session.cancelled && !session.closing) {
+        this.send({ type: "text_delta", sessionId: msg.sessionId, text: "\n\n" });
         result = await session.adapter.connection.agent.request("session/prompt", { sessionId: session.remoteId,
           prompt: [...session.heldImages.splice(0), { type: "text", text: "This is the screenshot you just took. Go on with the user's last request." }] });
       }
@@ -1430,6 +1431,7 @@ export class Helper {
       }
       let text = u.content.text;
       if (session.cancelled && text.trim() === "The request was cancelled by the client.") return; // Gemini writes this into the answer after Stop
+      if (session.heldImages?.length && u.sessionUpdate === "agent_message_chunk") return; // "Waiting for the screenshot.": the answer goes on once the picture is sent
       if (u.sessionUpdate === "agent_message_chunk" && u.messageId) {
         // A second message in one turn (Codex sends a progress note, then the answer) starts a new paragraph instead of running on.
         if (session.messageId && session.messageId !== u.messageId) text = "\n\n" + text;

@@ -358,8 +358,7 @@ test("MCP: Gemini gets its screenshot as a picture in a second message of the sa
   h.send({ type: "prompt", sessionId, text: "mcp-screenshot" });
   const call = await h.next("tool_call");
   h.send({ type: "tool_result", callId: call.callId, ok: true, result: SHOT });
-  const reply = JSON.parse((await h.next("text_delta")).text);
-  assert.deepEqual(reply.content.map((b: { type: string }) => b.type), ["text", "text"]);
+  assert.equal((await h.next("text_delta")).text, "\n\n"); // what it says while the picture is on its way is not shown
   assert.match((await h.next("text_delta")).text, /This is the screenshot you just took/);
   await h.next("turn_done");
   const prompts = (await h.records()).filter(m => m.method === "session/prompt");
