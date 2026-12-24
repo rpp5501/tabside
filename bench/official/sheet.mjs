@@ -19,22 +19,25 @@ section.done{border-color:#2a7}pre{white-space:pre-wrap;font:inherit;background:
 const TASKS = ${JSON.stringify(TASKS.map(({ id, kind, urls, prompt }) => ({ id, kind, urls, prompt })))};
 const $ = (id) => document.getElementById(id), el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
 let saved = {};
+// What isn't saved yet stays in the browser: an assistant can open a task in this very tab.
+const drafts = JSON.parse(localStorage.drafts ?? "{}");
+const keep = (key, change) => { drafts[key] = { ...drafts[key], ...change }; localStorage.drafts = JSON.stringify(drafts); };
 function render() {
   const p = $("product").value;
   $("count").textContent = TASKS.filter((t) => saved[p + "/" + t.id]).length + " of " + TASKS.length;
   $("list").replaceChildren(...TASKS.map((t, i) => {
-    const old = saved[p + "/" + t.id]; let start = 0, ms = old?.ms ?? null;
-    const time = el("span", { textContent: ms ? " " + Math.round(ms / 1000) + " s" : "" }), answer = el("textarea", { value: old?.answer ?? "", ariaLabel: "Answer to task " + (i + 1) });
-    const asks = el("input", { type: "number", min: 0, value: old?.asks ?? 0, style: "width:4em" }), failed = el("input", { type: "checkbox", checked: Boolean(old?.failed) });
-    const box = el("section", { className: old ? "done" : "" }, el("h2", { textContent: i + 1 + ". " + t.id }),
+    const key = p + "/" + t.id, old = { ...saved[key], ...drafts[key] }; let start = old.start ?? 0, ms = old.ms ?? null;
+    const time = el("span", { textContent: ms ? " " + Math.round(ms / 1000) + " s" : start ? " timing…" : "" }), answer = el("textarea", { value: old.answer ?? "", oninput: (e) => keep(key, { answer: e.target.value }), ariaLabel: "Answer to task " + (i + 1) });
+    const asks = el("input", { type: "number", min: 0, value: old.asks ?? 0, oninput: (e) => keep(key, { asks: e.target.value }), style: "width:4em" }), failed = el("input", { type: "checkbox", checked: Boolean(old.failed), onchange: (e) => keep(key, { failed: e.target.checked }) });
+    const box = el("section", { className: saved[key] ? "done" : "" }, el("h2", { textContent: i + 1 + ". " + t.id }),
       el("p", {}, ...t.urls.flatMap((u, n) => [el("a", { href: u, target: "_blank", rel: "noreferrer", textContent: t.urls.length > 1 ? "Open page " + (n + 1) : "Open the page" }), " "]), t.urls.length > 1 ? "Open both, and add the other tab to the chat." : ""),
       el("pre", { textContent: t.prompt }),
-      el("button", { textContent: "Copy", onclick: async () => { await navigator.clipboard.writeText(t.prompt); start = Date.now(); ms = null; time.textContent = " timing…"; } }), " ",
-      el("button", { textContent: "Finished", onclick: () => { if (start) { ms = Date.now() - start; time.textContent = " " + Math.round(ms / 1000) + " s"; } } }), time, el("br"), answer,
+      el("button", { textContent: "Copy", onclick: async () => { await navigator.clipboard.writeText(t.prompt); start = Date.now(); ms = null; keep(key, { start, ms }); time.textContent = " timing…"; } }), " ",
+      el("button", { textContent: "Finished", onclick: () => { if (start) { ms = Date.now() - start; start = 0; keep(key, { start, ms }); time.textContent = " " + Math.round(ms / 1000) + " s"; } } }), time, el("br"), answer,
       el("p", {}, el("label", {}, "Times it asked for approval ", asks), " ", el("label", {}, failed, " It gave up or couldn't do it")),
       el("button", { textContent: "Save", onclick: async () => {
         const r = await fetch("/save", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ product: p, id: t.id, answer: answer.value, ms, asks: Number(asks.value), failed: failed.checked, model: $("model").value }) });
-        if (r.ok) { saved = await r.json(); box.className = "done"; $("count").textContent = TASKS.filter((x) => saved[p + "/" + x.id]).length + " of " + TASKS.length; } else time.textContent = " Not saved: " + await r.text();
+        if (r.ok) { saved = await r.json(); delete drafts[key]; localStorage.drafts = JSON.stringify(drafts); box.className = "done"; $("count").textContent = TASKS.filter((x) => saved[p + "/" + x.id]).length + " of " + TASKS.length; } else time.textContent = " Not saved: " + await r.text();
       } }));
     return box;
   }));
