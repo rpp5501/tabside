@@ -18,6 +18,7 @@ History belongs to the extension's ID. A build with another ID starts empty. The
 ## Tabs
 
 - A chat belongs to the tab it started on. Moving to another tab starts a new chat, and coming back reopens the first one ([panel.js:2535-2570](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/extension/panel.js#L2535-L2570)).
+- New chat, or opening another chat, stops an answer that is still arriving. What came so far is kept in History.
 - `@` adds more tabs, up to 10 ([panel.js:2450-2451](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/extension/panel.js#L2450-L2451)).
 - The helper keeps a tab readable until the chat ends, even after its chip is removed ([browser-mcp.ts:229-235](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/browser-mcp.ts#L229-L235)).
 

@@ -42,3 +42,22 @@ test("a .csv is accepted and sent as a text resource", async ({ ext }) => {
   await panel.input.press("Enter");
   expect(attached(await panel.answer())).toEqual([{ type: "resource", mime: "text/csv", uri: "file:///attachments/rows.csv", text: "a,b\n1,2" }]);
 });
+
+test("a .bmp is sent as a PNG or JPEG, a broken one is refused, and .tex and .ipynb go as text", async ({ ext }) => {
+  const panel = await ext.openPanel();
+  await panel.ready();
+  const files = panel.page.locator("#file-input");
+  const BMP = Buffer.from("Qk06AAAAAAAAADYAAAAoAAAAAQAAAAEAAAABABgAAAAAAAQAAADEDgAAxA4AAAAAAAAAAAAAAAD/AA==", "base64"); // 1x1 red
+  await files.setInputFiles({ name: "broken.bmp", mimeType: "image/bmp", buffer: Buffer.from("BM") });
+  await expect(panel.banner).toContainText("Can't attach broken.bmp: the image could not be read.");
+  await files.setInputFiles([
+    { name: "dot.bmp", mimeType: "image/bmp", buffer: BMP },
+    { name: "paper.tex", mimeType: "application/x-tex", buffer: Buffer.from("\\section{A}") },
+    { name: "lab.ipynb", mimeType: "", buffer: Buffer.from("{}") },
+  ]);
+  await expect(panel.page.locator("#attachment-chips .att-chip")).toHaveCount(3);
+  await panel.askTimed("#attach");
+  const sent = ext.prompts().at(-1)!.blocks.filter((b: any) => b.type !== "text");
+  expect(sent[0].mimeType).toMatch(/^image\/(png|jpeg)$/);
+  expect(sent.slice(1).map((b: any) => b.resource.text)).toEqual(["\\section{A}", "{}"]);
+});
