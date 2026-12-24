@@ -12,9 +12,9 @@ export const TASKS = [
   { id: "two-tabs", kind: "read", urls: ["https://peps.python.org/pep-0484/", "https://peps.python.org/pep-0604/"],
     prompt: "Compare PEP 484 and PEP 604, which are both open in my tabs. For each, give the date it was created and its Python version. How many days apart were they created?",
     need: [/29[ -]Sep|Sep\w*\.? 29|2014-09-29/i, /28[ -]Aug|Aug\w*\.? 28|2019-08-28/i, /3\.5\b/, /3\.10\b/, /1[,. ]?794\b/] },
-  { id: "not-on-page", kind: "read", urls: [BOOKS + "the-widow_609/index.html"],
+  { id: "book-cover", kind: "read", urls: [BOOKS + "the-widow_609/index.html"],
     prompt: "According to this page, who wrote this book, and how many copies are in stock?",
-    need: [/\b11\b/, /(not|n't|never|no)\b[^.]{0,80}(author|wrote|writer|written|listed|named?|mention|state|say|shown?|given|identif|specif|includ|credit)|(author|writer)[^.]{0,60}\b(not|n't|missing|absent)/i] },
+    need: [/\b11\b/, /Barton/] }, // the author is only on the cover picture
   { id: "filter-pages", kind: "browse", urls: [BOOKS + "category/books/mystery_3/index.html"],
     prompt: "Across all pages of this Mystery category, list every book that has five stars and costs less than £30, with its price. Then give the total price.",
     need: [/Beale Street/i, /Silkworm/i, /Girl You Lost/i, /60\.71/], never: [/Time of Torment/i, /Bachelor Girl/i] },
