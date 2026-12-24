@@ -40,7 +40,7 @@ export function assertToolAllowed(mode: AgentMode, name: string): void {
 const FIND_IN_PAGE_MAX_QUERY_CHARS = 512;
 const FIND_IN_PAGE_MAX_CONTEXT_CHARS = 400;
 const FIND_IN_PAGE_MAX_MATCHES = 25;
-const FIND_IN_PAGE_MAX_SCAN_CHARS = 2_000_000;
+const FIND_IN_PAGE_MAX_SCAN_CHARS = 10_000_000;
 const FIND_IN_PAGE_UNAVAILABLE_ERROR =
   "find_in_page is not available in the loaded browser extension. Reload or update the extension, or use get_page_text on the attached tab instead.";
 

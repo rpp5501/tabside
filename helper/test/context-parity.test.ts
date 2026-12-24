@@ -486,7 +486,7 @@ test("find_in_page is internal-only, requires an explicit attached tab, trims/ca
   const validReq = postInternalCall(port, token, {
     sessionId: "chat",
     tool: "find_in_page",
-    args: { tabId: 7, query: "  needle  ", caseSensitive: true, contextChars: 999, maxMatches: 99, maxScannedChars: 9_999_999 },
+    args: { tabId: 7, query: "  needle  ", caseSensitive: true, contextChars: 999, maxMatches: 99, maxScannedChars: 99_999_999 },
   });
   const call0 = await replyNext(0, true, expectedResult);
   assert.equal(call0.tool, "find_in_page");
@@ -496,7 +496,7 @@ test("find_in_page is internal-only, requires an explicit attached tab, trims/ca
     caseSensitive: true,
     contextChars: 400,
     maxMatches: 25,
-    maxScannedChars: 2_000_000,
+    maxScannedChars: 10_000_000,
   });
   const valid = await validReq;
   assert.equal(valid.status, 200);
