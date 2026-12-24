@@ -12,6 +12,7 @@ This page is the only place for counts and measured numbers. Commands to run the
 | Extension only | `npm.cmd run test:extension` | No build needed |
 | Browser | `npm.cmd run test:e2e` | Real Chromium, the real extension and helper, stub AI agents. See the [guide](../../e2e/README.md) |
 | Answer quality | See the [guide](../../bench/quality/README.md) | Real AI accounts; uses up plan limits |
+| Real accounts | `E2E_REAL=1` with `REAL_PROVIDERS=claude`, `codex` or `gemini`, then `node e2e/run.mjs 91-real-ai` or `92-official` | The AI accounts signed in on this computer; uses up plan limits |
 
 Set `E2E_HEADLESS=1` to keep browser windows off the desktop ([run.mjs:1-10](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/e2e/run.mjs#L1-L10)). Screen-sharing tests are skipped then ([54-share-frames.spec.ts:63](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/e2e/tests/54-share-frames.spec.ts#L63)). Browser tests run one at a time ([playwright.config.ts:3-13](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/e2e/playwright.config.ts#L3-L13)).
 
@@ -44,7 +45,18 @@ The benchmark has 210 cases. It had 180 when the table below was saved. Saved an
 | ChatGPT | 48 |
 | Gemini in Chrome | 0 |
 
-The saved results therefore cannot show how this extension compares with Gemini in Chrome.
+These saved results cannot show how this extension compares with Gemini in Chrome. The ten tasks below can, for the five tasks run there.
+
+## Real accounts and official assistants
+
+`MEASURED` on 2026-12-24 on one Windows PC. The full tables, conditions and gaps are in the [dated report](../validation/real-accounts-2026-12-24.md).
+
+| Test | Result |
+| --- | --- |
+| Ten tasks in the panel | Claude, ChatGPT and Gemini: 10 of 10 each |
+| The same tasks in official assistants | Claude in Chrome 10 of 10, ChatGPT extension 10 of 10, Gemini in Chrome 5 of 5 (five not run) |
+| Every panel feature | Claude 21 of 21, Gemini 22 of 22, ChatGPT 22 of 22 |
+| Limits, with a stand-in AI | 13 of 13 |
 
 ## Speed
 
