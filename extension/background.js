@@ -388,6 +388,7 @@ function ensureNativeConnected() {
       const lastError =
         chrome.runtime.lastError?.message || "Helper process disconnected";
       if (nativePort !== port) return;
+      const wasUp = !!helloAck; // it worked and then stopped: panels reconnect (panel.js reconnectChat)
       nativePort = null;
       helloAck = null;
       clearConnections();
@@ -395,6 +396,7 @@ function ensureNativeConnected() {
       broadcastToPanels({
         type: "error",
         message: getHelperNotInstalledMessage(lastError),
+        ...(wasUp ? { helperLost: true } : {}),
       });
     });
 

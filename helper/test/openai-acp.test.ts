@@ -15,6 +15,8 @@ test("openai-acp streams answers and thoughts, sends images and history, reports
     let raw = ""; req.on("data", c => (raw += c)); req.on("end", () => {
       const body = JSON.parse(raw); bodies.push({ body, auth: req.headers.authorization });
       if (body.messages.at(-1).content[0]?.text === "fail") { res.writeHead(429); res.end("rate limited"); return; }
+      if (body.messages.at(-1).content[0]?.text === "expired") { res.writeHead(401); res.end('{"error":{"message":"API key expired."}}'); return; }
+      if (body.messages.at(-1).content[0]?.text === "silence") return; // accepts the question and never answers
       res.writeHead(200, { "Content-Type": "text/event-stream" });
       if (body.messages.at(-1).content[0]?.text === "hard sum") { // reasoning uses up max_tokens before any answer
         res.write(`data: ${JSON.stringify({ choices: [{ delta: { reasoning_content: "step 1" } }] })}\n\n`);
@@ -32,7 +34,7 @@ test("openai-acp streams answers and thoughts, sends images and history, reports
   t.after(() => { for (const a of agents) a.kill(); server.close(); rmSync(dir, { recursive: true, force: true, maxRetries: 5 }); });
   let id = 0, call: (method: string, params: unknown) => Promise<any> = async () => undefined;
   const start = () => {
-    const agent = spawn(process.execPath, [fileURLToPath(new URL("../src/openai-acp.js", import.meta.url)), url, "m", "TEST_KEY"], { env: { ...process.env, TEST_KEY: "k123", AISP_NIM_DIR: dir } });
+    const agent = spawn(process.execPath, [fileURLToPath(new URL("../src/openai-acp.js", import.meta.url)), url, "m", "TEST_KEY"], { env: { ...process.env, TEST_KEY: "k123", AISP_NIM_DIR: dir, AISP_API_SILENCE_MS: "2000" } });
     agents.push(agent);
     const mine: any[] = [], waiters: (() => void)[] = [];
     createInterface({ input: agent.stdout! }).on("line", l => { const m = JSON.parse(l); mine.push(m); lines.push(m); waiters.splice(0).forEach(w => w()); });
@@ -65,6 +67,8 @@ test("openai-acp streams answers and thoughts, sends images and history, reports
   assert.match(lines.slice(cut).find(l => l.params?.update?.sessionUpdate === "agent_message_chunk").params.update.content.text, /output budget/);
   const failed = await call("session/prompt", { sessionId, prompt: [{ type: "text", text: "fail" }] });
   assert.match(failed.error.message, /HTTP 429 rate limited/);
+  assert.match((await call("session/prompt", { sessionId, prompt: [{ type: "text", text: "expired" }] })).error.message, /key was refused.*TEST_KEY environment variable/);
+  assert.match((await call("session/prompt", { sessionId, prompt: [{ type: "text", text: "silence" }] })).error.message, /did not answer within 2 seconds/);
   assert.doesNotMatch(failed.error.message, /k123/); // the key never appears in errors
 
   // A reopened chat in a fresh adapter process (panel reopened, helper restarted) resumes with its earlier turns.

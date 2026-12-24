@@ -390,7 +390,8 @@ export function inline(parent, text, ctx) {
               a.setAttribute("aria-label", `Source ${title}`);
               a.target = "_blank";
               a.rel = "noopener noreferrer";
-              a.textContent = `[${sourceId}]`;
+              // Alone in its table cell or line, the quote is the content; beside a claim it is only the source.
+              a.textContent = text.trim() === citText ? `"${webQuote}"` : `[${sourceLabel.length > 30 ? `${sourceLabel.slice(0, 29).trimEnd()}…` : sourceLabel}]`;
               append(a);
             } else {
               const sourceLabel = source?.title || "Source unavailable";
@@ -404,6 +405,10 @@ export function inline(parent, text, ctx) {
               append(badge);
             }
             i = last = i + citText.length;
+            handled = true;
+          } else { // a later answer citing an earlier comparison: no link is known, so the words stay without the tab's number
+            append(document.createTextNode(webQuote));
+            i = last = i + webCite[0].length;
             handled = true;
           }
         }

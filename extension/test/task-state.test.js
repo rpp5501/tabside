@@ -98,6 +98,7 @@ test("splitTaskProgress", () => {
   const r = splitTaskProgress(body);
   assert.deepEqual(r.progress, { done: ["read A", "read B"], open: ["price of C"], next: "open C" });
   assert.ok(r.text.includes("```js") && !r.text.includes("task-progress"));
+  assert.equal(splitTaskProgress(`${body}\nMay I click Next?`).text, r.text + "\n\nMay I click Next?");
   assert.deepEqual(splitTaskProgress("plain"), { text: "plain", progress: null });
 });
 

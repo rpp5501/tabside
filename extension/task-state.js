@@ -182,10 +182,10 @@ export function setProgress(task, progress) {
   return t;
 }
 
-/** Remove a trailing ```task-progress fence from model text and parse it (untrusted hint). */
+/** Remove the ```task-progress fence from model text and parse it (untrusted hint). */
 export function splitTaskProgress(text) {
   const src = typeof text === "string" ? text : "";
-  const m = /\n*```task-progress[ \t]*\r?\n([\s\S]*?)\r?\n?```\s*$/.exec(src);
+  const m = /\n*```task-progress[ \t]*\r?\n([\s\S]*?)\r?\n?```[ \t]*(?=\r?\n|$)/.exec(src); // some AIs write a closing line after it
   if (!m) return { text: src, progress: null };
   const progress = { done: [], open: [], next: "" };
   for (const line of m[1].split(/\r?\n/)) {
@@ -196,7 +196,7 @@ export function splitTaskProgress(text) {
     else if (progress[key].length < MAX_PROGRESS_ITEMS) progress[key].push(str(k[2], 200));
   }
   const any = progress.done.length || progress.open.length || progress.next;
-  return { text: src.slice(0, m.index), progress: any ? progress : null };
+  return { text: src.slice(0, m.index) + src.slice(m.index + m[0].length).trimEnd(), progress: any ? progress : null };
 }
 
 const stepLine = (s) => `- ${s.tool}${s.target ? ` ${s.target}` : ""}${s.status === "failed" ? " (failed)" : ""}`;

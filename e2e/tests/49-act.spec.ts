@@ -151,10 +151,35 @@ test.describe("act mode", () => {
     expect(await page.evaluate(() => (window as any).decoyClicks ?? 0)).toBe(0);
   });
 
-  test("a call without an Allow is refused", async ({ ext }) => {
+  test("an AI that acts without asking (Claude's auto mode) gets the Allow card from the helper", async ({ ext }) => {
     const { page, panel, ref } = await setUp(ext);
-    expect((await panel.askTimed(`#mcp:click:{"ref":"${ref("Next")}"}`)).text).toContain("The user has not approved this action");
+    const unasked = async (name: string, decision: string) => {
+      await panel.ask(`#mcp:click:{"ref":"${ref(name)}"}`);
+      const button = panel.page.locator(".perm button:not([disabled])", { hasText: decision });
+      await expect(button).toHaveCount(1);
+      expect((await counts(page))[0]).toBe("0"); // nothing happens before the answer
+      await panel.press(button);
+      return panel.answer();
+    };
+    expect(await unasked("Next", "Deny")).toContain("The user has not approved this action");
     expect((await counts(page))[0]).toBe("0");
+    expect(await unasked("Next", "Allow")).toContain("mcp-result:");
+    expect((await counts(page))[0]).toBe("1");
+    // Something the panel refuses whatever the user says gets no card.
+    const asked = ext.nm("permission_request").length;
+    expect((await panel.askTimed(`#mcp:type:{"ref":"${ref("Password")}","text":"hunter2"}`)).text).toContain("never types into those");
+    expect(ext.nm("permission_request").length).toBe(asked);
+  });
+
+  test("a click whose result shows after three seconds returns once it is on the page", async ({ ext }) => {
+    const page = await ext.openTab("/site/hotels.html");
+    const panel = await ext.openPanel({ over: page });
+    await panel.ready();
+    await panel.askTimed("look #mcp:get_accessibility_tree:{}");
+    const tree = lastResult(ext, "get_accessibility_tree").result as { ref: string; name: string }[];
+    await act(panel, "click", { ref: tree.find(e => e.name === "Book Harbour Rooms")!.ref }, "Allow");
+    expect(await page.locator("#book-count").textContent()).toBe("1");
+    await expect(panel.page.locator(".perm .warn")).toHaveText("Can't be undone");
   });
 
   test("password fields are refused, and no card is shown", async ({ ext }) => {
@@ -273,7 +298,9 @@ test.describe("what you are approving", () => {
 
 /** Like act(), for a request that is refused before any card (the agent just sees the denial). */
 async function act2(panel: Panel, tool: string, args: object) {
+  const asked = await panel.user.count();
   await panel.ask(`#act:${tool}:${JSON.stringify(args)}`);
+  await expect(panel.user).toHaveCount(asked + 1); // until then the last answer still shows
   return panel.answer();
 }
 

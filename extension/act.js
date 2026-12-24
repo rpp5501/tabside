@@ -121,7 +121,7 @@ export function formatDoneMessage({ tool, info = {}, submit = false, direction =
     return `${base} — the form was submitted, but the result is not confirmed (read the page to see it; do not submit again)`;
   }
   if (tool === "click" && !effect?.verified) {
-    return `${base} — no visible change yet (it may still have worked; read the page once to check before clicking again)`;
+    return `${base} — no visible change yet (it may still have worked; read the page to check before clicking again, and if it shows nothing, say the outcome is not confirmed, not that it failed)`;
   }
   if (tool === "type" && !effect?.verified) {
     return effect?.valueMatches === false
@@ -406,7 +406,10 @@ async function actInContent(spec) {
         stopWait = done;
         onMutate = () => { if (!settle) settle = setTimeout(done, 30); };
         if (waitState.mutated) onMutate();
-        const cap = setTimeout(done, 300);
+        // A page that shows nothing at once may be sending something: a button or a submission gets time to show its result,
+        // or the AI reads the old page and reports a booking that went through as failed.
+        const slow = spec.submit || (spec.tool === "click" && info.role === "button" && !isCheckable(el));
+        const cap = setTimeout(done, slow ? 5000 : 300);
       });
     }
     if (navigating) return { ok: true, dispatched: true, info, before, after: { navigating: true } };

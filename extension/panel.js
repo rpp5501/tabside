@@ -441,7 +441,7 @@ async function saveConfigs(provider, options) {
 // ---- session settings bar ----
 // An On/Off option (Claude's Fast mode) is a toggle button, not a two-item menu.
 const isToggle = (opt) => opt.options?.length === 2 && opt.options.every((c) => c.value === "on" || c.value === "off");
-// Used until the user picks something: the current Sonnet at medium effort, tools approved by Claude's auto mode.
+// Used until the user picks something: the current Sonnet at medium effort, tools approved by Claude's auto mode. Actions still show an Allow card (helper: approved()).
 const FIRST_RUN_CONFIG = { claude: { model: "sonnet", effort: "medium", mode: "auto" } };
 
 function getOptionRank(opt) {
@@ -706,11 +706,20 @@ const externalReadNotice = typeof createExternalReadNotice === "function"
   : null;
 
 // ---- transcript ----
+// Reading the scroll position lays the whole transcript out again, so it is read once per batch of changes, not per change.
+let follow = null; // { top, atEnd }: the scroll position before the batch
 function stickyScroll(fn) {
-  const nearBottom = messagesEl.scrollHeight - messagesEl.scrollTop - messagesEl.clientHeight < 40;
+  if (!follow) {
+    const top = messagesEl.scrollTop;
+    follow = { top, atEnd: messagesEl.scrollHeight - top - messagesEl.clientHeight < 40 };
+    setTimeout(() => {
+      const { top, atEnd } = follow;
+      follow = null;
+      if (atEnd && messagesEl.scrollTop >= top) messagesEl.scrollTop = messagesEl.scrollHeight; // less: the user scrolled up meanwhile
+      updateJump();
+    }, 16);
+  }
   fn();
-  if (nearBottom) messagesEl.scrollTop = messagesEl.scrollHeight;
-  updateJump();
 }
 
 // Same "at the bottom" test as stickyScroll: the affordance mirrors the auto-follow.
@@ -956,11 +965,7 @@ async function retryWith(id) {
   try {
     // The first prompt consumed large uploads. Send fresh parts from the original files.
     if (msg.attachments?.some(a => a.uploadId)) {
-      msg.attachments = [...msg.attachments];
-      for (const [i, attachment] of msg.attachments.entries()) {
-        if (retryTurn !== turn) return;
-        if (attachment.uploadId) [msg.attachments[i]] = await processAttachments([turn.files[i]]);
-      }
+      msg.attachments = [...await processAttachments(turn.files), ...msg.attachments.slice(turn.files.length)];
     }
   } catch {
     if (retryTurn === turn) {
@@ -2337,6 +2342,7 @@ function onMessage(m) {
       turnDone(m);
       break;
     case "error":
+      if ((m.helperLost || / disconnected; start a new session/.test(m.message || "")) && reconnectChat(m.helperLost)) break; // helper.ts
       viewReuse.invalidate({ chatId: state.currentChat?.id }); // e.g. earlier history could not be read: no screenshot to point back to
       // The chat restored on reopen can still be live in another panel (OPEN_CHAT_KEY is shared): nobody asked for it
       // here, so start a fresh chat instead of leaving the panel stuck on "Starting session…".
@@ -2376,6 +2382,30 @@ function onMessage(m) {
   }
 }
 port.onMessage.addListener(onMessage);
+// The helper program or the AI's own program stopped: start it again and go on in the same chat, with the composer as it
+// was. False when it stopped again within 30 s: then the error is shown and New chat tries again.
+let lastLoss = 0;
+function reconnectChat(helperLost) {
+  const chat = state.currentChat;
+  if (!chat || state.isReadOnly || Date.now() - lastLoss < 30_000) return false;
+  lastLoss = Date.now();
+  if (state.running) turnDone({ stopReason: "error", disconnected: true });
+  dropQueued("session_error");
+  if (state.sessionId && !helperLost) send({ type: "close_session", sessionId: state.sessionId }); // else the background still sees this chat as open
+  state.sessionId = null;
+  state.pendingConfig.clear();
+  state.sessionConfigApplied = false;
+  state.sessionPending = true;
+  state.resuming = !!(chat.messages?.length && chat.remoteSessionId);
+  if (state.resuming) send({ type: "resume_session", provider: chat.provider, remoteSessionId: chat.remoteSessionId });
+  else {
+    if (chat.messages?.length) chat.carry ??= transcript(chat.messages, { taskBrief: taskBriefOf(chat) });
+    send({ type: "new_session", provider: chat.provider });
+  }
+  updateSendEnabled();
+  showError(`${helperLost ? "The helper program" : PROVIDERS.find((p) => p.id === chat.provider)?.label} stopped and was started again. If its last answer was cut off, ask again.`);
+  return true;
+}
 const RECONNECT_KEY = "reconnects", DRAFT_KEY = "draft";
 port.onDisconnect.addListener(async () => {
   void globalThis.chrome?.runtime?.lastError;
@@ -2807,7 +2837,7 @@ function pickMention(tab) {
 const MAX_ATTACHMENTS = 10;
 const MAX_FILE_SIZE = 100 * 1024 * 1024; // PDFs and text files, as in Gemini in Chrome; big ones go to the helper in pieces
 const MAX_IMAGE_SIZE = 20 * 1024 * 1024; // images, after downscaling
-// Chrome caps one extension -> helper message at 64 MiB: files above this are sent ahead as upload_part pieces of this size
+// Chrome caps one extension -> helper message at 64 MiB: files that would take a prompt above this are sent ahead as upload_part pieces of this size
 // (a multiple of 3, so every piece is whole base64).
 const UPLOAD_PART_BYTES = 12 * 1024 * 1024;
 const MAX_IMAGE_INPUT = 100 * 1024 * 1024; // images are shrunk before the 20 MB check; this only bounds decoding
@@ -3048,14 +3078,16 @@ function renderAttachmentChips() {
 
 async function processAttachments(items) {
   const result = [];
+  let inline = 0; // bytes travelling in the prompt itself
   for (const item of items) {
     const { file, isImg } = item;
-    if (!isImg && file.size > UPLOAD_PART_BYTES) { // too big for one native message once base64-encoded
+    if (inline + file.size <= UPLOAD_PART_BYTES) inline += file.size;
+    else { // together too big for one native message once base64-encoded
       const uploadId = crypto.randomUUID(), total = Math.ceil(file.size / UPLOAD_PART_BYTES);
       for (let i = 0; i < total; i++) {
         send({ type: "upload_part", uploadId, index: i, total, data: await readFileAsBase64(file.slice(i * UPLOAD_PART_BYTES, (i + 1) * UPLOAD_PART_BYTES)) });
       }
-      result.push({ kind: "file", name: file.name, mimeType: file.type || (isPdf(file) ? "application/pdf" : "text/plain"), uploadId, asText: !isPdf(file) && isTextLike(file) });
+      result.push({ kind: isImg ? "image" : "file", name: file.name, mimeType: file.type || (isImg ? "image/png" : isPdf(file) ? "application/pdf" : "text/plain"), uploadId, asText: !isImg && !isPdf(file) && isTextLike(file) });
       continue;
     }
     if (isImg) {

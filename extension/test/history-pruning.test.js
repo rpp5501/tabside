@@ -1,8 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { entryOf, pruneEntries } from "../chat-store.js";
+import { MAX_CHATS, entryOf, pruneEntries } from "../chat-store.js";
 
-const MAX_BYTES = 8 * 1024 * 1024;
+const MAX_BYTES = 32 * 1024 * 1024;
 const byteSize = value => new Blob([JSON.stringify(value)]).size;
 const chat = (id, updatedAt, text = "") => ({ id, updatedAt, messages: [{ role: "assistant", text }] });
 
@@ -17,7 +17,7 @@ function pruneChats(chats) {
 // Keep the original algorithm as an independent retention oracle.
 function baselinePrune(chats) {
   chats.sort((a, b) => (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0));
-  if (chats.length > 200) chats.length = 200;
+  if (chats.length > MAX_CHATS) chats.length = MAX_CHATS;
   let str = JSON.stringify(chats);
   while (chats.length > 1 && new Blob([str]).size > MAX_BYTES) {
     chats.pop();
@@ -47,13 +47,13 @@ test("pruning keeps timestamp fallbacks, stable ties and chat state unchanged", 
   assert.deepEqual(saved, before);
 });
 
-test("pruning keeps the newest 200 before applying the byte limit", () => {
-  const chats = Array.from({ length: 201 }, (_, i) => chat(String(i), i));
+test("pruning keeps the newest chats before applying the byte limit", () => {
+  const chats = Array.from({ length: MAX_CHATS + 1 }, (_, i) => chat(String(i), i));
   chats[0].messages[0].text = "x".repeat(MAX_BYTES + 1);
   const expected = baselinePrune([...chats]);
   const actual = pruneChats(chats);
-  assert.equal(actual.length, 200);
-  assert.deepEqual(actual.map(c => c.id), Array.from({ length: 200 }, (_, i) => String(200 - i)));
+  assert.equal(actual.length, MAX_CHATS);
+  assert.deepEqual(actual.map(c => c.id), Array.from({ length: MAX_CHATS }, (_, i) => String(MAX_CHATS - i)));
   assert.deepEqual(actual, expected);
 });
 
@@ -94,7 +94,7 @@ test("removing Unicode chats leaves an exactly full archive without dropping ano
 });
 
 test("pruning multiple chats bounds serialization to at most twice the archive size", (t) => {
-  const chats = Array.from({ length: 12 }, (_, i) => chat(String(i), 12 - i, "漢😀".repeat(150_000)));
+  const chats = Array.from({ length: 12 }, (_, i) => chat(String(i), 12 - i, "漢😀".repeat(600_000)));
   const archiveChars = JSON.stringify(chats).length;
   const expected = baselinePrune([...chats]);
   const stringify = JSON.stringify;

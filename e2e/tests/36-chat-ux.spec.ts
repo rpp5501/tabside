@@ -413,7 +413,8 @@ test("error banner: dismissible, announced, cleared by New chat, and the chat re
   await expect(panel.send).toBeVisible();
   await panel.press(panel.page.locator("#banner-close"));
   await expect(panel.banner).toBeHidden();
-  await panel.input.fill("again");
+  await panel.ready();
+  await panel.input.fill("again #die"); // twice in 30 s: not started again, the error stays until New chat
   await panel.input.press("Enter");
   await expect(panel.banner).toBeVisible();
   await panel.press(panel.page.locator("#new-chat"));

@@ -5,8 +5,8 @@
 export const CHATS_KEY = "chats";
 export const INDEX_KEY = "chatIndex";
 export const RECORD_PREFIX = "savedChat:";
-export const MAX_CHATS = 200;
-const MAX_BYTES = 8 * 1024 * 1024;
+export const MAX_CHATS = 1000;
+const MAX_BYTES = 32 * 1024 * 1024; // opening History reads it all: about 3 s when full
 const KEEP_COPY_MS = 14 * 24 * 60 * 60_000;
 
 const localStore = () => globalThis.chrome?.storage?.local;
@@ -20,7 +20,7 @@ const isChat = (chat) => !!chat && typeof chat === "object" && typeof chat.id ==
 export const entryOf = (chat) => ({ id: chat.id, updatedAt: timeOf(chat), bytes: sizeOf(chat), disposable: !!(chat.scheduled && chat.messages?.length <= 2) });
 
 /**
- * Newest first, at most 200 chats and 8 MB (as one JSON array); the newest is always kept. The oldest scheduled answer
+ * Newest first, at most 1000 chats and 32 MB (as one JSON array); the newest is always kept. The oldest scheduled answer
  * nobody replied to goes first; only without one, the oldest chat. Changes `entries` and returns the dropped ones.
  */
 export function pruneEntries(entries) {

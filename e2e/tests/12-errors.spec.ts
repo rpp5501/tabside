@@ -18,24 +18,28 @@ test.describe("helper not installed", () => {
   });
 });
 
-test("helper crash: the banner appears, and the next action starts a fresh helper", async ({ ext }) => {
+test("helper crash: a fresh helper starts and the chat goes on; a second crash shows the banner and New chat reconnects", async ({ ext }) => {
   const panel = await ext.openPanel();
   await panel.ready();
   await panel.askTimed("before the crash");
   const pid = ext.helperPid()!;
   const t0 = Date.now();
   process.kill(pid, "SIGKILL");
-  await expect(panel.banner).toContainText("Native messaging helper is not installed or failed to connect");
-  metric("errors", "helper killed -> error banner in the panel", Date.now() - t0);
-  await expect(panel.banner).toContainText("Native host has exited");
-  // The old chat cannot continue (its agent is gone) but the user is not stuck: New chat reconnects.
-  const t1 = Date.now();
-  await panel.press(panel.page.locator("#new-chat"));
+  await expect(panel.banner).toContainText("The helper program stopped and was started again");
   await panel.ready();
-  metric("errors", "after a crash: New chat -> new helper + session usable", Date.now() - t1);
-  expect(ext.nm("helper_launch")).toHaveLength(2);
+  metric("errors", "helper killed -> the same chat usable again", Date.now() - t0);
   expect(pidAlive(pid)).toBe(false);
   expect((await panel.askTimed("after the crash")).text).toContain("after the crash");
+  await expect(panel.user).toHaveCount(2);
+
+  // Again right away: it is not restarted in a loop, and New chat is the way out.
+  process.kill(ext.helperPid()!, "SIGKILL");
+  await expect(panel.banner).toContainText("Native messaging helper is not installed or failed to connect");
+  await expect(panel.banner).toContainText("Native host has exited");
+  await panel.press(panel.page.locator("#new-chat"));
+  await panel.ready();
+  expect(ext.nm("helper_launch")).toHaveLength(3);
+  expect((await panel.askTimed("in a new chat")).text).toContain("in a new chat");
 });
 
 test("helper crash during a running turn does not leave the composer stuck in 'Stop' mode", async ({ ext }) => {
@@ -56,26 +60,19 @@ test("helper crash during a running turn does not leave the composer stuck in 'S
   await expect(panel.send).toBeVisible();
 });
 
-test("the adapter dies in the middle of a turn: error shown, composer usable, a new chat gets a new adapter", async ({ ext }) => {
+test("the adapter dies in the middle of a turn: it is started again and the chat goes on", async ({ ext }) => {
   const panel = await ext.openPanel();
   await panel.ready();
   await panel.askTimed("warm up");
   await panel.input.fill("please #die");
   await panel.input.press("Enter");
-  await expect(panel.banner).toContainText("Claude prompt failed", { timeout: 10_000 });
+  await expect(panel.banner).toContainText("Claude stopped and was started again", { timeout: 10_000 });
   await expect(panel.send).toBeVisible();
-  await expect(panel.assistant.last()).not.toHaveAttribute("aria-busy", "true");
-  // The chat's session is gone with its adapter: a follow-up is refused with a clear message instead of hanging.
-  await panel.input.fill("still there?");
-  await panel.input.press("Enter");
-  await expect(panel.banner).toContainText("start a new session");
-  // BUG helper.ts:154-201 / panel.js:876: prompt() for an unknown session answers with "error" only (no turn_done), and the panel
-  // never leaves its running state on an error, so Send stays hidden behind Stop until the user starts a new chat.
-  await knownBug("panel-stuck-running-after-prompt-to-dead-session", async () => { await expect(panel.send).toBeVisible({ timeout: 1_000 }); });
-  await panel.press(panel.page.locator("#new-chat"));
   await panel.ready();
+  await expect(panel.assistant.last()).not.toHaveAttribute("aria-busy", "true");
   expect(ext.agent("initialize")).toHaveLength(2);
-  expect((await panel.askTimed("fresh adapter")).text).toContain("fresh adapter");
+  expect((await panel.askTimed("still there?")).text).toContain("still there?");
+  await expect(panel.user).toHaveCount(3);
 });
 
 test("the adapter is killed while idle: the panel is told and recovers with a new chat", async ({ ext }) => {
@@ -84,7 +81,7 @@ test("the adapter is killed while idle: the panel is told and recovers with a ne
   await panel.askTimed("hello");
   const [pid] = ext.adapterPids("claude");
   process.kill(pid, "SIGKILL");
-  await expect(panel.banner).toContainText("Claude disconnected; start a new session", { timeout: 10_000 });
+  await expect(panel.banner).toContainText("Claude stopped and was started again", { timeout: 10_000 });
   await panel.press(panel.page.locator("#new-chat"));
   await panel.ready();
   expect((await panel.askTimed("again")).text).toContain("again");
