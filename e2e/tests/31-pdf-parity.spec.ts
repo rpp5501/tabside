@@ -200,9 +200,9 @@ async function openWithPanel(ext: Ext, url: string, over?: any) {
  * OFF reloads the extension, which Chromium then disables ("Turn on developer mode"): the OFF case cannot be driven from here.
  */
 async function setFileUrls(ext: Ext, allowed: boolean): Promise<boolean> {
-  const access = async () => { // a fresh extension page each time: a reload closes the old ones
+  const access = async () => { // a fresh extension page each time: a reload closes the old ones. Not options.html, which starts the helper
     const probe = await ext.context.newPage();
-    try { await probe.goto(ext.url("options.html")); return await probe.evaluate(() => chrome.extension.isAllowedFileSchemeAccess()); } catch { return undefined; } finally { await probe.close().catch(() => {}); }
+    try { await probe.goto(ext.url("share.html")); return await probe.evaluate(() => chrome.extension.isAllowedFileSchemeAccess()); } catch { return undefined; } finally { await probe.close().catch(() => {}); }
   };
   const p = await ext.context.newPage();
   try {
