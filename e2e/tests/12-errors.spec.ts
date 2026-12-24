@@ -62,7 +62,7 @@ test("the adapter dies in the middle of a turn: error shown, composer usable, a 
   await panel.askTimed("warm up");
   await panel.input.fill("please #die");
   await panel.input.press("Enter");
-  await expect(panel.banner).toContainText("claude prompt failed", { timeout: 10_000 });
+  await expect(panel.banner).toContainText("Claude prompt failed", { timeout: 10_000 });
   await expect(panel.send).toBeVisible();
   await expect(panel.assistant.last()).not.toHaveAttribute("aria-busy", "true");
   // The chat's session is gone with its adapter: a follow-up is refused with a clear message instead of hanging.
@@ -84,7 +84,7 @@ test("the adapter is killed while idle: the panel is told and recovers with a ne
   await panel.askTimed("hello");
   const [pid] = ext.adapterPids("claude");
   process.kill(pid, "SIGKILL");
-  await expect(panel.banner).toContainText("claude adapter disconnected; start a new session", { timeout: 10_000 });
+  await expect(panel.banner).toContainText("Claude disconnected; start a new session", { timeout: 10_000 });
   await panel.press(panel.page.locator("#new-chat"));
   await panel.ready();
   expect((await panel.askTimed("again")).text).toContain("again");
@@ -142,6 +142,33 @@ test.describe("Claude signed out", () => {
     await expect(panel.banner).toContainText("Sign in with the installed Claude Code CLI");
   });
 });
+
+for (const [id, name, fix] of [["claude", "Claude", "Sign in with the installed Claude Code CLI"], ["codex", "ChatGPT", "Press Sign in"]] as const) {
+  test(`${name}'s sign-in runs out mid-chat: the panel says so, and the same chat goes on after signing in`, async ({ ext }) => {
+    const panel = await ext.openPanel();
+    await panel.ready();
+    if (id === "codex") { await panel.press(panel.provider("codex")); await panel.ready(); }
+    await panel.askTimed("first question");
+    await panel.ask("#expire");
+    await expect(panel.banner).toContainText(`${name} is signed out. ${fix}, then send your message again.`);
+    await expect(panel.page.locator("#signin-text")).toHaveText(`Sign in required for ${name}.`);
+    await expect(panel.provider(id).locator(".dot")).toHaveClass(/signed_out/);
+    await expect(panel.send).toBeVisible();
+    if (id === "codex") { // Claude signs in outside the panel
+      const vendor = ext.context.waitForEvent("page");
+      await panel.press(panel.page.locator("#signin-btn"));
+      await vendor;
+      await expect(panel.provider(id).locator(".dot")).toHaveClass(/signed_in/);
+      await panel.over!.bringToFront(); // back from the sign-in tab, which has a chat of its own
+      await expect(panel.user).toHaveCount(2);
+      await panel.ready();
+    }
+    expect((await panel.askTimed("second question")).text).toContain("second question");
+    await expect(panel.page.locator("#signin")).toBeHidden();
+    await expect(panel.provider(id).locator(".dot")).toHaveClass(/signed_in/);
+    expect(new Set(ext.agent("session/prompt").map(r => r.params.sessionId)).size).toBe(1); // still the same conversation
+  });
+}
 
 test.describe("adapter command missing", () => {
   test.use({ setup: { flags: {}, config: { providers: { claude: { command: "/nonexistent/claude-adapter", args: [] } } }, sync: {}, noHost: false, args: [] } });

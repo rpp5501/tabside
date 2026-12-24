@@ -478,6 +478,16 @@ function renderSummary() {
   text.textContent = modelName ? `${label} · ${modelName}` : label;
   $("controls-dot").className = `dot ${state.status[state.provider]?.signIn ?? "unknown"}`;
 }
+// The chat is being left while its answer arrives: what came so far stays in History, as after Stop.
+function keepPartialAnswer() {
+  const chat = state.currentChat;
+  if (!state.running || state.watchTurn || !chat || !state.cur?.allRawText.trim()) return;
+  takeSiteLessons(state.cur);
+  takeTaskProgress(state.cur);
+  chat.messages.push({ role: "assistant", text: state.cur.allRawText, ...currentCitationContext(), time: Date.now() });
+  chat.updatedAt = Date.now();
+  void saveCurrentChat(); // copies the chat before it is replaced
+}
 function resetSessionControls() {
   clearRetry();
   $("context-usage").hidden = true;
@@ -707,7 +717,18 @@ function stickyScroll(fn) {
 function updateJump() {
   if (jumpBtn) jumpBtn.hidden = messagesEl.scrollHeight - messagesEl.scrollTop - messagesEl.clientHeight < 40;
 }
-messagesEl.addEventListener("scroll", updateJump);
+// Opening a form or typing a taller message shrinks the transcript: keep showing its end if that was in view.
+let lastHeight = messagesEl.clientHeight, atBottom = true;
+messagesEl.addEventListener("scroll", () => {
+  // This can come before the observer below has seen a new height, so a shrink alone must not count as scrolling up.
+  atBottom = messagesEl.scrollHeight - messagesEl.scrollTop - Math.max(lastHeight, messagesEl.clientHeight) < 40;
+  updateJump();
+});
+if (globalThis.ResizeObserver) new ResizeObserver(() => {
+  if (atBottom) messagesEl.scrollTop = messagesEl.scrollHeight;
+  lastHeight = messagesEl.clientHeight;
+  updateJump();
+}).observe(messagesEl);
 jumpBtn?.addEventListener("click", () => { messagesEl.scrollTop = messagesEl.scrollHeight; updateJump(); });
 
 function setEmpty(text) {
@@ -1727,7 +1748,8 @@ async function renderHistoryList(searching = false) {
 
       const actionsDiv = el("div", "history-item-actions", renameBtn, deleteBtn);
 
-      mainDiv.onclick = () => openChat(chat);
+      // Reopening the chat whose answer is still arriving would close its session and lose the answer.
+      mainDiv.onclick = () => (state.running && chat.id === state.currentChat?.id ? closeHistory() : openChat(chat));
 
       renameBtn.onclick = (e) => {
         e.stopPropagation();
@@ -1817,6 +1839,7 @@ async function deleteChat(id) {
     pendingChatDeletes.delete(id);
   }
   if (state.currentChat?.id === id) {
+    state.cur = null; // an answer still arriving goes with its chat
     newChat();
   }
   await renderHistoryList();
@@ -1880,6 +1903,7 @@ $("history-file").onchange = (e) => { const f = e.target.files?.[0]; e.target.va
 $("history-backup").onclick = backupChats;
 
 async function openChat(chat) {
+  keepPartialAnswer();
   resetSessionControls();
   voice.stopSpeaking();
   clearTimeout(renderTimer);
@@ -2080,6 +2104,7 @@ function newChat({ keepOpenChat = false } = {}) {
   }
   clearTimeout(renderTimer);
   renderTimer = 0;
+  keepPartialAnswer();
   const early = !state.currentChat && state.queued; // sent while the panel still said "Connecting…"
   const earlyRetry = early && retryTurn;
   resetSessionControls();
@@ -2157,7 +2182,8 @@ function chatMarkdown(chat) {
   const when = new Date(chat.createdAt || Date.now()).toLocaleString();
   return [`# ${chat.title || "Chat"}`, `*${who(chat.provider)} · ${when}*`, ...(chat.messages || []).map((m) => {
     const files = m.attachments?.length ? `\n\n*Attached: ${m.attachments.map((a) => a.name).join(", ")}*` : "";
-    return m.role === "user" ? `## You\n\n${m.text}${files}` : `## ${who(m.provider ?? chat.provider)}\n\n${m.text}`;
+    const quote = m.quote ? `${m.quote.replace(/^/gm, "> ")}\n\n` : "";
+    return m.role === "user" ? `## You\n\n${quote}${m.text}${files}` : `## ${who(m.provider ?? chat.provider)}\n\n${m.text}`;
   })].join("\n\n") + "\n";
 }
 $("save-chat").onclick = () => {
@@ -2256,7 +2282,9 @@ function onMessage(m) {
       viewReuse.invalidate({ chatId: state.currentChat?.id }); // an earlier screenshot may be gone with the trimmed turns
       const q = (l) => l.map((t) => `"${t}"`).join(", ");
       const parts = [m.cut.length && `Truncated: only part of ${q(m.cut)} fit`, m.omitted.length && `Omitted: ${q(m.omitted)} did not fit`].filter(Boolean);
-      const note = el("div", "msg notice", `${parts.join("; ")}; the assistant can read the rest on demand.`);
+      // The API providers have no tools to read more with (helper.ts usesApiAdapter).
+      const rest = ["nvidia", "openrouter"].includes(state.provider) ? "this AI cannot read the rest" : "the assistant can read the rest on demand";
+      const note = el("div", "msg notice", `${parts.join("; ")}; ${rest}.`);
       note.setAttribute("role", "status");
       stickyScroll(() => messagesEl.append(note));
       break;
@@ -2336,7 +2364,7 @@ function onMessage(m) {
       if (state.resuming) {
         state.resuming = false;
         setReadOnly(true);
-        showError("Couldn't reopen with the AI — start a new chat to continue");
+        showError(/another panel/i.test(m.message || "") ? m.message : "Couldn't reopen with the AI — start a new chat to continue");
       }
       if (state.pendingConfig.size > 0) {
         state.pendingConfig.clear();
@@ -2787,7 +2815,7 @@ const MAX_EDGE = 2000;
 const RESHRINK_ABOVE = 1024 * 1024; // images this small and within MAX_EDGE are left untouched
 const isPdf = (f) => f.type === "application/pdf" || /\.pdf$/i.test(f.name);
 // Images the providers actually read; other image/* types are sent as opaque base64 and are refused up front.
-const SUPPORTED_IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
+const SUPPORTED_IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif", "image/bmp"]); // bmp: shrinkImage converts it
 let attCounter = 0;
 
 const TEXT_EXTS = new Set([
@@ -2797,6 +2825,7 @@ const TEXT_EXTS = new Set([
   "py", "rb", "rs", "go", "java", "c", "cpp", "cc", "cxx", "h", "hpp",
   "cs", "php", "sh", "bash", "zsh", "fish", "ps1", "bat", "cmd",
   "sql", "r", "swift", "kt", "kts", "lua", "dart", "scala", "clj",
+  "tex", "bib", "sty", "cls", "ipynb", "rmd", "qmd", "rst", "m", "jl", "srt", "vtt",
   "diff", "patch", "log", "vue", "svelte", "graphql", "gql", "proto",
 ]);
 
@@ -2865,7 +2894,7 @@ function updateAttachCapabilities() {
   attachBtn.disabled = state.running;
   if (noImage) {
     attachBtn.title = "Image attachments are disabled because this provider does not support images.";
-    fileInput.accept = ".txt,.pdf,.json,.md,.csv,.js,.ts,.py,.html,.css,.doc,.docx,.xml,.yaml,.zip";
+    fileInput.accept = ["pdf", ...TEXT_EXTS].map((ext) => `.${ext}`).join();
   } else {
     attachBtn.title = "Attach files or images";
     fileInput.removeAttribute("accept");
@@ -2878,7 +2907,8 @@ async function shrinkImage(file) {
   const bmp = await createImageBitmap(file);
   try {
     const k = Math.min(1, MAX_EDGE / Math.max(bmp.width, bmp.height));
-    if (k === 1 && file.size <= RESHRINK_ABOVE) return file;
+    const bmpFile = file.type === "image/bmp"; // no provider reads it
+    if (k === 1 && file.size <= RESHRINK_ABOVE && !bmpFile) return file;
     const w = Math.max(1, Math.round(bmp.width * k)), h = Math.max(1, Math.round(bmp.height * k));
     const canvas = new OffscreenCanvas(w, h);
     const ctx = canvas.getContext("2d");
@@ -2893,7 +2923,7 @@ async function shrinkImage(file) {
       const pngOut = await canvas.convertToBlob({ type: "image/png" }); // keeps line art and transparency
       if (pngOut.size <= jpg.size) { best = pngOut; type = "image/png"; }
     }
-    if (k === 1 && best.size >= file.size) return file;
+    if (k === 1 && best.size >= file.size && !bmpFile) return file;
     const ext = type === "image/png" ? "png" : "jpg";
     return new File([best], file.name.replace(/\.[^.\/]+$/, "") + "." + ext, { type });
   } finally {
@@ -2931,7 +2961,9 @@ async function addFiles(fileList) {
     files = await Promise.all(files.map(async (f) => {
       if (!isImage(f)) return f;
       let out = f;
-      try { out = await shrinkImage(f); } catch { /* undecodable: send as is if small enough */ }
+      try { out = await shrinkImage(f); } catch { // undecodable: send as is if small enough
+        if (f.type === "image/bmp") throw new Error(`Can't attach ${f.name}: the image could not be read.`);
+      }
       if (out.size > MAX_IMAGE_SIZE) throw new Error(`"${f.name}" exceeds the 20 MB limit (${formatSize(out.size)}) and could not be shrunk.`);
       return out;
     }));

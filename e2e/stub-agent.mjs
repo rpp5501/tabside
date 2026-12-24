@@ -27,6 +27,7 @@ const cancelled = new Set();
 const pending = new Map();
 let seq = 1000;
 let authenticated = !flags.auth;
+let expired = false; // #expire: the sign-in runs out mid-chat, until authenticate (or a new process)
 
 const send = m => process.stdout.write(JSON.stringify(m) + "\n");
 const update = (sessionId, u) => send({ jsonrpc: "2.0", method: "session/update", params: { sessionId, update: u } });
@@ -218,11 +219,11 @@ async function handle(m) {
     case "authenticate":
       process.stderr.write(`Sign in: ${flags["signin-url"] || "https://signin.example.test/auth?x=1"}\n`);
       await sleep(150);
-      authenticated = true; break;
+      authenticated = true; expired = false; break;
     case "session/new": {
       if (flags["delay-new"]) await sleep(Number(flags["delay-new"]));
       if (flags["exit-on-new"]) process.exit(4);
-      if (!authenticated) { send({ jsonrpc: "2.0", id: m.id, error: { code: -32000, message: "Authentication required" } }); return; }
+      if (!authenticated || expired) { send({ jsonrpc: "2.0", id: m.id, error: { code: -32000, message: "Authentication required" } }); return; }
       const sessionId = randomUUID();
       sessions.set(sessionId, { mcp: m.params.mcpServers[0], options: initialOptions() });
       persist(sessionId);
@@ -246,6 +247,8 @@ async function handle(m) {
       result = { configOptions: s.options }; break;
     }
     case "session/prompt":
+      if (m.params.prompt.some(b => b.text?.endsWith("#expire"))) expired = true;
+      if (expired) { send({ jsonrpc: "2.0", id: m.id, error: { code: -32000, message: "Authentication required" } }); return; }
       result = { stopReason: await prompt(m.params.sessionId, m.params.prompt) }; break;
     default:
       send({ jsonrpc: "2.0", id: m.id, error: { code: -32601, message: "Unknown method" } }); return;

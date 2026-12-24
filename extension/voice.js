@@ -13,7 +13,8 @@ const SPACE = /\s/;
 const DIGIT = /\d/;
 const WORD = /[*\w]/;
 const ESCAPABLE = /[!-/:-@[-`{-~]/;
-const CITATION = /\[(pp?\.\s*\d+(?:\s*[\u2013\u2014\-]\s*\d+)?)\](?!\()/y;
+const CITATION = /\[(pp?\.\s*\d+(?:\s*[\u2013\u2014\-]\s*\d+)?)(?:\s*\\?\|\s*d-[0-9a-fA-F]{12})?\](?!\()/y;
+const WEB_CITATION = /\[w-\d+:\s*([^\[\]\r\n]{1,240})\](?!\()/y; // markdown.js: a quote from one of the compared tabs
 const NEWLINE = /\n/;
 const LINE_BREAK = /[\n\r\u2028\u2029]/;
 const TABLE_DELIM = /^\s*\|?(?:\s*:?-{1,}:?\s*\|)+\s*:?-{1,}:?\s*\|?\s*$/;
@@ -132,9 +133,13 @@ function cleanInline(text) {
       }
     } else if (c === "[") {
       CITATION.lastIndex = i;
-      const cite = CITATION.exec(text);
+      let cite = CITATION.exec(text);
       if (cite) {
         out += formatCitation(cite[1]);
+        i += cite[0].length;
+        handled = true;
+      } else if ((WEB_CITATION.lastIndex = i, cite = WEB_CITATION.exec(text))) {
+        out += cite[1];
         i += cite[0].length;
         handled = true;
       } else {
@@ -180,7 +185,7 @@ export function markdownToSpeakableText(src) {
     line = line.replace(/^\s*(?:>\s?)+/, "");
     line = line.replace(/^\s*[-*+]\s+/, "");
     if (/^\s*\|.*\|\s*$/.test(line)) {
-      line = line.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map((c) => c.trim()).filter(Boolean).join(", ");
+      line = line.trim().replace(/^\|/, "").replace(/\|$/, "").split(/(?<!\\)\|/).map((c) => c.trim()).filter(Boolean).join(", ");
     }
     kept.push(line);
   }

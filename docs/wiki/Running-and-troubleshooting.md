@@ -48,6 +48,7 @@ The script writes one manifest and points Chrome, Edge and Chromium at it ([inst
 | The screenshot of a local PDF is missing | File access is off for the extension ([panel.js:3834-3840](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/extension/panel.js#L3834-L3840)) | Turn on "Allow access to file URLs" in `chrome://extensions` |
 | "The active tab is not attached to this chat" | The AI asked for a tab that is not shared ([browser-mcp.ts:621-623](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/browser-mcp.ts#L621-L623)) | Add the tab with `@` |
 | The AI says it cannot click | The mode is Look only or Guide | Options, "What the AI may do in your tabs" |
+| "Claude is signed out", or another AI is, in the middle of a chat | Its sign-in ran out | Sign in again as above, then send the message again. The chat goes on where it was |
 | "The user took over this tab" | A click or key press in that tab | Send another message |
 | "Update the helper to the same version as the extension" on a scheduled prompt | The extension is newer than the helper | Build in the repository folder the helper is registered from, then reload the extension |
 | "This chat is already open in another panel" | A chat can be open once ([background.js:451-456](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/extension/background.js#L451-L456)) | Close it in the other window |

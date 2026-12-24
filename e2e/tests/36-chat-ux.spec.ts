@@ -477,11 +477,35 @@ test("save chat as .md: the whole conversation downloads as Markdown, named afte
   await expect(save).toBeDisabled(); // nothing to save yet
   await panel.askTimed("x #md");
   await expect(save).toBeEnabled();
+  await panel.press(panel.user.first().locator("button", { hasText: "Reply" }));
+  await panel.askTimed("say more");
   const [download] = await Promise.all([panel.page.waitForEvent("download"), panel.press(save)]);
   expect(download.suggestedFilename()).toMatch(/^x #md\.md$/);
   const md = (await (await import("node:fs/promises")).readFile(await download.path())).toString();
   expect(md).toMatch(/^# x #md\n/);
   expect(md).toContain("## You\n\nx #md");
+  expect(md).toContain("> x #md\n\nsay more"); // a quoted message goes with the question about it
   expect(md).toContain("# Heading One"); // the answer's own Markdown, as written
   expect(panel.errors).toEqual([]);
+});
+
+test("opening a form keeps the end of the answer in view, unless the user has scrolled up", async ({ ext }) => {
+  const panel = await ext.openPanel();
+  await panel.ready();
+  await panel.page.setViewportSize({ width: 400, height: 500 });
+  await panel.askTimed("#md");
+  await panel.askTimed("#md");
+  const gap = () => panel.messages.evaluate(e => e.scrollHeight - e.scrollTop - e.clientHeight);
+  await panel.page.bringToFront(); // a hidden tab gets no resize events
+  await expect.poll(gap).toBeLessThan(5);
+  const height = await panel.messages.evaluate(e => e.clientHeight);
+  await panel.press(panel.page.locator("#watch-btn"));
+  await expect.poll(() => panel.messages.evaluate(e => e.clientHeight)).toBeLessThan(height);
+  await expect.poll(gap).toBeLessThan(5);
+  await panel.press(panel.page.locator("#watch-cancel"));
+  await panel.messages.evaluate(e => { e.scrollTop = 0; });
+  await expect(panel.page.locator("#jump-latest")).toBeVisible();
+  await panel.press(panel.page.locator("#watch-btn"));
+  await sleep(300);
+  expect(await panel.messages.evaluate(e => e.scrollTop)).toBe(0);
 });

@@ -10,6 +10,8 @@ import type { ProviderId, ProviderStatus, SignInState } from "../../shared/proto
 import { GUIDE } from "./guide.js";
 
 export const PROVIDER_IDS: ProviderId[] = ["claude", "codex", "gemini", "nvidia", "openrouter"];
+/** What the user knows each provider by (panel.js PROVIDERS), for messages shown in the panel. */
+export const PROVIDER_LABELS: Record<ProviderId, string> = { claude: "Claude", codex: "ChatGPT", gemini: "Gemini", nvidia: "Step 5 (NIM)", openrouter: "DeepSeek V4.1 Flash" };
 export interface Command { command: string; args: string[] }
 export interface Config { pcAccess?: boolean; geminiAcpPath?: string; idleSeconds?: number; pyiCache?: boolean; sweepStaleMei?: boolean; contextChars?: Partial<Record<ProviderId, number>>; providers?: Partial<Record<ProviderId, Command>>;
   assistantPrompt?: "off" | "append" | "replace" } // the panel guide; "off" is the quality bench's A/B baseline
@@ -96,8 +98,8 @@ export async function providerStatuses(states: Map<ProviderId, SignInState>): Pr
 }
 
 // The MCP servers in the user's ~/.codex/config.toml: [mcp_servers.name], [mcp_servers."a name"] and their sub-tables, and the
-// same servers written as keys: mcp_servers.name = {...} at the top, or name = {...} under [mcp_servers].
-// shortcut: one inline table for all of them (mcp_servers = { a = {...} }) is not read; `codex mcp add` never writes that.
+// same servers written as keys: mcp_servers.name = {...} at the top, name = {...} under [mcp_servers], or one inline table for
+// all of them: mcp_servers = { name = {...} }.
 export function codexServerNames(path = join(homedir(), ".codex", "config.toml")): string[] {
   let toml: string;
   try { toml = readFileSync(path, "utf8"); }
@@ -105,14 +107,33 @@ export function codexServerNames(path = join(homedir(), ".codex", "config.toml")
   const name = `(?:"([^"]+)"|'([^']+)'|([\\w-]+))`;
   const header = new RegExp(`^\\s*\\[\\s*mcp_servers\\s*\\.\\s*${name}`), topKey = new RegExp(`^\\s*mcp_servers\\s*\\.\\s*${name}\\s*[.=]`), ownKey = new RegExp(`^\\s*${name}\\s*[.=]`);
   const names = new Set<string>();
-  let table: string | undefined = "";
+  let table: string | undefined = "", at = 0;
   for (const line of toml.split("\n")) {
+    const inline = table === "" ? /^\s*(?:mcp_servers|"mcp_servers"|'mcp_servers')\s*=\s*\{/.exec(line) : null;
+    if (inline) for (const key of inlineTableKeys(toml, at + inline[0].length)) names.add(key);
+    at += line.length + 1;
     const inTable = /^\s*\[\s*([^\[\]]+?)\s*\]/.exec(line)?.[1];
     const m = header.exec(line) ?? (inTable !== undefined ? null : table === "" ? topKey.exec(line) : table === "mcp_servers" ? ownKey.exec(line) : null);
     if (m) names.add(m[1] ?? m[2] ?? m[3]);
     if (inTable !== undefined || /^\s*\[/.test(line)) table = inTable ?? undefined;
   }
   return [...names];
+}
+
+// The keys of the TOML inline table whose "{" ends at `from`. Strings, comments and nested values are skipped.
+function inlineTableKeys(toml: string, from: number): string[] {
+  const keys: string[] = [];
+  const token = /"((?:[^"\\\n]|\\.)*)"|'([^'\n]*)'|#[^\n]*|([\w-]+)|[{}\[\],]/g;
+  token.lastIndex = from;
+  let depth = 1, key = true; // key: at the start of an entry of this table
+  for (let m; depth > 0 && (m = token.exec(toml));) {
+    if (m[0].startsWith("#")) continue;
+    const word = m[1] ?? m[2] ?? m[3];
+    if (word !== undefined) { if (key) keys.push(word); key = false; }
+    else if (m[0] === ",") key = depth === 1;
+    else depth += m[0] === "{" || m[0] === "[" ? 1 : -1;
+  }
+  return keys;
 }
 
 const versionParts = (text: string) => /(\d+)\.(\d+)\.(\d+)/.exec(text)?.slice(1).map(Number);

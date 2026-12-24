@@ -59,6 +59,42 @@ test("the active tab is added as a context chip again when a chat is opened from
   expect(sent.contextTabIds).toHaveLength(1);
 });
 
+test("choosing the open chat in History while its answer is arriving goes back to it without stopping the answer", async ({ ext }) => {
+  const panel = await ext.openPanel();
+  await panel.ready();
+  await panel.ask("count #slow");
+  await expect(panel.assistant.last()).toContainText("tick2");
+  await openHistory(panel);
+  await panel.press(item(panel, "count").locator(".history-item-main"));
+  await expect(panel.page.locator("#history-view")).toBeHidden();
+  expect(await panel.answer()).toContain("tick49");
+  expect(ext.nm("close_session", "in")).toHaveLength(0);
+});
+
+test("New chat while an answer is arriving keeps what came so far in History", async ({ ext }) => {
+  const panel = await ext.openPanel();
+  await panel.ready();
+  await panel.ask("count #slow");
+  await expect(panel.assistant.last()).toContainText("tick2");
+  await panel.press(panel.page.locator("#new-chat"));
+  await panel.ready();
+  await expect.poll(async () => (await savedChats(ext.sw))[0].messages.map((m: any) => `${m.role}: ${m.text.slice(0, 17)}`)).toEqual(["user: count #slow", "assistant: tick0 tick1 tick2"]);
+});
+
+test("deleting the open chat while its answer is arriving removes it without an error", async ({ ext }) => {
+  const panel = await ext.openPanel();
+  await panel.ready();
+  await panel.ask("count #slow");
+  await expect(panel.assistant.last()).toContainText("tick2");
+  await openHistory(panel);
+  panel.page.once("dialog", d => d.accept());
+  await panel.press(item(panel, "count").locator(".history-delete-btn"));
+  await expect(panel.user).toHaveCount(0);
+  await panel.ready();
+  expect(await savedChats(ext.sw)).toEqual([]);
+  await expect(panel.page.locator("#banner")).toBeHidden();
+});
+
 test("search, rename and delete", async ({ ext }) => {
   const panel = await ext.openPanel();
   await twoChats(ext, panel);

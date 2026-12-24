@@ -7,7 +7,7 @@ import type { ContentBlock, McpServer, NewSessionRequest, RequestPermissionReque
 import { ACTION_TOOLS, AGENT_MODES, PROTOCOL_VERSION, type AgentMode, type ComparisonSource, type ConfigOption, type KeepReady, type PanelToHelper, type HelperToPanel, type ProviderId, type SignInState, type Attachment } from "../../shared/protocol.js";
 import { Adapter } from "./acp.js";
 import type { BrowserBridge } from "./browser-mcp.js";
-import { contextBudget, loadConfig, PROVIDER_IDS, providerStatuses, type Config } from "./providers.js";
+import { contextBudget, loadConfig, PROVIDER_IDS, PROVIDER_LABELS, providerStatuses, type Config } from "./providers.js";
 import { buildDocumentContext, buildFocusedDocument, buildPageImageBlocks, buildWholeDocument, focusCoverageKey, MAX_PAGE_IMAGES, selectFocusedRange, type FocusedRange } from "./docs/context.js";
 import { allocateSourceBudget } from "./docs/source-budget.js";
 import { isValidTraceId, since, timing, traceTiming } from "./timing.js";
@@ -543,7 +543,7 @@ export class Helper {
           for (const [id, session] of this.sessions) if (session.adapter === launched && !session.suspended) {
             this.cancelPending(id, true); this.sessions.delete(id);
             this.removals.add(rm(session.cwd, { recursive: true, force: true }).catch(() => {})); // close() waits for these
-            if (!this.closing && !session.busy) this.send({ type: "error", sessionId: id, message: `${provider} adapter disconnected; start a new session.` });
+            if (!this.closing && !session.busy) this.send({ type: "error", sessionId: id, message: `${PROVIDER_LABELS[provider]} disconnected; start a new session.` });
           }
         },
       }, this.lifetime.signal, pcAccess)).then(adapter => { launched = adapter; this.scheduleIdle(adapter); return adapter; });
@@ -660,7 +660,7 @@ export class Helper {
       } catch (error) {
         if (this.closing || session.closing || this.sessions.get(id) !== session) return;
         session.options = previous;
-        throw new Error(`Could not resume ${session.adapter.provider} chat: ${(error as Error).message}. Start a new chat.`);
+        throw new Error(`Could not resume the ${PROVIDER_LABELS[session.adapter.provider]} chat: ${(error as Error).message}. Start a new chat.`);
       }
     })().finally(() => { session.restoring = undefined; });
     await session.restoring;
@@ -1343,6 +1343,7 @@ export class Helper {
       }
       session.prompted = true;
       const result = await session.adapter.connection.agent.request("session/prompt", { sessionId: session.remoteId, prompt });
+      if (this.states.get(session.adapter.provider) === "signed_out") { this.states.set(session.adapter.provider, "signed_in"); await this.providers(); }
       const confirmed = result.stopReason === "end_turn" && !session.closing;
       if (confirmed && this.contextKey(session) === contextKey) {
         const committed = session.sentContext && session.sentContextKey === contextKey ? session.sentContext : new Map<string, string>();
@@ -1360,7 +1361,20 @@ export class Helper {
       this.finishTurnTrace(turnTrace, stopReason, session.adapter.provider);
       this.send({ type: "turn_done", sessionId: msg.sessionId, stopReason, ...traceField });
     } catch (error) {
-      this.send({ type: "error", sessionId: msg.sessionId, message: prompt ? `${session.adapter.provider} prompt failed: ${(error as Error).message}. Start a new session if the adapter disconnected.` : (error as Error).message });
+      const { provider } = session.adapter, label = PROVIDER_LABELS[provider];
+      // The sign-in ran out after the chat had started. The API providers use this code for every failure, so not theirs.
+      const signedOut = prompt && !usesApiAdapter(session.adapter) && (error as { code?: number }).code === -32000 && /auth|log ?in|sign.?in/i.test((error as Error).message);
+      if (signedOut) {
+        this.states.set(provider, "signed_out");
+        if (provider === "claude") { // it signs in outside this process, so the next message starts a new one
+          this.adapters.delete(provider);
+          this.retire(session.adapter);
+        }
+        await this.providers(); // shows the sign-in bar
+      }
+      this.send({ type: "error", sessionId: msg.sessionId, message: signedOut
+        ? `${label} is signed out. ${provider === "claude" ? "Sign in with the installed Claude Code CLI" : "Press Sign in"}, then send your message again.`
+        : prompt ? `${label} prompt failed: ${(error as Error).message}. Start a new session if it disconnected.` : (error as Error).message });
       if (!turnTrace?.done) {
         this.finishTurnTrace(turnTrace, "error", session.adapter.provider);
         this.send({ type: "turn_done", sessionId: msg.sessionId, stopReason: "error", ...traceField });

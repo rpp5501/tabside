@@ -50,6 +50,11 @@ test("markdownToSpeakableText drops code blocks once, reads links by text, drops
   assert.ok(out.includes("Prices like $5-$10 and $700 stay."));
 });
 
+test("markdownToSpeakableText reads a citation of one of several PDFs or tabs without its id, also in a table", () => {
+  assert.equal(markdownToSpeakableText("See [p. 2 | d-0123456789ab] and [w-12: quick brown fox]."), "See page 2 and quick brown fox.");
+  assert.equal(markdownToSpeakableText("| A | [p. 2 \\| d-0123456789ab] |"), "A, page 2");
+});
+
 test("markdownToSpeakableText handles \\[...\\] and \\(...\\) math, images, lists, and tables", () => {
   const md = [
     "- First item with \\(x + y\\) and ![alt diagram](https://example.com/a.png)",
