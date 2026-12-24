@@ -342,7 +342,7 @@ async function docHarness(t: TestContext, mode = "normal", extraConfig: object =
     throw new Error(`Waiting for ${type}; queued ${JSON.stringify(messages)}; stderr ${stderr}; agent errors ${JSON.stringify(agentErrors)}`);
   }
 
-  async function session(provider: "claude" | "codex" | "nvidia" = "codex") {
+  async function session(provider: "claude" | "codex" | "gemini" | "nvidia" = "codex") {
     send({ type: "new_session", provider });
     const started = await next("session_started");
     await next("session_config");
@@ -1111,6 +1111,16 @@ test("config contextChars overrides the default and is validated", { timeout: 30
   await mkdir(join(dir, "ai-side-panel")); process.env.LOCALAPPDATA = dir;
   await writeFile(join(dir, "ai-side-panel/config.json"), JSON.stringify({ contextChars: { codex: -1 } }));
   await assert.rejects(loadConfig(), /contextChars\.codex must be a nonnegative integer/);
+});
+
+test("Gemini's page stops before its message limit, and the question comes first when the message is still too long", { timeout: 30_000 }, async t => {
+  const h = await docHarness(t);
+  const latin = await ask(h, (await h.session("gemini")).sessionId, 42, pageOf("y".repeat(400_000)));
+  assert.ok(Buffer.byteLength(latin.map(b => b.text ?? "").join("")) < 175_000);
+  assert.ok(!latin[0].text?.startsWith("The user's question"));
+  const wide = await ask(h, (await h.session("gemini")).sessionId, 42, pageOf("語".repeat(400_000)));
+  assert.ok(wide[0].text?.startsWith("The user's question"));
+  assert.ok(wide[0].text?.includes(wide.at(-1)!.text!));
 });
 
 test("stopping turn 1 keeps PDF, citation, style and web page for retry; after success turn 2 sends short notes; different chat resends", { timeout: 30_000 }, async t => {

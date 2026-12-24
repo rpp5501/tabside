@@ -7,7 +7,7 @@ import type { ContentBlock, McpServer, NewSessionRequest, RequestPermissionReque
 import { ACTION_TOOLS, AGENT_MODES, PROTOCOL_VERSION, type AgentMode, type ComparisonSource, type ConfigOption, type KeepReady, type PanelToHelper, type HelperToPanel, type ProviderId, type SignInState, type Attachment } from "../../shared/protocol.js";
 import { Adapter } from "./acp.js";
 import type { BrowserBridge } from "./browser-mcp.js";
-import { contextBudget, loadConfig, PROVIDER_IDS, PROVIDER_LABELS, providerStatuses, type Config } from "./providers.js";
+import { contextBudget, GEMINI_MESSAGE_BYTES, loadConfig, PROVIDER_IDS, PROVIDER_LABELS, providerStatuses, type Config } from "./providers.js";
 import { buildDocumentContext, buildFocusedDocument, buildPageImageBlocks, buildWholeDocument, focusCoverageKey, MAX_PAGE_IMAGES, selectFocusedRange, type FocusedRange } from "./docs/context.js";
 import { allocateSourceBudget } from "./docs/source-budget.js";
 import { isValidTraceId, since, timing, traceTiming } from "./timing.js";
@@ -60,6 +60,7 @@ interface Session {
   saved?: boolean; // a turn finished, so the agent has stored the chat (Codex keeps nothing before that)
   prompted?: boolean; // the agent session may hold history: a prompt was sent to it, or it came from saved history
   messageId?: string; // of the last reply text in this turn
+  heldImages?: ContentBlock[]; // screenshots Gemini asked for in this turn, which its adapter would only save to a file
 }
 
 const LEAN_DISALLOWED_TOOLS = [
@@ -361,6 +362,12 @@ export class Helper {
       this.lifetime.signal.throwIfAborted();
       const bridge = this.bridge = new BrowserBridge(this.send, id => this.sessions.has(id));
       bridge.askToAct = (id, tool, args) => this.askToAct(id, tool, args);
+      bridge.holdImage = (id, image) => {
+        const session = this.sessions.get(id);
+        if (session?.adapter.provider !== "gemini" || !session.busy) return false;
+        (session.heldImages ??= []).push(image);
+        return true;
+      };
       bridge.mode = this.agentMode;
       try {
         await bridge.start();
@@ -1332,6 +1339,10 @@ export class Helper {
       const large = pageBlocks.length > 0 || pdfBlocks.length > 0;
       prompt = large ? [...guide, { type: "text", text: citationInstruction + context }, ...pageBlocks, ...pdfBlocks, ...otherBlocks, { type: "text", text: msg.text }]
         : [...guide, { type: "text", text: citationInstruction + context + msg.text }, ...otherBlocks];
+      // shortcut: the budget counts characters, so text in other scripts (2 or 3 bytes each) can still pass Gemini's limit and lose
+      // its end; the question goes first too, so it is never what is lost. Count bytes in the budget if that end is missed.
+      if (session.adapter.provider === "gemini" && prompt.reduce((n, b) => n + Buffer.byteLength(b.type === "text" ? b.text : b.type === "resource" && "text" in b.resource ? b.resource.text : ""), 0) > GEMINI_MESSAGE_BYTES)
+        prompt.unshift({ type: "text", text: `The user's question (the pages and files follow; the end of this message may be cut off): ${msg.text}\n\n` });
       // A Stop during the awaits above reached the agent before this prompt existed, so the agent would ignore it.
       if (session.cancelled) { finishCancelled(); return; }
       if (cut.length || omitted.length) this.send({ type: "context_trimmed", sessionId: msg.sessionId, cut, omitted }); // the model is told in the prompt; the user is told here
@@ -1343,7 +1354,13 @@ export class Helper {
         traceTiming(turnTrace.id, "provider_request", { provider: session.adapter.provider, dtMs: performance.now() - turnTrace.receivedAt });
       }
       session.prompted = true;
-      const result = await session.adapter.connection.agent.request("session/prompt", { sessionId: session.remoteId, prompt });
+      session.heldImages = [];
+      let result = await session.adapter.connection.agent.request("session/prompt", { sessionId: session.remoteId, prompt });
+      while (session.heldImages.length && result.stopReason === "end_turn" && !session.cancelled && !session.closing) {
+        this.send({ type: "text_delta", sessionId: msg.sessionId, text: "\n\n" });
+        result = await session.adapter.connection.agent.request("session/prompt", { sessionId: session.remoteId,
+          prompt: [...session.heldImages.splice(0), { type: "text", text: "This is the screenshot you just took. Go on with the user's last request." }] });
+      }
       if (this.states.get(session.adapter.provider) === "signed_out") { this.states.set(session.adapter.provider, "signed_in"); await this.providers(); }
       const confirmed = result.stopReason === "end_turn" && !session.closing;
       if (confirmed && this.contextKey(session) === contextKey) {
@@ -1414,6 +1431,7 @@ export class Helper {
       }
       let text = u.content.text;
       if (session.cancelled && text.trim() === "The request was cancelled by the client.") return; // Gemini writes this into the answer after Stop
+      if (session.heldImages?.length && u.sessionUpdate === "agent_message_chunk") return; // "Waiting for the screenshot.": the answer goes on once the picture is sent
       if (u.sessionUpdate === "agent_message_chunk" && u.messageId) {
         // A second message in one turn (Codex sends a progress note, then the answer) starts a new paragraph instead of running on.
         if (session.messageId && session.messageId !== u.messageId) text = "\n\n" + text;
