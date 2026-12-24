@@ -11,7 +11,7 @@ Initially reviewed integration `62b69dc`; after a concurrent merge, reapplied th
 | Read the first chunk of a synthetic 3.2M-character page | 3,200,086 bytes transferred from the content script | 200,108 bytes; remaining text remains accessible through offsets |
 | Attach the same PDF as a file and through two tabs | Three copies of document context in one prompt | One copy, including scanned-page images |
 
-History timings are five-run Node 22.19.0 medians after one warm-up. Reproduce with `node scripts/benchmark-history.mjs`. The script asserts identical retained chat IDs on every run. Page-transfer measurements use a synthetic DOM and JSON transport, not a real-site timing comparison. The PDF regressions failed with three resource blocks before deduplication and passed with one afterward, for both text and scanned PDFs.
+History timings are five-run Node 22.19.0 medians after one warm-up. They came from `scripts/benchmark-history.mjs`, since removed: the pruning function it measured was replaced by `pruneEntries` in `extension/chat-store.js`. The script asserted identical retained chat IDs on every run. Page-transfer measurements use a synthetic DOM and JSON transport, not a real-site timing comparison. The PDF regressions failed with three resource blocks before deduplication and passed with one afterward, for both text and scanned PDFs.
 
 ## Trade-offs
 

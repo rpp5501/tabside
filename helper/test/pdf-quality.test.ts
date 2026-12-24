@@ -292,6 +292,16 @@ test("mixed fixture matches across worker counts, preserves page jumps past lite
   }
 });
 
+test("without bookmarks, a section ends on its own page when the next one starts there", () => {
+  const page = (...lines: string[]) => ({ lines, fontSizes: lines.map(() => 10) });
+  const { metadata } = assemblePdfMarkdown([{
+    numPages: 4,
+    pages: [page("3.1 First part", "body"), page("body", "3.2 Second part", "body", "3.3 Third part"), page("body"), page("3.4 Last part")],
+    fontSizes: new Float64Array([10]), fontCounts: new Uint32Array([9]), pageChars: [50, 50, 50, 50], pageMath: [false, false, false, false],
+  }]);
+  assert.deepEqual(metadata.outline.map(({ id, fromPage, toPage }) => [id, fromPage, toPage]), [["3.1", 1, 1], ["3.2", 2, 2], ["3.3", 2, 3], ["3.4", 4, 4]]);
+});
+
 test("assemblePdfMarkdown preserves exact cross-worker median, both whitespace joins, and surrogate-pair Unicode offsets", () => {
   // Multiset across workers: [10, 10, 10, 10, 12, 12] -> exact median is 10 (index 3),
   // distinct from worker-median average (11) and unique-size median (12).

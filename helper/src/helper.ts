@@ -48,7 +48,6 @@ interface Session {
   restoring?: Promise<void>;
   titles: Map<string, string>;
   options: ConfigOption[];
-  documentCitationSent?: never; // kept out of Session; citation state lives in sentContext ("citation") so staging/invalidation move together
   sentContext?: Map<string, string>; // source key -> confirmed coverage/hash already sent in this chat
   sentContextKey?: string; // provider:remoteId that sentContext belongs to
   historyGapReason?: "missing" | "corrupt"; // one-time handoff cleared only after end_turn
@@ -673,11 +672,8 @@ export class Helper {
     const agent = session.adapter.connection.agent;
     const reply = await agent.request<{ sessionId: string; configOptions?: SessionConfigOption[] | null }>("session/new", fresh);
     if (this.closing || session.closing || this.sessions.get(id) !== session) return { configOptions: reply.configOptions };
-    const oldKey = this.contextKey(session);
+    this.clearDeliveryState(session); // the new agent session has seen none of the pages
     session.remoteId = reply.sessionId;
-    this.sentByRemote.delete(oldKey);
-    session.sentContext = undefined; // the new agent session has seen none of the pages
-    session.sentContextKey = undefined;
     session.saved = false;
     session.prompted = false;
     session.historyGapReason = undefined;
@@ -908,7 +904,6 @@ export class Helper {
     return Buffer.concat(u.parts as Buffer[]);
   }
 
-  // Internal pre-conversion hook; the extension can wire attachment receipt here later.
   async preconvertDocument(bytes: Uint8Array, title?: string) {
     return (await this.browserBridge()).getDocEngine().getOrConvert(bytes, title);
   }

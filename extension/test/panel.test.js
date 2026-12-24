@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 import vm from "node:vm";
 import { createHash, randomUUID } from "node:crypto";
 import { createDocument, serialize } from "./dom-harness.js";
-import { renderMarkdown, safeUrl, mathReady } from "../markdown.js";
+import { renderMarkdown, safeUrl, mathReady, copyFrom, CITATION_ALIAS_KEY, WEB_SOURCE_STATUSES, isValidWebSourceKey, safeWebSourceUrl } from "../markdown.js";
 import { frameDiff, FRAME_DIFF_THRESHOLD, FRAME_THUMB_WIDTH, FRAME_THUMB_HEIGHT } from "../frame-gate.js";
 import { describeOutgoing, fileKinds, readingLabel, tabTexts } from "../outgoing.js";
 import { createVoiceController } from "../voice.js";
@@ -71,7 +71,7 @@ async function harness({ session, saved = {}, sync, get, set, render = renderMar
       ...(syncStorage ? { sync: syncStorage } : {}),
       local: {
         getBytesInUse: async key => key in saved ? JSON.stringify(saved[key]).length : 0,
-        remove: async keys => { for (const key of keys) delete saved[key]; },
+        remove: async key => { delete saved[key]; },
         get: async keys => {
           if (keys === null) return structuredClone(get ? await get(keys) : saved);
           if (keys[0] === "lastProvider") return { lastProvider: saved.lastProvider }; // panel startup; not a settings read
@@ -83,7 +83,6 @@ async function harness({ session, saved = {}, sync, get, set, render = renderMar
           const values = get ? await get(keys) : saved;
           return isChatKey(keys[0]) ? structuredClone(values) : values;
         },
-        remove: async key => { delete saved[key]; },
         set: async values => {
           writes.push(values);
           if (set) await set(values);
@@ -93,7 +92,7 @@ async function harness({ session, saved = {}, sync, get, set, render = renderMar
     },
   };
   const api = await vm.runInNewContext(`(async () => { ${source}\nreturn { state, onMessage, appendDelta, renderDirty, turnDone, newChat, openChat, forkChat, prewarm, flushQueued, handleDocumentReady, importChats, saveCurrentChat, renameChat, deleteChat, renderHistoryList, restoreOrNew, tabActivated, saveConfigs, getSavedConfigs, setRunning, transcript, chatMarkdown, submit, flushConfig: () => configQueue, watchPdf, setSharingScreenActive, setLocalVideo: (v) => { localVideo = v; }, frameGate: () => lastFrameThumb, refreshSiteNotes, renderChips, routinesUi }; })()`, {
-    chrome, document, console, renderMarkdown: render, tableRows, toCsv, toIcs, safeUrl, mathReady, createVoiceController, createExternalReadNotice, tabShowsVisualMedia: async () => false, URL: TestURL, URLSearchParams, Blob,
+    chrome, document, console, renderMarkdown: render, tableRows, toCsv, toIcs, safeUrl, mathReady, copyFrom, CITATION_ALIAS_KEY, WEB_SOURCE_STATUSES, isValidWebSourceKey, safeWebSourceUrl, createVoiceController, createExternalReadNotice, tabShowsVisualMedia: async () => false, URL: TestURL, URLSearchParams, Blob,
     addChats, patchChat, putChat, readChat, readChats, removeChat, structuredClone,
     localStorage: { getItem: (key) => local[key] ?? null, setItem: (key, value) => { local[key] = value; }, removeItem: (key) => { delete local[key]; } },
     crypto: { randomUUID },
@@ -1500,7 +1499,7 @@ test("replaying a routine runs each step through the gate; an irreversible one w
   ] };
   const messages = h.document.getElementById("messages");
   let run = h.routinesUi.play(routine);
-  await new Promise((r) => setTimeout(r, 400));
+  await new Promise((r) => setTimeout(r, 1700));
   await settle();
   assert.deepEqual(calls.filter(([t]) => t === "type").map(([, a]) => a), [{ tabId: 5, ref: "7", expect: { role: "textbox", name: "Subject" }, text: "Hi", submit: false }]);
   assert.equal(h.state.running, true, "Stop shows while a routine runs");
@@ -1518,7 +1517,7 @@ test("replaying a routine runs each step through the gate; an irreversible one w
 
   calls.length = 0;
   run = h.routinesUi.play(routine);
-  await new Promise((r) => setTimeout(r, 400));
+  await new Promise((r) => setTimeout(r, 1700));
   await settle();
   const cards = [];
   findNode(messages, (n) => { if (n.attributes?.get("aria-label") === "Permission request") cards.push(n); return false; });

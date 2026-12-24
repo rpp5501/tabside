@@ -100,32 +100,6 @@ export function assemblePdfMarkdown(
 ): { markdown: string; metadata: DocumentMetadata } {
   const { numPages, pageLabels, outline: flatOutline = [], metaTitle } = parts[0];
 
-  // Calculate toPage for each outline item
-  for (let i = 0; i < flatOutline.length; i++) {
-    const cur = flatOutline[i];
-    let nextSameOrHigher: DocumentOutlineItem | undefined;
-    for (let j = i + 1; j < flatOutline.length; j++) {
-      if (flatOutline[j].level <= cur.level) {
-        nextSameOrHigher = flatOutline[j];
-        break;
-      }
-    }
-    if (nextSameOrHigher) {
-      cur.toPage = nextSameOrHigher.fromPage > cur.fromPage ? nextSameOrHigher.fromPage - 1 : cur.fromPage;
-    } else {
-      cur.toPage = numPages;
-    }
-    if (cur.toPage < cur.fromPage) cur.toPage = cur.fromPage;
-  }
-
-  // Group outline items by fromPage
-  const outlineByPage = new Map<number, DocumentOutlineItem[]>();
-  for (const item of flatOutline) {
-    const list = outlineByPage.get(item.fromPage) ?? [];
-    list.push(item);
-    outlineByPage.set(item.fromPage, list);
-  }
-
   // Merge the workers' page ranges (they are contiguous and in order)
   const pages = parts.flatMap(part => part.pages);
 
@@ -197,8 +171,6 @@ export function assemblePdfMarkdown(
           let level = 2;
           if (/^Chapter\s+\d+/i.test(text) || fontSize >= medianFontSize * 1.5) level = 1;
           else if (/^\d+\.\d+\.\d+\b/.test(text)) level = 3;
-          else if (/^\d+\.\d+\b/.test(text)) level = 2;
-          else if (level > 3) level = 3;
 
           const idMatch = text.match(/^(?:(?:Chapter|Section)\s+)?(\d+(?:\.\d+)*)\b/i);
           const label = pageLabels?.[i]?.trim();
@@ -214,23 +186,19 @@ export function assemblePdfMarkdown(
         }
       }
     }
-
-    // Calculate toPage for fallback outline items
-    for (let i = 0; i < fallbackOutline.length; i++) {
-      const cur = fallbackOutline[i];
-      let nextSameOrHigher: DocumentOutlineItem | undefined;
-      for (let j = i + 1; j < fallbackOutline.length; j++) {
-        if (fallbackOutline[j].level <= cur.level) {
-          nextSameOrHigher = fallbackOutline[j];
-          break;
-        }
-      }
-      cur.toPage = nextSameOrHigher && nextSameOrHigher.fromPage > cur.fromPage ? nextSameOrHigher.fromPage - 1 : numPages;
-      if (cur.toPage < cur.fromPage) cur.toPage = cur.fromPage;
-    }
   }
 
   const effectiveOutline = hasOutline ? flatOutline : fallbackOutline;
+
+  // A heading reaches to the page before the next one of its level or higher; group them by the page they start on.
+  const outlineByPage = new Map<number, DocumentOutlineItem[]>();
+  effectiveOutline.forEach((item, i) => {
+    let j = i + 1;
+    while (effectiveOutline[j]?.level > item.level) j++;
+    item.toPage = Math.max(item.fromPage, j < effectiveOutline.length ? effectiveOutline[j].fromPage - 1 : numPages);
+    const list = outlineByPage.get(item.fromPage);
+    if (list) list.push(item); else outlineByPage.set(item.fromPage, [item]);
+  });
 
   // Build Markdown per page and track exact UTF-16 code unit offsets including join separators
   const pageOffsets: number[] = [];
@@ -246,8 +214,8 @@ export function assemblePdfMarkdown(
     // De-hyphenate line ends
     let processedLines = dehyphenateLines(textLines);
 
+    const pageHeadings = outlineByPage.get(p) ?? [];
     if (hasOutline) {
-      const pageHeadings = outlineByPage.get(p) ?? [];
       const headingsToInsertAtTop: string[] = [];
 
       for (const item of pageHeadings) {
@@ -276,7 +244,7 @@ export function assemblePdfMarkdown(
       // Fallback: apply heading formatting to large / numbered lines
       for (let idx = 0; idx < processedLines.length; idx++) {
         const line = processedLines[idx];
-        const match = fallbackOutline.find(o => o.fromPage === p && o.title === line);
+        const match = pageHeadings.find(o => o.title === line);
         if (match) {
           const hashes = "#".repeat(Math.min(6, match.level));
           processedLines[idx] = `${hashes} ${line}`;

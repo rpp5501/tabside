@@ -13,6 +13,24 @@ export const el = (tag, cls, ...kids) => {
   return e;
 };
 
+/** Copies text for a "Copy" button, which reads "Copied" for a moment. */
+export function copyFrom(btn, text) {
+  const done = () => { btn.textContent = "Copied"; setTimeout(() => { btn.textContent = "Copy"; }, 1500); };
+  const copy = navigator.clipboard?.writeText ? navigator.clipboard.writeText(text) : Promise.reject();
+  copy.then(done).catch(() => {
+    try {
+      const ta = el("textarea");
+      ta.value = text;
+      ta.style.cssText = "position:fixed;opacity:0";
+      document.body.append(ta);
+      ta.select();
+      document.execCommand("copy");
+      ta.remove();
+      done();
+    } catch {}
+  });
+}
+
 export function safeUrl(s) {
   try {
     const u = new URL(s);
@@ -57,19 +75,19 @@ const DIGIT = /\d/;
 const ESCAPABLE = /[!-/:-@[-`{-~]/; // ASCII punctuation
 const WORD = /[*\w]/;
 const CITATION = /\[(pp?\.\s*\d+(?:\s*[\u2013\u2014\-]\s*\d+)?)(?:\s*\\?\|\s*(d-[0-9a-fA-F]{12}))?\](?!\()/y;
-const CITATION_ALIAS_KEY = /^d-[0-9a-f]{12}$/;
+export const CITATION_ALIAS_KEY = /^d-[0-9a-f]{12}$/;
 const MAX_CITATION_PAGE = 1_000_000;
 const WEB_CITATION = /\[(w-(?:0|[1-9]\d*)):\s*([^\[\]\r\n]{1,240})\](?!\()/y;
 const WEB_SOURCE_KEY = /^w-(?:0|[1-9]\d*)$/;
-const WEB_SOURCE_STATUSES = new Set(["included", "partial", "unavailable"]);
+export const WEB_SOURCE_STATUSES = new Set(["included", "partial", "unavailable"]);
 const MAX_WEB_QUOTE_LEN = 240;
 
-function isValidWebSourceKey(key) {
+export function isValidWebSourceKey(key) {
   if (!WEB_SOURCE_KEY.test(key) || key.length > 18) return false;
   return Number.isSafeInteger(Number(key.slice(2)));
 }
 
-function safeWebSourceUrl(s) {
+export function safeWebSourceUrl(s) {
   if (typeof s !== "string") return null;
   const trimmed = s.trim();
   if (!trimmed || /[\u0000-\u001f\u007f]/.test(trimmed)) return null;
@@ -542,28 +560,7 @@ export function renderMarkdown(src, ctx, progress) {
       const copyBtn = el("button", "code-copy", "Copy");
       copyBtn.type = "button";
       copyBtn.setAttribute("aria-label", "Copy code");
-      copyBtn.addEventListener("click", () => {
-        const doCopy = navigator.clipboard && navigator.clipboard.writeText
-          ? navigator.clipboard.writeText(codeText)
-          : Promise.reject();
-        doCopy.then(() => {
-          copyBtn.textContent = "Copied";
-          setTimeout(() => { copyBtn.textContent = "Copy"; }, 1500);
-        }).catch(() => {
-          try {
-            const ta = document.createElement("textarea");
-            ta.value = codeText;
-            ta.style.position = "fixed";
-            ta.style.opacity = "0";
-            document.body.appendChild(ta);
-            ta.select();
-            document.execCommand("copy");
-            ta.remove();
-            copyBtn.textContent = "Copied";
-            setTimeout(() => { copyBtn.textContent = "Copy"; }, 1500);
-          } catch {}
-        });
-      });
+      copyBtn.addEventListener("click", () => copyFrom(copyBtn, codeText));
       header.append(copyBtn);
       codeWrap.append(header);
 

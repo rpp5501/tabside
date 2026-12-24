@@ -93,13 +93,9 @@ export function parseDocumentReferences(text: string, hasDocument: boolean): Doc
   return references.filter((ref, i) => references.findIndex(r => JSON.stringify(r) === JSON.stringify(ref)) === i);
 }
 
-function pageAt(doc: LoadedDoc, offset: number): number {
-  let page = 1;
-  for (let i = 0; i < doc.metadata.pageOffsets.length; i++) {
-    if (doc.metadata.pageOffsets[i] > offset) break;
-    page = i + 1;
-  }
-  return page;
+/** The page a position in the Markdown falls on. */
+export function pageAt(metadata: LoadedDoc["metadata"], offset: number): number {
+  return Math.max(1, metadata.pageOffsets.filter(start => start <= offset).length);
 }
 
 const numberedTitle = (title: string) => title.match(/^(?:Chapter\s+|Section\s+)?(\d+(?:\.\d+)*)(?:\.?\s|$)/i)?.[1];
@@ -131,13 +127,13 @@ export function resolveDocumentReference(doc: LoadedDoc, ref: DocumentReference)
   const headings = findHeadings(markdown);
   const heading = headings.find(m => m[2] === ref.number && (ref.kind !== "chapter" || /^chapter$/i.test(m[1] ?? "")));
   if (heading) {
-    const fromPage = pageAt(doc, heading.index!);
+    const fromPage = pageAt(metadata, heading.index!);
     // Unnumbered PDF bookmarks still carry the authoritative extent of this section.
     const bookmark = metadata.outline.filter(e => e.fromPage === fromPage).sort((a, b) => b.level - a.level)[0];
     if (bookmark) return { fromPage, toPage: bookmark.toPage };
     const depth = ref.number.split(".").length;
     const next = headings.find(m => m.index! > heading.index! && m[2] !== ref.number && m[2].split(".").length <= depth);
-    const toPage = next ? Math.max(fromPage, pageAt(doc, next.index!) - 1) : metadata.pages;
+    const toPage = next ? Math.max(fromPage, pageAt(metadata, next.index!) - 1) : metadata.pages;
     return { fromPage, toPage };
   }
   return undefined;

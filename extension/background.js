@@ -76,14 +76,12 @@ export async function getSettings() {
 
 export function getIdleDelayMs(keepReady) {
   switch (keepReady) {
-    case "1m":
-      return 60_000;
     case "15m":
       return 900_000;
     case "always":
       return -1; // Never release
     default:
-      return 60_000;
+      return 60_000; // "1m"
   }
 }
 
@@ -94,14 +92,7 @@ async function sendSettingsToHelper() {
   const settings = await getSettings();
   if (nativePort === port) {
     try {
-      port.postMessage({
-        type: "settings",
-        pcAccess: Boolean(settings.pcAccess),
-        autoAllowReadTools: Boolean(settings.autoAllowReadTools),
-        externalMcp: Boolean(settings.externalMcp),
-        agentMode: settings.agentMode,
-        keepReady: settings.keepReady,
-      });
+      port.postMessage({ type: "settings", ...settings });
     } catch (err) {
       console.error("Failed to post settings to native helper:", err);
     }
@@ -112,14 +103,7 @@ async function sendHelloAndSettings(port) {
   port.postMessage({ type: "hello", version: PROTOCOL_VERSION });
   const settings = await getSettings();
   if (nativePort !== port) throw new Error("Helper disconnected during initialization");
-  port.postMessage({
-    type: "settings",
-    pcAccess: settings.pcAccess,
-    autoAllowReadTools: settings.autoAllowReadTools,
-    externalMcp: settings.externalMcp,
-    agentMode: settings.agentMode,
-    keepReady: settings.keepReady,
-  });
+  port.postMessage({ type: "settings", ...settings });
 }
 
 chrome.storage.onChanged.addListener((changes, areaName) => {

@@ -42,7 +42,7 @@ const input = $("input");
 const jumpBtn = $("jump-latest");
 
 // ---- safe markdown -> DOM ----
-import { renderMarkdown, safeUrl, mathReady } from "./markdown.js";
+import { renderMarkdown, safeUrl, mathReady, copyFrom, CITATION_ALIAS_KEY, WEB_SOURCE_STATUSES, isValidWebSourceKey, safeWebSourceUrl } from "./markdown.js";
 import { tableRows, toCsv, toIcs } from "./export.js";
 import { tabShowsVisualMedia, screenshot, captureTab, executeTool } from "./tools.js";
 import { frameDiff, FRAME_DIFF_THRESHOLD, FRAME_THUMB_WIDTH, FRAME_THUMB_HEIGHT } from "./frame-gate.js";
@@ -821,7 +821,7 @@ function forkChat(upTo, draft) { // messages [0, upTo) go into the branch; draft
     }
     return copy;
   });
-  const forkedDocSources = cloneDocSources(src.docSources);
+  const forkedDocSources = normalizeDocSources(src.docSources);
   const forkedDocUrl = src.docUrl ?? null;
   const forkedStyles = Array.isArray(src.styles) ? [...src.styles] : src.styles;
   newChat();
@@ -834,7 +834,7 @@ function forkChat(upTo, draft) { // messages [0, upTo) go into the branch; draft
   });
   if (kept.length) state.currentChat.carry = transcript(src.messages, { forkBoundary: kept.length });
   state.docUrl = state.currentChat.docUrl;
-  state.docSources = cloneDocSources(forkedDocSources);
+  state.docSources = normalizeDocSources(forkedDocSources);
   state.citationVersion++;
   renderStyles();
   if (kept.length) { messagesEl.replaceChildren(); renderMessages(kept); void saveCurrentChat(); }
@@ -970,14 +970,7 @@ function addContinue(bubble) {
   const btn = continueBtn = el("button", "msg-action msg-continue", "Continue");
   btn.type = "button";
   btn.setAttribute("aria-label", "Continue the answer where it stopped");
-  btn.onclick = () => {
-    if (state.running) return;
-    const draft = input.value; // submit() takes the composer text synchronously; the user's draft comes back after
-    input.value = CONTINUE_PROMPT;
-    void submit();
-    input.value = draft;
-    autosize();
-  };
+  btn.onclick = () => { if (!state.running) sendAs(CONTINUE_PROMPT); };
   actionRow(bubble).append(btn);
 }
 
@@ -986,7 +979,7 @@ const taskBriefOf = (chat) => (chat?.task ? formatTaskBrief(chat.task) : undefin
 const taskMessages = (chat) => (chat?.messages ?? []).filter((m) => !m.resume); // the resume message repeats the brief
 const RESUME_TEXT = "Resume the task from where it stopped.";
 function sendAs(text) { // sent like a typed message; the user's draft comes back after
-  const draft = input.value;
+  const draft = input.value; // submit() takes the composer text synchronously
   input.value = text;
   void submit();
   input.value = draft;
@@ -1074,17 +1067,20 @@ function openResumeCard(btn) {
   area.focus();
 }
 
+function saveFile(name, text, type) {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([text], { type }));
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
+}
+const chatFileName = (chat) => (chat?.title || "chat").replace(/[\\/:*?"<>|\n]+/g, " ").trim().slice(0, 80) || "chat";
+
 // Tables in a finished answer: get the data out as CSV, or the dated rows into a calendar.
 function addTableActions(root) {
   root.querySelectorAll(".table-wrap").forEach((wrap, n) => {
     const rows = tableRows(wrap.querySelector("table"));
-    const save = (text, type, ext) => {
-      const a = document.createElement("a");
-      a.href = URL.createObjectURL(new Blob([text], { type }));
-      a.download = `${(state.currentChat?.title || "chat").replace(/[\\/:*?"<>|\n]+/g, " ").trim().slice(0, 80) || "chat"} table ${n + 1}.${ext}`;
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
-    };
+    const save = (text, type, ext) => saveFile(`${chatFileName(state.currentChat)} table ${n + 1}.${ext}`, text, type);
     const row = el("div", "table-actions");
     const add = (label, aria, onclick) => { const b = el("button", "msg-action", label); b.type = "button"; b.setAttribute("aria-label", aria); b.onclick = onclick; row.append(b); };
     add("Download CSV", "Download this table as CSV", () => save(toCsv(rows), "text/csv;charset=utf-8", "csv"));
@@ -1099,22 +1095,7 @@ function addCopyAnswer(bubble, text) {
   const btn = el("button", "msg-copy", "Copy");
   btn.type = "button";
   btn.setAttribute("aria-label", "Copy answer");
-  btn.onclick = () => {
-    const done = () => { btn.textContent = "Copied"; setTimeout(() => { btn.textContent = "Copy"; }, 1500); };
-    const copy = navigator.clipboard?.writeText ? navigator.clipboard.writeText(text) : Promise.reject();
-    copy.then(done).catch(() => {
-      try {
-        const ta = el("textarea");
-        ta.value = text;
-        ta.style.cssText = "position:fixed;opacity:0";
-        document.body.append(ta);
-        ta.select();
-        document.execCommand("copy");
-        ta.remove();
-        done();
-      } catch {}
-    });
-  };
+  btn.onclick = () => copyFrom(btn, text);
   actionRow(bubble).append(btn);
 }
 
@@ -1286,7 +1267,7 @@ function turnDone(m) {
     state.currentChat.messages.push({
       role: "assistant",
       text: state.cur.allRawText,
-      ...snapshotCitationMetadata(),
+      ...currentCitationContext(),
       time: Date.now(),
     });
     state.currentChat.updatedAt = Date.now();
@@ -1357,13 +1338,7 @@ function takeTaskProgress(cur) {
 
 const routinesUi = createRoutinesUi({
   stickyScroll, messagesEl, actionRow, setBusy: setRunning, isBusy: () => state.running, runTool: executeTool, endTakeover,
-  ask: (text) => { // sent like a typed message; the user's draft comes back after
-    const draft = input.value;
-    input.value = text;
-    void submit();
-    input.value = draft;
-    autosize();
-  },
+  ask: sendAs,
   tab: async (tabId) => (tabId !== undefined ? chrome.tabs.get(tabId) : (await queryTabs({ active: true, lastFocusedWindow: true }))[0]),
 });
 
@@ -1437,7 +1412,6 @@ function setReadOnly(ro) {
 }
 
 const FULL_DOC_ID = /^[0-9a-f]{64}$/;
-const CITATION_ALIAS_KEY = /^d-[0-9a-f]{12}$/;
 const hasOwn = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key);
 const isPlainObject = (v) => Boolean(v) && typeof v === "object" && !Array.isArray(v);
 const docAliasOf = (docId) => `d-${docId.slice(0, 12)}`;
@@ -1459,11 +1433,11 @@ function safeSourceUrl(raw) {
   }
 }
 
-function normalizeDocSources(raw) {
+function normalizeSources(raw, keyPattern) {
   const out = {};
   if (!isPlainObject(raw)) return out;
   for (const key of Object.keys(raw)) {
-    if (!FULL_DOC_ID.test(key)) continue;
+    if (!keyPattern.test(key)) continue;
     const entry = raw[key];
     if (!isPlainObject(entry)) continue;
     const url = safeSourceUrl(entry.url);
@@ -1473,45 +1447,8 @@ function normalizeDocSources(raw) {
   return out;
 }
 
-function normalizeCitationSources(raw) {
-  const out = {};
-  if (!isPlainObject(raw)) return out;
-  for (const key of Object.keys(raw)) {
-    if (!CITATION_ALIAS_KEY.test(key)) continue;
-    const entry = raw[key];
-    if (!isPlainObject(entry)) continue;
-    const url = safeSourceUrl(entry.url);
-    const title = normalizeSourceTitle(entry.title);
-    out[key] = { ...(url ? { url } : {}), ...(title ? { title } : {}) };
-  }
-  return out;
-}
-
-function cloneDocSources(raw) {
-  return normalizeDocSources(raw);
-}
-
-const WEB_SOURCE_KEY = /^w-(?:0|[1-9]\d*)$/;
-const WEB_SOURCE_STATUSES = new Set(["included", "partial", "unavailable"]);
-
-function isValidWebSourceKey(key) {
-  if (!WEB_SOURCE_KEY.test(key) || key.length > 18) return false;
-  return Number.isSafeInteger(Number(key.slice(2)));
-}
-
-function safeWebSourceUrl(raw) {
-  if (typeof raw !== "string") return null;
-  const trimmed = raw.trim();
-  if (!trimmed || /[\u0000-\u001f\u007f]/.test(trimmed)) return null;
-  try {
-    const u = new URL(trimmed);
-    if (u.protocol !== "http:" && u.protocol !== "https:") return null;
-    if (u.username || u.password) return null;
-    return u.href;
-  } catch {
-    return null;
-  }
-}
+function normalizeDocSources(raw) { return normalizeSources(raw, FULL_DOC_ID); }
+function normalizeCitationSources(raw) { return normalizeSources(raw, CITATION_ALIAS_KEY); }
 
 function normalizeWebSources(raw) {
   const out = {};
@@ -1554,13 +1491,6 @@ function buildCitationSources(docSources) {
 }
 
 function currentCitationContext() {
-  const citationSources = buildCitationSources(state.docSources);
-  const web = state.webSources !== null ? { webSources: normalizeWebSources(state.webSources) } : {};
-  if (Object.keys(citationSources).length > 0) return { citationSources, ...web };
-  return { docUrl: state.docUrl, ...web };
-}
-
-function snapshotCitationMetadata() {
   const citationSources = buildCitationSources(state.docSources);
   const web = state.webSources !== null ? { webSources: normalizeWebSources(state.webSources) } : {};
   if (Object.keys(citationSources).length > 0) return { citationSources, ...web };
@@ -1611,7 +1541,7 @@ function handleDocumentReady(m) {
     const next = { ...(mergedUrl ? { url: mergedUrl } : {}), ...(mergedTitle ? { title: mergedTitle } : {}) };
     if (!prev || (prev.url ?? null) !== (next.url ?? null) || (prev.title ?? "") !== (next.title ?? "")) {
       state.docSources[m.docId] = next;
-      if (state.currentChat) state.currentChat.docSources = cloneDocSources(state.docSources);
+      if (state.currentChat) state.currentChat.docSources = normalizeDocSources(state.docSources);
       changed = true;
     }
     const hasLegacyAssistant = Boolean(state.currentChat?.messages?.some(
@@ -1939,11 +1869,7 @@ async function backupChats() {
       note.textContent = "There are no chats to back up.";
       return;
     }
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(new Blob([JSON.stringify(chats)], { type: "application/json" }));
-    a.download = `ai-side-panel-chats-${new Date().toISOString().slice(0, 10)}.json`;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
+    saveFile(`ai-side-panel-chats-${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(chats), "application/json");
     note.textContent = `Backed up ${chats.length} ${chats.length === 1 ? "chat" : "chats"}.`;
   } catch {
     note.textContent = "Could not back up chats. Try again.";
@@ -2236,12 +2162,7 @@ function chatMarkdown(chat) {
 }
 $("save-chat").onclick = () => {
   const chat = state.currentChat;
-  if (!chat?.messages?.length) return;
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(new Blob([chatMarkdown(chat)], { type: "text/markdown" }));
-  a.download = `${(chat.title || "chat").replace(/[\\/:*?"<>|\n]+/g, " ").trim().slice(0, 80) || "chat"}.md`;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
+  if (chat?.messages?.length) saveFile(`${chatFileName(chat)}.md`, chatMarkdown(chat), "text/markdown");
 };
 
 // ---- incoming messages ----
@@ -2931,18 +2852,6 @@ function readFileAsBase64(file) {
   });
 }
 
-function readFileAsText(file) {
-  if (typeof file.text === "function") {
-    return file.text();
-  }
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(reader.result);
-    reader.onerror = () => reject(reader.error || new Error("Failed to read text"));
-    reader.readAsText(file);
-  });
-}
-
 function updateAttachCapabilities() {
   const noImage = state.promptCapabilities?.image === false;
   const attachBtn = $("attach-btn");
@@ -3126,7 +3035,7 @@ async function processAttachments(items) {
         data,
       });
     } else if (isTextLike(file)) {
-      const text = await readFileAsText(file);
+      const text = await file.text();
       result.push({
         kind: "file",
         name: file.name,
@@ -3447,7 +3356,7 @@ async function startScreenShare() {
           }
         };
         chrome.tabs.onRemoved.addListener(closed);
-      } catch (fbErr) {
+      } catch {
         if (startGen !== shareStartGen) return;
         showError(`Failed to share screen: ${err.message || err}`);
         setSharingScreenActive(false);

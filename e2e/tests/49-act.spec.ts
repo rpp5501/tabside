@@ -78,6 +78,9 @@ test.describe("dry-run mode", () => {
     expect((await panel.askTimed(`#mcp:click:{"ref":"${ref("Send")}"}`)).text).toContain("not visible");
     await page.evaluate(() => { const b = document.getElementById("send") as HTMLButtonElement; b.style.display = ""; b.disabled = true; });
     expect((await panel.askTimed(`#mcp:click:{"ref":"${ref("Send")}"}`)).text).toContain("disabled");
+    // A framework that redraws the form puts a new <label> there: the name is read from the page as it is now.
+    await page.evaluate(() => { const l = document.querySelector('label[for="subject"]')!, n = l.cloneNode() as HTMLElement; n.textContent = "Recipient"; l.replaceWith(n); });
+    expect((await panel.askTimed(`#mcp:type:{"ref":"${ref("Subject")}","text":"x"}`)).text).toContain('into "Recipient"');
     expect((await counts(page))[0]).toBe("0");
   });
 
@@ -240,6 +243,10 @@ test.describe("what you are approving", () => {
 
     await act(panel, "click", { ref: ref("Next") }, "Allow");
     expect((await counts(page))[0]).toBe("1");
+    const calls = ext.nm("tool_call", "out").filter(r => r.msg.tool === "click");
+    const took = ext.nm("tool_result", "in").find(r => r.msg.callId === calls.at(-1)!.msg.callId)!.t - calls.at(-1)!.t;
+    console.log(`[act] click answered after ${took} ms`);
+    expect(took).toBeLessThan(1300); // the answer does not wait for the flash
     await expect(overlay(page)).toHaveCount(0); // flashed for about a second, then gone
   });
 

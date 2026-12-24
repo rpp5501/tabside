@@ -20,7 +20,8 @@ function inScope(view, scope) {
 /** SHA-256 hex of the base64 payload's decoded bytes. Decoding is forgiving: padding and whitespace may vary. */
 export async function imageDigest(base64) {
   const binary = atob(String(base64));
-  const bytes = Uint8Array.from(binary, (ch) => ch.charCodeAt(0));
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i); // Uint8Array.from takes ~100 ms on a screenshot
   const hash = await globalThis.crypto.subtle.digest("SHA-256", bytes);
   return [...new Uint8Array(hash)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }

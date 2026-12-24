@@ -104,56 +104,16 @@ export async function loadSettings() {
     }
   }
 
-  const pcAccessEl = document.getElementById("pcAccess");
-  const autoAllowReadToolsEl = document.getElementById("autoAllowReadTools");
-  const keepReadyEl = document.getElementById("keepReady");
-  const watchIntervalEl = document.getElementById("watchInterval");
-  const readAloudEl = document.getElementById("readAloud");
-  const voiceURIEl = document.getElementById("voiceURI");
-  const voiceRateEl = document.getElementById("voiceRate");
-  const sendAfterSpeakingEl = document.getElementById("sendAfterSpeaking");
-  const cloudSpeechConsentEl = document.getElementById("cloudSpeechConsent");
-  const memoryEnabledEl = document.getElementById("memoryEnabled");
-  const externalMcpEl = document.getElementById("externalMcp");
-
-  if (watchIntervalEl) watchIntervalEl.value = String(settings.watchInterval ?? DEFAULT_SETTINGS.watchInterval);
-  const mode = document.querySelector(`input[name="agentMode"][value="${settings.agentMode}"]`) || document.querySelector(`input[name="agentMode"][value="${DEFAULT_SETTINGS.agentMode}"]`);
-  if (mode) mode.checked = true;
-  for (const id of ["siteAllow", "siteDeny"]) document.getElementById(id).value = settings[id] ?? "";
-  if (pcAccessEl) {
-    pcAccessEl.checked = Boolean(settings.pcAccess);
-  }
-  if (autoAllowReadToolsEl) {
-    autoAllowReadToolsEl.checked = Boolean(settings.autoAllowReadTools);
-  }
-  if (keepReadyEl) {
-    keepReadyEl.value = settings.keepReady || DEFAULT_SETTINGS.keepReady;
-  }
   selectedVoiceURI = settings.voiceURI || "";
   populateVoices(selectedVoiceURI);
-  if (readAloudEl) {
-    readAloudEl.checked = Boolean(settings.readAloud);
+  const mode = document.querySelector(`input[name="agentMode"][value="${settings.agentMode}"]`) || document.querySelector(`input[name="agentMode"][value="${DEFAULT_SETTINGS.agentMode}"]`);
+  if (mode) mode.checked = true;
+  for (const [id, fallback] of Object.entries(DEFAULT_SETTINGS)) {
+    const field = document.getElementById(id); // agentMode has none: it is a group of radio buttons
+    if (!field) continue;
+    if (typeof fallback === "boolean") field.checked = Boolean(settings[id]);
+    else field.value = String(settings[id] || fallback);
   }
-  if (voiceURIEl) {
-    voiceURIEl.value = selectedVoiceURI;
-  }
-  if (voiceRateEl) {
-    voiceRateEl.value = String(settings.voiceRate || DEFAULT_SETTINGS.voiceRate);
-  }
-  if (sendAfterSpeakingEl) {
-    sendAfterSpeakingEl.checked = Boolean(settings.sendAfterSpeaking);
-  }
-  if (cloudSpeechConsentEl) {
-    cloudSpeechConsentEl.checked = Boolean(settings.cloudSpeechConsent);
-  }
-  if (memoryEnabledEl) {
-    memoryEnabledEl.checked = Boolean(settings.memoryEnabled);
-  }
-  if (externalMcpEl) {
-    externalMcpEl.checked = Boolean(settings.externalMcp);
-  }
-  const focusSectionsEl = document.getElementById("focusSections");
-  if (focusSectionsEl) focusSectionsEl.checked = Boolean(settings.focusSections);
 
   if (failed) {
     // What is on screen is not what is stored, so nothing here may be changed or saved.
@@ -167,39 +127,13 @@ export async function loadSettings() {
 }
 
 function readForm() {
-  const pcAccessEl = document.getElementById("pcAccess");
-  const autoAllowReadToolsEl = document.getElementById("autoAllowReadTools");
-  const keepReadyEl = document.getElementById("keepReady");
-  const watchIntervalEl = document.getElementById("watchInterval");
-  const readAloudEl = document.getElementById("readAloud");
-  const voiceURIEl = document.getElementById("voiceURI");
-  const voiceRateEl = document.getElementById("voiceRate");
-  const sendAfterSpeakingEl = document.getElementById("sendAfterSpeaking");
-  const cloudSpeechConsentEl = document.getElementById("cloudSpeechConsent");
-
-  if (voiceURIEl) selectedVoiceURI = voiceURIEl.value;
-  const memoryEnabledEl = document.getElementById("memoryEnabled");
-  const externalMcpEl = document.getElementById("externalMcp");
-
-  return {
-    pcAccess: pcAccessEl ? pcAccessEl.checked : DEFAULT_SETTINGS.pcAccess,
-    autoAllowReadTools: autoAllowReadToolsEl
-      ? autoAllowReadToolsEl.checked
-      : DEFAULT_SETTINGS.autoAllowReadTools,
-    keepReady: keepReadyEl ? keepReadyEl.value : DEFAULT_SETTINGS.keepReady,
-    watchInterval: watchIntervalEl ? Number(watchIntervalEl.value) : DEFAULT_SETTINGS.watchInterval,
-    readAloud: readAloudEl ? readAloudEl.checked : DEFAULT_SETTINGS.readAloud,
-    voiceURI: voiceURIEl ? voiceURIEl.value : DEFAULT_SETTINGS.voiceURI,
-    voiceRate: voiceRateEl ? Number(voiceRateEl.value) || DEFAULT_SETTINGS.voiceRate : DEFAULT_SETTINGS.voiceRate,
-    sendAfterSpeaking: sendAfterSpeakingEl ? sendAfterSpeakingEl.checked : DEFAULT_SETTINGS.sendAfterSpeaking,
-    cloudSpeechConsent: cloudSpeechConsentEl ? cloudSpeechConsentEl.checked : DEFAULT_SETTINGS.cloudSpeechConsent,
-    memoryEnabled: memoryEnabledEl ? memoryEnabledEl.checked : DEFAULT_SETTINGS.memoryEnabled,
-    externalMcp: externalMcpEl ? externalMcpEl.checked : DEFAULT_SETTINGS.externalMcp,
-    agentMode: document.querySelector('input[name="agentMode"]:checked')?.value || DEFAULT_SETTINGS.agentMode,
-    focusSections: document.getElementById("focusSections")?.checked ?? DEFAULT_SETTINGS.focusSections,
-    siteAllow: document.getElementById("siteAllow")?.value ?? "",
-    siteDeny: document.getElementById("siteDeny")?.value ?? "",
-  };
+  const form = { agentMode: document.querySelector('input[name="agentMode"]:checked')?.value || DEFAULT_SETTINGS.agentMode };
+  for (const [id, fallback] of Object.entries(DEFAULT_SETTINGS)) {
+    const field = document.getElementById(id);
+    if (field) form[id] = typeof fallback === "boolean" ? field.checked : typeof fallback === "number" ? Number(field.value) || fallback : field.value;
+  }
+  selectedVoiceURI = form.voiceURI ?? selectedVoiceURI;
+  return form;
 }
 
 /** Writes only what changed, one key at a time, so one rejected value cannot block the others. */

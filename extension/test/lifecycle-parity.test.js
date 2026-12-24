@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import vm from "node:vm";
 import { createDocument, serialize } from "./dom-harness.js";
-import { renderMarkdown, safeUrl, mathReady } from "../markdown.js";
+import { renderMarkdown, safeUrl, mathReady, copyFrom, CITATION_ALIAS_KEY, WEB_SOURCE_STATUSES, isValidWebSourceKey, safeWebSourceUrl } from "../markdown.js";
 import { frameDiff, FRAME_DIFF_THRESHOLD, FRAME_THUMB_WIDTH, FRAME_THUMB_HEIGHT } from "../frame-gate.js";
 import { describeOutgoing, fileKinds, readingLabel, tabTexts } from "../outgoing.js";
 import { createVoiceController } from "../voice.js";
@@ -34,7 +34,7 @@ async function panel(extra = {}) {
       runtime: { connect: () => port }, tabs: { query: async () => [] },
       storage: { local: { get: async () => saved, set: async values => Object.assign(saved, values) } },
     },
-    document, console, renderMarkdown, safeUrl, mathReady, createVoiceController, tabShowsVisualMedia: async () => false, URLSearchParams, Blob,
+    document, console, renderMarkdown, safeUrl, mathReady, copyFrom, CITATION_ALIAS_KEY, WEB_SOURCE_STATUSES, isValidWebSourceKey, safeWebSourceUrl, createVoiceController, tabShowsVisualMedia: async () => false, URLSearchParams, Blob,
     addChats, patchChat, putChat, readChat, readChats, removeChat, structuredClone, localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
     frameDiff, FRAME_DIFF_THRESHOLD, FRAME_THUMB_WIDTH, FRAME_THUMB_HEIGHT, describeOutgoing, fileKinds, readingLabel, tabTexts,
     hostFromUrl: () => "", readSiteNotes: async () => [], matchingSiteNotesForTabs: () => [], formatSiteNotesPromptPrefix: () => "",

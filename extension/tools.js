@@ -1,27 +1,9 @@
-// Mirrored from shared/protocol.ts (source of truth).
 // Browser tools executed by the extension on behalf of the helper MCP server.
 
 import { actionTool, describeActionTool } from "./act.js";
 
-export const HOST_NAME = "com.aisidepanel.helper";
-export const PROTOCOL_VERSION = 1;
-
-export const BROWSER_TOOL_NAMES = [
-  "list_tabs",
-  "get_page_text",
-  "find_in_page",
-  "get_selection",
-  "get_accessibility_tree",
-  "search_history",
-  "navigate",
-  "click",
-  "type",
-  "scroll",
-  "screenshot",
-  "fetch_document",
-  "highlight_elements",
-  "describe_action",
-];
+// act.js knows this error by its first words, and the readers below by "doc_outline".
+const pdfTabError = (tab) => new Error(`This tab is a PDF document. Use doc_outline, doc_search, or doc_read with tabId ${tab.id} instead.`);
 
 /**
  * Converts a file:// URL to a local Windows file path.
@@ -166,9 +148,7 @@ function assertScriptableTab(tab) {
   try {
     const parsed = new URL(url);
     if (parsed.pathname.toLowerCase().endsWith(".pdf")) {
-      throw new Error(
-        `This tab is a PDF document. Use doc_outline, doc_search, or doc_read with tabId ${tab.id} instead.`
-      );
+      throw pdfTabError(tab);
     }
   } catch (err) {
     if (err.message.includes("doc_outline")) throw err;
@@ -451,7 +431,8 @@ function extractPageTextInContent(maxChars, search) {
     if (lead) walk(lead, false);
     walk(body, false);
   }
-  const text = out.join("").replace(new RegExp(`[ ${BREAK}]*${BREAK}[ ${BREAK}]*`, "g"), "\n").trim();
+  // The lookbehind keeps a long run of spaces without a break linear: only its first space starts a match.
+  const text = out.join("").replace(new RegExp(`(?<! ) *${BREAK}[ ${BREAK}]*`, "g"), "\n").trim();
   if (searchOpts) {
     const query = typeof searchOpts.query === "string" ? searchOpts.query : "";
     const contextChars = Math.max(0, Math.min(400, Number(searchOpts.contextChars) || 0));
@@ -578,9 +559,7 @@ export async function getPageText(args = {}) {
   }
 
   if (parsedUrl?.pathname.toLowerCase().endsWith(".pdf")) {
-    throw new Error(
-      `This tab is a PDF document. Use doc_outline, doc_search, or doc_read with tabId ${tab.id} instead.`
-    );
+    throw pdfTabError(tab);
   }
 
   try {
@@ -588,9 +567,7 @@ export async function getPageText(args = {}) {
     const frames = await executeScriptOnTab(tab, extractPageTextInContent, [requestedOffset + limit], { allFrames: true });
     const data = frames.find((f) => f.frameId === 0)?.result;
     if (data?.isPdf) {
-      throw new Error(
-        `This tab is a PDF document. Use doc_outline, doc_search, or doc_read with tabId ${tab.id} instead.`
-      );
+      throw pdfTabError(tab);
     }
     // Cross-origin frames (embeds, widgets) were injected separately; append them after the page.
     const parts = [{ text: data?.text || "", totalChars: data?.totalChars || 0 }];
@@ -626,9 +603,7 @@ export async function getPageText(args = {}) {
       throw err;
     }
     if (await isPdfTab(tab)) {
-      throw new Error(
-        `This tab is a PDF document. Use doc_outline, doc_search, or doc_read with tabId ${tab.id} instead.`
-      );
+      throw pdfTabError(tab);
     }
     throw err;
   }
@@ -767,9 +742,7 @@ export async function findInPage(args = {}) {
     parsedUrl = null;
   }
   if (parsedUrl && looksLikePdfPath(parsedUrl.pathname)) {
-    throw new Error(
-      `This tab is a PDF document. Use doc_outline, doc_search, or doc_read with tabId ${tab.id} instead.`
-    );
+    throw pdfTabError(tab);
   }
 
   let frames;
@@ -785,9 +758,7 @@ export async function findInPage(args = {}) {
       throw err;
     }
     if (await isPdfTab(tab)) {
-      throw new Error(
-        `This tab is a PDF document. Use doc_outline, doc_search, or doc_read with tabId ${tab.id} instead.`
-      );
+      throw pdfTabError(tab);
     }
     throw err;
   }
@@ -795,9 +766,7 @@ export async function findInPage(args = {}) {
   const mainFrame = frames.find((f) => f.frameId === 0);
   const data = mainFrame?.result;
   if (data?.isPdf) {
-    throw new Error(
-      `This tab is a PDF document. Use doc_outline, doc_search, or doc_read with tabId ${tab.id} instead.`
-    );
+    throw pdfTabError(tab);
   }
   if (data?.notHtml) {
     throw new Error(`Tab ${tab.id} is not an HTML document (${data.contentType || "unknown content type"}).`);
@@ -1085,6 +1054,19 @@ function extractAccessibilityTreeInContent(maxElements = 500, filter = null) {
     "dialog", "article", "feed", "document", "application", "list", "listbox", "menu", "menubar", "tablist", "tabpanel", "toolbar", "tree", "treegrid",
     "table", "grid", "rowgroup", "presentation", "none"]);
 
+  // The first <label for> of each id, collected once per read: a query per element would scan the whole page each time.
+  let labels = null;
+  function labelFor(id) {
+    if (!labels) {
+      labels = new Map();
+      for (const label of document.querySelectorAll("label[for]")) {
+        const target = label.getAttribute("for");
+        if (!labels.has(target)) labels.set(target, label);
+      }
+    }
+    return labels.get(id);
+  }
+
   function getAccessibleName(el) {
     // 1. aria-labelledby
     const labelledBy = el.getAttribute("aria-labelledby");
@@ -1105,15 +1087,11 @@ function extractAccessibilityTreeInContent(maxElements = 500, filter = null) {
 
     // 3. Associated <label for="id">
     if (el.id) {
-      try {
-        const labelEl = document.querySelector(
-          `label[for="${CSS.escape(el.id)}"]`
-        );
-        if (labelEl) {
-          const text = (labelEl.innerText || labelEl.textContent || "").trim();
-          if (text) return text;
-        }
-      } catch {}
+      const labelEl = labelFor(el.id);
+      if (labelEl) {
+        const text = (labelEl.innerText || labelEl.textContent || "").trim();
+        if (text) return text;
+      }
     }
 
     // 4. Wrapping <label>
@@ -1306,7 +1284,10 @@ function extractAccessibilityTreeInContent(maxElements = 500, filter = null) {
 
   // For the action tools (act.js), which run in this same isolated world: how an element reads now, and what the agent last saw.
   const seen = (globalThis.__aispSeen ??= {});
-  globalThis.__aispDescribe = (el) => ({ role: getRole(el), name: getAccessibleName(el), secret: isSecretField(el) });
+  globalThis.__aispDescribe = (el) => {
+    labels = null; // called later, when the page may have changed
+    return { role: getRole(el), name: getAccessibleName(el), secret: isSecretField(el) };
+  };
 
   const normFilter = (s) => String(s ?? "").replace(/\s+/g, " ").trim().toLowerCase();
   const roleFilter = typeof filter?.role === "string" ? filter.role.trim().toLowerCase() : "";

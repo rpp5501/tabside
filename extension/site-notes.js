@@ -67,7 +67,7 @@ export function normalizeSiteNoteText(raw) {
 
 /** Reads all saved site notes from chrome.storage.sync, sorted by host. */
 export async function readSiteNotes(storage = syncStore()) {
-  let all = {};
+  let all;
   try {
     all = (await storage?.get(null)) ?? {};
   } catch {
