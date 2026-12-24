@@ -32,7 +32,9 @@ Each provider has one character budget per turn for page and PDF text ([provider
 
 | Claude | Gemini | ChatGPT | NVIDIA, OpenRouter |
 | --- | --- | --- | --- |
-| 400,000 | 400,000 | 300,000 | 100,000 |
+| 400,000 | 160,000 | 300,000 | 100,000 |
+
+Gemini's number is lower because its adapter drops everything after about 180,000 bytes of a message ([providers.ts:20-22](https://github.com/rpp5501/ai-side-panel/blob/9cbc06359102d35d9cdf26034710be1c27587938/helper/src/providers.ts#L20-L22)). If a message is still longer than that, for example with text in another script, the question also goes first ([helper.ts:1342-1345](https://github.com/rpp5501/ai-side-panel/blob/9cbc06359102d35d9cdf26034710be1c27587938/helper/src/helper.ts#L1342-L1345)).
 
 One source can use the whole budget. Several sources share it: small ones go in whole, and the rest is split evenly ([source-budget.ts:1-20](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/docs/source-budget.ts#L1-L20)). The helper fills it in this order ([helper.ts:1186-1247](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/helper.ts#L1186-L1247)):
 
