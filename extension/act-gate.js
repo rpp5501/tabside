@@ -13,7 +13,7 @@ export const MODE_INFO = {
 export const normalizeMode = (m) => (AGENT_MODES.includes(m) ? m : DEFAULT_MODE);
 
 // Names of things that cannot be taken back once done.
-const IRREVERSIBLE_NAME = /\b(send|submit|post|publish|delete|remove|pay|buy|purchase|order|checkout|check out|confirm|transfer|sign out|sign off|log out|logout|unsubscribe|donate)\b/i;
+const IRREVERSIBLE_NAME = /\b(send|submit|post|publish|delete|remove|pay|buy|purchase|order|book|reserve|checkout|check out|confirm|transfer|sign out|sign off|log out|logout|unsubscribe|donate)\b/i;
 // Pages where any button is likely to spend money or finish an order.
 const MONEY_PAGE = /\/(checkout|payment|payments|billing|purchase|order|pay)(\/|$|\.)/i;
 // Links that act when merely opened.

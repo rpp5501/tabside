@@ -253,7 +253,7 @@ export function trustedComparisonUrl(raw: unknown): string | undefined {
 }
 
 function buildComparisonInstruction(webKeys: string[], pdfCount: number, multiPdfRulesHere: boolean): string {
-  const parts = ["Compare in a table."];
+  const parts = ["Compare in a table. Name tabs by title, not id."];
   if (webKeys.length) {
     parts.push(`Cite web cells as [w-<tabId>: short verbatim phrase] (exact substring, no ellipsis/paraphrase) for ${webKeys.join(", ")}.`);
   }

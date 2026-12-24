@@ -171,6 +171,17 @@ test.describe("act mode", () => {
     expect(ext.nm("permission_request").length).toBe(asked);
   });
 
+  test("a click whose result shows after three seconds returns once it is on the page", async ({ ext }) => {
+    const page = await ext.openTab("/site/hotels.html");
+    const panel = await ext.openPanel({ over: page });
+    await panel.ready();
+    await panel.askTimed("look #mcp:get_accessibility_tree:{}");
+    const tree = lastResult(ext, "get_accessibility_tree").result as { ref: string; name: string }[];
+    await act(panel, "click", { ref: tree.find(e => e.name === "Book Harbour Rooms")!.ref }, "Allow");
+    expect(await page.locator("#book-count").textContent()).toBe("1");
+    await expect(panel.page.locator(".perm .warn")).toHaveText("Can't be undone");
+  });
+
   test("password fields are refused, and no card is shown", async ({ ext }) => {
     const { page, panel, ref } = await setUp(ext);
     expect(await act2(panel, "type", { ref: ref("Password"), text: "hunter2" })).toContain("perm-outcome: deny");
