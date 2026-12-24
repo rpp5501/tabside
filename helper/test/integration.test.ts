@@ -350,6 +350,22 @@ for (const mode of ["normal", "stdio"]) test(`MCP ${mode}: screenshot reaches th
   await h.next("turn_done");
 });
 
+test("MCP: Gemini gets its screenshot as a picture in a second message of the same turn", { timeout: 20_000 }, async t => {
+  const h = await harness(t); const sessionId = await h.session("gemini");
+  h.send({ type: "prompt", sessionId, text: "hello", contextTabIds: [42] });
+  for (let i = 0; i < 2; i++) { const pre = await h.next("tool_call"); h.send({ type: "tool_result", callId: pre.callId, ok: false, error: "skip" }); }
+  await h.next("text_delta"); await h.next("text_delta"); await h.next("turn_done");
+  h.send({ type: "prompt", sessionId, text: "mcp-screenshot" });
+  const call = await h.next("tool_call");
+  h.send({ type: "tool_result", callId: call.callId, ok: true, result: SHOT });
+  assert.equal((await h.next("text_delta")).text, "\n\n"); // what it says while the picture is on its way is not shown
+  assert.match((await h.next("text_delta")).text, /This is the screenshot you just took/);
+  await h.next("turn_done");
+  const prompts = (await h.records()).filter(m => m.method === "session/prompt");
+  assert.deepEqual(prompts.at(-1).params.prompt[0], { type: "image", data: SHOT.data, mimeType: "image/png" });
+  assert.equal(h.messages.filter(m => m.type === "turn_done").length, 0);
+});
+
 test("MCP: a model without image input is not offered screenshot and cannot call it", { timeout: 20_000 }, async t => {
   const h = await harness(t, "no-image"); const sessionId = await h.session();
   h.send({ type: "prompt", sessionId, text: "mcp-screenshot" }); // the stub asserts the listing has no screenshot
