@@ -139,7 +139,7 @@ type McpContentBlock =
   | { type: "text"; text: string }
   | ImageBlock;
 type ImageBlock = { type: "image"; data: string; mimeType: string };
-const HELD_IMAGE_NOTE = "The picture is ready, but this program shows you pictures only at the start of a message. End your reply now, without an answer and without opening any file: the next message brings the picture, and you go on from there.";
+const HELD_IMAGE_NOTE = "The picture is ready, but this program shows you pictures only at the start of a message. End your reply now: write nothing more and open no file. The next message brings the picture, and you go on from there.";
 
 const asArgs = (args: unknown): Record<string, unknown> =>
   args && typeof args === "object" && !Array.isArray(args) ? args as Record<string, unknown> : {};
