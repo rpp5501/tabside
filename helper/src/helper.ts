@@ -136,6 +136,7 @@ export function pdfReadAdvice(name: string, error: unknown): string | undefined 
 
 export const READ_ONLY_AISP_TOOLS = [
   "get_page_text",
+  "find_in_page",
   "get_selection",
   "get_accessibility_tree",
   "list_tabs",
