@@ -57,3 +57,18 @@ The saved results therefore cannot show how this extension compares with Gemini 
 | Older reviews | [docs/validation](../validation/) | 2026-10-18 |
 
 Browser-test timings use stub agents, so they leave out network and model time.
+
+`MEASURED` on 2026-12-24 on Linux (4 cores, Node 22, Chromium) with made-up inputs, before and after the speed changes on top of `2ef4b12`. All are medians except the click, which was timed once:
+
+| Work | Before | After |
+| --- | --- | --- |
+| Answer after an allowed click (browser test) | 1,356 ms | 48 ms |
+| Read a page with a table padded by spaces | 338 ms | 10 ms |
+| Read a page with 20,000 empty elements | 394 ms | 29 ms |
+| Read a plain article | 45 ms | 30 ms |
+| List elements by name, 5,000 links | 506 ms | 25 ms |
+| Fingerprint a 1.5 MB screenshot | 121 ms | 6 ms |
+| Put together a 1,200-page PDF without bookmarks | 628 ms | 166 ms |
+| The same with bookmarks | 309 ms | 269 ms |
+
+The PDF rows leave out reading the text from the file, which takes longer. The scripts are not kept in the repository.

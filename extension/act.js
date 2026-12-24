@@ -407,13 +407,6 @@ async function actInContent(spec) {
         onMutate = () => { if (!settle) settle = setTimeout(done, 30); };
         if (waitState.mutated) onMutate();
         const cap = setTimeout(done, 300);
-        let rafs = 0;
-        const step = () => {
-          rafs += 1;
-          if (settled) return;
-          if (rafs < 2 && typeof requestAnimationFrame === "function") requestAnimationFrame(step);
-        };
-        if (typeof requestAnimationFrame === "function") requestAnimationFrame(step);
       });
     }
     if (navigating) return { ok: true, dispatched: true, info, before, after: { navigating: true } };
@@ -541,7 +534,7 @@ export async function describeActionTool(args) {
     await checkTarget(tab, tool, args, info);
     if (args.ref !== undefined) await mark(tab, args.ref, "Waiting for your Allow");
     const text = tool === "type" ? String(args.text) : "";
-    const { risk, reason } = classifyAction({ tool, ...info, url: info.url, submit: args.submit === true });
+    const { risk, reason } = classifyAction({ tool, ...info, submit: args.submit === true });
     return { summary: describeAction({ tool, ...info, text, submit: args.submit === true, direction: args.direction }), risk, reason };
   } catch (error) {
     return { summary: `${tool} (refused)`, risk: "irreversible", refusal: error?.message || String(error) };
@@ -616,7 +609,7 @@ export async function actionTool(tool, args = {}) {
   }
   const effect = summarizeEffect({ tool, submit: tool === "click" ? info.submitsForm : spec.submit, before: res.before, after: res.after });
   if (args.ref !== undefined && !effect.navigating && !effect.uncertain) { // flash the box where it happened, unless the page changed under it
-    if ((await mark(tab, args.ref, tool === "click" ? "Clicked" : "Typed"))?.shown?.length) { await new Promise((r) => setTimeout(r, 1300)); await clearMarks([tab.id]); }
+    if ((await mark(tab, args.ref, tool === "click" ? "Clicked" : "Typed"))?.shown?.length) fadeMark(tab.id);
   }
   return {
     done: formatDoneMessage({ tool, info, submit: spec.submit, effect }),
@@ -629,6 +622,14 @@ async function clearMarks(tabIds) {
   for (const id of tabIds) {
     try { await chrome.scripting.executeScript({ target: { tabId: id }, func: () => globalThis.__aispGuideClear?.() }); } catch { /* the tab is gone or not scriptable */ }
   }
+}
+
+// Takes the box away after a moment without holding up the action's answer; a box drawn in the meantime stays.
+function fadeMark(tabId) {
+  void chrome.scripting.executeScript({ target: { tabId }, func: () => {
+    const clear = globalThis.__aispGuideClear;
+    setTimeout(() => { if (globalThis.__aispGuideClear === clear) clear?.(); }, 1300);
+  } }).catch(() => {}); // the tab is gone or not scriptable
 }
 
 /** Hands taken-over tabs back: the user's next message does this, and so does a routine they start (panel-routines.js). */

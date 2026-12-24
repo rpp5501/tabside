@@ -191,7 +191,6 @@ for (let p = Math.floor((k * numPages) / count) + 1; p <= Math.floor(((k + 1) * 
     let lineText = "";
     let maybeDiffers = false;
     for (const { str: s } of line.items) {
-      if (!s) { maybeDiffers = true; continue; }
       if (lineText.length === 0) lineText = s;
       else if (lineText.endsWith(" ") || s.startsWith(" ")) { lineText += s; maybeDiffers = true; }
       else lineText += " " + s;

@@ -4,9 +4,6 @@ import { extractTaskSignals, truncateWithMarker } from "./task-handoff.js";
 
 export const TASK_BRIEF_MAX_CHARS = 6000;
 
-export const TASK_PROGRESS_GUIDE_LINE =
-  "When a multi-step task is not finished at the end of your reply (more steps remain, or you are waiting on the user or a missing fact), end with a fenced `task-progress` block of `done:`, `open:` and `next:` lines; leave it out for anything finished or simple.";
-
 const MAX_OBJECTIVE = 1000;
 const MAX_ITEM = 600;
 const MAX_CONSTRAINTS = 12;

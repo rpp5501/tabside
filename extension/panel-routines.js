@@ -321,7 +321,9 @@ export function createRoutinesUi({ stickyScroll, messagesEl, actionRow, setBusy,
           if (run.stopped) throw new Error("stopped");
           await gated(step.tool, args);
           status("done");
-          await sleep(300); // let the page react before the next step reads it
+          // Let the page react before the next step reads it: a click or Enter can take a second to change the page, and
+          // the same-named element of the old page must not be acted on again.
+          await sleep(step.tool === "click" || step.tool === "type" ? 1600 : 300);
         } catch (err) {
           status("failed");
           const msg = err?.message || String(err);

@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import vm from "node:vm";
-import { getPageText, findInPage, BROWSER_TOOL_NAMES, executeTool } from "../tools.js";
+import { getPageText, findInPage, executeTool } from "../tools.js";
 
 const text = data => ({ nodeType: 3, data });
 const element = (nodeName, ...childNodes) => ({ nodeType: 1, nodeName, childNodes });
@@ -405,7 +405,6 @@ test("findInPage rejects stale navigation, invalid args, non-HTML/PDF tabs, and 
   tabSequence = [];
   frameContext = page(element("BODY", text("EXCEPTION-42")), { url: "https://example.test/a" });
 
-  assert.equal(BROWSER_TOOL_NAMES.includes("find_in_page"), true);
   const dispatched = await executeTool("find_in_page", { tabId: 7, query: "  EXCEPTION-42  " });
   assert.equal(dispatched.tabId, 7);
   assert.equal(dispatched.query, "EXCEPTION-42");

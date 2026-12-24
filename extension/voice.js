@@ -294,7 +294,7 @@ export async function detectRecognitionMode(win = globalThis, lang = "en-US") {
   const SR = win?.SpeechRecognition || win?.webkitSpeechRecognition || null;
   if (!SR) return { mode: "none", SR: null, lang };
   if (typeof SR.available === "function") {
-    let local = "unavailable";
+    let local;
     try {
       local = await SR.available({ langs: [lang], processLocally: true });
     } catch {
@@ -304,7 +304,7 @@ export async function detectRecognitionMode(win = globalThis, lang = "en-US") {
     if ((local === "downloadable" || local === "downloading") && typeof SR.install === "function") {
       return { mode: "local-installable", SR, lang };
     }
-    let cloud = "available";
+    let cloud;
     try {
       cloud = await SR.available({ langs: [lang], processLocally: false });
     } catch {
@@ -323,7 +323,7 @@ export async function resolveRecognitionStart(modeInfo, { consent = false } = {}
     return { status: "ready", processLocally: true, mode: "local", SR: modeInfo.SR, lang: modeInfo.lang };
   }
   if (modeInfo.mode === "local-installable") {
-    let installed = false;
+    let installed;
     try {
       installed = Boolean(await modeInfo.SR.install({ langs: [modeInfo.lang] }));
     } catch {
@@ -799,8 +799,6 @@ export function createVoiceController({
     onReplyFinished,
     speakMessage,
     stopSpeaking,
-    isSpeaking: () => Boolean(activeBtn || getSpeechSynthesis()?.speaking),
-    isListening: () => Boolean(activeRec || holdActive),
     stopListening,
     setDisabled: (ro) => {
       disabled = Boolean(ro);

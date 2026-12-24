@@ -2,7 +2,6 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   TASK_BRIEF_MAX_CHARS,
-  TASK_PROGRESS_GUIDE_LINE,
   buildResumePrompt,
   formatTaskBrief,
   isTaskLike,
@@ -123,7 +122,6 @@ test("interruption mapping, completion, round trip, edited brief", () => {
   assert.equal(markCompleted(t).interruption, null);
   assert.deepEqual(JSON.parse(JSON.stringify(t)), t);
   assert.ok(buildResumePrompt({ ...t, brief: "MY EDITED BRIEF" }).includes("MY EDITED BRIEF"));
-  assert.ok(TASK_PROGRESS_GUIDE_LINE.includes("task-progress"));
 });
 
 test("buildTaskHandoff: unchanged without taskBrief, carries brief within maxChars", () => {

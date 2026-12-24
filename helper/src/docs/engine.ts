@@ -1,5 +1,6 @@
 import MiniSearch from "minisearch";
 import { getOrConvertDocument, loadCachedDocument } from "./cache.js";
+import { pageAt } from "./context.js";
 import type { DocumentMetadata, DocumentOutlineItem, SearchResult } from "./types.js";
 
 export interface LoadedDoc {
@@ -201,28 +202,11 @@ export class DocumentEngine {
         const match = doc.markdown.match(headingRegex);
 
         if (match && match.index !== undefined) {
-          const matchPos = match.index;
-          // Find preceding page marker
-          const precedingText = doc.markdown.slice(0, matchPos);
-          const lastPageMatch = [...precedingText.matchAll(/<!--\s*p\.\s*(\d+)/g)].pop();
-          if (lastPageMatch) {
-            fromPage = parseInt(lastPageMatch[1], 10);
-            // Search for next heading to find end page
-            const afterText = doc.markdown.slice(matchPos + match[0].length);
-            const nextHeadingMatch = afterText.match(/^#+\s+[^\n]+/m);
-            if (nextHeadingMatch && nextHeadingMatch.index !== undefined) {
-              const nextPos = matchPos + match[0].length + nextHeadingMatch.index;
-              const nextPreceding = doc.markdown.slice(0, nextPos);
-              const nextHeadingPageMatch = [...nextPreceding.matchAll(/<!--\s*p\.\s*(\d+)/g)].pop();
-              if (nextHeadingPageMatch) {
-                const nextHeadingPage = parseInt(nextHeadingPageMatch[1], 10);
-                toPage = nextHeadingPage > fromPage ? nextHeadingPage - 1 : fromPage;
-              }
-            }
-            if (!toPage) {
-              toPage = Math.min(numPages, fromPage + 5);
-            }
-          }
+          fromPage = pageAt(doc.metadata, match.index);
+          // The section ends where the next heading starts.
+          const end = match.index + match[0].length;
+          const next = doc.markdown.slice(end).search(/^#+\s+[^\n]+/m);
+          toPage = next < 0 ? Math.min(numPages, fromPage + 5) : Math.max(fromPage, pageAt(doc.metadata, end + next) - 1);
         }
 
         if (!fromPage) {
