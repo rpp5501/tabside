@@ -7,6 +7,7 @@ import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { adapterEnvironment, codexServerNames, loadConfig, newerCli, newestCli, providerCommand } from "../src/providers.js";
 import { GUIDE } from "../src/guide.js";
+import { DOC_TOOLS, browserToolsForMode } from "../../shared/protocol.js";
 import { adapterInitTimeout } from "../src/acp.js";
 import { isAispBrowserToolCall, isReadOnlyAispBrowserToolCall, READ_ONLY_AISP_TOOLS } from "../src/helper.js";
 
@@ -112,6 +113,10 @@ test("adapterInitTimeout allocates 180 s for gemini and 60 s for other providers
   assert.equal(adapterInitTimeout("gemini"), 180_000);
   assert.equal(adapterInitTimeout("claude"), 60_000);
   assert.equal(adapterInitTimeout("codex"), 60_000);
+});
+
+test("every tool offered to an AI is recognised as ours, or the helper would refuse it as PC access", () => {
+  for (const { name } of [...browserToolsForMode("act"), ...DOC_TOOLS]) assert.ok(isAispBrowserToolCall({ title: `aisp_browser_${name}` }), name);
 });
 
 test("isReadOnlyAispBrowserToolCall allowlists all read tools (screenshot included) and rejects mutating tools", () => {

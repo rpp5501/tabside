@@ -135,7 +135,7 @@ export const BROWSER_TOOLS: ToolSpec[] = [
       caseSensitive: { type: "boolean", description: "Match exact letter case; default false." },
       contextChars: { type: "integer", description: "Characters of context around each match (0-400; default 120)." },
       maxMatches: { type: "integer", description: "Maximum matches to return (1-25; default 10)." },
-      maxScannedChars: { type: "integer", description: "Maximum characters to scan per frame (0-2000000; default 1500000)." },
+      maxScannedChars: { type: "integer", description: "Maximum characters to scan per frame (0-10000000; default 10000000)." },
     }, required: ["tabId", "query"] } },
   { name: "get_selection", phase: 1, mutating: false, description: "Currently selected text in a tab.",
     inputSchema: { type: "object", properties: { tabId } } },

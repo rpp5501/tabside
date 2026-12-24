@@ -86,8 +86,10 @@ test("a page of 60,000 elements and 6 MB of text", async ({ ext }) => {
   await panel.ready();
   const ask = await stall(panel, () => panel.askTimed("hello", 120_000));
   const tree = await stall(panel, () => panel.askTimed("#mcp:get_accessibility_tree:{}", 120_000));
-  const find = await stall(panel, () => panel.askTimed('#mcp:find_in_page:{"query":"NEEDLE-AT-THE-END"}', 120_000));
-  show("huge page", { ask, tree, find, found: /NEEDLE/.test(await panel.assistant.last().innerText()), notices: await panel.page.locator(".notice").allInnerTexts(), errors: panel.errors });
+  const tabId = /tab \(id (\d+)\)/.exec(ext.prompts()[0].text)![1];
+  const find = await stall(panel, () => panel.askTimed(`#mcp:find_in_page:{"query":"NEEDLE-AT-THE-END","tabId":${tabId}}`, 120_000));
+  show("huge page", { ask, tree, find, notices: await panel.page.locator(".notice").allInnerTexts(), errors: panel.errors });
+  await expect(panel.assistant.last()).toContainText('"matchCount":1'); // past the first 6 million characters
   expect(panel.errors).toEqual([]);
 });
 

@@ -54,7 +54,7 @@ If the user's copy does not start, the helper uses the bundled one until it rest
 
 The helper answers the adapter's permission requests in this order ([helper.ts:1410-1454](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/helper.ts#L1410-L1454)):
 
-1. With PC access off, anything that is not one of this project's browser tools is rejected.
+1. With PC access off, anything that is not one of this project's browser tools, or Gemini's web search, is rejected.
 2. Reading tools are allowed without asking, unless the user turned that off.
 3. Dry run actions are allowed, because they change nothing. Scrolling is allowed in Act mode.
 4. Other actions in Act mode show an Allow card.
@@ -66,6 +66,7 @@ A tool is recognised only by the name the adapter supplies, never by the model's
 With PC access off, each provider also starts with less:
 
 - **Claude** gets one built-in tool, web search, from an allowlist. A tool that a newer Claude Code adds stays out. A scheduled prompt gets none ([helper.ts:81](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/helper.ts#L81)) ([helper.ts:73-80](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/helper.ts#L73-L80)).
+- **Gemini** keeps only its web search, and its Mode setting is set to Default and hidden, because its modes can approve every tool without asking (`leanGeminiMeta` in `helper/src/helper.ts`). Its own file tool could otherwise read the `.gemini` folder, where its sign-in files are.
 - **ChatGPT** starts with its shell, plugins and ChatGPT apps off, in a read-only sandbox ([providers.ts:186-199](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/providers.ts#L186-L199)). Codex merges the panel's settings with the user's `config.toml`, so each MCP server found there is turned off by name. Servers written as one inline table (`mcp_servers = { … }`) are not found, so they stay on; `codex mcp add` does not write that form ([providers.ts:97-116](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/providers.ts#L97-L116)).
 
 A scheduled prompt is refused while PC access is on ([helper.ts:701-702](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/helper.ts#L701-L702)).
@@ -75,7 +76,7 @@ The Options switch wins over `config.json` ([acp.ts:95](https://github.com/rpp55
 - **ChatGPT:** its adapter reads these settings only when it starts, so the helper replaces it. Open chats move to the new one with their next message, and a running answer finishes on the old one ([helper.ts:498-517](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/helper.ts#L498-L517)). Commands Codex runs without asking are not stopped until that answer ends.
 - **Claude and Gemini:** open chats keep the setting they started with.
 
-While access is off, the panel is not offered Codex's Mode, because that is its sandbox setting ([helper.ts:83-90](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/helper.ts#L83-L90)).
+While access is off, the panel is not offered Codex's or Gemini's Mode, because Codex's is its sandbox setting ([helper.ts:83-90](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/helper.ts#L83-L90)).
 
 ## Loop hints
 

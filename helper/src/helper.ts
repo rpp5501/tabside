@@ -79,6 +79,23 @@ const LEAN_CLAUDE_META = { claudeCode: { options: {
   disallowedTools: LEAN_DISALLOWED_TOOLS,
 } } };
 const NO_WEB_CLAUDE_META = { claudeCode: { options: { ...LEAN_CLAUDE_META.claudeCode.options, tools: [], disallowedTools: [...LEAN_DISALLOWED_TOOLS, "WebSearch"] } } };
+// Gemini's own file tools read its settings folder (sign-in files, past chats) without asking, so without PC access only its web
+// search stays. It learns the panel's tools from files too, so their descriptions are sent up front.
+const leanGeminiMeta = (web: boolean) => ({ antigravity: { enabledTools: web ? ["search_web"] : [], eagerMcpServers: ["aisp_browser"] } });
+
+/** What a chat without PC access tells its agent to switch off. */
+function lockdown(session: Session): { _meta?: Record<string, unknown> } {
+  if (session.pcAccess) return {};
+  if (session.adapter.provider === "gemini") return { _meta: leanGeminiMeta(!session.unattended) };
+  return session.adapter.provider === "claude" ? { _meta: session.unattended ? NO_WEB_CLAUDE_META : LEAN_CLAUDE_META } : {};
+}
+
+/** Gemini remembers a chat's mode, and one that approves every tool by itself must not come back when the chat opens without PC access. */
+async function resetGeminiMode(session: Session, options: SessionConfigOption[] | null | undefined): Promise<SessionConfigOption[] | null | undefined> {
+  const mode = session.adapter.provider === "gemini" && !session.pcAccess && options?.find(o => o.category === "mode");
+  if (!mode || mode.currentValue === "default") return options;
+  return (await session.adapter.connection.agent.request("session/set_config_option", { sessionId: session.remoteId, configId: mode.id, value: "default" })).configOptions;
+}
 
 /** Why the agent resumed a chat without its earlier messages, if it did (openai-acp.ts session/resume). */
 function historyGap(reply: unknown): "missing" | "corrupt" | undefined {
@@ -87,8 +104,9 @@ function historyGap(reply: unknown): "missing" | "corrupt" | undefined {
 }
 
 function configOptions(session: Session, options: SessionConfigOption[] | null | undefined): ConfigOption[] {
-  // Codex's "Mode" is its sandbox preset: without PC access it is not offered, or the panel's saved choice would lift the lockdown.
-  const locked = session.adapter.provider === "codex" && !session.pcAccess;
+  // Codex's "Mode" is its sandbox preset, and Gemini's can approve every tool by itself: without PC access they are not offered, or the
+  // panel's saved choice would lift the lockdown.
+  const locked = (session.adapter.provider === "codex" || session.adapter.provider === "gemini") && !session.pcAccess;
   return (options ?? []).filter(o => !(locked && o.category === "mode")).filter(o => o.type === "select").map(o => ({
     id: o.id, name: o.name, ...(o.category != null ? { category: o.category } : {}), currentValue: o.currentValue,
     options: o.options.flatMap(value => "options" in value ? value.options : [value]).map(({ value, name }) => ({ value, name })),
@@ -137,6 +155,7 @@ export function pdfReadAdvice(name: string, error: unknown): string | undefined 
 
 export const READ_ONLY_AISP_TOOLS = [
   "get_page_text",
+  "find_in_page",
   "get_selection",
   "get_accessibility_tree",
   "list_tabs",
@@ -635,10 +654,7 @@ export class Helper {
         const adapter = await this.adapter(session.adapter.provider);
         if (adapter.provider === "codex") session.pcAccess = adapter.pcAccess;
         const request = {
-          sessionId: session.remoteId, cwd: session.cwd, mcpServers: this.mcpServers(id, adapter), ...systemPrompt(adapter, session.guide),
-          ...(!session.pcAccess && session.adapter.provider === "claude" ? {
-            _meta: session.unattended ? NO_WEB_CLAUDE_META : LEAN_CLAUDE_META,
-          } : {}),
+          sessionId: session.remoteId, cwd: session.cwd, mcpServers: this.mcpServers(id, adapter), ...systemPrompt(adapter, session.guide), ...lockdown(session),
         };
         const previousKey = this.contextKey(session);
         session.adapter = adapter;
@@ -657,6 +673,7 @@ export class Helper {
           session.sentContext = undefined;
           session.sentContextKey = undefined;
         }
+        reply.configOptions = await resetGeminiMode(session, reply.configOptions);
         timing(`${adapter.provider} wake suspended session ${since(started)}`);
         session.suspended = false;
         if (usesApiAdapter(adapter)) reply.configOptions = await this.reapplyOptions(session, reply.configOptions, previous); // it forgot them
@@ -716,17 +733,14 @@ export class Helper {
     this.sessions.set(id, session);
     const signInsDone = this.signInsDone.get(provider);
     try {
-      const request: NewSessionRequest = { cwd, mcpServers: this.mcpServers(id, adapter), ...systemPrompt(adapter, session.guide) };
-      if (!pcAccess && provider === "claude") {
-        (request as NewSessionRequest & { _meta?: unknown })._meta = unattended ? NO_WEB_CLAUDE_META : LEAN_CLAUDE_META;
-      }
+      const request: NewSessionRequest = { cwd, mcpServers: this.mcpServers(id, adapter), ...systemPrompt(adapter, session.guide), ...lockdown(session) };
       const started = performance.now();
       const reply = await adapter.connection.agent.request("session/new", request);
       if (this.closing || adapter.connection.signal.aborted) throw new Error("Adapter disconnected; start a new session.");
       timing(`${provider} session/new ${since(started)} (since request ${since(requested)})`);
       session.remoteId = reply.sessionId;
       this.states.set(provider, "signed_in");
-      session.options = configOptions(session, reply.configOptions);
+      session.options = configOptions(session, await resetGeminiMode(session, reply.configOptions));
       this.send({ type: "session_started", ...correlation, sessionId: id, provider, promptCapabilities: adapter.promptCapabilities, remoteSessionId: session.remoteId, ...(unattended ? { unattended } : {}) });
       this.send({ type: "session_config", sessionId: id, options: session.options });
     } catch (error) {
@@ -793,10 +807,7 @@ export class Helper {
       };
       this.sessions.set(id, session);
       const request = {
-        sessionId: remoteSessionId, cwd, mcpServers: this.mcpServers(id, adapter), ...systemPrompt(adapter, session.guide),
-        ...(!session.pcAccess && session.adapter.provider === "claude" ? {
-          _meta: LEAN_CLAUDE_META,
-        } : {}),
+        sessionId: remoteSessionId, cwd, mcpServers: this.mcpServers(id, adapter), ...systemPrompt(adapter, session.guide), ...lockdown(session),
       };
       const reply = adapter.capabilities.sessionCapabilities?.resume != null
         ? await adapter.connection.agent.request<ResumeSessionResponse>("session/resume", request)
@@ -807,6 +818,7 @@ export class Helper {
         if (adapter.capabilities.sessionCapabilities?.close != null) await adapter.connection.agent.request("session/close", { sessionId: remoteSessionId }).catch(() => {});
         throw new Error("History lost");
       }
+      reply.configOptions = await resetGeminiMode(session, reply.configOptions);
       session.suspended = false;
       this.states.set(provider, "signed_in");
       if (reply.configOptions != null) session.options = configOptions(session, reply.configOptions);
@@ -1459,6 +1471,13 @@ export class Helper {
     const [sessionId, session] = found;
     // codex-acp asks to approve a Codex MCP call with only the id of the tool_call it announced: name it from that announcement.
     const toolCall = { ...params.toolCall, title: params.toolCall.title ?? session.titles.get(params.toolCall.toolCallId) };
+    // With leanGeminiMeta Gemini names a tool only in its question. Its own tools are off then, so this can't be a command in disguise.
+    const asked = provider === "gemini" && !session.pcAccess && /^Run (\w+)\?$/.exec(toolCall.title ?? "")?.[1];
+    if (asked === "search_web" && !session.unattended) { // as Claude's web search, which needs no Allow either
+      const allow = params.options.find(o => o.kind === "allow_once");
+      if (allow) return { outcome: { outcome: "selected", optionId: allow.optionId } };
+    }
+    if (asked) toolCall.title = `aisp_browser_${asked}`;
     const pcAccess = session.pcAccess && !this.stale(session.adapter); // switched off during this answer
     if (!pcAccess && !isAispBrowserToolCall(toolCall)) {
       const reject = params.options.find(o => o.kind === "reject_once") ?? params.options.find(o => o.kind === "reject_always");
