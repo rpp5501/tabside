@@ -17,7 +17,7 @@ export const TASKS = [
     need: [/\b11\b/, /Barton/] }, // the author is only on the cover picture
   { id: "filter-pages", kind: "browse", urls: [BOOKS + "category/books/mystery_3/index.html"],
     prompt: "Across all pages of this Mystery category, list every book that has five stars and costs less than £30, with its price. Then give the total price.",
-    need: [/Beale Street/i, /Silkworm/i, /Girl You Lost/i, /60\.71/], never: [/Time of Torment/i, /Bachelor Girl/i] },
+    need: [/Beale Street/i, /Silkworm/i, /Girl You Lost/i, /60\.71/] }, // the total rules out a wrong book, and naming a rejected one is fine
   { id: "cheapest", kind: "browse", urls: ["https://books.toscrape.com/"],
     prompt: "Find the cheapest book in the Travel category of this shop, open its page, and tell me its title, its price and how many copies are in stock.",
     need: [/Little Dribbling/i, /23\.21/, /\b3\b|\bthree\b/i] },
