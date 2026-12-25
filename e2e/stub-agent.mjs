@@ -189,7 +189,7 @@ async function prompt(sessionId, blocks) {
     return "end_turn";
   }
   // #run:[[tool, {json}],...]|answer: several browser tools in one turn, then the answer (for the store pictures).
-  if ((m = /^#run:(\[.*?\])\|([\s\S]*)$/.exec(body))) {
+  if ((m = /#run:(\[\[.*?\]\])\|([\s\S]*)$/.exec(body))) {
     for (const [i, [tool, args]] of JSON.parse(m[1]).entries()) {
       update(sessionId, { sessionUpdate: "tool_call", toolCallId: `r${i}`, title: `mcp__aisp_browser__${tool}`, status: "in_progress" });
       const out = await mcpCall(sessionId, tool, args);

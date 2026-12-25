@@ -203,6 +203,22 @@ test.describe("act mode", () => {
     expect(await act2(panel, "navigate", { url: "javascript:alert(1)" })).toContain("perm-outcome: deny"); // http(s) only
   });
 
+  test("a task goes on in its own tab after the user switches to another one", async ({ ext }) => {
+    const { page, panel, ref } = await setUp(ext);
+    await panel.ask(`#run:${JSON.stringify([["type", { ref: ref("Subject"), text: "Hello" }], ["click", { ref: ref("Next") }], ["click", { ref: ref("Send") }]])}|All three steps are done`);
+    const allow = panel.page.locator(".perm button:not([disabled])", { hasText: "Allow" });
+    await expect(allow).toHaveCount(1);
+    const other = await ext.openTab("/site/alpha.html");
+    await other.bringToFront();
+    const id = await ext.tabId("act.html");
+    expect(await panel.page.evaluate(async id => (await chrome.tabs.get(id)).active, id)).toBe(false);
+    for (let i = 0; i < 3; i++) await panel.press(allow);
+    expect(await panel.answer()).toContain("All three steps are done");
+    expect(await counts(page)).toEqual(["1", "1", "1", "Hello", ""]);
+    await expect(panel.user).toHaveCount(2); // the chat stayed, though the tab changed
+    expect(panel.errors).toEqual([]);
+  });
+
   test("a stale ref is refused without a card", async ({ ext }) => {
     const { page, panel, ref } = await setUp(ext);
     await page.evaluate(() => { document.getElementById("next")!.textContent = "Delete everything"; });

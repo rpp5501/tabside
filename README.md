@@ -20,6 +20,7 @@ More pictures are in [store/images](store/images). How it did on ten web tasks, 
 - Resuming a task that was interrupted, from a record you can edit
 - Switching provider in the middle of a chat, asking another one when an answer fails, forking, saved history with a backup file
 - Pointing at things on the page. Clicking and typing are off by default, and each action needs your approval
+- Answers and tasks go on while you use other tabs, as long as the panel stays open
 - Watching a tab for a condition, prompts that run on a schedule, saved prompts, replayable steps, notes per site, optional memory, voice
 
 ## Start

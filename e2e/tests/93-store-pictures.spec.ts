@@ -272,8 +272,8 @@ test("5 features and the promo images", async ({ ext }) => {
   await panel.answer();
   await panelAt(panel, 560);
   const side = await png(panel.page, PANEL_W, 560, 2);
-  const features = ["Ask about pages, PDFs and tabs", "Use your own sign-in or an API key", "Switch AI in the middle of a chat", "See the source behind an answer", "Approve each click before it happens", "Run saved prompts on a schedule"];
-  await draw(ext, "5-one-panel-your-ai", 1280, 800, `<style>h1{font-size:62px}.l{position:absolute;left:56px;top:74px;width:600px}ul{list-style:none;padding:0;margin-top:44px;font-size:29px;font-weight:500;line-height:1.2}li{padding:15px 0;border-top:1px solid #ffffff55}
+  const features = ["Ask about pages, PDFs and tabs", "Use your own sign-in or an API key", "Switch AI in the middle of a chat", "See the source behind an answer", "Approve each click before it happens", "Use other tabs while it works", "Run saved prompts on a schedule"];
+  await draw(ext, "5-one-panel-your-ai", 1280, 800, `<style>h1{font-size:62px}.l{position:absolute;left:56px;top:74px;width:600px}ul{list-style:none;padding:0;margin-top:36px;font-size:28px;font-weight:500;line-height:1.2}li{padding:13px 0;border-top:1px solid #ffffff55}
 .p{position:absolute;left:706px;top:74px;width:520px;height:728px;border-radius:16px 16px 0 0;box-shadow:0 18px 60px #14235c80;background:#fff}</style>
 <div class="l"><h1>Claude, ChatGPT and Gemini in one panel</h1><ul>${features.map(f => `<li>${f}</li>`).join("")}</ul></div><img class="p" src="${side}">`);
 

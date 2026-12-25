@@ -644,9 +644,10 @@ export class BrowserBridge {
     if (tabId === undefined) { // the active tab of the focused window, as the extension resolves it
       const tabs = (await this.callBrowserTool(sessionId, "list_tabs", {}, signal)) as { id: number; focused?: boolean }[];
       tabId = tabs.find(t => t.focused)?.id;
+      if (!allowed.has(tabId as number) && allowed.size === 1) [tabId] = allowed; // the user went to another tab during the task: it stays in its own
     }
     if (typeof tabId !== "number" || !allowed.has(tabId)) {
-      throw new Error(`${args.tabId === undefined ? "The active tab is" : `Tab ${tabId} is`} not attached to this chat, so it cannot be read. Ask the user to attach it by typing @ in the message box and choosing the tab, then try again.`);
+      throw new Error(`${args.tabId === undefined ? "The active tab is" : `Tab ${tabId} is`} not attached to this chat, so it cannot be read. ${args.tabId === undefined && allowed.size ? "Give the tabId of a tab from list_tabs, or ask" : "Ask"} the user to attach it by typing @ in the message box and choosing the tab, then try again.`);
     }
     await gate();
     args = { ...args, tabId };
