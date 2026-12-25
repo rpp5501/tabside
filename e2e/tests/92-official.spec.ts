@@ -2,9 +2,13 @@
 //   E2E_REAL=1 REAL_PROVIDERS=claude node e2e/run.mjs 92-official --trace off      (OFFICIAL_TASKS=fill-form,fill-cart for some of them)
 // Allow is pressed as soon as a card shows; `cardMs` is the time the AI spent waiting for it. OFFICIAL_STUB=1 tries the steps with the stand-in AI, offline.
 // ONE_PAGE=<address of the page made by bench/official/one-page.mjs> instead gives the panel that page and the prompt shown there.
-import { appendFileSync, mkdirSync } from "node:fs";
+// With RECORD=<folder> as well, that run is filmed: demo.mp4 (1920x1080, page left, panel right) and events.txt. An address on
+// .example is answered with the local copy of the page, so that no account name shows. Needs ffmpeg; E2E_HEADLESS=1 keeps it off the screen.
+import { spawnSync } from "node:child_process";
+import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { test, expect, REAL, ROOT, type Panel, type ProviderId } from "../fixtures";
+import { test, expect, sleep, REAL, ROOT, type Ext, type Panel, type ProviderId } from "../fixtures";
+import type { CDPSession, Page } from "@playwright/test";
 // @ts-ignore: plain ESM module shared with the worksheet
 import { TASKS, score } from "../../bench/official/tasks.mjs";
 
@@ -16,28 +20,71 @@ const providers = (process.env.REAL_PROVIDERS ?? "claude,codex,gemini").split(",
 /** Presses Allow on every card until `stop`, which returns how many there were and how long the AI waited for them. */
 function allowCards(panel: Panel) {
   let done = false, cards = 0, cardMs = 0;
+  const presses: number[] = [];
   const loop = (async () => {
     for (; !done; await new Promise((r) => setTimeout(r, 100))) {
       const card = panel.page.locator("#messages .perm:has(button:not([disabled]))").last();
       if (!await card.isVisible().catch(() => false)) continue;
       const t0 = Date.now();
-      await card.getByRole("button", { name: "Allow", exact: true }).click({ timeout: 5000 }).then(() => { cards++; }, () => {});
+      await card.getByRole("button", { name: "Allow", exact: true }).click({ timeout: 5000 }).then(() => { cards++; presses.push(Date.now()); }, () => {});
       cardMs += Date.now() - t0;
     }
   })();
-  return async () => { done = true; await loop; return { cards, cardMs }; };
+  return async () => { done = true; await loop; return { cards, cardMs, presses }; };
+}
+/** Films the tab in front and the panel until the returned function is called; it makes `dir`/demo.mp4 and returns the epoch ms of its first frame. */
+async function film(ext: Ext, panel: Panel, first: Page, dir: string) {
+  mkdirSync(dir, { recursive: true });
+  const SCALE = 1.25, HEIGHT = 864;
+  const start = Date.now();
+  let done = false;
+  const shoot = async (name: string, width: number, target: () => Promise<Page>) => {
+    const frames: { file: string; at: number }[] = [], sessions = new Map<Page, Promise<CDPSession>>();
+    let last: string | undefined;
+    for (; !done; await sleep(20)) try {
+      const page = await target();
+      if (!sessions.has(page)) { await page.setViewportSize({ width, height: HEIGHT }); sessions.set(page, page.context().newCDPSession(page)); }
+      const cdp = await sessions.get(page)!;
+      const { cssVisualViewport: v } = await cdp.send("Page.getLayoutMetrics"); // the clip counts from the top of the document
+      const { data } = await cdp.send("Page.captureScreenshot", { format: "jpeg", quality: 92, clip: { x: v.pageX, y: v.pageY, width, height: HEIGHT, scale: SCALE } });
+      if (data === last) continue;
+      last = data;
+      const file = `${name}-${String(frames.length).padStart(6, "0")}.jpg`;
+      writeFileSync(join(dir, file), Buffer.from(data, "base64"));
+      frames.push({ file, at: Date.now() });
+    } catch { await sleep(50); } // the page is moving to another address
+    return frames;
+  };
+  const front = async () => {
+    const url = await ext.sw.evaluate(() => chrome.tabs.query({ active: true }).then((t) => t[0]?.url));
+    return ext.context.pages().filter((p) => p !== panel.page && p.url() === url).at(-1) ?? first;
+  };
+  const loops = [shoot("page", 1120, front), shoot("panel", 416, async () => panel.page)];
+  return async () => {
+    done = true;
+    const end = Date.now(), all = await Promise.all(loops);
+    all.forEach((frames, i) => writeFileSync(join(dir, `${i}.txt`), "ffconcat version 1.0\n" + frames.map((f, n) => `file ${f.file}\nduration ${(((frames[n + 1]?.at ?? end) - (n ? f.at : start)) / 1000).toFixed(3)}\n`).join("") + `file ${frames.at(-1)!.file}\n`));
+    const run = spawnSync("ffmpeg", ["-y", "-f", "concat", "-i", "0.txt", "-f", "concat", "-i", "1.txt", "-filter_complex", "[0]scale=1400:1080,fps=30[a];[1]scale=520:1080,fps=30[b];[a][b]hstack,format=yuv420p", "-t", String((end - start) / 1000), "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "demo.mp4"], { cwd: dir, encoding: "utf8", windowsHide: true });
+    expect(run.status, run.stderr?.slice(-1500) ?? String(run.error)).toBe(0);
+    console.log("[film]", all.map((f) => `${f.length} pictures`).join(", "), `${Math.round((end - start) / 1000)} s`);
+    return start;
+  };
 }
 
 if (process.env.ONE_PAGE) for (const provider of providers) test(`${provider}: ten tasks on one page`, async ({ ext }) => {
   test.setTimeout(3_600_000);
   await ext.context.unrouteAll();
-  const home = process.env.ONE_PAGE!, page = await ext.openTab(home);
+  const home = process.env.ONE_PAGE!;
+  if (new URL(home).hostname.endsWith(".example")) await ext.context.route(`${new URL(home).origin}/**`, (route) => route.fulfill({ contentType: "text/html", body: readFileSync(join(OUT, "one-page/index.html"), "utf8") }));
+  const page = await ext.openTab(home);
   const prompt = (await page.locator("#prompt").textContent())!;
   const panel = await ext.openPanel({ over: page });
   if (await panel.provider(provider).getAttribute("aria-pressed") !== "true") await panel.press(panel.provider(provider));
   await panel.ready(150_000);
+  const cut = process.env.RECORD ? await film(ext, panel, page, process.env.RECORD) : undefined;
+  if (cut) await sleep(2000);
   const stop = allowCards(panel), turns: string[] = [];
-  let run: { id: string; answer: string; ms: number }[] = [];
+  let run: { id: string; answer: string; ms: number; startedAt: string }[] = [];
   for (const text of [prompt, "Continue.", "Continue.", "Continue."]) {
     if (run.length === TASKS.length) break;
     await panel.ask(text);
@@ -47,10 +94,17 @@ if (process.env.ONE_PAGE) for (const provider of providers) test(`${provider}: t
     run = await back.evaluate(() => JSON.parse(localStorage.timedTasks ?? '{"done":[]}').done);
     await back.close();
   }
-  const rec = { provider, ...await stop(), turns: turns.length, model: ext.nm("session_config", "out").at(-1)?.msg.options ?? [], run: run.map((r) => ({ ...r, ...score(r.id, r.answer) })), at: new Date().toISOString() };
+  const { presses, ...waited } = await stop();
+  const rec = { provider, ...waited, turns: turns.length, model: ext.nm("session_config", "out").at(-1)?.msg.options ?? [], run: run.map((r) => ({ ...r, ...score(r.id, r.answer) })), at: new Date().toISOString() };
   mkdirSync(OUT, { recursive: true });
   appendFileSync(join(OUT, "one-page.jsonl"), JSON.stringify(rec) + "\n");
   console.log("[one page]", provider, rec.run.map((r) => `${r.id} ${r.pass ? "pass" : "FAIL"} ${Math.round(r.ms / 1000)} s`).join(", "), `${rec.cards} cards`, turns.at(-1)?.slice(-400));
+  if (cut) {
+    await sleep(3000);
+    const start = await cut(), at = (t: number) => ((t - start) / 1000).toFixed(1);
+    writeFileSync(join(process.env.RECORD!, "events.txt"), [`AI: ${provider}, ${JSON.stringify(rec.model)}`, "Seconds into demo.mp4. A script typed the prompt and pressed every Allow.",
+      ...rec.run.map((r: any) => `task ${r.id}: ${at(Date.parse(r.startedAt))} to ${at(Date.parse(r.startedAt) + r.ms)}, ${r.pass ? "right" : `not right (missing ${r.missing}, wrong ${r.wrong})`}: ${r.answer.replace(/\s+/g, " ")}`), `Allow pressed: ${presses.map(at).join(", ")}`].join("\n") + "\n");
+  }
   expect(run.length).toBe(TASKS.length);
 });
 
