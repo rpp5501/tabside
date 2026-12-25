@@ -1,6 +1,7 @@
 // The tasks in bench/official on public websites, with the real AIs signed in as the user. Skipped unless E2E_REAL=1.
 //   E2E_REAL=1 REAL_PROVIDERS=claude node e2e/run.mjs 92-official --trace off      (OFFICIAL_TASKS=fill-form,fill-cart for some of them)
 // Allow is pressed as soon as a card shows; `cardMs` is the time the AI spent waiting for it. OFFICIAL_STUB=1 tries the steps with the stand-in AI, offline.
+// THINKING=low picks that reasoning level first. `steps` in the results is what the helper did, with ms since the question was sent.
 // ONE_PAGE=<address of the page made by bench/official/one-page.mjs> instead gives the panel that page and the prompt shown there.
 // With RECORD=<folder> as well, that run is filmed: demo.mp4 (1920x1080, page left, panel right) and events.txt. An address on
 // .example is answered with the local copy of the page, so that no account name shows. Needs ffmpeg; E2E_HEADLESS=1 keeps it off the screen.
@@ -118,6 +119,10 @@ else for (const provider of providers)
     const panel = await ext.openPanel({ over: pages[0] });
     if (await panel.provider(provider).getAttribute("aria-pressed") !== "true") await panel.press(panel.provider(provider));
     await panel.ready(150_000);
+    if (process.env.THINKING) {
+      await panel.page.locator(`select:has(option[value="${process.env.THINKING}"])`).selectOption(process.env.THINKING);
+      await ext.until("the reasoning level", () => ext.nm("session_config", "out").at(-1)?.msg.options.some((o: any) => o.currentValue === process.env.THINKING));
+    }
     for (const p of pages.slice(1)) {
       await panel.input.fill(`@${new URL(p.url()).pathname}`);
       const option = panel.page.locator("#mentions li[role='option']").first();
@@ -134,7 +139,9 @@ else for (const provider of providers)
     const answer = (await panel.assistant.last().locator(".md").evaluateAll((els) => els.map((e) => [(e as HTMLElement).innerText, ...[...e.querySelectorAll("a")].map((a) => a.href)].join("\n")))).join("\n").trim();
     const banner = await panel.banner.isVisible() ? (await panel.page.locator("#banner-text").innerText()).trim() : "";
     const endUrls = ext.context.pages().map((p) => p.url()).filter((u) => u.startsWith("http"));
-    const rec = { provider, id: task.id, ...score(task.id, answer, endUrls), ms, cards, cardMs, failure, banner, model: ext.nm("session_config", "out").at(-1)?.msg.options ?? [],
+    const steps = ext.nm().filter((r) => r.t >= start).map((r) => [r.t - start, r.dir, r.msg.type, r.msg.tool ?? r.msg.text?.length ?? r.msg.title ?? ""])
+      .filter((r, i, all) => !["text_delta", "thought_delta"].includes(r[2]) || r[2] !== all[i - 1]?.[2]);
+    const rec = { steps, timing: ext.timing(), provider, id: task.id, ...score(task.id, answer, endUrls), ms, cards, cardMs, failure, banner, model: ext.nm("session_config", "out").at(-1)?.msg.options ?? [],
       tools: ext.nm("tool_call", "out").slice(tools).map((r) => r.msg.tool), endUrls, answer, at: new Date().toISOString() };
     mkdirSync(OUT, { recursive: true });
     appendFileSync(join(OUT, REAL ? "panel.jsonl" : "stub.jsonl"), JSON.stringify(rec) + "\n");
