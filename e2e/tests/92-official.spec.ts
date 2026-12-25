@@ -1,7 +1,7 @@
 // The tasks in bench/official on public websites, with the real AIs signed in as the user. Skipped unless E2E_REAL=1.
 //   E2E_REAL=1 REAL_PROVIDERS=claude node e2e/run.mjs 92-official --trace off      (OFFICIAL_TASKS=fill-form,fill-cart for some of them)
 // Allow is pressed as soon as a card shows; `cardMs` is the time the AI spent waiting for it. OFFICIAL_STUB=1 tries the steps with the stand-in AI, offline.
-// ONE_PAGE=1 instead gives the panel bench/official/one-page.mjs, which must be running, and the prompt shown there. RUN_NAME names the run.
+// ONE_PAGE=<address of the page made by bench/official/one-page.mjs> instead gives the panel that page and the prompt shown there.
 import { appendFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { test, expect, REAL, ROOT, type Panel, type ProviderId } from "../fixtures";
@@ -31,24 +31,27 @@ function allowCards(panel: Panel) {
 if (process.env.ONE_PAGE) for (const provider of providers) test(`${provider}: ten tasks on one page`, async ({ ext }) => {
   test.setTimeout(3_600_000);
   await ext.context.unrouteAll();
-  const base = "http://127.0.0.1:8792", name = process.env.RUN_NAME ?? `panel-${provider}`;
-  const state = async () => (await fetch(`${base}/api/${name}`)).json();
-  const page = await ext.openTab(`${base}/${name}`);
+  const home = process.env.ONE_PAGE!, page = await ext.openTab(home);
   const prompt = (await page.locator("#prompt").textContent())!;
   const panel = await ext.openPanel({ over: page });
   if (await panel.provider(provider).getAttribute("aria-pressed") !== "true") await panel.press(panel.provider(provider));
   await panel.ready(150_000);
   const stop = allowCards(panel), turns: string[] = [];
-  let left = await state();
+  let run: { id: string; answer: string; ms: number }[] = [];
   for (const text of [prompt, "Continue.", "Continue.", "Continue."]) {
-    if (left.state === "end") break;
+    if (run.length === TASKS.length) break;
     await panel.ask(text);
     await panel.answer(3_000_000);
     turns.push(await panel.assistant.last().innerText());
-    left = await state();
+    const back = await ext.openTab(home); // the AI may have left the page
+    run = await back.evaluate(() => JSON.parse(localStorage.timedTasks ?? '{"done":[]}').done);
+    await back.close();
   }
-  console.log("[one page]", name, JSON.stringify({ ...await stop(), turns: turns.length, model: (ext.nm("session_config", "out").at(-1)?.msg.options ?? []).map((o: any) => `${o.id}=${o.currentValue}`), last: turns.at(-1)?.slice(-600), banner: await panel.banner.isVisible() ? await panel.banner.innerText() : "", left }));
-  expect(left.state).toBe("end");
+  const rec = { provider, ...await stop(), turns: turns.length, model: ext.nm("session_config", "out").at(-1)?.msg.options ?? [], run: run.map((r) => ({ ...r, ...score(r.id, r.answer) })), at: new Date().toISOString() };
+  mkdirSync(OUT, { recursive: true });
+  appendFileSync(join(OUT, "one-page.jsonl"), JSON.stringify(rec) + "\n");
+  console.log("[one page]", provider, rec.run.map((r) => `${r.id} ${r.pass ? "pass" : "FAIL"} ${Math.round(r.ms / 1000)} s`).join(", "), `${rec.cards} cards`, turns.at(-1)?.slice(-400));
+  expect(run.length).toBe(TASKS.length);
 });
 
 else for (const provider of providers)

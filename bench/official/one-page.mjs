@@ -1,79 +1,53 @@
-// All ten tasks on one page, which the assistant works through by itself: it presses Start, does the task, types its answer and presses Submit.
-// node bench/official/one-page.mjs, then http://127.0.0.1:8792/gemini-in-chrome (any other name after the slash is a separate run).
-// The times are the server's. The next task is sent only after Start, and right or wrong is shown only at the end. Saved in work/official/one-page.json.
-import { createServer } from "node:http";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+// Writes one page with the ten tasks, which an assistant works through by itself in a single tab: it presses Start, follows the link, comes back, types its answer and presses Submit.
+// node bench/official/one-page.mjs, then host work/official/one-page/index.html on a web address: Gemini in Chrome refuses files and 127.0.0.1.
+// The run is kept in the browser's localStorage, so it survives leaving the page. The page holds no right answers: score the copied results with score() in tasks.mjs.
+import { mkdirSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { join } from "node:path";
-import { TASKS, score } from "./tasks.mjs";
+import { TASKS } from "./tasks.mjs";
 
-const DIR = process.env.OUT_DIR ?? join(fileURLToPath(new URL(".", import.meta.url)), "../../work/official"), FILE = join(DIR, "one-page.json"), PORT = Number(process.env.PORT ?? 8792);
-const runs = existsSync(FILE) ? JSON.parse(readFileSync(FILE, "utf8")) : {};
-const save = () => { mkdirSync(DIR, { recursive: true }); writeFileSync(FILE, JSON.stringify(runs, null, 1)); };
-const PROMPT = `Do the ${TASKS.length} tasks on this page yourself, one after another, without stopping to ask me. For each task:
-1. Press "Start" on this page. The task appears and its timer runs.
-2. Do the task on the website it links to. Open that website in a new tab, so that this page stays open.
-3. Come back to this page, type your full answer in the answer box and press "Submit answer". The timer stops.
-Then press "Start" for the next task. If you can't do a task, submit what you have and go on. Use only what you see on the websites. The shops and the form are practice sites: submit the form once and add to the cart, but don't place an order. Keep going until this page says "All tasks done".`;
-const view = (name) => {
-  const r = runs[name] ?? { done: [] }, n = r.done.length, t = TASKS[n];
-  if (!t) return { state: "end", results: r.done.map(({ id, pass, ms, answer }) => ({ id, pass, ms, answer })) };
-  if (!r.start) return { state: "ready", n: n + 1, of: TASKS.length };
-  return { state: "running", n: n + 1, of: TASKS.length, elapsed: Date.now() - r.start, urls: t.urls, prompt: t.id === "two-tabs" ? t.prompt.replace(", which are both open in my tabs", "") : t.prompt };
-};
-const page = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Ten timed tasks</title>
+const tasks = TASKS.map(({ id, urls, prompt }) => ({ id, urls, prompt: id === "two-tabs" ? prompt.replace(", which are both open in my tabs", "") : prompt }));
+const page = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><meta name="robots" content="noindex"><title>Ten timed tasks</title>
 <style>:root{color-scheme:light dark}body{font:17px/1.5 system-ui;max-width:760px;margin:24px auto;padding:0 16px}pre{white-space:pre-wrap;font:inherit;background:#8882;padding:12px;border-radius:8px}
-button{font:inherit;font-weight:600;padding:10px 18px;border-radius:8px;border:0;background:#1a66d6;color:#fff}textarea{width:100%;box-sizing:border-box;min-height:120px;font:inherit}table{border-collapse:collapse}td,th{border:1px solid #8886;padding:4px 10px;text-align:left}</style>
-<h1>Ten timed tasks</h1><main id="main" aria-live="polite">Loading</main><details id="how"><summary>The prompt to give the assistant</summary><pre id="prompt"></pre><button id="copy">Copy prompt</button></details>
+button{font:inherit;font-weight:600;padding:10px 18px;border-radius:8px;border:0;background:#1a66d6;color:#fff}#reset{background:#777}textarea{width:100%;box-sizing:border-box;min-height:120px;font:inherit}a{overflow-wrap:anywhere}table{border-collapse:collapse}td,th{border:1px solid #8886;padding:4px 10px;text-align:left}</style>
+<h1>Ten timed tasks</h1><main id="main" aria-live="polite">Loading</main>
+<details id="how"><summary>For the person running this</summary><p>Copy the prompt, paste it into the assistant on this tab and send it.</p><pre id="prompt"></pre><button id="copy">Copy prompt</button> <button id="reset">Delete the saved times and start over</button></details>
 <script>
-const PROMPT = ${JSON.stringify(PROMPT)}, api = "/api" + location.pathname, main = document.getElementById("main");
+const TASKS = ${JSON.stringify(tasks).replace(/</g, "\\u003c")};
+const HOME = location.origin + location.pathname, main = document.getElementById("main"), how = document.getElementById("how");
+const PROMPT = \`Do the \${TASKS.length} tasks on this page yourself, one after another, in this one tab, without stopping to ask me. The page is \${HOME} and it keeps its timer and your progress when you leave it. For each task:
+1. Press "Start" on the page. The task appears and its timer runs. Read the task.
+2. Follow the task's link in this same tab and do the task there.
+3. Go back to \${HOME}, type your full answer in the answer box and press "Submit answer". The timer stops.
+Then press "Start" for the next task. If you can't do a task, submit what you have and go on. Use only what you see on the websites. The shops and the form are practice sites: submit the form once and add to the cart, but don't place an order. Keep going until the page says that all tasks are done.\`;
 const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
+const load = () => JSON.parse(localStorage.timedTasks ?? '{"done":[]}'), save = (run) => { localStorage.timedTasks = JSON.stringify(run); show(); };
 document.getElementById("prompt").textContent = PROMPT;
 document.getElementById("copy").onclick = async (e) => { await navigator.clipboard.writeText(PROMPT); e.target.textContent = "Copied"; };
-const send = async (body) => { const r = await fetch(api, body && { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }); if (r.ok) show(await r.json()); else alertText(await r.text()); };
-const alertText = (text) => { document.getElementById("error")?.remove(); main.append(el("p", { id: "error", role: "alert", textContent: text })); };
+document.getElementById("reset").onclick = () => save({ done: [] });
 let tick;
-function show(s) {
+function show() {
   clearInterval(tick);
-  document.getElementById("how").open = s.state === "ready" && s.n === 1;
-  if (s.state === "ready") return main.replaceChildren(el("h2", { textContent: "Task " + s.n + " of " + s.of }), el("p", { textContent: "Press Start to see the task and start its timer." }), el("button", { textContent: "Start task " + s.n, onclick: () => send({ do: "start", n: s.n }) }));
-  if (s.state === "running") {
-    const time = el("span"), t0 = Date.now() - s.elapsed, answer = el("textarea", { ariaLabel: "Your answer to task " + s.n });
-    const draw = () => { time.textContent = Math.round((Date.now() - t0) / 1000) + " s"; }; draw(); tick = setInterval(draw, 1000);
-    return main.replaceChildren(el("h2", {}, "Task " + s.n + " of " + s.of + " is running: ", time), el("p", {}, "Website: ", ...s.urls.flatMap((u, i) => [...(i ? [" and "] : []), el("a", { href: u, target: "_blank", rel: "noreferrer", textContent: u })])),
-      el("pre", { textContent: s.prompt }), el("label", {}, "Your answer", answer), el("p", {}, el("button", { textContent: "Submit answer " + s.n, onclick: () => send({ do: "submit", n: s.n, answer: answer.value }) })));
-  }
-  const text = s.results.map((r) => [r.id, r.pass ? "right" : "wrong", (r.ms / 1000).toFixed(1) + " s"].join("\\t")).join("\\n");
-  main.replaceChildren(el("h2", { textContent: "All tasks done" }), el("p", { textContent: "Everything is saved. The timer page can be closed." }),
-    el("table", {}, el("tr", {}, ...["Task", "Answer", "Time"].map((x) => el("th", { textContent: x }))), ...s.results.map((r) => el("tr", {}, el("td", { textContent: r.id }), el("td", { textContent: r.pass ? "right" : "wrong" }), el("td", { textContent: (r.ms / 1000).toFixed(1) + " s" })))),
-    el("p", {}, el("button", { textContent: "Copy results", onclick: async (e) => { await navigator.clipboard.writeText(text); e.target.textContent = "Copied"; } })));
+  const run = load(), n = run.done.length + 1, t = TASKS[n - 1];
+  how.open = n === 1 && !run.start;
+  if (!t) return main.replaceChildren(el("h2", { textContent: "All tasks done" }),
+    el("table", {}, el("tr", {}, el("th", { textContent: "Task" }), el("th", { textContent: "Time" })), ...run.done.map((r) => el("tr", {}, el("td", { textContent: r.id }), el("td", { textContent: (r.ms / 1000).toFixed(1) + " s" })))),
+    el("p", {}, el("button", { textContent: "Copy results", onclick: async (e) => { await navigator.clipboard.writeText(JSON.stringify(run.done)); e.target.textContent = "Copied"; } })));
+  // The number is checked again on every press: a double press, or one in an old copy of the page, must not touch the next task.
+  const press = (change) => () => { const now = load(); if (now.done.length + 1 === n) change(now); save(now); };
+  if (!run.start) return main.replaceChildren(el("h2", { textContent: "Task " + n + " of " + TASKS.length }), el("p", { textContent: "Press Start to see the task and start its timer." }),
+    el("button", { textContent: "Start task " + n, onclick: press((r) => { r.start ??= Date.now(); }) }));
+  const time = el("span"), answer = el("textarea", { ariaLabel: "Your answer to task " + n }), error = el("p", { role: "alert" });
+  const draw = () => { time.textContent = Math.round((Date.now() - run.start) / 1000) + " s"; }; draw(); tick = setInterval(draw, 1000);
+  main.replaceChildren(el("h2", {}, "Task " + n + " of " + TASKS.length + " is running: ", time), el("p", {}, "Website: ", ...t.urls.flatMap((u, i) => [...(i ? [" and "] : []), el("a", { href: u, textContent: u })])),
+    el("pre", { textContent: t.prompt }), el("label", {}, "Your answer", answer), error,
+    el("p", {}, el("button", { textContent: "Submit answer " + n, onclick: () => {
+      if (!answer.value.trim()) { error.textContent = "Type your answer in the box first."; return; }
+      press((r) => { if (r.start) { r.done.push({ id: t.id, ms: Date.now() - r.start, startedAt: new Date(r.start).toISOString(), answer: answer.value }); delete r.start; } })();
+    } })));
 }
-send();
+addEventListener("pageshow", show); // also when Back shows the page as it was left
 </script></html>`;
-
-createServer((req, res) => {
-  const send = (code, type, body) => { res.writeHead(code, { "Content-Type": type, "Cache-Control": "no-store" }); res.end(body); };
-  // Only this page may read or save: other sites open in the same browser can reach 127.0.0.1 too.
-  if (req.headers.host !== `127.0.0.1:${PORT}` || (req.headers.origin && req.headers.origin !== `http://127.0.0.1:${PORT}`)) return send(403, "text/plain", "Forbidden");
-  const [, api, name] = /^(\/api)?\/([a-z0-9-]{1,40})$/.exec(req.url) ?? [];
-  if (!name) return send(404, "text/plain", "Add a name for the run to the address, such as /gemini-in-chrome");
-  if (req.method === "GET") return api ? send(200, "application/json", JSON.stringify(view(name))) : send(200, "text/html; charset=utf-8", page);
-  if (req.method !== "POST" || !api || !/^application\/json/.test(req.headers["content-type"] ?? "")) return send(404, "text/plain", "Not found");
-  const at = Date.now();
-  let body = ""; req.on("data", (d) => { body += d; if (body.length > 1e6) req.destroy(); });
-  req.on("end", () => {
-    try {
-      const b = JSON.parse(body), r = (runs[name] ??= { done: [] }), t = TASKS[r.done.length];
-      // A second press, or a press in an old copy of the page, must not touch the next task: it just shows where the run is.
-      if (t && b.n === r.done.length + 1) {
-        if (b.do === "start") r.start ??= at;
-        else if (b.do === "submit" && r.start) {
-          if (typeof b.answer !== "string" || !b.answer.trim()) throw new Error("Type your answer in the box first.");
-          r.done.push({ id: t.id, ...score(t.id, b.answer), ms: at - r.start, answer: b.answer, startedAt: new Date(r.start).toISOString() }); delete r.start;
-        }
-        save();
-      }
-      send(200, "application/json", JSON.stringify(view(name)));
-    } catch (e) { send(400, "text/plain", e.message); }
-  });
-}).listen(PORT, "127.0.0.1", () => console.log(`http://127.0.0.1:${PORT}/gemini-in-chrome`));
+const dir = fileURLToPath(new URL("../../work/official/one-page/", import.meta.url));
+mkdirSync(dir, { recursive: true });
+writeFileSync(dir + "index.html", page);
+console.log(dir + "index.html");
