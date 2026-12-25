@@ -63,7 +63,6 @@ Checked on the development computer on 2026-12-21 and 2026-12-22, read-only, and
 
 ## Not verified
 
-- The manifest allows Chrome 114 ([manifest.json:7](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/extension/manifest.json#L7)). Opening the panel from the right-click menu uses `chrome.sidePanel.open` ([background.js:27](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/extension/background.js#L27)), which to our knowledge arrived in Chrome 116.
 - The browser suite on Windows with the current code.
 - Sign-in with real accounts. Answers and Act mode are checked by hand on the user's computer with `e2e/tests/91-real-ai.spec.ts` (`E2E_REAL=1`); GitHub never runs it.
 - Switching PC access with a real ChatGPT account. The tests use a stand-in for Codex.
