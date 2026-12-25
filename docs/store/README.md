@@ -43,6 +43,7 @@ For each later version, raise `version` in `extension/manifest.json`, and publis
 > • Switch to another AI in the middle of a chat
 > • Use your own sign-in, or an API key, for each AI
 > • Let the AI click and type for you. This is off at first, and each action waits for your Allow
+> • Put several tasks in one message and it works through them. Each click, each text it types and each page it opens waits for your Allow
 > • Keep working in other tabs while it answers or carries out a task in its own tab. Leave the panel open, and press Allow when it asks
 > • Save prompts, run them on a schedule, or watch a page for a change
 > • Search, export and back up your chats
