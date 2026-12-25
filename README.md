@@ -1,12 +1,12 @@
-# AI Side Panel
+# Tabside
 
-A Chrome extension that lets you ask Claude, ChatGPT or Gemini about the page or PDF in front of you, using your own subscription.
+A Chrome extension that lets you ask Claude, ChatGPT or Gemini about the page or PDF in front of you, using your own sign-in or an API key.
 
 The extension talks to a small helper program on your computer, and the helper runs each vendor's own adapter. Chat history is saved in the extension, and the adapters keep their own copy on your computer. Your questions and the pages you share go to the provider you pick.
 
 ![Side panel, service worker, helper and AI adapter, with the optional parts dashed](docs/diagrams/what-runs-today/what-runs-today.svg)
 
-Dashed parts are optional: two providers that need an API key, and read-only access for terminal agents.
+Dashed parts are optional: two providers that work only with an API key, and read-only access for terminal agents.
 
 ## What works today
 
@@ -20,7 +20,9 @@ Dashed parts are optional: two providers that need an API key, and read-only acc
 
 ## Start
 
-You need Windows and Node 22 or newer.
+You need Windows. The extension's setup page downloads `tabside-setup.cmd`, which installs the helper and, if it is missing, Node.js.
+
+To run it from this repository instead, with Node 22 or newer:
 
 ```powershell
 npm.cmd ci
@@ -30,7 +32,7 @@ npm.cmd run build
 Load the `extension` folder on `chrome://extensions` with Developer mode on, then register the helper:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File scripts\install-native-host.ps1 -ExtensionId cbobhdegaecakgiibjdikmebcjlgbipn
+powershell -ExecutionPolicy Bypass -File scripts\install-native-host.ps1
 ```
 
 Open the panel with Alt+G. Sign-in and fixes for common problems are in [Running and troubleshooting](docs/wiki/Running-and-troubleshooting.md).
@@ -48,6 +50,12 @@ Open the panel with Alt+G. Sign-in and fixes for common problems are in [Running
 | [docs](docs/README.md) | Wiki, diagrams, decisions, reports |
 
 [AGENTS.md](AGENTS.md) has working notes for AI coding agents. [PLAN.md](PLAN.md), [ROUTING.md](ROUTING.md) and `ROUTING_LOG.md` record how the project was planned and built.
+
+## Privacy and license
+
+What is sent and stored is in the [privacy policy](PRIVACY.md). The code is under the [MIT license](LICENSE). How the store release is made is in [docs/store](docs/store/README.md).
+
+Tabside is not made by or affiliated with Anthropic, OpenAI or Google.
 
 ## Test
 

@@ -199,3 +199,23 @@ test("the key and Gemini location from Options win, and only changes are reporte
   assert.equal((await loadConfig()).geminiAcpPath, "C:\\agy.exe");
   assert.deepEqual(setProviderSetup({ openrouterKey: "from-options", geminiPath: "C:\\agy.exe" }), []);
 });
+
+test("an API key from Options replaces the sign-in of Claude, ChatGPT or Gemini, and only there", async t => {
+  const previous = process.env.ANTHROPIC_API_KEY;
+  process.env.ANTHROPIC_API_KEY = "from-env";
+  t.after(() => { setProviderSetup({}); if (previous === undefined) delete process.env.ANTHROPIC_API_KEY; else process.env.ANTHROPIC_API_KEY = previous; });
+  setProviderSetup({});
+  assert.equal(adapterEnvironment(false, "claude").ANTHROPIC_API_KEY, undefined, "a key in the environment does not replace the sign-in");
+  assert.equal(JSON.parse(adapterEnvironment(false, "codex").CODEX_CONFIG!).model_provider, undefined);
+  assert.deepEqual(setProviderSetup({ claudeKey: "a", codexKey: "o", geminiKey: "g", geminiPath: "agy" }), ["claude", "codex", "gemini"]);
+  const env = (id: "claude" | "codex" | "gemini") => adapterEnvironment(false, id);
+  assert.equal(env("claude").ANTHROPIC_API_KEY, "a");
+  assert.equal(env("codex").OPENAI_API_KEY, "o");
+  assert.equal(env("gemini").GEMINI_API_KEY, "g");
+  for (const id of ["claude", "codex", "gemini"] as const) assert.equal(["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY"].filter(k => env(id)[k]).length, 1, `${id} gets one key`);
+  const config = JSON.parse(env("codex").CODEX_CONFIG!);
+  assert.equal(config.model_providers[config.model_provider].env_key, "OPENAI_API_KEY");
+  assert.equal(config.sandbox_mode, "read-only", "the lockdown stays");
+  assert.deepEqual(setProviderSetup({ geminiPath: "agy" }), ["claude", "codex", "gemini"]);
+  assert.equal(env("claude").ANTHROPIC_API_KEY, undefined);
+});

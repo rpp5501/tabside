@@ -5,9 +5,9 @@
 // ---- mirrored from shared/protocol.ts (keep in sync) ----
 const PROTOCOL_VERSION = 1;
 const PROVIDERS = [
-  { id: "claude", label: "Claude" },
-  { id: "codex", label: "ChatGPT" },
-  { id: "gemini", label: "Gemini" },
+  { id: "claude", label: "Claude", ownKey: "claudeKey" }, // ownKey: used instead of the sign-in once saved in Settings
+  { id: "codex", label: "ChatGPT", ownKey: "codexKey" },
+  { id: "gemini", label: "Gemini", ownKey: "geminiKey" },
   { id: "nvidia", label: "Step 5 (NIM)", key: "nvidiaKey" }, // key: shown only once this is saved in Settings
   { id: "openrouter", label: "DeepSeek V4.1 Flash", key: "openrouterKey" },
 ];
@@ -24,6 +24,10 @@ if (isMock) {
   queryTabs = async (q = {}) => (q.active ? MOCK_TABS.filter((t) => t.active) : MOCK_TABS);
   openUrl = (url) => window.open(url, "_blank", "noopener,noreferrer");
 } else {
+  if (!localStorage.getItem("dataConsent")) { // first run: nothing is read or connected before the user agrees (welcome.js)
+    location.replace("welcome.html");
+    await new Promise(() => {});
+  }
   port = chrome.runtime.connect({ name: "panel" });
   queryTabs = (q) => chrome.tabs.query(q);
   openUrl = (url) => chrome.tabs.create({ url });
@@ -644,9 +648,10 @@ async function handleSessionConfig(m) {
 }
 
 // ---- providers + sign-in ----
-const KEY_NAMES = PROVIDERS.flatMap((p) => p.key ?? []);
+const KEY_NAMES = PROVIDERS.map((p) => p.key ?? p.ownKey);
 const savedKeys = new Set(); // which keys Settings has; never the keys themselves
 const keyMissing = () => { const { key } = PROVIDERS.find((p) => p.id === state.provider); return Boolean(key) && !savedKeys.has(key); };
+const usesOwnKey = () => savedKeys.has(PROVIDERS.find((p) => p.id === state.provider).ownKey);
 let awaitingKey = null; // the chat that opens again once its AI's key is saved
 const shownProviders = () => PROVIDERS.filter((p) => !p.key || savedKeys.has(p.key));
 function renderProviders() {
@@ -687,22 +692,25 @@ function renderSignIn() {
   const st = state.status[state.provider];
   const label = PROVIDERS.find((p) => p.id === state.provider).label;
   const noKey = keyMissing() && !state.running && state.currentChat?.messages?.length > 0; // a reply on its way may finish
-  $("signin-btn").textContent = noKey ? "Open Settings" : "Sign in";
-  const need = noKey ? `${label} needs an API key.` : state.signInNote || (st?.installed && st.signIn === "signed_out" ? `Sign in required for ${label}.` : "");
+  $("signin-btn").textContent = noKey || usesOwnKey() ? "Open Settings" : "Sign in";
+  const signedOut = state.signInNote || (st?.installed && st.signIn === "signed_out" ? `Sign in required for ${label}.` : "");
+  const need = noKey ? `${label} needs an API key.` : signedOut && usesOwnKey() ? `${label} did not accept your API key.` : signedOut;
   $("signin").hidden = !need;
   $("signin-text").textContent = need;
 }
 
-$("signin-btn").onclick = () => keyMissing() ? openSettings?.() : send({ type: "sign_in", provider: state.provider });
+$("signin-btn").onclick = () => keyMissing() || usesOwnKey() ? openSettings?.() : send({ type: "sign_in", provider: state.provider });
 // Coming back from the vendor sign-in tab: refresh the status dots.
 window.addEventListener("focus", () => send({ type: "list_providers" }));
 
 // ---- banner ----
-function showError(message) {
+function showError(message, setup = false) {
   $("banner-text").textContent = message;
+  $("banner-setup").hidden = !setup;
   $("banner").hidden = false;
 }
 $("banner-close").onclick = () => ($("banner").hidden = true);
+$("banner-setup").onclick = () => location.replace("welcome.html");
 const openSettings = !isMock && globalThis.chrome?.runtime?.openOptionsPage ? () => chrome.runtime.openOptionsPage() : null;
 $("settings-btn").hidden = !openSettings;
 $("settings-btn").onclick = openSettings;
@@ -2240,7 +2248,11 @@ function onMessage(m) {
       if (cur?.signIn === "signed_in" && state.signInNote && !state.sessionId && !state.sessionPending && state.currentChat?.messages?.length) switchProvider(state.provider);
       if (cur?.signIn === "signed_in") state.signInNote = "";
       // The list comes after the helper has the new key, so the chat that waited for it can open now.
-      if (awaitingKey && awaitingKey === state.currentChat && !keyMissing() && !state.sessionId && !state.sessionPending) void openChat(awaitingKey);
+      if (awaitingKey && awaitingKey === (state.currentChat ?? "new") && !keyMissing() && !state.sessionId && !state.sessionPending) {
+        const chat = awaitingKey;
+        awaitingKey = null;
+        if (chat.messages?.length) void openChat(chat); else newChat();
+      }
       renderProviders();
       break;
     }
@@ -2380,7 +2392,7 @@ function onMessage(m) {
         send({ type: "new_session", provider: chat.provider });
         break;
       }
-      showError(m.message);
+      showError(m.message, m.helperMissing);
       if (!state.sessionId) { state.sessionPending = false; dropQueued("session_error"); updateSendEnabled(); }
       // The turn cannot finish (session or helper gone): give the composer back instead of a stuck Stop button.
       else if (state.running && (!m.sessionId || /disconnect|Session not found|start a new|prompt failed/i.test(m.message))) turnDone({ stopReason: "error" });
@@ -4031,6 +4043,9 @@ if (!isMock && globalThis.chrome?.storage?.onChanged) {
     if (areaName === "local" && KEY_NAMES.some((k) => k in changes)) {
       for (const k of KEY_NAMES) if (k in changes) savedKeys[changes[k].newValue ? "add" : "delete"](k);
       if (retryTurn?.bubble) offerRetry();
+      for (const p of PROVIDERS) if (p.ownKey in changes && state.status[p.id]) state.status[p.id].signIn = "unknown"; // until the helper has tried it
+      // A chat that could not start signed out opens again with the new key, or without the old one.
+      if (state.signInNote && !state.sessionId && PROVIDERS.find((p) => p.id === state.provider).ownKey in changes) { state.signInNote = ""; awaitingKey = state.currentChat ?? "new"; }
       // An empty chat on the tab that just went away moves to one that is still there.
       if (state.started && !state.currentChat?.messages?.length && keyMissing()) newChat();
       renderProviders();

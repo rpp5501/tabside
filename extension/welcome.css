@@ -1,0 +1,14 @@
+/* welcome.html, on top of panel.css. */
+body.welcome { overflow-y: auto; }
+.welcome main { width: 100%; max-width: 520px; margin: 0 auto; padding: 20px 16px 28px; }
+.welcome h1 { margin: 12px 0 8px; font-size: 21px; line-height: 1.25; }
+.welcome h2 { margin: 18px 0 4px; font-size: 15px; }
+.welcome p { margin: 8px 0; }
+.welcome :is(p, li) { font-size: 14px; }
+.welcome :is(ul, ol) { margin: 4px 0; padding-left: 20px; }
+.welcome li { margin: 5px 0; }
+.welcome a { color: var(--accent); }
+.welcome button { min-height: 34px; margin-top: 8px; padding: 6px 16px; }
+.welcome .row { display: flex; flex-wrap: wrap; gap: 8px; }
+.welcome a.primary { display: inline-block; margin: 4px 0 8px; padding: 7px 16px; border-radius: 6px; background: var(--accent); color: var(--accent-fg, #fff); text-decoration: none; }
+.welcome a.primary:focus-visible { outline: 2px solid var(--focus-ring, currentColor); outline-offset: 2px; }

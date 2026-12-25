@@ -3,7 +3,7 @@ import { Readable, Writable } from "node:stream";
 import { rm } from "node:fs/promises";
 import { ClientApp, ndJsonStream, type AgentCapabilities, type ClientConnection, type RequestPermissionRequest, type RequestPermissionResponse, type SessionNotification } from "@agentclientprotocol/sdk";
 import type { PromptCapabilities, ProviderId } from "../../shared/protocol.js";
-import { adapterEnvironment, installedCliEnv, loadConfig, PROVIDER_LABELS, providerCommand, resolveCommand } from "./providers.js";
+import { adapterEnvironment, installedCliEnv, loadConfig, ownKey, PROVIDER_LABELS, providerCommand, resolveCommand } from "./providers.js";
 import { since, timing } from "./timing.js";
 import { cacheKey, cachedHome, harvest, harvestSync, invalidateCache, isPyInstallerOnefile, makeStaging, pyiCacheRoot, pyiEnv, sweepStages } from "./pyi.js";
 
@@ -170,6 +170,11 @@ export class Adapter {
         audio: capabilities?.audio ?? false,
         embeddedContext: capabilities?.embeddedContext ?? false,
       };
+      // Gemini keeps using the last sign-in unless it is told to use the key.
+      if (provider === "gemini" && ownKey(provider)) {
+        try { await adapter.connection.agent.request("authenticate", { methodId: "gemini-api-key" }); }
+        catch (error) { throw new Error(`Gemini did not accept your API key (${(error as Error).message}). Check it in Settings.`); }
+      }
       timing(`${provider} adapter launch+initialize ${since(started)}`);
       return adapter;
     } catch (error) { adapter.close(error); await adapter.stopped; throw error; } finally { clearTimeout(timer); }

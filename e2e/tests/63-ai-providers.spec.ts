@@ -63,7 +63,7 @@ test("the Gemini location is checked before it replaces the old one", async ({ e
   const options = await ext.context.newPage();
   await options.goto(ext.url("options.html"));
   const row = options.locator(".provider", { hasText: "Gemini" }).first();
-  const path = row.locator("input");
+  const path = row.getByLabel("Program location");
   await expect(row).toContainText("Not found");
   await path.fill(`"${process.execPath}"`);
   await path.press("Enter");
@@ -88,4 +88,42 @@ test("the header and the settings page fit narrow windows", async ({ ext }) => {
   await options.goto(ext.url("options.html"));
   await expect(options.locator(".provider")).not.toHaveCount(0);
   expect(await options.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(400);
+});
+
+test.describe("an own API key", () => {
+  test.use({ setup: { flags: { codex: "auth" }, config: { idleSeconds: 0 }, sync: {}, noHost: false, args: [] } });
+  test("replaces the ChatGPT sign-in, and removing it goes back to the sign-in", async ({ ext }) => {
+    const panel = await ext.openPanel();
+    await panel.ready();
+    await panel.press(panel.provider("codex"));
+    const bar = panel.page.locator("#signin-text"), button = panel.page.locator("#signin-btn");
+    await expect(bar).toHaveText("Sign in required.");
+    await expect(button).toHaveText("Sign in");
+    const options = await ext.context.newPage();
+    await options.goto(ext.url("options.html"));
+    const row = options.locator(".provider", { hasText: "ChatGPT" }).first();
+    await expect(row).toContainText("Signed out");
+    await row.locator("input").fill("sk-own-1");
+    await row.locator("input").press("Enter");
+    // The stub still refuses, as OpenAI does for a wrong key: the bar now talks about the key.
+    await expect(bar).toHaveText("ChatGPT did not accept your API key.");
+    await expect(button).toHaveText("Open Settings");
+    expect(ext.nm("settings", "in").at(-1)!.msg.codexKey).toBe("sk-own-1");
+    await options.reload();
+    await expect(row).toContainText("Key not accepted");
+    expect(await options.content()).not.toContain("sk-own-1");
+    await row.getByRole("button", { name: "Remove key" }).click();
+    await row.getByRole("button", { name: "Confirm" }).click();
+    await expect(bar).toHaveText("Sign in required.");
+    await expect(button).toHaveText("Sign in");
+    expect(ext.nm("settings", "in").at(-1)!.msg.codexKey).toBeUndefined();
+    expect(panel.errors).toEqual([]);
+  });
+
+  test("Gemini is told to use the key instead of the last Google sign-in", async ({ ext }) => {
+    await ext.sw.evaluate(() => chrome.storage.local.set({ geminiKey: "g-own-1", lastProvider: "gemini" }));
+    const panel = await ext.openPanel();
+    await panel.ready();
+    expect(ext.agent("authenticate").filter(r => r.provider === "gemini").map(r => r.params.methodId)).toEqual(["gemini-api-key"]);
+  });
 });

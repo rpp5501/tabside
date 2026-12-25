@@ -11,6 +11,7 @@
 | Where do docs and code disagree? | [Disagreements](wiki/Disagreements.md) |
 | Why was it built this way? | [Decisions](decisions/) |
 | How do I let a terminal agent read my tab? | [External coding agents](external-mcp.md) |
+| How is the Chrome Web Store release made? | [Store release](store/README.md) |
 | What was measured? | [Testing and measurements](wiki/Testing-and-measurements.md) |
 
 `research/` and `validation/` hold dated reports. They describe the day they were written, not the current code.

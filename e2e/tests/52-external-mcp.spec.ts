@@ -57,7 +57,7 @@ test("external MCP reads the active tab, shows a panel notice, and refuses when 
     // Off by default: calling any tool returns the clear setup message.
     const disabled = await callTool(client, "get_page_text");
     expect(disabled.isError).toBe(true);
-    expect(disabled.content[0].text).toMatch(/The AI Side Panel isn't running or external access is off.*Open the side panel in Chrome and turn on/);
+    expect(disabled.content[0].text).toMatch(/Tabside isn't running or external access is off.*Open the side panel in Chrome and turn on/);
 
     // Turn on from Options and verify the displayed CLI registration commands use the real helper path.
     const options = await ext.context.newPage();
@@ -127,7 +127,7 @@ test("external MCP reads the active tab, shows a panel notice, and refuses when 
 
     const afterOff = await callTool(client, "get_page_text");
     expect(afterOff.isError).toBe(true);
-    expect(afterOff.content[0].text).toMatch(/The AI Side Panel isn't running or external access is off/);
+    expect(afterOff.content[0].text).toMatch(/Tabside isn't running or external access is off/);
     expect(panel.errors).toEqual([]);
   } finally {
     await client.close();

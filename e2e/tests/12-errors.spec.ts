@@ -6,8 +6,8 @@ test.describe("helper not installed", () => {
   test("the panel says so, and a new chat connects once the helper has been installed", async ({ ext }) => {
     const panel = await ext.openPanel();
     await expect(panel.banner).toBeVisible();
-    await expect(panel.banner).toContainText("Native messaging helper is not installed or failed to connect");
-    await expect(panel.banner).toContainText("install-native-host.ps1 -ExtensionId " + ext.id); // the message carries the fix
+    await expect(panel.banner).toContainText("The helper program is not installed or did not start");
+    await expect(panel.page.locator("#banner-setup")).toBeVisible(); // the way to the fix
     await expect(panel.attach).toBeDisabled();
     ext.installHost();
     await panel.page.locator("#banner-close").dispatchEvent("click");
@@ -34,7 +34,7 @@ test("helper crash: a fresh helper starts and the chat goes on; a second crash s
 
   // Again right away: it is not restarted in a loop, and New chat is the way out.
   process.kill(ext.helperPid()!, "SIGKILL");
-  await expect(panel.banner).toContainText("Native messaging helper is not installed or failed to connect");
+  await expect(panel.banner).toContainText("The helper program is not installed or did not start");
   await expect(panel.banner).toContainText("Native host has exited");
   await panel.press(panel.page.locator("#new-chat"));
   await panel.ready();
@@ -140,7 +140,7 @@ test.describe("Claude signed out", () => {
   });
 });
 
-for (const [id, name, fix] of [["claude", "Claude", "Sign in with the installed Claude Code CLI"], ["codex", "ChatGPT", "Press Sign in"]] as const) {
+for (const [id, name, fix] of [["claude", "Claude", "Sign in with the installed Claude Code CLI or add an API key in Settings"], ["codex", "ChatGPT", "Press Sign in"]] as const) {
   test(`${name}'s sign-in runs out mid-chat: the panel says so, and the same chat goes on after signing in`, async ({ ext }) => {
     const panel = await ext.openPanel();
     await panel.ready();

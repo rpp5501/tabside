@@ -7,7 +7,7 @@ import type { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { EXTERNAL_TOOLS, type ToolSpec } from "../../shared/protocol.js";
 
 export const EXTERNAL_UNAVAILABLE_ERROR =
-  'The AI Side Panel isn\'t running or external access is off. Open the side panel in Chrome and turn on "Let coding agents on this computer read your current tab (MCP)" in Settings.';
+  'Tabside isn\'t running or external access is off. Open the side panel in Chrome and turn on "Let coding agents on this computer read your current tab (MCP)" in Settings.';
 
 export interface ExternalDiscoveryInfo {
   port: number;

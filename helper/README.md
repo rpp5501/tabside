@@ -46,7 +46,9 @@ overrides turn this off for that provider.
 Login status starts as `unknown`
 and changes after authentication or session creation. Claude uses the existing
 Claude Code CLI login; Gemini and Codex use ACP interactive authentication.
-The helper does not handle the logins of these three. The NVIDIA and OpenRouter
+The helper does not handle the logins of these three. An API key saved in Settings
+replaces the sign-in for that AI. For Codex the key goes in as a model provider
+for the panel only, so the ChatGPT sign-in on the computer is not replaced. The NVIDIA and OpenRouter
 adapters each get their own API key, saved in Settings or else taken from
 `NVIDIA_API_KEY` or `OPENROUTER_API_KEY` in the user's environment.
 
@@ -68,7 +70,7 @@ Configure `%LOCALAPPDATA%\ai-side-panel\config.json`:
 `providers.claude`, `providers.codex`, and `providers.gemini` accept the same
 `command`/`args` override. Commands can be absolute paths or found on PATH;
 do not include shell expressions or credentials. The helper passes only OS
-and runtime paths to adapter processes, plus the API key for NVIDIA and OpenRouter.
+and runtime paths to adapter processes, plus that provider's own API key.
 
 Every provider gets the same answer guide (`src/guide.ts`): how replies should
 read in a Markdown/LaTeX chat panel rather than a terminal. It goes as an ACP

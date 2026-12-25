@@ -40,6 +40,8 @@ export interface Setup {
   config: Record<string, unknown>;
   /** Written to chrome.storage.sync before the panel opens (what the Options page would save). */
   sync: Record<string, unknown>;
+  /** false: the user has not agreed on the welcome page yet. */
+  consent?: boolean;
   /** Do not install the native messaging host manifest. */
   noHost: boolean;
   /** Extra Chromium switches. */
@@ -326,7 +328,8 @@ async function launch(site: Site, setup: Setup, testInfo: TestInfo): Promise<Ext
   const background = join(extension, "background.js");
   const backgroundSource = readFileSync(background, "utf8");
   if (!backgroundSource.includes('"com.aisidepanel.helper"')) throw new Error("Could not isolate the extension's native host name");
-  writeFileSync(background, backgroundSource.replace('"com.aisidepanel.helper"', JSON.stringify(hostName)));
+  // The welcome tab after an install is tested in 64-first-run only.
+  writeFileSync(background, backgroundSource.replace('"com.aisidepanel.helper"', JSON.stringify(hostName)).replace('details?.reason === "install"', (found) => setup.consent === false ? found : "false"));
   const localAppData = join(dir, "localappdata");
   mkdirSync(join(localAppData, "ai-side-panel"), { recursive: true });
   const log = join(dir, "agent.jsonl"), trace = join(dir, "nm-trace.jsonl");
@@ -398,6 +401,8 @@ async function launch(site: Site, setup: Setup, testInfo: TestInfo): Promise<Ext
   if (Object.keys(setup.sync).length) await ext.until("extension storage", () => ext.sw.evaluate((s) => chrome.storage.sync.set(s).then(() => true), setup.sync).catch(() => false));
   // Fixture-site tabs only: block anything else so a test can never reach the real internet.
   await context.route(/^https?:\/\/(?!127\.0\.0\.1)/, route => route.fulfill({ status: 200, contentType: "text/html", body: "<title>external stub</title>external" }));
+  // Every test but 64-first-run starts after the user has agreed on the welcome page.
+  if (setup.consent !== false) await context.addInitScript(() => { if (location.protocol === "chrome-extension:") localStorage.setItem("dataConsent", "yes"); });
   // In-page stamps (epoch ms, same clock as the test): panel start, session usable, and per armed turn the first reply text and turn end.
   // Taken inside the page so the numbers do not include Playwright's own polling/actionability delays.
   await context.addInitScript(() => {

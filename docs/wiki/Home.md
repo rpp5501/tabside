@@ -1,4 +1,4 @@
-# AI Side Panel wiki
+# Tabside wiki
 
 Verified against `claude/project-thread-201znr` @ `f075060`
 

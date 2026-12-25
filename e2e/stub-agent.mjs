@@ -3,6 +3,7 @@
 //   flags: auth (session/new needs authenticate first), delay-init=ms, delay-new=ms, delay-resume=ms,
 //          no-image, no-context, load (session/load instead of session/resume), stdio (no HTTP MCP),
 //          exit-on-new, signin-url=URL, delay-set=ms, no-close (do not advertise session/close), delay-prompt=ms (before the first reply chunk),
+//          replies=FILE (canned answers, for the store pictures), model=NAME (shown for the first model),
 //          no-system-prompt (do not advertise ACP systemPrompt: the helper then puts its guide in the first turn)
 // The prompt text selects behaviour (see the `switch` in session/prompt). Everything the agent receives is appended
 // to <log.jsonl> so tests can assert on what actually reached the model.
@@ -36,7 +37,7 @@ const call = (method, params) => new Promise(resolve => { const id = seq++; pend
 
 const initialOptions = () => [
   { id: "model", name: "Model", category: "model", type: "select", currentValue: `${provider}-small`,
-    options: [{ value: `${provider}-small`, name: `${provider} small` }, { value: `${provider}-large`, name: `${provider} large` }] },
+    options: [{ value: `${provider}-small`, name: flags.model || `${provider} small` }, { value: `${provider}-large`, name: `${provider} large` }] },
   { id: "effort", name: "Effort", category: "thought_level", type: "select", currentValue: "low",
     options: [{ value: "low", name: "Low" }, { value: "high", name: "High" }] },
   { id: "fast", name: "Fast mode", category: "model_config", type: "select", currentValue: "off",
@@ -74,8 +75,13 @@ async function mcpCall(sessionId, tool, args) {
 }
 
 async function prompt(sessionId, blocks) {
-  const body = blocks.filter(b => b.type === "text").map(b => b.text).join("\n");
+  let body = blocks.filter(b => b.type === "text").map(b => b.text).join("\n");
   cancelled.delete(sessionId);
+  if (flags.replies) { // [[question, answer or #command], ...]; read per prompt because a command can need a ref from the page
+    const reply = JSON.parse(readFileSync(flags.replies, "utf8")).findLast(([question]) => body.includes(question))?.[1];
+    if (reply?.startsWith("#")) body = reply;
+    else if (reply) { text(sessionId, reply); return "end_turn"; }
+  }
   if (flags["delay-prompt"]) await sleep(Number(flags["delay-prompt"]));
   if (body.includes("#stream-perf")) {
     const start = Date.now();

@@ -1,0 +1,115 @@
+# Chrome Web Store release
+
+What to paste into the [developer dashboard](https://chrome.google.com/webstore/devconsole), and the steps in order.
+
+## Before the first upload
+
+1. Make this repository public. The setup file, the privacy policy and the source link are read from it.
+2. Register as a developer (a one-time fee) and turn on 2-step verification for that Google account.
+3. Run `npm ci`, `npm run build` and `npm run package`. This writes to `work/`:
+   - `tabside-store-<version>.zip`, for the store. It leaves out the manifest `key`, which the store refuses in a first upload.
+   - `tabside-setup.cmd` and `tabside-helper.zip`, for a GitHub release.
+
+## Upload
+
+1. In the dashboard choose **New item** and upload the store zip. Do not submit it yet.
+2. Copy the ID the store gives the item. Add it, after a space, to the default of `-ExtensionId` in `scripts/install-native-host.ps1`. Without this the store copy cannot reach the helper.
+3. Build and package again. Publish a GitHub release with `tabside-setup.cmd` and `tabside-helper.zip` under exactly those names, and mark it as the latest release.
+4. Fill in the listing below, then submit. Broad host access means a slower, manual review.
+
+A store copy has another ID than the copy loaded from this repository, so it starts without your chats. Move them with **Back up** and **Import** in the history view.
+
+For each later version, raise `version` in `extension/manifest.json`, and publish the GitHub release before the store update.
+
+## Listing
+
+**Name:** Tabside: ask AI about your tabs
+
+**Summary** (from the manifest): Ask Claude, ChatGPT or Gemini about the page, PDF or tabs you have open. Needs a free helper program (Windows).
+
+**Category:** Tools. **Language:** English.
+
+**Description:**
+
+> Tabside puts Claude, ChatGPT and Gemini in Chrome's side panel, next to what you're reading. Ask about the page, a PDF or several tabs at once, and check the answer against its source.
+>
+> What you can do
+> • Ask about a web page, a PDF, selected text, an image or your shared screen
+> • Click a page number in an answer to open the PDF there
+> • Compare several tabs and PDFs in one table
+> • Switch to another AI in the middle of a chat
+> • Use your own sign-in, or an API key, for each AI
+> • Let the AI click and type for you. This is off at first, and each action waits for your Allow
+> • Save prompts, run them on a schedule, or watch a page for a change
+> • Search, export and back up your chats
+>
+> What you need
+> • Windows 10 or 11
+> • The free helper program. The first page downloads its setup file, which also installs Node.js if it is missing. It needs about 1 GB
+> • For Claude: Claude Code signed in on your computer, or an API key
+> • For ChatGPT: a ChatGPT account or an API key
+> • For Gemini: Google's Antigravity ACP program, with a Google account or an API key
+>
+> The AI companies set their own limits and prices.
+>
+> Your data
+> Your questions and the pages you ask about go to the AI you pick. The developer receives nothing. Chats and keys stay on your computer.
+>
+> Tabside is open source: https://github.com/rpp5501/ai-side-panel
+>
+> Tabside is not made by or affiliated with Anthropic, OpenAI or Google. Chrome™ and Gemini™ are trademarks of Google LLC. Use of these trademarks is subject to Google Permissions.
+
+**Images**, all in `store/images`. The pages in them are made up, and the answers are examples written for the pictures.
+
+| Slot | File |
+| --- | --- |
+| Icon, 128 x 128 | `extension/icons/128.png` |
+| Screenshots, 1280 x 800, in this order | `1-ask-about-a-page.png`, `2-pdf-page-numbers.png`, `3-compare-tabs.png`, `4-you-approve-actions.png`, `5-one-panel-your-ai.png` |
+| Small promo tile, 440 x 280 | `promo-small.png` |
+| Marquee, 1400 x 560 | `promo-marquee.png` |
+
+Draw them again with `STORE_PICTURES=1 node e2e/run.mjs 93-store --trace off`.
+
+## Privacy tab
+
+**Privacy policy:** https://github.com/rpp5501/ai-side-panel/blob/main/PRIVACY.md
+
+**Single purpose:** Answer the user's questions about the pages, PDFs and tabs they have open, in Chrome's side panel, with the AI they pick.
+
+**Permission reasons:**
+
+| Permission | Reason |
+| --- | --- |
+| sidePanel | The whole interface is a side panel next to the page. |
+| nativeMessaging | Connects to the user's local helper program, which runs the AI companies' own programs. The extension has no server. |
+| tabs | Shows the titles and addresses of open tabs, so the user can pick which ones to ask about, and keeps the panel on the active tab. |
+| activeTab | Takes a picture of the current tab when the user asks about it. |
+| scripting | Reads the text of the tabs the user asks about, points at elements in them, and carries out clicks and typing the user allowed. |
+| history | Finds a page the user visited when they ask for it. History is searched only during such a question. |
+| storage | Saves settings, chats and keys on the computer. |
+| unlimitedStorage | Chats with pictures and files can be larger than the normal limit. |
+| alarms | Starts prompts the user scheduled and checks pages the user chose to watch. |
+| contextMenus | Adds "Ask AI about" to the menu for selected text. |
+| Host access to all sites | The user can ask about any page, so the sites are not known in advance. Pages are read for a question, a scheduled prompt or a watch the user set up. A small script on each page reports only the text the user selects, to offer it in the panel. |
+
+**Remote code:** No. All code is in the package. The helper returns text and requests for the extension's fixed set of tools.
+
+**Data use.** Tick: personally identifiable information, health information, financial and payment information, authentication information, personal communications, location, web history, user activity, website content. A page the user asks about can hold any of these, and the API keys are authentication information. Then certify all three statements: no sale, no unrelated use, no use for credit decisions.
+
+## Notes for the reviewer
+
+> Tabside needs a local helper program on Windows 10 or 11.
+> 1. After adding the extension, press "Agree and continue" on the page that opens.
+> 2. Press "Download setup" and run tabside-setup.cmd. It installs the helper, and Node.js if missing. This takes a few minutes. Its source is scripts/setup.cmd in the public repository.
+> 3. When the page says Tabside is ready, open Settings and save the Anthropic API key given below under Claude.
+> 4. Open any article, click the Tabside icon and ask "Summarize this page".
+> To see an action: in Settings set "What the AI may do in your tabs" to act, then ask it to click a link. A card asks for approval first.
+
+Create a low-limit API key for the review, paste it into the reviewer notes only, and delete it once the item is approved.
+
+## Open points
+
+- Anthropic's [terms for building on Claude Code](https://code.claude.com/docs/en/legal-and-compliance) allow a product that runs the unmodified program and lets each person sign in with their own plan or key. Another paragraph tells developers to use API keys. Ask Anthropic before relying on plan sign-ins.
+- OpenAI allows Codex sign-in in local or open-source apps, and [not in commercial or hosted ones](https://developers.openai.com/codex/app-server). Charging for Tabside would change this.
+- The name was searched in the store only. Trademarks were not checked.
+- The setup file is not signed, so Windows may warn about it.
