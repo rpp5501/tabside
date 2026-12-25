@@ -12,8 +12,7 @@ What an agent would otherwise get wrong here. How the program works is in the [w
 
 ## Branches
 
-- Do not merge `auto-browse`, `bench`, `codex/gemini-parity-tests`, `codex/performance`, `p1-integration`, `p15-chat-parity`, `p16-int`, `pd-slim`, `swarm-int` or `claude/upbeat-noether-x8uphx`. The history of `main` was rewritten, and they share no commit with it.
-- `auto-browse` was built again on `main` as Act mode (`extension/act.js`, `extension/act-gate.js`).
+- `public-release` is the public copy: one commit per release, with none of the history of `main`. Do not merge it with `main` or commit to it by hand. `node scripts/public-release.mjs "<message>"` adds the committed files to it and points the wiki's code links at the same branch.
 
 ## Docs
 

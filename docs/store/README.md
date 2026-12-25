@@ -4,7 +4,10 @@ What to paste into the [developer dashboard](https://chrome.google.com/webstore/
 
 ## Before the first upload
 
-1. Make this repository public. The setup file, the privacy policy and the source link are read from it.
+1. Publish the source. The setup file, the privacy policy and the source link are read from `rpp5501/ai-side-panel`, so that has to be public. Making this repository public would also show its old commits and pull requests. To publish only the clean copy:
+   1. Run `node scripts/public-release.mjs "Tabside <version>"`. It adds the committed files to the branch `public-release` as one commit.
+   2. Rename this repository, for example to `ai-side-panel-private`, and keep it private.
+   3. Create a new public repository named `ai-side-panel`, and push the branch to it: `git push https://github.com/rpp5501/ai-side-panel.git public-release:main`.
 2. Register as a developer (a one-time fee) and turn on 2-step verification for that Google account.
 3. Run `npm ci`, `npm run build` and `npm run package`. This writes to `work/`:
    - `tabside-store-<version>.zip`, for the store. It leaves out the manifest `key`, which the store refuses in a first upload.
