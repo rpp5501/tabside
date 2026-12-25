@@ -22,6 +22,8 @@ Ten tasks on public websites, with right answers read from each site beforehand 
 
 The runs are in [official-2026-12-24.jsonl](../../bench/results/official-2026-12-24.jsonl).
 
+As multiples, on the same model: [against Claude in Chrome](../../store/images/speed-claude-in-chrome.png), 1.9 times as fast over all ten tasks and slower on `filter-pages`; [against the ChatGPT extension](../../store/images/speed-chatgpt-extension.png), 9.2 times as fast over the eight tasks where it did not wait for a person.
+
 How to read the times:
 
 - Each time is one run, so small differences mean little.

@@ -64,9 +64,14 @@ For each later version, raise `version` in `extension/manifest.json`, and publis
 | Slot | File |
 | --- | --- |
 | Icon, 128 x 128 | `extension/icons/128.png` |
-| Screenshots, 1280 x 800, in this order | `1-ask-about-a-page.png`, `2-pdf-page-numbers.png`, `3-compare-tabs.png`, `4-you-approve-actions.png`, `5-one-panel-your-ai.png` |
+| Screenshots, 1280 x 800, in this order (the store takes at most five) | `5-one-panel-your-ai.png`, `6-your-own-account.png`, `7-fill-in-a-form.png`, `3-compare-tabs.png`, `2-pdf-page-numbers.png` |
+| Spare screenshots | `1-ask-about-a-page.png`, `4-you-approve-actions.png`, `8-work-across-pages.png`, `9-ten-tasks.png`, `10-watch-a-page.png`, `11-explain-selected-text.png`, `12-scheduled-prompts.png` |
 | Small promo tile, 440 x 280 | `promo-small.png` |
 | Marquee, 1400 x 560 | `promo-marquee.png` |
+
+If Anthropic says Claude plans may not be used here, replace `6-your-own-account.png` with `9-ten-tasks.png`.
+
+`speed-claude-in-chrome.png` and `speed-chatgpt-extension.png` name other products, so keep them out of the store listing. They belong with the [test report](../validation/real-accounts-2026-12-24.md), which has the times behind them.
 
 Draw them again with `STORE_PICTURES=1 node e2e/run.mjs 93-store --trace off`.
 

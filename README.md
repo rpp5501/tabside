@@ -8,6 +8,10 @@ The extension talks to a small helper program on your computer, and the helper r
 
 Dashed parts are optional: two providers that work only with an API key, and read-only access for terminal agents.
 
+![A nine-step order form filled in by Claude, with the panel beside it](store/images/7-fill-in-a-form.png)
+
+More pictures are in [store/images](store/images). How it did on ten web tasks, next to other browser assistants, is in the [test report](docs/validation/real-accounts-2026-12-24.md).
+
 ## What works today
 
 - Questions about web pages, PDFs, selected text, images and a shared screen

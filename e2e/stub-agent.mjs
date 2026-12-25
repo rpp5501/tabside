@@ -188,6 +188,16 @@ async function prompt(sessionId, blocks) {
     text(sessionId, `calls-done; loop-guard hints on calls: ${hints.join(",") || "none"}`);
     return "end_turn";
   }
+  // #run:[[tool, {json}],...]|answer: several browser tools in one turn, then the answer (for the store pictures).
+  if ((m = /^#run:(\[.*?\])\|([\s\S]*)$/.exec(body))) {
+    for (const [i, [tool, args]] of JSON.parse(m[1]).entries()) {
+      update(sessionId, { sessionUpdate: "tool_call", toolCallId: `r${i}`, title: `mcp__aisp_browser__${tool}`, status: "in_progress" });
+      const out = await mcpCall(sessionId, tool, args);
+      update(sessionId, { sessionUpdate: "tool_call_update", toolCallId: `r${i}`, status: out.isError ? "failed" : "completed" });
+    }
+    text(sessionId, m[2]);
+    return "end_turn";
+  }
   // #act:<tool>:{json}: like #mcp, but asks permission first (with the call's arguments, as a real adapter does) and acts only if allowed.
   if ((m = /#(mcp|act):(\w+):(\{.*\})/.exec(body))) {
     m.splice(1, 1);
