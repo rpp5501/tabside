@@ -345,6 +345,7 @@ export async function listTabs(args = {}) {
  * Content script function for get_page_text, run in every frame.
  * Extracts the whole document: <article>/<main> first, then the rest of the body,
  * including collapsed content (hidden tabs, closed <details>), open shadow roots and same-origin iframes.
+ * Pictures give their alt text, SVG drawings their labels, and form fields their values (never those of secret fields).
  * Block elements become line breaks, table cells are joined with " | ", <pre> keeps its whitespace.
  * A frame whose parent can read it (same origin) returns { skip: true }: the parent already walked it.
  * Returns only the prefix needed for this page, plus the full length for frame offsets.
@@ -366,7 +367,7 @@ function extractPageTextInContent(maxChars, search) {
     }
   }
 
-  const SKIP = new Set(["SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE", "SVG", "CANVAS", "OBJECT", "EMBED", "INPUT", "SELECT"]);
+  const SKIP = new Set(["SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE", "CANVAS", "OBJECT", "EMBED"]);
   const BLOCK = /^(ADDRESS|ARTICLE|ASIDE|BLOCKQUOTE|BR|CAPTION|DD|DETAILS|DIALOG|DIV|DL|DT|FIELDSET|FIGCAPTION|FIGURE|FOOTER|FORM|H[1-6]|HEADER|HR|IFRAME|LI|MAIN|NAV|OL|P|PRE|SECTION|SUMMARY|TABLE|TR|UL)$/;
   const BREAK = "\u0001"; // structural line break, merged with surrounding spaces at the end; real newlines in <pre> stay
   const out = [];
@@ -397,6 +398,33 @@ function extractPageTextInContent(maxChars, search) {
     .trim().replace(/^\{\\(?:display|text)style\s*([\s\S]*)\}$/, "$1").trim(); // Wikipedia wraps its TeX in {\displaystyle ...}
   const renderedCopy = (n) => n.nodeType === Node.ELEMENT_NODE && (/^MathJax-Element-\d+-Frame$/.test(n.id) || n.classList?.contains("MathJax_Preview") ||
     (n.classList?.contains("katex-html") && n.getAttribute("aria-hidden") === "true")); // MathJax 2 output (its TeX is in a script) and KaTeX glyphs
+  // The rule of isSecretField in extractAccessibilityTreeInContent; keep them in step.
+  const secret = (el) => el.type === "password" || /password|one-time-code|cc-number|cc-csc|cc-exp/i.test(el.getAttribute("autocomplete") || "") ||
+    /passw|pwd|cvv|cvc|card.?num|cc.?num|security.?code|one.?time.?code|social.?security|(^|[^a-z])(csc|ssn|otp|pin)([^a-z]|$)/i.test(
+      [el.name, el.id, el.getAttribute("aria-label"), el.placeholder].filter(Boolean).join(" "));
+  // What the user filled in or chose: it is on the screen but not in the document's text.
+  const fieldText = (el, tag) => {
+    const type = tag === "INPUT" ? el.type : "";
+    if (/^(hidden|file|image)$/.test(type)) return "";
+    if (/^(submit|button|reset)$/.test(type)) return el.value;
+    if (type === "checkbox" || type === "radio") return el.checked ? "[x]" : "[ ]";
+    const value = tag === "SELECT" ? [...el.selectedOptions].map(o => o.textContent.trim()).filter(Boolean).join(", ") : el.value;
+    if (!value) return "";
+    return secret(el) || (getComputedStyle(el).webkitTextSecurity || "none") !== "none" ? "[value hidden]" : `[${tag === "SELECT" ? "selected" : "value"}: ${value}]`;
+  };
+  // Labels of a drawn chart or diagram. Icons are left out by size.
+  const drawingText = (svg) => {
+    const { width, height } = svg.getBoundingClientRect();
+    if (width < 64 || height < 40) return "";
+    const labels = [svg.getAttribute("aria-label"), ...[...svg.querySelectorAll("title, text, foreignObject")].map(n => n.textContent)];
+    return [...new Set(labels.map(t => (t || "").replace(/\s+/g, " ").trim()).filter(Boolean))].join("; ");
+  };
+  const imageText = (img) => {
+    const alt = (img.getAttribute("alt") || "").replace(/\s+/g, " ").trim(), { width } = img.getBoundingClientRect();
+    if (!alt || (width > 0 && width < 32) || /^(image|photo|picture|logo|icon|img)$/i.test(alt)) return "";
+    if (img.parentElement?.querySelector("math")) return ""; // Wikipedia's picture of a formula already read as TeX
+    return img.closest("a, figure")?.textContent.includes(alt) ? "" : alt; // its link or caption says the same
+  };
   const walk = (node, pre) => {
     if (node.nodeType === Node.TEXT_NODE) {
       out.push(pre ? node.data : node.data.replace(/\s+/g, " "));
@@ -406,6 +434,9 @@ function extractPageTextInContent(maxChars, search) {
     const tag = node.nodeName.toUpperCase();
     if (tag === "SCRIPT" && /^math\/tex/i.test(node.type)) { math(node.textContent.trim(), /mode\s*=\s*display/i.test(node.type)); return; }
     if (SKIP.has(tag) || (node === lead && out.length) || renderedCopy(node)) return;
+    if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA") { const field = fieldText(node, tag); if (field) out.push(` ${field} `); return; }
+    if (tag === "SVG") { const labels = drawingText(node); if (labels) out.push(`${BREAK}[Drawing: ${labels}]${BREAK}`); return; }
+    if (tag === "IMG") { const alt = imageText(node); if (alt) out.push(` [Image: ${alt}] `); return; }
     const formula = tag === "MATH" ? node : tag === "MJX-CONTAINER" ? node.querySelector("math") : null;
     if (formula) { math(texOf(formula), formula.getAttribute("display") === "block"); return; }
     const block = BLOCK.test(tag);
@@ -418,7 +449,7 @@ function extractPageTextInContent(maxChars, search) {
       if (stars) { out.push(` [${stars.trim().slice(0, 60)}] `); if (block) out.push(BREAK); return; }
     }
     if ((tag === "TD" || tag === "TH") && node.cellIndex > 0) out.push(" | ");
-    pre = pre || tag === "PRE" || tag === "TEXTAREA";
+    pre = pre || tag === "PRE";
     let children = node.shadowRoot ? node.shadowRoot.childNodes : node.childNodes;
     if (tag === "SLOT") {
       const assigned = node.assignedNodes({ flatten: true });
@@ -989,7 +1020,7 @@ function extractSelectionInContent() {
   const activeEl = document.activeElement;
   // Secret fields are never read; keep in step with isSecretField in extractAccessibilityTreeInContent and selection.js.
   const secret = el => el?.type === "password" || /password|one-time-code|cc-number|cc-csc|cc-exp/i.test(el?.getAttribute?.("autocomplete") || "") ||
-    /cvv|cvc|card.?num|cc.?num|security.?code|one.?time.?code|social.?security|(^|[^a-z])(csc|ssn|otp|pin)([^a-z]|$)/i.test(
+    /passw|pwd|cvv|cvc|card.?num|cc.?num|security.?code|one.?time.?code|social.?security|(^|[^a-z])(csc|ssn|otp|pin)([^a-z]|$)/i.test(
       [el?.name, el?.id, el?.getAttribute?.("aria-label"), el?.placeholder].filter(Boolean).join(" "));
   if (secret(activeEl)) return "";
   if (
@@ -1211,7 +1242,7 @@ function extractAccessibilityTreeInContent(maxElements = 500, filter = null) {
   // Keep in step with extractSelectionInContent, screenshotPrepInContent and selection.js (each runs in the page, so none can share code).
   function isSecretField(el) {
     return el.type === "password" || /password|one-time-code|cc-number|cc-csc|cc-exp/i.test(el.getAttribute("autocomplete") || "") ||
-      /cvv|cvc|card.?num|cc.?num|security.?code|one.?time.?code|social.?security|(^|[^a-z])(csc|ssn|otp|pin)([^a-z]|$)/i.test(
+      /passw|pwd|cvv|cvc|card.?num|cc.?num|security.?code|one.?time.?code|social.?security|(^|[^a-z])(csc|ssn|otp|pin)([^a-z]|$)/i.test(
         [el.name, el.id, el.getAttribute("aria-label"), el.placeholder].filter(Boolean).join(" "));
   }
 
@@ -1708,7 +1739,7 @@ function screenshotPrepInContent() {
   hide?.(true);
   // The rule of isSecretField in extractAccessibilityTreeInContent; keep them in step.
   const secret = (el) => el.type === "password" || /password|one-time-code|cc-number|cc-csc|cc-exp/i.test(el.getAttribute("autocomplete") || "") ||
-    /cvv|cvc|card.?num|cc.?num|security.?code|one.?time.?code|social.?security|(^|[^a-z])(csc|ssn|otp|pin)([^a-z]|$)/i.test(
+    /passw|pwd|cvv|cvc|card.?num|cc.?num|security.?code|one.?time.?code|social.?security|(^|[^a-z])(csc|ssn|otp|pin)([^a-z]|$)/i.test(
       [el.name, el.id, el.getAttribute("aria-label"), el.placeholder].filter(Boolean).join(" "));
   const rects = [];
   for (const el of document.querySelectorAll("input, select, textarea")) {

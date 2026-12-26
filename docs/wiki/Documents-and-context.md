@@ -14,6 +14,8 @@ This page covers how PDFs and page text become part of a prompt. The reading too
 | Larger PDF on the web | The helper downloads it without cookies, up to 300 MB ([browser-mcp.ts:123-132](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/browser-mcp.ts#L123-L132)) |
 | Attached PDF | Up to 100 MB ([helper.ts:980-993](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/helper.ts#L980-L993)) |
 
+Page text also carries what the user sees but the document's text lacks (`extractPageTextInContent` in `extension/tools.js`): `[Image: ...]` for a picture's description, `[Drawing: ...]` for the labels of an SVG chart, and `[value: ...]`, `[selected: ...]` or `[x]` for form fields. A secret field (password, card, code or PIN, or one the page masks) gives only `[value hidden]`. Icons are left out, and so are descriptions that repeat their link or caption. Pixels, canvases and link addresses are not in the text.
+
 A web PDF is downloaded again only when its server reports a different validator ([tools.js:1624-1627](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/extension/tools.js#L1624-L1627)). A local PDF is converted again when its time or size changes ([browser-mcp.ts:306-310](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/browser-mcp.ts#L306-L310)).
 
 ## Conversion

@@ -105,6 +105,13 @@ test("open shadow DOM: light, open shadow root, custom element + slot", async ({
   await facts(ext, panel, "shadow", t, ["SHADOW-LIGHT-FACT-1", "SHADOW-OPEN-FACT-2", "SHADOW-SLOTTED-FACT-3", "SHADOW-CE-FACT-4"], [], tabId);
 });
 
+test("picture descriptions, chart labels and filled-in fields are inline, secret fields never are", async ({ ext, s }) => {
+  const { panel, tabId } = await setup(ext, `${s.a}/visible.html`);
+  const t = await ask(ext, panel, "visible", "What does this page show?");
+  await facts(ext, panel, "visible", t, ["[Image: Cover of ALT-FACT-61 by A. Writer]", "[Drawing: Revenue; SVG-FACT-62 41M; NODE-FACT-63]", "[selected: SELECT-FACT-64]",
+    "[value: INPUT-FACT-65]", "NOTE-FACT-66\nsecond line", "[x]", "[ ]", "[value hidden]"], ["SECRET-", "ICON-NOISE", "[Image: SAME-TEXT]", "Basic-OPTION", "old note"], tabId);
+});
+
 test("content hidden behind tabs and accordions", async ({ ext, s }) => {
   const { panel, tabId } = await setup(ext, `${s.a}/hidden.html`);
   const t = await ask(ext, panel, "hidden", "What does every tab and FAQ say?");
