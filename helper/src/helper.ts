@@ -307,11 +307,14 @@ const safeSlice = (text: string, n: number) => {
   }
   return text.slice(0, n);
 };
+// Without it Gemini searches for the same words again, several seconds each time. Models without tools get it too: it names none.
+const PASSAGES_END = "\n[These passages are the parts of the rest that match the question. If they cover it, answer now without looking further.]";
 /** What replaces the end of a text that does not fit in `cap`: the passages after `head`, its beginning, that the question is about. */
 const passagesFor = (text: string, question: string, cap: number, place: (from: number, to: number) => string, head = cap - Math.floor(cap / 4)) => {
   if (text.length <= cap) return "";
   const limit = Math.floor(cap / 4);
-  return relevantPassages(text, question, head, limit * 0.9).map(p => `\n[${place(p.from, p.to)}, found for this question:]\n${text.slice(p.from, p.to)}`).join("").slice(0, limit);
+  const found = relevantPassages(text, question, head, limit * 0.9).map(p => `\n[${place(p.from, p.to)}, found for this question:]\n${text.slice(p.from, p.to)}`).join("").slice(0, limit - PASSAGES_END.length);
+  return found && found + PASSAGES_END;
 };
 const formatTab = (tabId: number, page: PageText, text: string) => {
   const isPartial = text.length < page.text.length || Boolean(page.truncated);
