@@ -309,15 +309,26 @@ async function actInContent(spec) {
   if (!spec.perform) return { ok: true, info };
 
   if (spec.tool === "scroll") {
+    let loads = 0, mayHaveMore = false;
     if (el) el.scrollIntoView({ block: "center", inline: "nearest" });
     else {
       const page = Math.max(200, Math.round(innerHeight * 0.8)), root = document.scrollingElement || document.documentElement;
       if (spec.direction === "top") scrollTo(0, 0);
-      else if (spec.direction === "bottom") scrollTo(0, root.scrollHeight);
+      else if (spec.direction === "bottom") {
+        // An endless list adds to itself at the end: go on until it stops, or each batch costs the AI another step.
+        for (const end = Date.now() + 20_000; ;) {
+          const height = root.scrollHeight;
+          scrollTo(0, height);
+          for (const quiet = Date.now() + 1500; root.scrollHeight <= height && Date.now() < quiet && !globalThis.__aispTaken;) await new Promise((r) => setTimeout(r, 50));
+          if (root.scrollHeight <= height || globalThis.__aispTaken) break;
+          loads++;
+          if (Date.now() >= end) { mayHaveMore = true; break; }
+        }
+      }
       else scrollBy(0, spec.direction === "up" ? -page : page);
     }
     const root = document.scrollingElement || document.documentElement;
-    return { ok: true, info, scrollY: Math.round(scrollY), atBottom: scrollY + innerHeight >= root.scrollHeight - 2 };
+    return { ok: true, info, scrollY: Math.round(scrollY), atBottom: scrollY + innerHeight >= root.scrollHeight - 2, ...(loads ? { loads } : {}), ...(mayHaveMore ? { mayHaveMore } : {}) };
   }
 
   // Validate SELECT option before marking dispatched so an invalid option stays a safe pre-dispatch refusal.
@@ -606,7 +617,7 @@ export async function actionTool(tool, args = {}) {
   if (tool === "scroll") {
     if (args.ref !== undefined) await clearMarks([tab.id]);
     const out = { done: describeAction({ tool, ...info, direction: args.direction }) };
-    if (res.scrollY !== undefined) Object.assign(out, { scrollY: res.scrollY, atBottom: res.atBottom });
+    if (res.scrollY !== undefined) Object.assign(out, { scrollY: res.scrollY, atBottom: res.atBottom, loads: res.loads, mayHaveMore: res.mayHaveMore });
     out.acted = { role: info.role, name: info.name, url: info.url }; // the panel saves steps as a routine by these (routines.js)
     return out;
   }

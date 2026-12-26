@@ -22,14 +22,14 @@ The mode decides which tools the model is offered, and calls to other tools are 
 | Tool | Does |
 | --- | --- |
 | `list_tabs` | Lists the tabs shared with this chat ([browser-mcp.ts:599-602](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/browser-mcp.ts#L599-L602)) |
-| `get_page_text` | Text of all frames, including collapsed parts ([tools.js:564-635](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/extension/tools.js#L564-L635)) |
+| `get_page_text` | Text of all frames, including collapsed parts ([tools.js:564-635](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/extension/tools.js#L564-L635)). Star ratings drawn by CSS are included as their label or class, such as `[star-rating Three]` |
 | `find_in_page` | Exact text in one shared web page: up to 25 matches, with a note on what was not searched ([tools.js:702-1006](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/extension/tools.js#L702-L1006)) |
 | `get_selection` | Selected text |
 | `get_accessibility_tree` | Up to 500 visible elements with a reference number each, filtered by role or name on request. Items in closed menus are left out ([tools.js:1070-1081](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/extension/tools.js#L1070-L1081)). Says when there are more ([tools.js:1363-1383](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/extension/tools.js#L1363-L1383)) |
 | `screenshot` | The visible part of the tab in front. Discarded if another tab or page is showing by then ([tools.js:1740-1750](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/extension/tools.js#L1740-L1750)) ([tools.js:1752-1765](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/extension/tools.js#L1752-L1765)) |
 | `search_history` | Browser history ([tools.js:1478-1514](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/extension/tools.js#L1478-L1514)) |
 | `highlight_elements` | Draws boxes; never clicks ([tools.js:1385-1391](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/extension/tools.js#L1385-L1391)) |
-| `navigate`, `click`, `type`, `scroll` | Actions ([act.js:551-626](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/extension/act.js#L551-L626)) |
+| `navigate`, `click`, `type`, `scroll` | Actions ([act.js:551-626](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/extension/act.js#L551-L626)). `scroll` to the bottom goes on until an endless list stops growing, for at most 20 seconds |
 
 Tools that read a tab work only on tabs shared with the chat, or opened by the AI ([browser-mcp.ts:585-627](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/browser-mcp.ts#L585-L627)). `search_history` is not tied to a tab, so that rule does not limit it.
 

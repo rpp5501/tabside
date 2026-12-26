@@ -158,7 +158,7 @@ export const BROWSER_TOOLS: ToolSpec[] = [
     inputSchema: { type: "object", properties: { ref: { type: "string" }, tabId, expect: expectSchema }, required: ["ref"] } },
   { name: "type", phase: 2, mutating: true, description: "Set the text of a text box (or pick an option of a select) by ref. Replaces what is there. Never works on password, card or code fields. With submit: true it then submits the form (this cannot be undone). Returns an effect field with valueMatches, submitted, and urlChanged (never echoing the typed value), or navigating/uncertain status.",
     inputSchema: { type: "object", properties: { ref: { type: "string" }, text: { type: "string" }, submit: { type: "boolean" }, tabId, expect: expectSchema }, required: ["ref", "text"] } },
-  { name: "scroll", phase: 2, mutating: false, description: "Scroll a tab: direction up, down, top or bottom, or bring the element with this ref into view.",
+  { name: "scroll", phase: 2, mutating: false, description: "Scroll a tab: direction up, down, top or bottom, or bring the element with this ref into view. bottom loads an endless list to its end in one call (loads: how often more came; mayHaveMore: it stopped after 20 seconds, so call it again).",
     inputSchema: { type: "object", properties: { direction: { type: "string", enum: ["up", "down", "top", "bottom"] }, ref: { type: "string" }, tabId } } },
   // Offered only to models that take images (the helper's MCP server returns it as an image block).
   { name: "screenshot", phase: 1, mutating: false, description: "Image of the visible part of a tab, as the user sees it. Use it for what the page text leaves out: charts, diagrams, canvas drawings, equations shown as images. Only the tab showing in its window can be captured.",

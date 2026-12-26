@@ -410,6 +410,13 @@ function extractPageTextInContent(maxChars, search) {
     if (formula) { math(texOf(formula), formula.getAttribute("display") === "block"); return; }
     const block = BLOCK.test(tag);
     if (block) out.push(BREAK);
+    // Stars drawn by CSS have no text; the value is only in the label or in the class ("star-rating Three", "stars-4-5").
+    const label = node.getAttribute?.("aria-label") || node.getAttribute?.("title") || "";
+    const cls = node.getAttribute?.("class") || "";
+    if (tag !== "BUTTON" && /star(?!t)|rating/i.test(`${label} ${cls}`) && !/[\p{L}\p{N}]{3}|\d/u.test(node.textContent.replace(/star\w*/gi, ""))) {
+      const stars = /\d/.test(label) ? label : /(^|\s)(one|two|three|four|five|[0-5])(\s|$)|(stars?|rating)[-_]?[0-5]([-_.]\d)?(\s|$)/i.test(cls) ? cls : "";
+      if (stars) { out.push(` [${stars.trim().slice(0, 60)}] `); if (block) out.push(BREAK); return; }
+    }
     if ((tag === "TD" || tag === "TH") && node.cellIndex > 0) out.push(" | ");
     pre = pre || tag === "PRE" || tag === "TEXTAREA";
     let children = node.shadowRoot ? node.shadowRoot.childNodes : node.childNodes;
