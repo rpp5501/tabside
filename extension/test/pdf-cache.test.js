@@ -228,4 +228,13 @@ test("a site that stops answering doesn't hold up a PDF that is already here, an
   await hang; hang = waiting(); t.mock.timers.tick(3_000);
   await hang; t.mock.timers.tick(20_000);
   assert.equal((await unknown).tooLarge, true);
+
+  // Seen with arxiv.org: the download began, then nothing came for four minutes.
+  let pulls = 0;
+  globalThis.fetch = async (_url, { method, signal }) => method === "HEAD" ? new Response(null, { headers: { "content-type": "application/pdf" } })
+    : new Response(new ReadableStream({ start(c) { signal.addEventListener("abort", () => c.error(signal.reason)); }, pull(c) { if (pulls++ < 2) c.enqueue(new Uint8Array(9)); else asked(); } }, { highWaterMark: 0 }), { headers: { "content-type": "application/pdf", etag: "w" } });
+  hang = waiting();
+  const stalled = fetchDocument({ tabId: 5 });
+  await hang; t.mock.timers.tick(10_000);
+  assert.equal((await stalled).tooLarge, true);
 });
