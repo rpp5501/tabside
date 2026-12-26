@@ -42,18 +42,20 @@ async function film(ext: Ext, panel: Panel, first: Page, dir: string) {
   const shoot = async (name: string, width: number, target: () => Promise<Page>) => {
     const frames: { file: string; at: number }[] = [], sessions = new Map<Page, Promise<CDPSession>>();
     let last: string | undefined;
+    // A picture asked for while the tab changes process may never come: give up on it, and start again with a new connection.
+    const soon = <T>(work: Promise<T>) => Promise.race([work, sleep(3000).then(() => { throw new Error("no answer"); })]);
     for (; !done; await sleep(20)) try {
-      const page = await target();
-      if (!sessions.has(page)) { await page.setViewportSize({ width, height: HEIGHT }); sessions.set(page, page.context().newCDPSession(page)); }
-      const cdp = await sessions.get(page)!;
-      const { cssVisualViewport: v } = await cdp.send("Page.getLayoutMetrics"); // the clip counts from the top of the document
-      const { data } = await cdp.send("Page.captureScreenshot", { format: "jpeg", quality: 92, clip: { x: v.pageX, y: v.pageY, width, height: HEIGHT, scale: SCALE } });
+      const page = await soon(target());
+      if (!sessions.has(page)) { await soon(page.setViewportSize({ width, height: HEIGHT })); sessions.set(page, page.context().newCDPSession(page)); }
+      const cdp = await soon(sessions.get(page)!);
+      const { cssVisualViewport: v } = await soon(cdp.send("Page.getLayoutMetrics")); // the clip counts from the top of the document
+      const { data } = await soon(cdp.send("Page.captureScreenshot", { format: "jpeg", quality: 92, clip: { x: v.pageX, y: v.pageY, width, height: HEIGHT, scale: SCALE } }));
       if (data === last) continue;
       last = data;
       const file = `${name}-${String(frames.length).padStart(6, "0")}.jpg`;
       writeFileSync(join(dir, file), Buffer.from(data, "base64"));
       frames.push({ file, at: Date.now() });
-    } catch { await sleep(50); } // the page is moving to another address
+    } catch { sessions.clear(); await sleep(50); } // the page is moving to another address
     return frames;
   };
   const front = async () => {
