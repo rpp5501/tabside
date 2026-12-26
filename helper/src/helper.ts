@@ -290,8 +290,6 @@ function buildComparisonInstruction(webKeys: string[], pdfCount: number, multiPd
   if (cite || pdfCount > 0) parts.push(`For partial/unchanged ${webKeys.length ? "tabs" : "sources"}, cite only text already shown.`);
   return `${parts.join(" ")}\n\n`;
 }
-// Gemini otherwise searches a long page again for the words of the question, two to four seconds each time.
-const GEMINI_PASSAGES_NOTE = "\n\n(The parts of the long text that match this question are already included above. Answer from them now; use a tool only if a fact you need is missing.)";
 // Right under the question, because the same words in the guide did not help: on Low, Gemini rechecks and pads a simple lookup, which doubles its time.
 const GEMINI_LOOKUP_NOTE = "\n\n(If this only asks for facts shown above, or a simple sum from them: give just those, briefly, without rechecking. Otherwise ignore this note and answer in full.)";
 // The note alone shortened explanations too (1,200 characters instead of 4,700), so it goes only with a question that looks like a lookup.
@@ -1406,9 +1404,7 @@ export class Helper {
         notes.map(n => n + "\n\n").join("") + (msg.uiHelp === true ? UI_HELP_NOTE : "");
       // Large context goes first and the question last, so the provider can cache the prefix.
       const large = pageBlocks.length > 0 || pdfBlocks.length > 0;
-      const guidedGemini = session.adapter.provider === "gemini" && session.guide !== "off";
-      const foundPassages = [...pageBlocks, ...pdfBlocks].some(b => /, found for this question:\]\n/.test(b.type === "text" ? b.text : b.type === "resource" && "text" in b.resource ? b.resource.text : ""));
-      const ask = msg.text + (guidedGemini && foundPassages ? GEMINI_PASSAGES_NOTE : "") + (guidedGemini && !style && (documents.length || tabDocuments.length) && isLookup(question) ? GEMINI_LOOKUP_NOTE : "");
+      const ask = msg.text + (session.adapter.provider === "gemini" && session.guide !== "off" && !style && (documents.length || tabDocuments.length) && isLookup(question) ? GEMINI_LOOKUP_NOTE : "");
       prompt = large ? [...guide, { type: "text", text: citationInstruction + context }, ...pageBlocks, ...pdfBlocks, ...otherBlocks, { type: "text", text: ask }]
         : [...guide, { type: "text", text: citationInstruction + context + ask }, ...otherBlocks];
       // shortcut: the budget counts characters, so text in other scripts (2 or 3 bytes each) can still pass Gemini's limit and lose
