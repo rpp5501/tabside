@@ -2,6 +2,7 @@
 // browser and the helper stays warm, so a round takes seconds and several rounds are cheap.
 //   npm run build
 //   node bench/official/read-only.mjs gemini 5 [task,task]
+// ASK='another question' is asked about the same pages instead, and not scored.
 // CONFIG='{"contextChars":{"gemini":40000}}' is merged into the helper's config; THINKING=high picks another reasoning level.
 import { spawn, spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -14,6 +15,7 @@ import { TASKS, score } from "./tasks.mjs";
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
 const [provider = "gemini", rounds = "3", only] = process.argv.slice(2);
 const tasks = TASKS.filter((t) => t.kind === "read" && (!only || only.split(",").includes(t.id)));
+if (process.env.ASK) for (const t of tasks) t.prompt = process.env.ASK;
 const PAGE_NOTE = "Attached: a screenshot of what the user currently sees on the page, including video frames, images and drawings that the page text does not contain."; // panel.js
 const dir = mkdtempSync(join(tmpdir(), "aisp-read-")), app = join(dir, "ai-side-panel"), real = join(process.env.LOCALAPPDATA ?? "", "ai-side-panel");
 mkdirSync(app, { recursive: true });

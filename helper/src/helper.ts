@@ -290,6 +290,8 @@ function buildComparisonInstruction(webKeys: string[], pdfCount: number, multiPd
   if (cite || pdfCount > 0) parts.push(`For partial/unchanged ${webKeys.length ? "tabs" : "sources"}, cite only text already shown.`);
   return `${parts.join(" ")}\n\n`;
 }
+// Right under the question, because the same words in the guide did not help: on Low, Gemini rechecks and pads a simple lookup, which doubles its time.
+const GEMINI_LOOKUP_NOTE = "\n\n(If this only asks for facts shown above, or a simple sum from them: give just those, briefly, without rechecking. Otherwise ignore this note and answer in full.)";
 // more: what the agent can do about text that was left out ("get_page_text has the rest", or nothing without tools).
 type PageText = { more: string; text: string; passages?: string; title?: string | null; url?: string | null; truncated?: boolean; totalChars?: number };
 const safeSlice = (text: string, n: number) => {
@@ -1383,8 +1385,9 @@ export class Helper {
         notes.map(n => n + "\n\n").join("") + (msg.uiHelp === true ? UI_HELP_NOTE : "");
       // Large context goes first and the question last, so the provider can cache the prefix.
       const large = pageBlocks.length > 0 || pdfBlocks.length > 0;
-      prompt = large ? [...guide, { type: "text", text: citationInstruction + context }, ...pageBlocks, ...pdfBlocks, ...otherBlocks, { type: "text", text: msg.text }]
-        : [...guide, { type: "text", text: citationInstruction + context + msg.text }, ...otherBlocks];
+      const ask = msg.text + (session.adapter.provider === "gemini" && session.guide !== "off" && !style && (documents.length || tabDocuments.length) ? GEMINI_LOOKUP_NOTE : "");
+      prompt = large ? [...guide, { type: "text", text: citationInstruction + context }, ...pageBlocks, ...pdfBlocks, ...otherBlocks, { type: "text", text: ask }]
+        : [...guide, { type: "text", text: citationInstruction + context + ask }, ...otherBlocks];
       // shortcut: the budget counts characters, so text in other scripts (2 or 3 bytes each) can still pass Gemini's limit and lose
       // its end; the question goes first too, so it is never what is lost. Count bytes in the budget if that end is missed.
       if (session.adapter.provider === "gemini" && prompt.reduce((n, b) => n + Buffer.byteLength(b.type === "text" ? b.text : b.type === "resource" && "text" in b.resource ? b.resource.text : ""), 0) > GEMINI_MESSAGE_BYTES)

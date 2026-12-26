@@ -1135,7 +1135,9 @@ test("Gemini's page stops before its message limit, and the question comes first
   assert.ok(!latin[0].text?.startsWith("The user's question"));
   const wide = await ask(h, (await h.session("gemini")).sessionId, 42, pageOf("語".repeat(400_000)));
   assert.ok(wide[0].text?.startsWith("The user's question"));
-  assert.ok(wide[0].text?.includes(wide.at(-1)!.text!));
+  const [question, note] = wide.at(-1)!.text!.split("\n\n(");
+  assert.ok(wide[0].text?.includes(question));
+  assert.match(note, /^If this only asks for facts shown above/); // Gemini alone gets it, and only with a page or document
 });
 
 test("stopping turn 1 keeps PDF, citation, style and web page for retry; after success turn 2 sends short notes; different chat resends", { timeout: 30_000 }, async t => {
