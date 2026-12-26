@@ -121,7 +121,7 @@ test("a page's description, product data and CSS text are read; its pictures and
   await facts(ext, panel, "pictures", t, ["description: DESCRIPTION-FACT-80", "Product.sku: SKU-FACT-81", "Product.offers.availability: InStock", "CSS-FACT-82 59.90", "[Image 1: Side view]", "[Image: Badge]"],
     ["SECRET-", "HIDDEN-TIP", "Product.offers.price"], tabId);
   const numbers = [...t.pages[0].matchAll(/\[Image (\d+)/g)].map(m => Number(m[1]));
-  expect(numbers).toEqual([1, 2, 3, 4, 5, 6, 7]);
+  expect(numbers).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]); // the grey stand-in gets none
 
   // once.png can't be downloaded again; late.png is far down the page, not loaded yet, and needs the site's cookie.
   const colour = async (images: number[]) => {
@@ -141,6 +141,9 @@ test("a page's description, product data and CSS text are read; its pictures and
   expect(rest.rgb, rest.text).toEqual(["003"]);
   expect(rest.text).toContain("Image 5: this drawing can't be read from the page; take a screenshot");
   expect(rest.text).toContain("Image 7: it could not be opened: its address is on the user's own network"); // another origin, on 127.0.0.1
+  const waiting = await colour([8, 9]); // a 1 x 1 pixel holds the place of a picture that loads late; the second one says which
+  expect(waiting.rgb, waiting.text).toEqual(["300"]);
+  expect(waiting.text).toContain("Image 8: it hasn't loaded yet");
   expect((await panel.askTimed(`look #mcp:get_page_images:{"tabId":${tabId},"images":[99]}`)).text).toContain("mcp-error: Picture 99: no picture with this number");
 
   const html = (await panel.askTimed(`look #mcp:get_page_html:{"tabId":${tabId}}`)).text;

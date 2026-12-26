@@ -431,7 +431,9 @@ function extractPageTextInContent(maxChars, search) {
   };
   const pictureText = (el, alt) => {
     const { width, height } = el.getBoundingClientRect();
-    const number = pictures && width >= 100 && height >= 80 ? ` ${numberOf(el)}` : "";
+    // A grey stand-in lies behind the real picture on some news sites; it is worth no number.
+    const standIn = /placeholder[^/]*$/i.test(el.currentSrc || "") && !el.dataset.src && !el.dataset.srcset;
+    const number = pictures && !standIn && width >= 100 && height >= 80 ? ` ${numberOf(el)}` : "";
     return number || alt ? ` [Image${number}${alt ? `: ${alt}` : ""}] ` : "";
   };
   const imageAlt = (img) => {
@@ -2150,7 +2152,9 @@ function pictureSourcesInContent(numbers) {
       return { number, error: "the page protects this drawing; take a screenshot while it is in view" };
     }
     // A site that loads pictures late keeps a tiny stand-in in src until the picture scrolls into view.
-    const late = el.naturalWidth > 2 ? "" : el.dataset.src || el.dataset.original || "";
+    const waiting = el.nodeName === "IMG" && el.complete && (el.naturalWidth <= 2 || /placeholder[^/]*$/i.test(el.currentSrc));
+    const late = el.naturalWidth > 2 && !waiting ? "" : el.dataset.src || el.dataset.original || el.dataset.srcset?.trim().split(/[\s,]/)[0] || "";
+    if (waiting && !late && (el.naturalWidth || !el.currentSrc)) return { number, error: "it hasn't loaded yet: it loads once the page is scrolled to it. Then ask for it again" };
     const raw = el.nodeName === "IMG" ? late || el.currentSrc || el.src : /url\("?(.*?)"?\)/.exec(el.style.backgroundImage)?.[1];
     if (!raw) return { number, error: "it has no address" };
     return { number, alt: (el.getAttribute("alt") || el.getAttribute("aria-label") || "").replace(/\s+/g, " ").trim().slice(0, 200), src: new URL(raw, el.baseURI).href };
