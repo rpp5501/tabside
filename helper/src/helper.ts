@@ -169,6 +169,7 @@ export const READ_ONLY_AISP_TOOLS = [
   "screenshot",
   "get_page_images",
   "get_page_html",
+  "inspect_page",
   "highlight_elements", // draws on the page only; never clicks or types
 ] as const;
 

@@ -41,6 +41,9 @@ export async function startSites30(): Promise<Sites30> {
     if (path === "/once.png") return once++ ? res.writeHead(410).end() : send(BLUE_PNG, "image/png", { "Cache-Control": "no-store" });
     if (path === "/late.png") return /sid=ok/.test(req.headers.cookie ?? "") ? send(BLUE_PNG, "image/png") : res.writeHead(403).end();
     if (path === "/links.html") return send(links());
+    if (path === "/order.js") return send(`place.onclick=()=>{if(zip.startsWith("995"))return/* ORDER-FACT-91 */;send({csrfToken:"SECRET-CODE"})}`, "text/javascript");
+    if (path === "/api/members") return res.writeHead(503).end();
+    if (path === "/api/usage") return send('{"used":"USAGE-FACT-92","api_key":"SECRET-ANSWER"}', "application/json", { "Cache-Control": "max-age=600" });
     if (path === "/sjis.html") return send(SJIS_BODY, "text/html; charset=Shift_JIS");
     if (path === "/latin1.html") return send(LATIN1_BODY, "text/html; charset=windows-1252");
     const csp = ({ "/csp-strict.html": "default-src 'none'; script-src 'none'; style-src 'none'", "/csp-sandbox.html": "sandbox; default-src 'none'", "/csp-trusted.html": "require-trusted-types-for 'script'; script-src 'none'" } as Record<string, string>)[path];

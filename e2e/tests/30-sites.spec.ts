@@ -157,6 +157,25 @@ test("a page's description, product data and CSS text are read; its pictures and
   expect(link).toContain("/buy?item=7"); expect(link).not.toContain("/help"); expect(link).not.toContain("SECRET-");
 });
 
+test("inspect_page gives failed requests, script code and page data, without secrets and without asking the site again", async ({ ext, s }) => {
+  await ext.context.unrouteAll(); // a routed browser keeps no answers
+  const { page, panel, tabId } = await setup(ext, `${s.a}/inspect.html`);
+  await expect.poll(() => page.evaluate(() => performance.getEntriesByType("resource").filter(e => e.name.includes("/api/")).length)).toBe(3);
+  const inspect = async (args: object) => (await panel.askTimed(`look #mcp:inspect_page:${JSON.stringify({ tabId, ...args })}`)).text;
+  const all = await inspect({});
+  for (const f of [`FAILED 503 ${s.a}/api/members`, `200 ${s.a}/api/usage`, `result unknown ${s.b}/api/usage`, `${s.a}/order.js (`, `${s.b}/order.js?other (can't be read)`]) expect.soft(all, f).toContain(f); // the other origin is on 127.0.0.1
+  const found = await inspect({ find: "place|wide-fact|typed|secret" });
+  for (const f of ["ORDER-FACT-91", 'startsWith("995")', "shop.variants.0.price: WIDE-FACT-90"]) expect.soft(found, f).toContain(f);
+  expect(await inspect({ find: "zebra" })).toContain("None of these words");
+  const before = s.hits.length, answer = await inspect({ open: "/api/usage" });
+  expect(answer).toContain("can't be read"); // the latest one is on another site
+  const own = await inspect({ open: `${s.a}/api/usage` });
+  expect(own).toContain("USAGE-FACT-92");
+  expect(s.hits.slice(before).filter(h => h.includes("/api/"))).toEqual([]);
+  for (const text of [all, found, own]) expect(text).not.toContain("SECRET-");
+  expect(await page.title()).toBe("Order form"); // no getter of the page ran
+});
+
 test("content hidden behind tabs and accordions", async ({ ext, s }) => {
   const { panel, tabId } = await setup(ext, `${s.a}/hidden.html`);
   const t = await ask(ext, panel, "hidden", "What does every tab and FAQ say?");

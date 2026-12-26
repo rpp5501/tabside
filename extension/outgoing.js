@@ -55,6 +55,7 @@ const READS = [
   ["screenshot", "a screenshot"],
   ["get_page_images", "pictures on the page"],
   ["get_page_html", "the page's HTML"],
+  ["inspect_page", "the page's scripts and requests"],
   ["fetch_document", "a document"],
   ["list_tabs", "the tab list"],
   ["search_history", "history results"],

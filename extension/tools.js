@@ -293,13 +293,14 @@ export async function tabShowsVisualMedia(tab) {
 /**
  * Injects and executes a function in the context of the given tab.
  */
-export async function executeScriptOnTab(tab, func, args = [], { allFrames = false } = {}) {
+export async function executeScriptOnTab(tab, func, args = [], { allFrames = false, world = "ISOLATED" } = {}) {
   assertScriptableTab(tab);
   try {
     const results = await chrome.scripting.executeScript({
       target: { tabId: tab.id, allFrames },
       func,
       args,
+      ...(world === "MAIN" && { world }),
     });
     if (!results || results.length === 0) {
       throw new Error("Script execution returned no results.");
@@ -2348,6 +2349,124 @@ export async function getPageHtml(args = {}) {
 }
 
 /**
+ * Runs in the page for inspect_page: its scripts, the requests it made, and the secret values it holds, which are only used to
+ * take them out of what the tool returns. With `open`, the answer to one request, only from Chrome's own store: nothing is sent.
+ */
+async function pageInsidesInContent(open) {
+  const all = performance.getEntriesByType("resource"), data = (e) => /xmlhttprequest|fetch|beacon/.test(e.initiatorType);
+  const secrets = [...document.querySelectorAll("input")].filter((i) => i.type === "password" || (i.type === "hidden" && /^(?=.*\d)\S{16,}$/.test(i.value)) || (getComputedStyle(i).webkitTextSecurity || "none") !== "none" ||
+    /passw|pwd|cvv|cvc|csc|otp|ssn|one-time-code|cc-|card.?num|security.?code/i.test(`${i.autocomplete} ${i.name} ${i.id}`)).map((i) => i.value).filter((v) => v.length > 3);
+  for (const m of document.querySelectorAll("meta")) if (/csrf|xsrf|token|nonce/i.test(m.name) && m.content.length > 3) secrets.push(m.content);
+  if (open) {
+    const entry = all.findLast((e) => data(e) && e.name.includes(open));
+    if (!entry) return { error: `no data request on this page has "${open}" in its address` };
+    if (new URL(entry.name).origin !== location.origin) return { error: "that answer came from another site, so it can't be read" };
+    try {
+      const response = await fetch(entry.name, { cache: "only-if-cached", mode: "same-origin" });
+      if (response.ok) return { secrets, answer: await response.text() };
+    } catch {}
+    return { error: "Chrome no longer has that answer" };
+  }
+  const code = [...document.scripts].filter((s) => !s.type || /javascript|module/.test(s.type));
+  return {
+    secrets, full: all.length >= 250,
+    inline: code.filter((s) => !s.src).map((s) => s.text).filter((t) => t.trim()),
+    files: [...new Set([...code.map((s) => s.src), ...all.filter((e) => e.initiatorType === "script" || /\.m?js(\?|$)/.test(e.name)).filter((e) => !data(e)).map((e) => e.name)])].filter((u) => /^https?:/.test(u)),
+    requests: all.filter((e) => e.responseStatus >= 400 || data(e)).map((e) => ({ url: e.name, status: e.responseStatus, ms: Math.round(e.duration) })),
+  };
+}
+
+/** Runs in the page's own world for inspect_page: values with one of the words, in JSON blocks and in what the page's scripts keep on window. Never runs a getter. */
+function findPageDataInPage(words, secretName) {
+  const secret = new RegExp(secretName, "i"), found = [], seen = new WeakSet();
+  let budget = 400_000; // values looked at, about 0.2 s
+  const walk = (value, path, name, depth) => {
+    if (budget-- < 0 || depth > 14 || found.length >= 40 || value == null || typeof value === "function" || secret.test(name)) return;
+    if (typeof value === "object") {
+      if (seen.has(value) || value instanceof Node || value === window) return;
+      seen.add(value);
+      let keys; try { keys = Object.keys(value).slice(0, 3000); } catch { return; }
+      for (const key of keys) try { walk(Object.getOwnPropertyDescriptor(value, key)?.value, `${path}.${key}`, key, depth + 1); } catch {}
+      return;
+    }
+    const text = String(value);
+    if (text.length < 5000 && words.some((w) => `${name} ${text}`.toLowerCase().includes(w))) found.push(`${path}: ${text.slice(0, 300)}`);
+  };
+  for (const s of document.querySelectorAll('script[type*="json" i]')) try { walk(JSON.parse(s.text), s.id || "JSON", "", 0); } catch {}
+  // A fresh window tells the browser's own names from the page's.
+  const frame = document.createElement("iframe");
+  frame.style.display = "none";
+  document.documentElement.append(frame);
+  const own = new Set(Object.getOwnPropertyNames(frame.contentWindow ?? window));
+  frame.remove();
+  for (const key of Object.getOwnPropertyNames(window)) if (!own.has(key) && !/^\d+$/.test(key)) walk(Object.getOwnPropertyDescriptor(window, key)?.value, key, key, 0);
+  return found;
+}
+
+const INSPECT_SECRET = "csrf|xsrf|token|nonce|secret|passw|credential|signature|api[-_]?key|access[-_]?key|session[-_]?(id|key)|cvv|cvc|card.?num|(^|[-_])(auth|sig|sid|jwt|otp|pin|ssn)$";
+
+/** Takes keys, tokens and the page's own secret field values out of code and data. */
+export function hideSecrets(text, secrets = []) {
+  for (const s of secrets) text = text.replaceAll(s, "[hidden]");
+  return text.replace(/eyJ[\w-]{10,}\.[\w-]{10,}(\.[\w-]*)?/g, "[hidden]")
+    .replace(/((?:csrf|xsrf|token|nonce|secret|passw|credential|signature|api[-_]?key|access[-_]?key|session[-_]?id|authorization)[\w-]*\\?["']?\s*[:=]\s*\\?["'`])[^"'`\\\s]{6,}/gi, "$1[hidden]")
+    .replace(/([?&](?:[\w-]*(?:token|key|secret|signature|auth|session)[\w-]*|sig|sid|code)=)[^&"'`\s]+/gi, "$1[hidden]")
+    .replace(/\b(?=\w*\d)(?=\w*[a-z])\w{32,}\b/gi, "[hidden]");
+}
+
+/**
+ * Tool: inspect_page { tabId?, find?, open? }: what Chrome's Inspect shows behind the main page.
+ * Returns: text. Cookies and stored site data are never read; console messages can't be, once the page has loaded.
+ */
+export async function inspectPage(args = {}) {
+  const words = String(args?.find ?? "").toLowerCase().split("|").map((w) => w.trim()).filter(Boolean);
+  const tab = await resolveTargetTab(args?.tabId);
+  if (await isPdfTab(tab)) throw pdfTabError(tab);
+  const page = await executeScriptOnTab(tab, pageInsidesInContent, [args?.open || ""]);
+  if (page.error) throw new Error(`Invalid argument: open: ${page.error}.`);
+  const clean = (text) => hideSecrets(text, page.secrets);
+  if (page.answer !== undefined) return clean(page.answer.slice(0, 30_000)) + (page.answer.length > 30_000 ? `\n[cut at 30,000 of ${page.answer.length} characters]` : "");
+
+  const scripts = page.inline.map((text, i) => ({ name: `inline script ${i + 1}`, text }));
+  await Promise.all(page.files.slice(0, 80).map(async (src) => {
+    let text = "";
+    try {
+      // As for pictures: cookies only to the page's own site, and never a local address of another one.
+      const { origin, hostname } = new URL(src), own = origin === new URL(tab.url).origin;
+      if (own || !LOCAL_HOST.test(hostname)) {
+        const response = await fetch(src, { credentials: own ? "include" : "omit", signal: AbortSignal.timeout(10_000) });
+        if (response.ok && !/html/.test(response.headers.get("content-type") ?? "")) text = await response.text();
+      }
+    } catch {}
+    scripts.push({ name: clean(src.slice(0, 220)), text });
+  }));
+  const out = [`Behind the page ${tab.url || ""}`];
+  if (page.requests.length) out.push(`Failed requests, and requests for data${page.full ? " (Chrome lists only the page's first 250 requests)" : ""}:\n` +
+    page.requests.slice(0, 60).map((r) => `${r.status >= 400 ? `FAILED ${r.status}` : r.status || "result unknown"} ${clean(r.url.slice(0, 220))} (${r.ms} ms)`).join("\n"));
+  if (!words.length) return [...out, `Scripts:\n${scripts.map((s) => `${s.name} (${s.text ? `${s.text.length} characters` : "can't be read"})`).join("\n")}`].join("\n\n");
+
+  let left = 12_000;
+  scripts.sort((a, b) => a.text.length - b.text.length); // the page's own code is usually the small files, libraries the large ones
+  for (const { name, text } of scripts) {
+    const low = text.toLowerCase(), hits = [];
+    for (const w of words) for (let at = low.indexOf(w), n = 0; at >= 0 && n < 6; at = low.indexOf(w, at + w.length), n++) hits.push(at);
+    let end = -1;
+    for (const at of hits.sort((a, b) => a - b)) {
+      if (at < end || left <= 0) continue;
+      const from = Math.max(0, at - 400, end);
+      end = at + 900;
+      const piece = clean(text.slice(from, end)).slice(0, left);
+      left -= piece.length;
+      out.push(`${name}, from character ${from}:\n${piece}`);
+    }
+  }
+  const data = await executeScriptOnTab(tab, findPageDataInPage, [words, INSPECT_SECRET], { world: "MAIN" });
+  if (data.length) out.push(`Data in the page:\n${clean(data.join("\n"))}`);
+  if (left === 12_000 && !data.length) out.push("None of these words are in the page's scripts or data.");
+  return out.join("\n\n");
+}
+
+/**
  * Executes a browser tool by name.
  * Never throws out of service worker when called safely.
  */
@@ -2380,6 +2499,8 @@ export async function executeTool(tool, args = {}) {
       return await getPageImages(args);
     case "get_page_html":
       return await getPageHtml(args);
+    case "inspect_page":
+      return await inspectPage(args);
     case "highlight_elements":
       return await highlightElements(args);
     default:

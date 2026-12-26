@@ -65,6 +65,7 @@ test("readingLabel says what a browser tool read, and ignores the rest", () => {
   assert.equal(readingLabel("aisp_browser: get_selection"), "the selection");
   assert.equal(readingLabel("aisp_browser: get_page_images"), "pictures on the page");
   assert.equal(readingLabel("aisp_browser: get_page_html"), "the page's HTML");
+  assert.equal(readingLabel("aisp_browser: inspect_page"), "the page's scripts and requests");
   assert.equal(readingLabel("aisp_browser: fetch_document"), "a document");
   assert.equal(readingLabel("Read page"), null);
   assert.equal(readingLabel("aisp_browser: scroll"), null);
