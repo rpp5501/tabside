@@ -421,17 +421,19 @@ function extractPageTextInContent(maxChars, search) {
     const labels = [svg.getAttribute("aria-label"), ...[...svg.querySelectorAll("title, text, foreignObject > :not(style)")].map(n => n.innerText ?? n.textContent)];
     return [...new Set(labels.map(t => (t || "").replace(/\s+/g, " ").trim()).filter(Boolean))].join("; ");
   };
+  const hasMath = Boolean(document.querySelector("math"));
   const imageText = (img) => {
     const alt = (img.getAttribute("alt") || "").replace(/\s+/g, " ").trim(), { width } = img.getBoundingClientRect();
     if (!alt || (width > 0 && width < 32) || /^(image|photo|picture|logo|icon|img)$/i.test(alt)) return "";
-    if (img.parentElement?.querySelector("math")) return ""; // Wikipedia's picture of a formula already read as TeX
+    if (hasMath && img.parentElement?.querySelector("math")) return ""; // Wikipedia's picture of a formula already read as TeX
     return img.closest("a, figure")?.textContent.includes(alt) ? "" : alt; // its link or caption says the same
   };
-  // An old price is only told from the new one by the line through it.
+  // An old price is only told from the new one by the line through it. The style is checked first: a parent can hold the whole page.
   const crossedOut = (text) => {
-    if (text.length > 40 || !/\d/.test(text.data) || !/\p{Sc}|\b(USD|EUR|GBP|kr|zł)\b/u.test(text.parentElement?.parentElement?.textContent.slice(0, 200) || "")) return false;
-    for (let el = text.parentElement, i = 0; el && i < 3; el = el.parentElement, i++) if (getComputedStyle(el).textDecorationLine.includes("line-through")) return true;
-    return false;
+    if (text.length > 40 || !/\d/.test(text.data)) return false;
+    let line = false;
+    for (let el = text.parentElement, i = 0; el && i < 3 && !line; el = el.parentElement, i++) line = getComputedStyle(el).textDecorationLine.includes("line-through");
+    return line && /\p{Sc}|\b(USD|EUR|GBP|kr|zł)\b/u.test(text.parentElement.parentElement?.textContent.slice(0, 200) || "");
   };
   // Which tab, page or option is active, and how far a bar is: drawn by CSS, written only in the ARIA attributes.
   const stateText = (el, tag) => {
@@ -667,6 +669,127 @@ function readChartsInPage() {
   return [...new Set(charts)].map((c, i) => `[Chart ${i + 1} data${c}`).join("\n");
 }
 
+/**
+ * Runs in the page's own world. A long list draws only the rows on screen and keeps the rest in the page's code: in React
+ * or Vue components, or on AG Grid's elements. Reads only. A column is given only when the rows on screen show its values,
+ * because the data can hold fields the site never shows.
+ * shortcut: a list whose rows sit in a private variable isn't found, and a column shown in another format (a date) is left out; both need scrolling.
+ */
+function readListsInPage() {
+  const ROWS = 5000, LISTS = 10, CHARS = 300_000, end = performance.now() + 300;
+  const lists = [], used = new Set();
+  let size = 0;
+  const plain = (v) => String(v).replace(/\s+/g, " ").trim();
+  const leaves = (row) => {
+    if (typeof row === "string" || typeof row === "number") return [["", row]];
+    const found = [];
+    const walk = (o, path, depth) => {
+      for (const k of Object.keys(o).slice(0, 40)) {
+        const v = o[k];
+        if (typeof v === "string" || typeof v === "number") found.push([path + k, v]);
+        else if (depth < 2 && v && typeof v === "object" && !(v instanceof Node)) walk(v, `${path}${k}.`, depth + 1);
+      }
+    };
+    if (row && typeof row === "object" && !(row instanceof Node)) walk(row, "", 0);
+    return found;
+  };
+  // As a value of its own (the 5 in "item-5" or "1.5" isn't the number 5), a number also as 4,182 or 12.50.
+  const forms = (v) => typeof v === "number" ? [String(v), v.toLocaleString("en-US"), v.toFixed(2), v.toLocaleString("en-US", { minimumFractionDigits: 2 })] : [plain(v)];
+  const shows = (text, v, as = forms(v)) => as.some((s) => {
+    for (let i = s ? text.indexOf(s) : -1; i >= 0; i = text.indexOf(s, i + 1)) {
+      if (!/[\p{L}\p{N}_@\/-]$|\p{N}[.,:]$/u.test(text.slice(Math.max(0, i - 2), i)) && !/^[\p{L}\p{N}_@\/-]|^[.,:]\p{N}/u.test(text.slice(i + s.length, i + s.length + 2))) return true;
+    }
+    return false;
+  });
+  // The list's own array has a run of rows on screen and more rows than that; gives back the columns those rows show.
+  const columns = (rows, text) => {
+    if (!Array.isArray(rows) || rows.length < 5) return;
+    let first = -1, last = -1;
+    for (let i = 0; i < Math.min(rows.length, ROWS); i++) {
+      const on = leaves(rows[i]).some(([, v]) => plain(v).length > 2 && shows(text, v, [plain(v)])); // formatting numbers is slow, and this runs over every row
+      if (on) { if (first < 0) first = i; last = i; } else if (last - first >= 2) break; else first = last = -1;
+    }
+    if (last - first < 2 || last - first + 1 >= rows.length) return;
+    const count = new Map();
+    for (const row of rows.slice(first, last + 1)) for (const [k, v] of leaves(row)) {
+      const c = count.get(k) || [0, 0];
+      count.set(k, [c[0] + (plain(v) === "" || shows(text, v) ? 1 : 0), c[1] + 1]);
+    }
+    // The rows at the edges can be drawn in part, so one in five may be missing.
+    return [...count].filter(([, [on, all]]) => on >= all * 0.8).map(([k]) => k);
+  };
+  const SKIP = /^(return|child|sibling|alternate|stateNode|_owner|_debug.*)$/;
+  const hunt = (start, text) => {
+    const queue = [[start, 0]], seen = new Set();
+    for (let n = 0; n < queue.length && n < 4000 && performance.now() < end; n++) {
+      const [o, depth] = queue[n];
+      if (!o || typeof o !== "object" || o instanceof Node || o === window || seen.has(o)) continue;
+      seen.add(o);
+      const cols = columns(o, text);
+      if (cols?.length) return { rows: o, cols };
+      if (depth > 6 || (Array.isArray(o) && o.length > 30)) continue;
+      for (const k of Object.keys(o).slice(0, 100)) if (!SKIP.test(k)) try { if (typeof o[k] === "object") queue.push([o[k], depth + 1]); } catch {}
+    }
+  };
+  const grid = (el, text) => {
+    for (const n of el.querySelectorAll(".ag-cell, .ag-row")) for (const k of Object.getOwnPropertyNames(n)) {
+      if (!k.startsWith("__AG_")) continue;
+      for (const c of Object.values(n[k] || {})) {
+        const model = c?.beans?.rowModel;
+        const each = model?.forEachNodeAfterFilterAndSort ?? model?.forEachNode;
+        if (!each) continue;
+        const rows = [];
+        each.call(model, (r) => r.data && rows.push(r.data));
+        const cols = columns(rows, text);
+        return cols?.length ? { rows, cols } : undefined;
+      }
+    }
+  };
+  const react = (el, text) => {
+    const key = Object.keys(el).find((k) => k.startsWith("__reactFiber$"));
+    for (let f = key && el[key], i = 0; f && i < 25; f = f.return, i++) {
+      const found = hunt(f.memoizedProps, text) || hunt(f.memoizedState, text);
+      if (found) return found;
+    }
+  };
+  const vue = (el, text) => {
+    while (el && !el._vnode) el = el.parentElement;
+    const queue = [el?._vnode];
+    for (let n = 0; n < queue.length && n < 5000; n++) {
+      const v = queue[n], c = v?.component;
+      const found = c && (hunt(c.props, text) || hunt(c.setupState, text) || hunt(c.data, text));
+      if (found) return found;
+      if (c) queue.push(c.subTree);
+      if (Array.isArray(v?.children)) queue.push(...v.children);
+    }
+  };
+  for (const el of document.querySelectorAll("div, ul, ol, table, tbody, section, main")) {
+    if (lists.length >= LISTS || performance.now() > end) break;
+    // Either a box that scrolls, or the tall empty holder that a list scrolling with the page needs.
+    const box = el.clientHeight > 60 && el.scrollHeight > el.clientHeight * 1.5 && /auto|scroll/.test(getComputedStyle(el).overflowY);
+    if (!(el.classList.contains("ag-root-wrapper") || box || parseFloat(el.style.height) > innerHeight * 2) || el.closest("[aria-hidden=true]")) continue;
+    try {
+      const text = plain(el.innerText).slice(0, 20_000);
+      const found = text && (el.classList.contains("ag-root-wrapper") ? grid(el, text) : react(el, text) || vue(el, text));
+      if (!found || used.has(found.rows)) continue;
+      used.add(found.rows);
+      let title = "";
+      for (let a = el, i = 0; a && !title && i < 5; a = a.parentElement, i++) title = a.previousElementSibling?.matches("h1, h2, h3, h4, h5, h6") ? plain(a.previousElementSibling.textContent).slice(0, 100) : "";
+      const lines = [found.cols.join(" | ")];
+      let n = 0;
+      for (const row of found.rows.slice(0, ROWS)) {
+        const values = new Map(leaves(row));
+        const line = found.cols.map((c) => plain(values.get(c) ?? "").slice(0, 300)).join(" | ");
+        if ((size += line.length + 1) > CHARS) break;
+        lines.push(line);
+        n++;
+      }
+      lists.push(`${n < found.rows.length ? `first ${n}` : "all"} ${n < found.rows.length ? "of " : ""}${found.rows.length} rows${title ? ` under "${title}"` : ""}]\n${lines.filter(Boolean).join("\n")}`);
+    } catch {} // a page can put anything on its elements; its text is still read
+  }
+  return lists.map((l, i) => `[List ${i + 1}, ${l}`).join("\n");
+}
+
 const PAGE_TEXT_CHUNK = 200_000; // per call, keeps one tool result a sane size for the model; the rest pages via offset
 const PAGE_TEXT_MAX_CHARS = 3_000_000; // ceiling for internal helper page reads
 
@@ -678,14 +801,18 @@ function resolvePageTextLimit(maxChars) {
   return Math.min(maxChars, PAGE_TEXT_MAX_CHARS);
 }
 
-/** The numbers behind the page's charts, or "" when there are none or the page can't be read. */
-async function chartData(tab) {
-  try {
-    const frames = await chrome.scripting.executeScript({ target: { tabId: tab.id, allFrames: true }, func: readChartsInPage, world: "MAIN" });
-    return frames.map((f) => f.result).filter((t) => typeof t === "string" && t).join("\n").slice(0, 50_000);
-  } catch {
-    return "";
-  }
+/** The numbers behind the page's charts and the rows of its long lists, or "" when there are none or the page can't be read. */
+async function pageData(tab) {
+  const read = async (func) => {
+    try {
+      const frames = await chrome.scripting.executeScript({ target: { tabId: tab.id, allFrames: true }, func, world: "MAIN" });
+      return frames.map((f) => f.result).filter((t) => typeof t === "string" && t).join("\n");
+    } catch {
+      return "";
+    }
+  };
+  const [charts, lists] = await Promise.all([read(readChartsInPage), read(readListsInPage)]);
+  return [charts.slice(0, 50_000), lists.slice(0, 400_000)].filter(Boolean).join("\n");
 }
 
 /**
@@ -726,8 +853,8 @@ export async function getPageText(args = {}) {
       const header = `\n\n[Frame: ${frame.result.url}]\n`;
       parts.push({ text: header + frame.result.text, totalChars: header.length + frame.result.totalChars });
     }
-    const charts = await chartData(tab);
-    if (charts) parts.push({ text: `\n\n${charts}`, totalChars: charts.length + 2 });
+    const extra = await pageData(tab);
+    if (extra) parts.push({ text: `\n\n${extra}`, totalChars: extra.length + 2 });
     const totalChars = parts.reduce((sum, part) => sum + part.totalChars, 0);
     const offset = Math.min(requestedOffset, totalChars);
     const rangeEnd = offset + limit;
