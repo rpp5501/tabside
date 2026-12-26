@@ -292,6 +292,11 @@ function buildComparisonInstruction(webKeys: string[], pdfCount: number, multiPd
 }
 // Right under the question, because the same words in the guide did not help: on Low, Gemini rechecks and pads a simple lookup, which doubles its time.
 const GEMINI_LOOKUP_NOTE = "\n\n(If this only asks for facts shown above, or a simple sum from them: give just those, briefly, without rechecking. Otherwise ignore this note and answer in full.)";
+// The note alone shortened explanations too (1,200 characters instead of 4,700), so it goes only with a question that looks like a lookup.
+// shortcut: English only; a lookup in another language just takes as long as before. Add words when that matters.
+const LOOKUP = /\b(?:who|whose|when (?:is|was|does|do|did|will)|where|which|how (?:many|much|long|old|far|large|big|tall|high|often)|dates?|prices?|costs?|names?|titles?|versions?|numbers?|totals?|amounts?|scores?|address|authors?|years?|percentages?)\b/i;
+const OPEN_ENDED = /\b(?:why|how (?:do|does|did|is|are|was|were|can|could|should|would|to|come)|explain|describe|summar\w*|differences|differ|similar\w*|pros|cons|means?|meaning|review|critique|write|draft|rewrite|translate|teach|quiz|study|derive|prove|solve|code|debug|fix|best|better|should|recommend\w*|understand|overview|main|key (?:points|ideas|takeaways)|details?|every|all)\b/i;
+export const isLookup = (question: string): boolean => question.length <= 500 && LOOKUP.test(question) && !OPEN_ENDED.test(question);
 // more: what the agent can do about text that was left out ("get_page_text has the rest", or nothing without tools).
 type PageText = { more: string; text: string; passages?: string; title?: string | null; url?: string | null; truncated?: boolean; totalChars?: number };
 const safeSlice = (text: string, n: number) => {
@@ -1385,7 +1390,7 @@ export class Helper {
         notes.map(n => n + "\n\n").join("") + (msg.uiHelp === true ? UI_HELP_NOTE : "");
       // Large context goes first and the question last, so the provider can cache the prefix.
       const large = pageBlocks.length > 0 || pdfBlocks.length > 0;
-      const ask = msg.text + (session.adapter.provider === "gemini" && session.guide !== "off" && !style && (documents.length || tabDocuments.length) ? GEMINI_LOOKUP_NOTE : "");
+      const ask = msg.text + (session.adapter.provider === "gemini" && session.guide !== "off" && !style && (documents.length || tabDocuments.length) && isLookup(question) ? GEMINI_LOOKUP_NOTE : "");
       prompt = large ? [...guide, { type: "text", text: citationInstruction + context }, ...pageBlocks, ...pdfBlocks, ...otherBlocks, { type: "text", text: ask }]
         : [...guide, { type: "text", text: citationInstruction + context + ask }, ...otherBlocks];
       // shortcut: the budget counts characters, so text in other scripts (2 or 3 bytes each) can still pass Gemini's limit and lose

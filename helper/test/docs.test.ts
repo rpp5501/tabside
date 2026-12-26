@@ -1128,16 +1128,25 @@ test("config contextChars overrides the default and is validated", { timeout: 30
   await assert.rejects(loadConfig(), /contextChars\.codex must be a nonnegative integer/);
 });
 
+test("only a question that asks for facts counts as a lookup", async () => {
+  const { isLookup } = await import("../src/helper.js");
+  for (const yes of ["Who wrote this book, and how many copies are in stock?", "Which section defines the Retry-After field?", "Compare PEP 484 and PEP 604. For each, give the date it was created.",
+    "How much higher is the score with 32 heads? Give both scores and the difference.", "what is the price"]) assert.ok(isLookup(yes), yes);
+  for (const no of ["Why does the paper divide by the square root of d_k?", "How does the number of heads change the score?", "What are the key differences, and when would I use each?", "Which plan is best for me?",
+    "Summarize this page", "Explain which version to pick", "List every date in this document", "Solve number 3", "What is attention?", "who ".repeat(200)]) assert.ok(!isLookup(no), no);
+});
+
 test("Gemini's page stops before its message limit, and the question comes first when the message is still too long", { timeout: 30_000 }, async t => {
   const h = await docHarness(t);
   const latin = await ask(h, (await h.session("gemini")).sessionId, 42, pageOf("y".repeat(400_000)));
   assert.ok(Buffer.byteLength(latin.map(b => b.text ?? "").join("")) < 175_000);
   assert.ok(!latin[0].text?.startsWith("The user's question"));
-  const wide = await ask(h, (await h.session("gemini")).sessionId, 42, pageOf("語".repeat(400_000)));
+  const wide = await ask(h, (await h.session("gemini")).sessionId, 42, pageOf("語".repeat(400_000)), "inspect-content: who wrote this?");
   assert.ok(wide[0].text?.startsWith("The user's question"));
+  assert.doesNotMatch(latin.at(-1)!.text!, /shown above/);
   const [question, note] = wide.at(-1)!.text!.split("\n\n(");
   assert.ok(wide[0].text?.includes(question));
-  assert.match(note, /^If this only asks for facts shown above/); // Gemini alone gets it, and only with a page or document
+  assert.match(note, /^If this only asks for facts shown above/); // Gemini alone gets it, with a lookup about a page or document
 });
 
 test("stopping turn 1 keeps PDF, citation, style and web page for retry; after success turn 2 sends short notes; different chat resends", { timeout: 30_000 }, async t => {
