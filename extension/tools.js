@@ -2237,7 +2237,10 @@ export async function getPageImages(args = {}) {
         if (!drawn) throw new Error("it can't be drawn");
         blob = await (await fetch(drawn)).blob();
       }
-      return { number, alt, ...(await encodeForModel(await createImageBitmap(blob))) };
+      const bmp = await createImageBitmap(blob);
+      // Numbered pictures show at 100 x 80 or more, so a file this small is a blank or blurred stand-in, often a CSS background.
+      if (bmp.width < 50 && bmp.height < 50) { bmp.close(); return { number, error: "it hasn't loaded yet: it loads once the page is scrolled to it. Then ask for it again" }; }
+      return { number, alt, ...(await encodeForModel(bmp)) };
     } catch (err) {
       return { number, error: `it could not be opened: ${err?.message || err}` };
     }

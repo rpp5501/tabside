@@ -26,7 +26,7 @@ function links() {
 const SJIS_BODY = Buffer.concat([Buffer.from("<!doctype html><html><head><title>Sjis Page</title></head><body><main><p>SJIS-FACT "), Buffer.from([0x93, 0x8c, 0x8b, 0x9e, 0x83, 0x5e, 0x83, 0x8f, 0x81, 0x5b]), Buffer.from("</p></main></body></html>")]);
 const LATIN1_BODY = Buffer.concat([Buffer.from("<!doctype html><html><head><title>Latin1 Page</title></head><body><main><p>LATIN1-FACT caf"), Buffer.from([0xe9, 0x20, 0x6e, 0x61, 0xef, 0x76, 0x65, 0x20, 0x6a, 0x61, 0x6c, 0x61, 0x70, 0x65, 0xf1, 0x6f, 0x20, 0x80]), Buffer.from("</p></main></body></html>")]);
 
-const BLUE_PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEElEQVR4nGNgYPiPAw0pCQCpcD/BFMrqcwAAAABJRU5ErkJggg==", "base64"); // 8 x 8
+const BLUE_PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAMgAAABkCAIAAABM5OhcAAAAyElEQVR42u3SMREAAAjEsAf/nsEEA0MioddKJnCtJcBYGAtjgbEwFsYCY2EsjAXGwlgYC4yFsTAWGAtjYSwwFsbCWGAsjIWxwFgYC2OBsTAWxgJjYSyMBcbCWBgLjIWxMBYYC2NhLDAWxsJYYCyMhbHAWBgLY4GxMBbGAmNhLIwFxsJYGAuMhbEwFhgLY2EsMBbGwlhgLIyFscBYGAtjgbEwFsYCY2EsjAXGwlgYC4yFsTAWxgJjYSyMBcbCWBgLjIWxMBYYi98WiK0Bx59S0YsAAAAASUVORK5CYII=", "base64"); // 200 x 100
 
 export interface Sites30 { a: string; b: string; hits: string[]; close(): Promise<void> }
 export async function startSites30(): Promise<Sites30> {
