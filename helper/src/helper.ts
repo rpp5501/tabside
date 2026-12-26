@@ -11,6 +11,7 @@ import { contextBudget, GEMINI_MESSAGE_BYTES, loadConfig, PROVIDER_IDS, PROVIDER
 import { buildDocumentContext, buildFocusedDocument, buildPageImageBlocks, buildWholeDocument, focusCoverageKey, MAX_PAGE_IMAGES, selectFocusedRange, type FocusedRange } from "./docs/context.js";
 import { allocateSourceBudget } from "./docs/source-budget.js";
 import { isValidTraceId, since, timing, traceTiming } from "./timing.js";
+import { relevantPassages } from "./page-passages.js";
 import { GeminiPreparation } from "./prepare-gemini.js";
 import { GUIDE } from "./guide.js";
 
@@ -45,6 +46,8 @@ interface Session {
   cancelled: boolean;
   suspended: boolean;
   closing?: boolean; // closed by the panel mid-turn: takes no new prompts, but drains its turn before it is removed
+  rebuildTimer?: NodeJS.Timeout;
+  rebuilding?: Promise<void>; // Gemini taking over a changed setting; the next question or change waits for it
   restoring?: Promise<void>;
   titles: Map<string, string>;
   options: ConfigOption[];
@@ -273,9 +276,10 @@ export function trustedComparisonUrl(raw: unknown): string | undefined {
   return parsed.href;
 }
 
-function buildComparisonInstruction(webKeys: string[], pdfCount: number, multiPdfRulesHere: boolean): string {
+// cite: whether to ask for quotes from web pages. On Low, Gemini then thinks for 5 to 10 s more, so it is not asked; the "Compare open tabs" skill still asks.
+function buildComparisonInstruction(webKeys: string[], pdfCount: number, multiPdfRulesHere: boolean, cite: boolean): string {
   const parts = ["Compare in a table. Name tabs by title, not id."];
-  if (webKeys.length) {
+  if (webKeys.length && cite) {
     parts.push(`Cite web cells as [w-<tabId>: short verbatim phrase] (exact substring, no ellipsis/paraphrase) for ${webKeys.join(", ")}.`);
   }
   if (pdfCount > 0) {
@@ -283,11 +287,11 @@ function buildComparisonInstruction(webKeys: string[], pdfCount: number, multiPd
     parts.push(`Keep PDF citations (${pdfHint}).`);
   }
   parts.push("Mark unreadable/omitted sources unavailable, missing facts unstated; do not guess.");
-  parts.push(`For partial/unchanged ${webKeys.length ? "tabs" : "sources"}, cite only text already shown.`);
+  if (cite || pdfCount > 0) parts.push(`For partial/unchanged ${webKeys.length ? "tabs" : "sources"}, cite only text already shown.`);
   return `${parts.join(" ")}\n\n`;
 }
 // more: what the agent can do about text that was left out ("get_page_text has the rest", or nothing without tools).
-type PageText = { more: string; text: string; title?: string | null; url?: string | null; truncated?: boolean; totalChars?: number };
+type PageText = { more: string; text: string; passages?: string; title?: string | null; url?: string | null; truncated?: boolean; totalChars?: number };
 const safeSlice = (text: string, n: number) => {
   if (n <= 0) return "";
   if (n < text.length) {
@@ -296,13 +300,19 @@ const safeSlice = (text: string, n: number) => {
   }
   return text.slice(0, n);
 };
+/** What replaces the end of a page that does not fit in `cap`: the passages after its beginning that the question is about. */
+const passagesFor = (page: PageText, question: string, cap: number) => {
+  if (page.text.length <= cap) return "";
+  const limit = Math.floor(cap / 4);
+  return relevantPassages(page.text, question, cap - limit, limit * 0.9).map(p => `\n[Characters ${p.from} to ${p.to} of the page, found for this question:]\n${page.text.slice(p.from, p.to)}`).join("").slice(0, limit);
+};
 const formatTab = (tabId: number, page: PageText, text: string) => {
   const isPartial = text.length < page.text.length || Boolean(page.truncated);
   const knownTotal = typeof page.totalChars === "number" && page.totalChars >= page.text.length ? page.totalChars : (!page.truncated ? page.text.length : undefined);
   const more = knownTotal !== undefined && text.length < knownTotal
     ? `\n[Included the first ${text.length} of ${knownTotal} characters; ${page.more}.]`
     : isPartial ? `\n[Truncated; ${page.more}.]` : "";
-  return { text: `<page tabId="${tabId}" title=${JSON.stringify(page.title ?? "")} url=${JSON.stringify(page.url ?? "")}>\n${text}${more}\n</page>`, isPartial };
+  return { text: `<page tabId="${tabId}" title=${JSON.stringify(page.title ?? "")} url=${JSON.stringify(page.url ?? "")}>\n${text}${more}${isPartial ? page.passages ?? "" : ""}\n</page>`, isPartial };
 };
 const fitTabText = (tabId: number, page: PageText, cap: number) => {
   if (formatTab(tabId, page, page.text).text.length <= cap) return page.text;
@@ -846,6 +856,7 @@ export class Helper {
   private async setConfig(msg: Extract<PanelToHelper, { type: "set_config" }>): Promise<void> {
     const session = this.session(msg.sessionId);
     try {
+      await session.rebuilding;
       await this.resume(msg.sessionId, session);
       const option = session.options.find(o => o.id === msg.optionId);
       if (!option) throw new Error("Setting not found; choose an available setting.");
@@ -856,10 +867,26 @@ export class Helper {
       });
       session.options = configOptions(session, reply.configOptions);
       timing(`${session.adapter.provider} set ${msg.optionId}=${msg.value} ${since(started)}`);
+      if (session.adapter.provider === "gemini") this.rebuild(msg.sessionId, session);
     } catch (error) {
       this.send({ type: "error", sessionId: msg.sessionId, message: `Could not change ${msg.optionId} for ${session.adapter.provider}: ${(error as Error).message}. Choose an available value and try again.` });
     }
     this.send({ type: "session_config", sessionId: msg.sessionId, options: session.options });
+  }
+
+  /** Gemini's adapter starts its agent again at the first question after a changed setting, about 2 s. Resuming the chat does that now. */
+  private rebuild(id: string, session: Session): void {
+    clearTimeout(session.rebuildTimer); // the panel sets the model and the reasoning level one after the other
+    session.rebuildTimer = setTimeout(() => {
+      const { adapter } = session, started = performance.now();
+      if (session.busy || session.suspended || session.closing || this.closing || this.sessions.get(id) !== session || adapter.capabilities.sessionCapabilities?.resume == null) return;
+      session.rebuilding = adapter.connection.agent.request<ResumeSessionResponse>("session/resume", {
+        sessionId: session.remoteId, cwd: session.cwd, mcpServers: this.mcpServers(id, adapter), ...systemPrompt(adapter, session.guide), ...lockdown(session),
+      }).then(reply => resetGeminiMode(session, reply.configOptions))
+        .then(() => timing(`gemini ready with the new setting ${since(started)}`), () => { session.suspended = true; }) // the next question opens the chat again, and reports it if that fails too
+        .finally(() => { session.rebuilding = undefined; });
+    }, 100);
+    session.rebuildTimer.unref();
   }
 
   private async prewarm(msg: Extract<PanelToHelper, { type: "prewarm" }>): Promise<void> {
@@ -1042,7 +1069,7 @@ export class Helper {
       };
       const unreadablePdfs = new Set<number>();
       const pendingTabs = [...new Set(msg.contextTabIds ?? [])].map(async tabId => {
-        const page = this.bridge!.pageText(msg.sessionId, tabId, turnAbort.signal, budget).catch(() => undefined);
+        const page = this.bridge!.pageText(msg.sessionId, tabId, turnAbort.signal).catch(() => undefined);
         try {
           return { tabId, doc: await this.bridge!.getDocEngine().get(await this.bridge!.tabDocId(msg.sessionId, tabId, turnAbort.signal)) };
         } catch (error) {
@@ -1056,7 +1083,7 @@ export class Helper {
         }
       });
       const prepared = await this.awaitOrCancel(
-        Promise.all([Promise.all(pendingDocuments), Promise.all(pendingTabs), this.resume(msg.sessionId, session)]),
+        Promise.all([Promise.all(pendingDocuments), Promise.all(pendingTabs), Promise.resolve(session.rebuilding).then(() => this.resume(msg.sessionId, session))]),
         turnAbort.signal,
       );
       if (!prepared || session.cancelled) { finishCancelled(); return; }
@@ -1217,7 +1244,7 @@ export class Helper {
           const st = tabStatus.get(t.tabId);
           return meta?.key && st ? [meta.key] : [];
         });
-        comparisonInstruction = buildComparisonInstruction(candidateWebKeys, activeDocs.length, pendingCitation.length > 0);
+        comparisonInstruction = buildComparisonInstruction(candidateWebKeys, activeDocs.length, pendingCitation.length > 0, session.adapter.provider !== "gemini");
       }
       let shares = new Map<string, number>();
       if (eligible.length > 1) {
@@ -1231,6 +1258,7 @@ export class Helper {
         remaining = Math.max(0, remaining - overhead);
         shares = allocateSourceBudget(eligible, remaining);
       }
+      const question = ((msg as { typed?: string }).typed || msg.text).replace(/\n\n\(Attached: [^\n]*\)$/, ""); // without the panel's note about its screenshot
       let slack = 0;
       const recordOmitted = (label: string) => {
         if (!isComparison) return;
@@ -1305,10 +1333,10 @@ export class Helper {
         const status = tabStatus.get(tabId);
         if (!page?.text || !status) continue;
         if (!status.send) { handled.add(tabId); continue; }
-        const cap = capOf(`tab:${tabId}`);
+        const cap = capOf(`tab:${tabId}`), passages = passagesFor({ ...page, text: page.text, more: pageMore }, question, cap);
         const text = !shares.size
-          ? safeSlice(page.text, cap)
-          : fitTabText(tabId, { ...page, text: page.text, more: pageMore }, cap);
+          ? safeSlice(page.text, cap - passages.length)
+          : fitTabText(tabId, { ...page, text: page.text, more: pageMore, passages }, cap);
         if ((!shares.size && cap < 500 && page.text.length > cap) || !text) {
           omitted.push(page.title || page.url || `Tab ${tabId}`);
           slack += cap;
@@ -1319,12 +1347,12 @@ export class Helper {
           }
           continue;
         }
-        const { text: rendered, isPartial } = formatTab(tabId, { ...page, text: page.text, more: pageMore }, text);
+        const { text: rendered, isPartial } = formatTab(tabId, { ...page, text: page.text, more: pageMore, passages }, text);
         if (isPartial) cut.push(page.title || page.url || `Tab ${tabId}`);
         if (isComparison && comparisonMeta.get(tabId)?.key) comparisonStatus.set(tabId, isPartial ? "partial" : "included");
         included.push(tabId); handled.add(tabId); newlySent.push([status.key, isPartial ? `${status.digest}:part:${text.length}` : status.digest]);
         const block: ContentBlock = { type: "text", text: rendered };
-        const spent = shares.size ? rendered.length : text.length;
+        const spent = shares.size ? rendered.length : text.length + passages.length;
         remaining -= spent; slack = Math.max(0, cap - spent);
         pageBlocks.push(block);
       }
@@ -1335,7 +1363,7 @@ export class Helper {
           return meta?.key && (status === "included" || status === "partial") ? [meta.key] : [];
         });
         const remainingPdfCount = activeDocs.filter(d => !omittedDocIds.has(d.metadata.docId)).length;
-        comparisonInstruction = buildComparisonInstruction(citableWebKeys, remainingPdfCount > 0 ? activeDocs.length : 0, pendingCitation.length > 0);
+        comparisonInstruction = buildComparisonInstruction(citableWebKeys, remainingPdfCount > 0 ? activeDocs.length : 0, pendingCitation.length > 0, session.adapter.provider !== "gemini");
       }
       let comparisonSources: Record<string, ComparisonSource> | undefined;
       if (isComparison) {

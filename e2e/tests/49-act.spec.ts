@@ -102,6 +102,30 @@ test.describe("dry-run mode", () => {
 test.describe("act mode", () => {
   test.use(setup("act"));
 
+  test("scroll bottom loads an endless list to its end, and stars drawn by CSS are in the page text", async ({ ext }) => {
+    const { page, panel } = await setUp(ext);
+    await page.evaluate(() => {
+      let batches = 0, busy = false;
+      const add = (text: string) => { const p = document.createElement("p"); p.textContent = text; p.style.height = "900px"; document.body.append(p); };
+      add("batch 0");
+      document.body.insertAdjacentHTML("beforeend", '<p class="star-rating Three"><i class="icon-star"></i></p><span title="4.5 out of 5 stars" class="s"></span><p class="start one"></p><p class="rating">Rated 2 by all</p>');
+      addEventListener("scroll", () => {
+        if (busy || batches === 4 || scrollY + innerHeight < document.documentElement.scrollHeight - 5) return;
+        busy = true;
+        setTimeout(() => { busy = false; add(`batch ${++batches}`); }, 300);
+      });
+    });
+    await panel.askTimed('#act:scroll:{"direction":"bottom"}');
+    expect(lastResult(ext, "scroll").result).toMatchObject({ loads: 4, atBottom: true });
+    await expect(page.getByText("batch 4")).toBeAttached();
+    await panel.askTimed("again #mcp:get_page_text:{}");
+    const { text } = lastResult(ext, "get_page_text").result as { text: string };
+    expect(text).toContain("[star-rating Three]");
+    expect(text).toContain("[4.5 out of 5 stars]");
+    expect(text).toContain("Rated 2 by all");
+    expect(text).not.toMatch(/\[start|\[rating/);
+  });
+
   test("every step asks; Allow types and clicks for real; Send warns that it can't be undone", async ({ ext }) => {
     const { page, panel, ref } = await setUp(ext);
     await expect(panel.page.locator("#agent-mode")).toHaveText("Act");

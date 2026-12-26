@@ -135,6 +135,16 @@ test("set_config uses remote session id and publishes the agent's full response"
   assert.deepEqual((await h.next("session_config")).options.map(o => o.currentValue), ["large", "low"]);
 });
 
+test("Gemini takes over changed settings before the next question, once for several changes", { timeout: 20_000 }, async t => {
+  const h = await harness(t), sessionId = await h.session("gemini"); await h.next("session_config");
+  h.send({ type: "set_config", sessionId, optionId: "model", value: "large" }); await h.next("session_config");
+  h.send({ type: "set_config", sessionId, optionId: "effort", value: "low" });
+  const methods = async () => (await h.records()).map(r => r.method).filter(m => /^session\/(new|set|resume|prompt)/.test(m));
+  await until(async () => (await methods()).includes("session/resume"));
+  h.send({ type: "prompt", sessionId, text: "hi" }); await h.next("turn_done");
+  assert.deepEqual(await methods(), ["session/new", "session/set_config_option", "session/set_config_option", "session/resume", "session/prompt"]);
+});
+
 for (const [optionId, value, error] of [
   ["model", "invented", /invalid|choose|available/i],
   ["unknown", "small", /unknown|available|found/i],

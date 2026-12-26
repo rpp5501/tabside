@@ -279,7 +279,7 @@ test("agent-facing get_page_text validation rejects internal maxChars arguments"
   assert.throws(() => validateExternalTool("get_page_text", { tabId: 1, maxChars: 500 }), /Invalid tool argument: maxChars/);
 });
 
-test("Helper passes context budget to pageText and does not claim truncated prefixes cover the full tab", async t => {
+test("Helper reads the whole page and does not claim that a sent beginning covers the full tab", async t => {
   const dir = await mkdtemp(join(tmpdir(), "context-parity-helper-"));
   const cwd = join(dir, "cwd");
   const configDir = join(dir, "ai-side-panel");
@@ -356,8 +356,8 @@ test("Helper passes context budget to pageText and does not claim truncated pref
   await helper.handle({ type: "prompt", sessionId: "s1", text: "Follow up", contextTabIds: [7] });
 
   assert.deepEqual(pageTextCalls, [
-    { sessionId: "s1", tabId: 7, hasSignal: true, maxChars: 600 },
-    { sessionId: "s1", tabId: 7, hasSignal: true, maxChars: 600 },
+    { sessionId: "s1", tabId: 7, hasSignal: true, maxChars: undefined }, // the whole page: its end may hold what the question is about
+    { sessionId: "s1", tabId: 7, hasSignal: true, maxChars: undefined },
   ]);
   assert.match(prompts[0], /Included the first 600 of 1200 characters; get_page_text has the rest\./);
   assert.ok(messages.some(m => m.type === "context_trimmed" && m.sessionId === "s1" && m.cut.includes("Long page")));

@@ -333,11 +333,12 @@ async function launch(site: Site, setup: Setup, testInfo: TestInfo): Promise<Ext
   const stub = join(HERE, "stub-agent.mjs");
   const providers = Object.fromEntries((["claude", "codex", "gemini", "nvidia", "openrouter"] as const).map(p => [p, { command: process.execPath, args: [stub, p, log, setup.flags[p] ?? ""] }]));
   if (REAL) {
-    // Real AIs (the quality benchmark): the real adapters, the user's Gemini adapter and its unpack cache shared by junction.
+    // Real AIs (the quality benchmark): the real adapters, the user's Gemini adapter, and its unpack cache shared by junction.
+    // The adapter keeps its real path: it unpacks 319 MB again for every path it is started from.
     // The user's own config.json is never written; API keys come from the user's registry environment (providers.ts).
     const realApp = join(process.env.LOCALAPPDATA ?? "", "ai-side-panel");
-    for (const d of ["agy-acp", "pyi-cache"]) if (existsSync(join(realApp, d))) spawnSync("cmd", ["/c", "mklink", "/J", join(localAppData, "ai-side-panel", d), join(realApp, d)], { windowsHide: true });
-    const gemini = join(localAppData, "ai-side-panel", "agy-acp", "agy_acp_server.exe");
+    if (existsSync(join(realApp, "pyi-cache"))) spawnSync("cmd", ["/c", "mklink", "/J", join(localAppData, "ai-side-panel", "pyi-cache"), join(realApp, "pyi-cache")], { windowsHide: true });
+    const gemini = join(realApp, "agy-acp", "agy_acp_server.exe");
     writeFileSync(join(localAppData, "ai-side-panel/config.json"), JSON.stringify({ idleSeconds: 0, pcAccess: false, ...(existsSync(gemini) ? { geminiAcpPath: gemini } : {}), ...setup.config }));
   } else writeFileSync(join(localAppData, "ai-side-panel/config.json"), JSON.stringify({ idleSeconds: 0, ...setup.config, providers: { ...providers, ...(setup.config.providers as object | undefined) } }));
 
