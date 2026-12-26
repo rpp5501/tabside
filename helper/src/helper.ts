@@ -8,7 +8,7 @@ import { ACTION_TOOLS, AGENT_MODES, PROTOCOL_VERSION, type AgentMode, type Compa
 import { Adapter } from "./acp.js";
 import type { BrowserBridge } from "./browser-mcp.js";
 import { contextBudget, GEMINI_MESSAGE_BYTES, loadConfig, PROVIDER_IDS, PROVIDER_LABELS, providerStatuses, setProviderSetup, type Config } from "./providers.js";
-import { buildDocumentContext, buildFocusedDocument, buildPageImageBlocks, buildWholeDocument, focusCoverageKey, MAX_PAGE_IMAGES, selectFocusedRange, type FocusedRange } from "./docs/context.js";
+import { buildDocumentContext, buildFocusedDocument, buildPageImageBlocks, buildWholeDocument, focusCoverageKey, MAX_PAGE_IMAGES, pageAt, selectFocusedRange, type FocusedRange } from "./docs/context.js";
 import { allocateSourceBudget } from "./docs/source-budget.js";
 import { isValidTraceId, since, timing, traceTiming } from "./timing.js";
 import { relevantPassages } from "./page-passages.js";
@@ -290,6 +290,13 @@ function buildComparisonInstruction(webKeys: string[], pdfCount: number, multiPd
   if (cite || pdfCount > 0) parts.push(`For partial/unchanged ${webKeys.length ? "tabs" : "sources"}, cite only text already shown.`);
   return `${parts.join(" ")}\n\n`;
 }
+// Right under the question, because the same words in the guide did not help: on Low, Gemini rechecks and pads a simple lookup, which doubles its time.
+const GEMINI_LOOKUP_NOTE = "\n\n(If this only asks for facts shown above, or a simple sum from them: give just those, briefly, without rechecking. Otherwise ignore this note and answer in full.)";
+// The note alone shortened explanations too (1,200 characters instead of 4,700), so it goes only with a question that looks like a lookup.
+// shortcut: English only; a lookup in another language just takes as long as before. Add words when that matters.
+const LOOKUP = /\b(?:who|whose|when (?:is|was|does|do|did|will)|where|which|how (?:many|much|long|old|far|large|big|tall|high|often)|dates?|prices?|costs?|names?|titles?|versions?|numbers?|totals?|amounts?|scores?|address|authors?|years?|percentages?)\b/i;
+const OPEN_ENDED = /\b(?:why|how (?:do|does|did|is|are|was|were|can|could|should|would|to|come)|explain|describe|summar\w*|differences|differ|similar\w*|pros|cons|means?|meaning|review|critique|write|draft|rewrite|translate|teach|quiz|study|derive|prove|solve|code|debug|fix|best|better|should|recommend\w*|understand|overview|main|key (?:points|ideas|takeaways)|details?|every|all)\b/i;
+export const isLookup = (question: string): boolean => question.length <= 500 && LOOKUP.test(question) && !OPEN_ENDED.test(question);
 // more: what the agent can do about text that was left out ("get_page_text has the rest", or nothing without tools).
 type PageText = { more: string; text: string; passages?: string; title?: string | null; url?: string | null; truncated?: boolean; totalChars?: number };
 const safeSlice = (text: string, n: number) => {
@@ -300,11 +307,11 @@ const safeSlice = (text: string, n: number) => {
   }
   return text.slice(0, n);
 };
-/** What replaces the end of a page that does not fit in `cap`: the passages after its beginning that the question is about. */
-const passagesFor = (page: PageText, question: string, cap: number) => {
-  if (page.text.length <= cap) return "";
+/** What replaces the end of a text that does not fit in `cap`: the passages after `head`, its beginning, that the question is about. */
+const passagesFor = (text: string, question: string, cap: number, place: (from: number, to: number) => string, head = cap - Math.floor(cap / 4)) => {
+  if (text.length <= cap) return "";
   const limit = Math.floor(cap / 4);
-  return relevantPassages(page.text, question, cap - limit, limit * 0.9).map(p => `\n[Characters ${p.from} to ${p.to} of the page, found for this question:]\n${page.text.slice(p.from, p.to)}`).join("").slice(0, limit);
+  return relevantPassages(text, question, head, limit * 0.9).map(p => `\n[${place(p.from, p.to)}, found for this question:]\n${text.slice(p.from, p.to)}`).join("").slice(0, limit);
 };
 const formatTab = (tabId: number, page: PageText, text: string) => {
   const isPartial = text.length < page.text.length || Boolean(page.truncated);
@@ -1199,7 +1206,7 @@ export class Helper {
         const label = `tab ${tabId} (${JSON.stringify(page.title ?? "")}, ${page.url ?? ""})`, key = `tab:${tabId}:${page.url ?? ""}`, digest = hash(page.text);
         const prior = sent.get(key), prefix = `${digest}:part:`;
         const priorPart = prior?.startsWith(prefix) ? Number(prior.slice(prefix.length)) : undefined;
-        const canExpand = priorPart !== undefined && Number.isFinite(priorPart) && remaining >= 500 && Math.min(page.text.length, remaining) > priorPart;
+        const canExpand = priorPart !== undefined && Number.isFinite(priorPart) && remaining >= 500 && Math.min(page.text.length, remaining) > priorPart * 1.5; // passages took up to a quarter of it: that alone is no reason to send it again
         const send = !((prior === digest || prior === `${digest}:part` || priorPart !== undefined) && !canExpand);
         tabStatus.set(tabId, { key, digest, prior, send });
         if (send) eligible.push({ id: `tab:${tabId}`, need: formatTab(tabId, { ...page, text: page.text, more: pageMore }, page.text).text.length });
@@ -1282,23 +1289,30 @@ export class Helper {
         else if (whole) blocks = [whole];
         else {
           blocks = buildDocumentContext(doc, msg.text, cap, !toolless);
-          const startKey = `docstart:${docId}`, startSent = toolless && sent.get(startKey) === docId; // its first part is already in this chat
+          const startKey = `docstart:${docId}`, startSent = sent.get(startKey) === docId; // its first part is already in this chat
+          const place = (from: number) => `From page ${pageAt(doc.metadata, from)}`, hasText = () => blocks.some(b => b.type === "resource");
           if (startSent) blocks.push({ type: "text", text: `The first part of ${JSON.stringify(title)} was sent earlier in this chat.` });
-          if (shares.size || toolless) { // without tools, an outline alone would leave the model with no text at all
+          // Without tools, an outline alone would leave the model with no text at all; Gemini has them, but each search costs it seconds.
+          if (shares.size || toolless || session.adapter.provider === "gemini") {
             // Shared budget: the block must stay inside its cap even with the outline/notes buildDocumentContext appends.
             for (let m = cap, tries = 0; blockChars(blocks) > cap && m > 0 && tries++ < 3;) {
               m = Math.max(0, m - (blockChars(blocks) - cap));
               blocks = buildDocumentContext(doc, msg.text, m, !toolless);
             }
             // No section excerpt (or none that fits): a compact header plus a bounded excerpt of the real text beats an outline alone.
-            if (!startSent && (blockChars(blocks) > cap || !blocks.some(b => b.type === "resource"))) {
+            if (!startSent && (blockChars(blocks) > cap || !hasText())) {
               const note = `\n[Excerpt limit: only the first part of this document is included; ${toolless ? "the user can ask about a page or section by number to include it" : "use doc_read for the rest"}.]`;
               const head = `Document ${JSON.stringify(title)} (docId=${docId}, ${doc.metadata.pages} pages). Cite [p. N].\n`;
-              const excerpt = safeSlice(doc.markdown, cap - head.length - note.length);
+              const passages = passagesFor(doc.markdown, question, cap, place);
+              const excerpt = safeSlice(doc.markdown, cap - head.length - note.length - passages.length);
               if (!excerpt) { omitted.push(title); omittedDocIds.add(docId); slack += cap; recordOmitted(JSON.stringify(title)); continue; }
-              blocks = [{ type: "resource", resource: { uri: `file:///documents/${docId}/${encodeURIComponent(title)}-excerpt.md`, mimeType: "text/markdown", text: head + excerpt + note } }];
-              if (toolless) newlySent.push([startKey, docId]);
+              blocks = [{ type: "resource", resource: { uri: `file:///documents/${docId}/${encodeURIComponent(title)}-excerpt.md`, mimeType: "text/markdown", text: head + excerpt + note + passages } }];
+              newlySent.push([startKey, docId]);
             }
+          }
+          if (!hasText()) { // an outline, or a note that the first part was sent: add what this question is about
+            const passages = passagesFor(doc.markdown, question, Math.min(cap - blockChars(blocks), 160_000), place, 0);
+            if (passages) blocks.push({ type: "resource", resource: { uri: `file:///documents/${docId}/${encodeURIComponent(title)}-passages.md`, mimeType: "text/markdown", text: passages.trimStart() } });
           }
         }
         if (focused) newlySent.push([docFocus!.key, docId]);
@@ -1332,8 +1346,15 @@ export class Helper {
       for (const { tabId, page } of tabDocuments) {
         const status = tabStatus.get(tabId);
         if (!page?.text || !status) continue;
-        if (!status.send) { handled.add(tabId); continue; }
-        const cap = capOf(`tab:${tabId}`), passages = passagesFor({ ...page, text: page.text, more: pageMore }, question, cap);
+        const place = (from: number, to: number) => `Characters ${from} to ${to} of the page`;
+        if (!status.send) {
+          handled.add(tabId);
+          const part = Number(status.prior?.split(":part:")[1]); // only its beginning is in the chat: add what this question is about
+          const passages = part ? passagesFor(page.text, question, Math.min(remaining, 160_000), place, part) : "";
+          if (passages) { remaining -= passages.length; pageBlocks.push({ type: "text", text: `<page tabId="${tabId}">${passages}\n</page>` }); }
+          continue;
+        }
+        const cap = capOf(`tab:${tabId}`), passages = passagesFor(page.text, question, cap, place);
         const text = !shares.size
           ? safeSlice(page.text, cap - passages.length)
           : fitTabText(tabId, { ...page, text: page.text, more: pageMore, passages }, cap);
@@ -1383,8 +1404,9 @@ export class Helper {
         notes.map(n => n + "\n\n").join("") + (msg.uiHelp === true ? UI_HELP_NOTE : "");
       // Large context goes first and the question last, so the provider can cache the prefix.
       const large = pageBlocks.length > 0 || pdfBlocks.length > 0;
-      prompt = large ? [...guide, { type: "text", text: citationInstruction + context }, ...pageBlocks, ...pdfBlocks, ...otherBlocks, { type: "text", text: msg.text }]
-        : [...guide, { type: "text", text: citationInstruction + context + msg.text }, ...otherBlocks];
+      const ask = msg.text + (session.adapter.provider === "gemini" && session.guide !== "off" && !style && (documents.length || tabDocuments.length) && isLookup(question) ? GEMINI_LOOKUP_NOTE : "");
+      prompt = large ? [...guide, { type: "text", text: citationInstruction + context }, ...pageBlocks, ...pdfBlocks, ...otherBlocks, { type: "text", text: ask }]
+        : [...guide, { type: "text", text: citationInstruction + context + ask }, ...otherBlocks];
       // shortcut: the budget counts characters, so text in other scripts (2 or 3 bytes each) can still pass Gemini's limit and lose
       // its end; the question goes first too, so it is never what is lost. Count bytes in the budget if that end is missed.
       if (session.adapter.provider === "gemini" && prompt.reduce((n, b) => n + Buffer.byteLength(b.type === "text" ? b.text : b.type === "resource" && "text" in b.resource ? b.resource.text : ""), 0) > GEMINI_MESSAGE_BYTES)

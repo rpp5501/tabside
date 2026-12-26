@@ -208,3 +208,24 @@ test("same-URL reload checks PDF detection again without caching negative result
   assert.ok(fetches > afterReloadHtml);
   onRemoved?.(5);
 });
+
+test("a site that stops answering doesn't hold up a PDF that is already here, and the helper downloads one that isn't", async t => {
+  const originalChrome = globalThis.chrome, originalFetch = globalThis.fetch;
+  t.after(() => { globalThis.chrome = originalChrome; globalThis.fetch = originalFetch; });
+  const url = "https://example.com/book.pdf";
+  globalThis.chrome = { tabs: { get: async () => ({ id: 5, url, title: "Book" }) } };
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  t.mock.method(AbortSignal, "timeout", (ms) => { const c = new AbortController(); setTimeout(() => c.abort(new DOMException("late", "TimeoutError")), ms); return c.signal; });
+  let asked;
+  const waiting = () => new Promise((r) => { asked = r; });
+  globalThis.fetch = (_url, { signal }) => new Promise((_, fail) => { signal.addEventListener("abort", () => fail(signal.reason)); asked(); });
+  let hang = waiting();
+  const known = fetchDocument({ tabId: 5, cachedUrls: [url], cachedValidators: { [url]: "v" } });
+  await hang; t.mock.timers.tick(3_000);
+  assert.deepEqual(await known, { url, title: "Book", contentType: "application/pdf", validator: "v", cached: true });
+  hang = waiting();
+  const unknown = fetchDocument({ tabId: 5 });
+  await hang; hang = waiting(); t.mock.timers.tick(3_000);
+  await hang; t.mock.timers.tick(20_000);
+  assert.equal((await unknown).tooLarge, true);
+});
