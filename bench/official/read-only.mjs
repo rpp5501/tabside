@@ -69,8 +69,9 @@ for (let round = 1; round <= Number(rounds); round++) for (const t of tasks) {
   send({ type: "new_session", provider });
   const { sessionId } = await started, { options } = await config;
   const level = process.env.THINKING ?? "low", think = options.find((o) => o.options.some((v) => v.value === level));
-  if (think) { const set = next("session_config"); send({ type: "set_config", sessionId, optionId: think.id, value: level }); await set; }
+  if (think && think.currentValue !== level) { const set = next("session_config"); send({ type: "set_config", sessionId, optionId: think.id, value: level }); await set; }
   if (round === 1 && t === tasks[0]) console.log(options.map((o) => `${o.id}=${o.currentValue} of ${o.options.map((v) => v.value)}`).join("\n"));
+  if (process.env.WAIT) await new Promise((r) => setTimeout(r, Number(process.env.WAIT))); // the person types meanwhile
   const view = t.id === "book-cover" ? { attachments: [{ kind: "image", name: "page.png", mimeType: "image/png", data: (await tabs.get(t.tabs[0]).page.screenshot()).toString("base64") }] } : {};
   log = [];
   const done = next("turn_done"), start = Date.now();
@@ -85,6 +86,13 @@ for (let round = 1; round <= Number(rounds); round++) for (const t of tasks) {
   mkdirSync(join(ROOT, "work/official"), { recursive: true });
   appendFileSync(join(ROOT, "work/official/read-only.jsonl"), JSON.stringify(rec) + "\n");
   console.log(`${t.id} ${pass ? "pass" : `FAIL ${missing}`} ${(ms / 1000).toFixed(1)} s, first words ${(first / 1000).toFixed(1)}, thought ${thought}, answer ${text.length}`, calls.join("; "));
+  if (process.env.FOLLOW) { // a second question in the same chat
+    const again = next("turn_done"), asked = Date.now();
+    log = [];
+    send({ type: "prompt", sessionId, text: "Answer with one word: is that right?", contextTabIds: t.tabs });
+    await again;
+    console.log(`  second question: ${((Date.now() - asked) / 1000).toFixed(1)} s, first words ${((log.find(([, m]) => m.type === "text_delta")?.[0] - asked) / 1000).toFixed(1)}`);
+  }
   send({ type: "close_session", sessionId });
 }
 const median = (a) => a.sort((x, y) => x - y)[Math.floor(a.length / 2)] / 1000;
