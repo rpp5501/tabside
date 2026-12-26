@@ -276,9 +276,10 @@ export function trustedComparisonUrl(raw: unknown): string | undefined {
   return parsed.href;
 }
 
-function buildComparisonInstruction(webKeys: string[], pdfCount: number, multiPdfRulesHere: boolean): string {
+// cite: whether to ask for quotes from web pages. On Low, Gemini then thinks for 5 to 10 s more, so it is not asked; the "Compare open tabs" skill still asks.
+function buildComparisonInstruction(webKeys: string[], pdfCount: number, multiPdfRulesHere: boolean, cite: boolean): string {
   const parts = ["Compare in a table. Name tabs by title, not id."];
-  if (webKeys.length) {
+  if (webKeys.length && cite) {
     parts.push(`Cite web cells as [w-<tabId>: short verbatim phrase] (exact substring, no ellipsis/paraphrase) for ${webKeys.join(", ")}.`);
   }
   if (pdfCount > 0) {
@@ -286,7 +287,7 @@ function buildComparisonInstruction(webKeys: string[], pdfCount: number, multiPd
     parts.push(`Keep PDF citations (${pdfHint}).`);
   }
   parts.push("Mark unreadable/omitted sources unavailable, missing facts unstated; do not guess.");
-  parts.push(`For partial/unchanged ${webKeys.length ? "tabs" : "sources"}, cite only text already shown.`);
+  if (cite || pdfCount > 0) parts.push(`For partial/unchanged ${webKeys.length ? "tabs" : "sources"}, cite only text already shown.`);
   return `${parts.join(" ")}\n\n`;
 }
 // more: what the agent can do about text that was left out ("get_page_text has the rest", or nothing without tools).
@@ -1243,7 +1244,7 @@ export class Helper {
           const st = tabStatus.get(t.tabId);
           return meta?.key && st ? [meta.key] : [];
         });
-        comparisonInstruction = buildComparisonInstruction(candidateWebKeys, activeDocs.length, pendingCitation.length > 0);
+        comparisonInstruction = buildComparisonInstruction(candidateWebKeys, activeDocs.length, pendingCitation.length > 0, session.adapter.provider !== "gemini");
       }
       let shares = new Map<string, number>();
       if (eligible.length > 1) {
@@ -1362,7 +1363,7 @@ export class Helper {
           return meta?.key && (status === "included" || status === "partial") ? [meta.key] : [];
         });
         const remainingPdfCount = activeDocs.filter(d => !omittedDocIds.has(d.metadata.docId)).length;
-        comparisonInstruction = buildComparisonInstruction(citableWebKeys, remainingPdfCount > 0 ? activeDocs.length : 0, pendingCitation.length > 0);
+        comparisonInstruction = buildComparisonInstruction(citableWebKeys, remainingPdfCount > 0 ? activeDocs.length : 0, pendingCitation.length > 0, session.adapter.provider !== "gemini");
       }
       let comparisonSources: Record<string, ComparisonSource> | undefined;
       if (isComparison) {

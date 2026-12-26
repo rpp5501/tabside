@@ -105,6 +105,8 @@ An adapter that supports neither resume nor load stays up while it has a chat ([
 
 The Gemini adapter is a one-file program that unpacks about 320 MB on each launch. The helper unpacks it once into a cache and reuses that ([pyi.ts:1-3](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/pyi.ts#L1-L3)) ([acp.ts:118-147](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/acp.ts#L118-L147)). A low-priority process prepares the cache after 1.5 idle seconds and pauses while the helper is busy ([prepare-gemini.ts:20-61](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/prepare-gemini.ts#L20-L61)). Timings are in [Gemini startup](../gemini-startup.md).
 
+A changed model or reasoning level makes the adapter start its agent again, about 2 s, and by itself it does that only at the next question. The panel sets the saved level in every new chat, so the helper resumes the chat 100 ms after the last change to have it ready before the question (`rebuild` in `helper/src/helper.ts`).
+
 ## Files
 
 Everything is under `%LOCALAPPDATA%\ai-side-panel`:
