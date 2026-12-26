@@ -76,7 +76,7 @@ For each later version, raise `version` in `extension/manifest.json`, and publis
 
 If Anthropic says Claude plans may not be used here, replace `6-your-own-account.png` with `9-ten-tasks.png`.
 
-`speed-claude-in-chrome.png` and `speed-chatgpt-extension.png` name other products, so keep them out of the store listing. They belong with the [test report](../validation/real-accounts-2026-12-24.md), which has the times behind them.
+The four `speed-` charts name other products, so keep them out of the store listing. They belong with the [test report](../validation/real-accounts-2026-12-24.md), which has the times behind them.
 
 Draw them again with `STORE_PICTURES=1 node e2e/run.mjs 93-store --trace off`.
 

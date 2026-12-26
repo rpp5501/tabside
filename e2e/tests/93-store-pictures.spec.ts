@@ -180,7 +180,8 @@ test("8 pages", async ({ ext }) => {
 });
 
 test("9 ten tasks, and the speed charts for the test report", async ({ ext }) => {
-  const runs = readFileSync(join(ROOT, "bench/results/official-2026-12-24.jsonl"), "utf8").trim().split("\n").map(l => JSON.parse(l));
+  const read = (day: string) => readFileSync(join(ROOT, `bench/results/official-${day}.jsonl`), "utf8").trim().split("\n").map(l => JSON.parse(l));
+  const runs = read("2026-12-24"), later = read("2026-12-25");
   const names: Record<string, string> = { "long-page": "Find a rule in a very long standard", "two-tabs": "Compare documents in two tabs", "pdf-table": "Compare two scores in a PDF table", "book-cover": "Read an author off a book cover", "find-release": "Find a software release and its date",
     cheapest: "Find a shop's cheapest travel book", "filter-pages": "Filter books across pages and add up", "endless-scroll": "Count 100 quotes on an endless page", "fill-form": "Fill in and send an order form", "fill-cart": "Put two products in a cart" };
   const CARD = `.c{position:absolute;left:40px;right:40px;top:150px;bottom:0;border-radius:14px 14px 0 0;background:#fff;color:#1b2440;box-shadow:0 18px 60px #14235c80;padding:16px 36px}.r{display:grid;align-items:center;height:54px;font-size:24px;font-weight:500}p{font-size:17px;line-height:1.35;font-weight:500;color:#4a5470;margin-top:10px}`;
@@ -189,18 +190,21 @@ test("9 ten tasks, and the speed charts for the test report", async ({ ext }) =>
   await draw(ext, "9-ten-tasks", 1280, 800, `<style>h1{font-size:58px;padding:44px 40px 0}${CARD}.r{height:51px;grid-template-columns:1fr 150px 150px 150px;border-top:1px solid #dfe4f2}.r:first-child{border:0;font-weight:700;font-size:22px}.r span+span{text-align:center}svg{vertical-align:middle}</style><h1>Ten web tasks, all right with each AI</h1>
 <div class="c"><div class="r"><span></span><span>Claude</span><span>ChatGPT</span><span>Gemini</span></div>${Object.values(names).map(n => `<div class="r"><span>${n}</span>${'<span><svg width="26" height="26" viewBox="0 0 26 26" fill="none" stroke="#1a7f37" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 14l5 5L21 7"/></svg></span>'.repeat(3)}</div>`).join("")}<p>Final test results, December 24, 2026, checked against answers read from each site beforehand.</p></div>`);
 
-  /** How many times as fast the panel was, task by task, on the same model. */
-  async function versus(name: string, product: string, ai: string, other: string, leaveOut: string[], note: string) {
+  /** How many times as fast the panel was, task by task. */
+  async function versus(name: string, product: string, ai: string, other: string, leaveOut: string[], note: string, { theirs = runs, ours = runs, end = "", models = "with the same AI model" } = {}) {
     const rows = Object.entries(names).filter(([task]) => !leaveOut.includes(task)).map(([task, label]) => {
-      const them = runs.find(r => r.product === product && r.task === task), us = runs.findLast(r => r.product === "ai-side-panel" && r.ai === ai && r.task === task && (ai === "claude" || r.model === them.model));
+      const them = theirs.find(r => r.product === product && r.task === task), us = ours.findLast(r => r.product === "ai-side-panel" && r.ai === ai && r.task === task && (ai !== "chatgpt" || r.model === them.model));
       return { label, us: us.ms, them: them.ms, times: them.ms / us.ms };
     }).sort((a, b) => b.times - a.times);
     const sum = (k: "us" | "them") => rows.reduce((n, r) => n + r[k], 0), unit = 600 / rows[0].times, x = (n: number) => `${n < 9.95 ? n.toFixed(1) : Math.round(n)}x`;
     await draw(ext, name, 1280, 800, `<style>h1{font-size:46px;padding:36px 40px 0}${CARD}.c{top:122px}.k{font-size:19px;font-weight:600;margin:4px 0 10px;color:#4a5470}.r{grid-template-columns:450px 1fr}.b{display:flex;align-items:center;gap:12px;font-weight:700;white-space:nowrap;height:100%;border-left:1px solid #b9c2d8;position:relative}.b i{height:22px;border-radius:0 4px 4px 0;background:#3b5bdb}.b b{position:relative;background:#fff}.b u{position:absolute;left:${unit}px;top:0;bottom:0;border-left:2px dashed #1b2440}</style>
-<h1>${x(sum("them") / sum("us"))} as fast as ${other}, on ${rows.length} tasks</h1><div class="c"><div class="k">Speed of Tabside with the same AI model. Dashed line: 1x, the same speed. The headline compares total time.</div>${rows.map(r => `<div class="r"><span>${r.label}</span><span class="b"><i style="width:${r.times * unit}px"></i><u></u><b>${x(r.times)}</b></span></div>`).join("")}<p>${note}</p></div>`);
+<h1>${x(sum("them") / sum("us"))} as fast as ${other}, ${end || `on ${rows.length} tasks`}</h1><div class="c"><div class="k">Speed of Tabside ${models}. Dashed line: the same speed. Headline: total time.</div>${rows.map(r => `<div class="r"><span>${r.label}</span><span class="b"><i style="width:${r.times * unit}px"></i><u></u><b>${x(r.times)}</b></span></div>`).join("")}<p>${note}</p></div>`);
   }
   await versus("speed-claude-in-chrome", "claude-in-chrome", "claude", "Claude in Chrome", [], "One run each on one PC, December 24, 2026. All answers were right. Tabside started with the page open and a script pressed Allow. Claude in Chrome was started from Claude Code and also had to open the page.");
   await versus("speed-chatgpt-extension", "chatgpt-extension", "chatgpt", "the ChatGPT extension", ["pdf-table", "fill-form"], "One run each on one PC, December 24, 2026. All answers were right. Tabside started with the page open and a script pressed Allow. The extension was started from ChatGPT's app and also had to open the page. Its steps often took 10 to 30 seconds, and we did not find out why. Two more tasks are left out because its time included waiting for a person.");
+  const gemini = "One run each on one PC, December 24 and 25, 2026. Tabside got all ten right, with a script pressing Allow. Gemini in Chrome got 8 right, missed the author and left the form answer empty. It was timed by hand; four tasks overlapped.";
+  await versus("speed-gemini-in-chrome", "gemini-in-chrome", "claude", "Gemini in Chrome", [], gemini, { theirs: later, end: "using Claude Sonnet", models: "with Claude Sonnet 5.6, a different AI model" });
+  await versus("speed-gemini-same-model", "gemini-in-chrome", "gemini", "Gemini in Chrome", [], gemini, { theirs: later, ours: later, end: "same AI model", models: "with Gemini Helium on Low, as in Chrome" });
 });
 
 test("6 your own account", async ({ ext }) => {
