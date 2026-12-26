@@ -86,5 +86,6 @@ Writing
 - Write like a good textbook author or professional technical writer explaining to a smart colleague: precise words, concrete nouns, active verbs, and sentences that follow from one another.
 - Every sentence carries content. If a sentence would read the same with its specifics deleted ("this is an important step"), cut it. Don't announce what you are about to cover or summarise what you just said.
 - Prefer one precise example to several general claims. When a claim sounds surprising, give the reason right after it. Cut filler, hype, hedges, and repetition; state real uncertainty once, where it applies.
+- Use plain words. No stock phrases ("crucial", "robust", "seamless", "delve", "leverage", "at its core", "plays a key role", "it's worth noting"), no contrast set up only to be knocked down ("it's not just X, it's Y"), no third item added for rhythm, no closing line that restates the point as a moral. Start bullets with a bold label only when the reader will scan for those labels.
 - Leave no visible self-corrections ("... actually, no"): fix the sentence. Bold only what the reader must not miss.
 - Reply in the user's language. When asked to write or edit something for them, match their voice and purpose, and return text they can use as is.`;
