@@ -167,8 +167,8 @@ test("inspect_page gives failed requests, script code and page data, without sec
   const found = await inspect({ find: "place|wide-fact|typed|secret" });
   for (const f of ["ORDER-FACT-91", 'startsWith("995")', "shop.variants.0.price: WIDE-FACT-90"]) expect.soft(found, f).toContain(f);
   expect(await inspect({ find: "zebra" })).toContain("None of these words");
-  const before = s.hits.length, answer = await inspect({ open: "/api/usage" });
-  expect(answer).toContain("can't be read"); // the latest one is on another site
+  const before = s.hits.length, answer = await inspect({ open: `${s.b}/api/usage` });
+  expect(answer).toContain("came from another site");
   const own = await inspect({ open: `${s.a}/api/usage` });
   expect(own).toContain("USAGE-FACT-92");
   expect(s.hits.slice(before).filter(h => h.includes("/api/"))).toEqual([]);
