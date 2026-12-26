@@ -1778,14 +1778,18 @@ export async function screenshot(args = {}) {
   const bmp = await createImageBitmap(shot);
   try {
     const k = Math.min(1, SCREENSHOT_MAX_EDGE / Math.max(bmp.width, bmp.height));
-    const canvas = new OffscreenCanvas(Math.max(1, Math.round(bmp.width * k)), Math.max(1, Math.round(bmp.height * k)));
+    // In the panel, OffscreenCanvas.convertToBlob waits for idle time: seconds while the panel is hidden. A service worker doesn't wait, and has no document.
+    const canvas = globalThis.document?.createElement("canvas") ?? new OffscreenCanvas(1, 1);
+    canvas.width = Math.max(1, Math.round(bmp.width * k));
+    canvas.height = Math.max(1, Math.round(bmp.height * k));
+    const encode = async (type, quality) => canvas.toDataURL ? (await fetch(canvas.toDataURL(type, quality))).blob() : canvas.convertToBlob({ type, quality });
     const g = canvas.getContext("2d");
     g.drawImage(bmp, 0, 0, canvas.width, canvas.height);
     const s = (bmp.width / page?.vw) * k; // CSS px -> image px: one uniform factor, as panel.js cropRects
     g.fillStyle = "#000";
     for (const r of masks) g.fillRect(Math.floor(r.x * s), Math.floor(r.y * s), Math.ceil(r.w * s) + 1, Math.ceil(r.h * s) + 1);
-    const png = k === 1 && !masks.length ? shot : await canvas.convertToBlob({ type: "image/png" });
-    const jpg = await canvas.convertToBlob({ type: "image/jpeg", quality: 0.85 });
+    const png = k === 1 && !masks.length ? shot : await encode("image/png");
+    const jpg = await encode("image/jpeg", 0.85);
     const best = png.size <= jpg.size ? png : jpg; // PNG keeps text and line art crisp; JPEG wins on photos
     return {
       tabId: tab.id,
