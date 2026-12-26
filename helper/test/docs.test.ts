@@ -1027,10 +1027,12 @@ test("a PDF bigger than the budget comes with the passages the question is about
   const attachments = [{ kind: "file" as const, name: "paper.pdf", mimeType: "application/pdf", data: Buffer.from(await doc.save()).toString("base64") }];
   for (const provider of ["claude", "gemini"] as const) {
     const { sessionId } = await h.session(provider);
-    const texts = async (text: string) => { h.send({ type: "prompt", sessionId, text, attachments }); const blocks = JSON.parse((await h.next("text_delta")).text); await h.next("turn_done"); return blocks.filter((b: any) => b.type === "resource").map((b: any) => b.resource.text).join("\n") as string; };
+    let asked = "";
+    const texts = async (text: string) => { h.send({ type: "prompt", sessionId, text, attachments }); const blocks = JSON.parse((await h.next("text_delta")).text); await h.next("turn_done"); asked = blocks.at(-1).text; return blocks.filter((b: any) => b.type === "resource").map((b: any) => b.resource.text).join("\n") as string; };
     const first = await texts("inspect-content: how many flops did training take?");
     assert.match(first, /\[From page 3[01], found for this question:\][\s\S]*3\.14E23 flops/);
     assert.equal(first.includes("Page 0 line 0 "), provider === "gemini");
+    assert.equal(asked.includes("already included above"), provider === "gemini");
     assert.ok(first.length <= 20_000, `${first.length}`);
     const second = await texts("inspect-content: what else is said about flops?");
     assert.ok(second.includes("3.14E23") && !second.includes("Page 0 line 0 ") && second.length < 6_000, "a second question doesn't bring the beginning again");
