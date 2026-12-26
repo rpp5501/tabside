@@ -21,7 +21,7 @@ if (existsSync(join(real, "pyi-cache"))) spawnSync("cmd", ["/c", "mklink", "/J",
 const gemini = join(real, "agy-acp", "agy_acp_server.exe");
 writeFileSync(join(app, "config.json"), JSON.stringify({ idleSeconds: 0, pcAccess: false, ...(existsSync(gemini) ? { geminiAcpPath: gemini } : {}), ...JSON.parse(process.env.CONFIG ?? "{}") }));
 
-const browser = await chromium.launch(), context = await browser.newContext({ viewport: { width: 1000, height: 700 } });
+const browser = await chromium.launch({ channel: "chromium" }), context = await browser.newContext({ viewport: { width: 1000, height: 700 } });
 const tabs = new Map(); // id -> { page, tab, pdf }
 for (const t of tasks) {
   t.tabs = [];
