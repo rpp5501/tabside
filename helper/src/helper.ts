@@ -11,6 +11,7 @@ import { contextBudget, GEMINI_MESSAGE_BYTES, loadConfig, PROVIDER_IDS, PROVIDER
 import { buildDocumentContext, buildFocusedDocument, buildPageImageBlocks, buildWholeDocument, focusCoverageKey, MAX_PAGE_IMAGES, selectFocusedRange, type FocusedRange } from "./docs/context.js";
 import { allocateSourceBudget } from "./docs/source-budget.js";
 import { isValidTraceId, since, timing, traceTiming } from "./timing.js";
+import { relevantPassages } from "./page-passages.js";
 import { GeminiPreparation } from "./prepare-gemini.js";
 import { GUIDE } from "./guide.js";
 
@@ -287,7 +288,7 @@ function buildComparisonInstruction(webKeys: string[], pdfCount: number, multiPd
   return `${parts.join(" ")}\n\n`;
 }
 // more: what the agent can do about text that was left out ("get_page_text has the rest", or nothing without tools).
-type PageText = { more: string; text: string; title?: string | null; url?: string | null; truncated?: boolean; totalChars?: number };
+type PageText = { more: string; text: string; passages?: string; title?: string | null; url?: string | null; truncated?: boolean; totalChars?: number };
 const safeSlice = (text: string, n: number) => {
   if (n <= 0) return "";
   if (n < text.length) {
@@ -296,13 +297,19 @@ const safeSlice = (text: string, n: number) => {
   }
   return text.slice(0, n);
 };
+/** What replaces the end of a page that does not fit in `cap`: the passages after its beginning that the question is about. */
+const passagesFor = (page: PageText, question: string, cap: number) => {
+  if (page.text.length <= cap) return "";
+  const limit = Math.floor(cap / 4);
+  return relevantPassages(page.text, question, cap - limit, limit * 0.9).map(p => `\n[Characters ${p.from} to ${p.to} of the page, found for this question:]\n${page.text.slice(p.from, p.to)}`).join("").slice(0, limit);
+};
 const formatTab = (tabId: number, page: PageText, text: string) => {
   const isPartial = text.length < page.text.length || Boolean(page.truncated);
   const knownTotal = typeof page.totalChars === "number" && page.totalChars >= page.text.length ? page.totalChars : (!page.truncated ? page.text.length : undefined);
   const more = knownTotal !== undefined && text.length < knownTotal
     ? `\n[Included the first ${text.length} of ${knownTotal} characters; ${page.more}.]`
     : isPartial ? `\n[Truncated; ${page.more}.]` : "";
-  return { text: `<page tabId="${tabId}" title=${JSON.stringify(page.title ?? "")} url=${JSON.stringify(page.url ?? "")}>\n${text}${more}\n</page>`, isPartial };
+  return { text: `<page tabId="${tabId}" title=${JSON.stringify(page.title ?? "")} url=${JSON.stringify(page.url ?? "")}>\n${text}${more}${isPartial ? page.passages ?? "" : ""}\n</page>`, isPartial };
 };
 const fitTabText = (tabId: number, page: PageText, cap: number) => {
   if (formatTab(tabId, page, page.text).text.length <= cap) return page.text;
@@ -1042,7 +1049,7 @@ export class Helper {
       };
       const unreadablePdfs = new Set<number>();
       const pendingTabs = [...new Set(msg.contextTabIds ?? [])].map(async tabId => {
-        const page = this.bridge!.pageText(msg.sessionId, tabId, turnAbort.signal, budget).catch(() => undefined);
+        const page = this.bridge!.pageText(msg.sessionId, tabId, turnAbort.signal).catch(() => undefined);
         try {
           return { tabId, doc: await this.bridge!.getDocEngine().get(await this.bridge!.tabDocId(msg.sessionId, tabId, turnAbort.signal)) };
         } catch (error) {
@@ -1231,6 +1238,7 @@ export class Helper {
         remaining = Math.max(0, remaining - overhead);
         shares = allocateSourceBudget(eligible, remaining);
       }
+      const question = ((msg as { typed?: string }).typed || msg.text).replace(/\n\n\(Attached: [^\n]*\)$/, ""); // without the panel's note about its screenshot
       let slack = 0;
       const recordOmitted = (label: string) => {
         if (!isComparison) return;
@@ -1305,10 +1313,10 @@ export class Helper {
         const status = tabStatus.get(tabId);
         if (!page?.text || !status) continue;
         if (!status.send) { handled.add(tabId); continue; }
-        const cap = capOf(`tab:${tabId}`);
+        const cap = capOf(`tab:${tabId}`), passages = passagesFor({ ...page, text: page.text, more: pageMore }, question, cap);
         const text = !shares.size
-          ? safeSlice(page.text, cap)
-          : fitTabText(tabId, { ...page, text: page.text, more: pageMore }, cap);
+          ? safeSlice(page.text, cap - passages.length)
+          : fitTabText(tabId, { ...page, text: page.text, more: pageMore, passages }, cap);
         if ((!shares.size && cap < 500 && page.text.length > cap) || !text) {
           omitted.push(page.title || page.url || `Tab ${tabId}`);
           slack += cap;
@@ -1319,12 +1327,12 @@ export class Helper {
           }
           continue;
         }
-        const { text: rendered, isPartial } = formatTab(tabId, { ...page, text: page.text, more: pageMore }, text);
+        const { text: rendered, isPartial } = formatTab(tabId, { ...page, text: page.text, more: pageMore, passages }, text);
         if (isPartial) cut.push(page.title || page.url || `Tab ${tabId}`);
         if (isComparison && comparisonMeta.get(tabId)?.key) comparisonStatus.set(tabId, isPartial ? "partial" : "included");
         included.push(tabId); handled.add(tabId); newlySent.push([status.key, isPartial ? `${status.digest}:part:${text.length}` : status.digest]);
         const block: ContentBlock = { type: "text", text: rendered };
-        const spent = shares.size ? rendered.length : text.length;
+        const spent = shares.size ? rendered.length : text.length + passages.length;
         remaining -= spent; slack = Math.max(0, cap - spent);
         pageBlocks.push(block);
       }

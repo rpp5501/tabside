@@ -998,6 +998,21 @@ test("a 300k-char page is sent whole to Claude, question last; Codex cuts it at 
   assert.match(cut[1].text, /\[Included the first 100000 of 300000 characters; get_page_text has the rest\.\]/);
 });
 
+test("a page bigger than the budget goes out as its beginning plus the passages the question is about", { timeout: 30_000 }, async t => {
+  const h = await docHarness(t, "normal", { contextChars: { claude: 20_000 } });
+  const filler = Array.from({ length: 4_000 }, (_, i) => `Line ${i} about messages, fields and servers.`);
+  filler[3_000] = "10.2.3. Retry-After: a server sends a date or a number of seconds.";
+  const text = filler.join("\n");
+  const { sessionId } = await h.session("claude");
+  const found = (await ask(h, sessionId, 42, pageOf(text), "inspect-content: which section defines Retry-After?"))[1].text;
+  assert.match(found, /\[Included the first \d+ of \d+ characters; get_page_text has the rest\.\]\n\[Characters \d+ to \d+ of the page, found for this question:\]/);
+  assert.ok(found.includes(filler[3_000]) && found.length < 20_500);
+  const [, from, to] = found.match(/\[Characters (\d+) to (\d+)/)!;
+  assert.ok(found.includes(text.slice(Number(from), Number(to))), "the offsets are where get_page_text can go on reading");
+  const other = await h.session("claude"); // words that are on every screen of the page point nowhere: the plain cut
+  assert.match((await ask(h, other.sessionId, 42, pageOf(text), "inspect-content: summarize the messages and servers"))[1].text, /has the rest\.\]\n<\/page>$/);
+});
+
 test("a book bigger than the budget falls back to question-relevant sections plus outline", { timeout: 120_000 }, async t => {
   const h = await docHarness(t);
   const started = await h.session("claude");
