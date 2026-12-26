@@ -1504,7 +1504,7 @@ export async function searchHistory(args = {}) {
 // Length alone cannot detect same-size replacements. Scope that fallback to the current load;
 // a restarted service worker also gets a fresh token rather than trusting an old helper entry.
 const pdfLoads = new Map();
-const PDF_CHECK_MS = 3_000, PDF_ANSWER_MS = 20_000, PDF_STALL_MS = 10_000; // how long the site may take to say whether its PDF changed, to begin sending it, and to send nothing in between
+const PDF_CHECK_MS = 3_000, PDF_ANSWER_MS = 20_000, PDF_STALL_MS = 10_000, PDF_LOAD_MS = 40_000; // how long the site may take to say whether its PDF changed, to begin sending it, to send nothing in between, and in all (the helper stops waiting after 60 s)
 const loadingTabs = new Set();
 globalThis.chrome?.tabs?.onUpdated?.addListener((tabId, change, tab) => {
   if (change?.status === "loading") {
@@ -1622,19 +1622,20 @@ export async function fetchDocument(args = {}) {
     let timer;
     const allow = ms => { clearTimeout(timer); timer = setTimeout(() => slow.abort(), ms); };
     allow(PDF_ANSWER_MS);
+    const total = setTimeout(() => slow.abort(), PDF_LOAD_MS), stop = () => { clearTimeout(timer); clearTimeout(total); };
     try {
       response = await fetch(url, { credentials: "include", cache: "no-store", signal: slow.signal });
     } catch (err) {
-      // Seen with arxiv.org: a download inside Chrome hung for a minute while one outside it took 0.1 s. The helper tries it itself.
-      clearTimeout(timer);
-      if (slow.signal.aborted && (isPdfExtension || isViewer)) return { url, title, contentType: "application/pdf", tooLarge: true };
+      stop();
+      // Seen with arxiv.org: one download hung for minutes while another at the same time took 0.3 s. The helper tries once more.
+      if (slow.signal.aborted && (isPdfExtension || isViewer)) return { url, title, contentType: "application/pdf", tooLarge: true, slow: true };
       // An unreachable ordinary page (error page, offline server) is just "not a PDF"; only real PDFs report fetch failures.
       if (!isPdfExtension && !isViewer) throw new Error("This tab is not a PDF");
       throw new Error(`Failed to fetch document: ${err?.message || err}`);
     }
 
-    clearTimeout(timer);
     if (!response.ok) {
+      stop();
       if (!isPdfExtension && !isViewer) throw new Error("This tab is not a PDF");
       throw new Error(`Failed to fetch document (HTTP ${response.status} ${response.statusText})`);
     }
@@ -1643,6 +1644,7 @@ export async function fetchDocument(args = {}) {
     const isPdfContentType = rawCt.toLowerCase().includes("application/pdf");
 
     if (!isPdfExtension && !isViewer && !isPdfContentType) {
+      stop();
       throw new Error("This tab is not a PDF");
     }
 
@@ -1655,6 +1657,7 @@ export async function fetchDocument(args = {}) {
     if (contentLength) {
       const len = parseInt(contentLength, 10);
       if (!Number.isNaN(len) && len > MAX_BYTES) {
+        stop();
         await response.body?.cancel();
         return tooLarge;
       }
@@ -1691,10 +1694,10 @@ export async function fetchDocument(args = {}) {
         uint8Array = new Uint8Array(buffer);
       }
     } catch (err) {
-      if (slow.signal.aborted) return tooLarge; // the helper tries it itself, as above
+      if (slow.signal.aborted) return { ...tooLarge, slow: true };
       throw err;
     } finally {
-      clearTimeout(timer);
+      stop();
     }
 
     const base64Data = uint8ArrayToBase64(uint8Array);

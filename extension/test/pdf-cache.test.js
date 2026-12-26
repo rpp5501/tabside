@@ -236,5 +236,13 @@ test("a site that stops answering doesn't hold up a PDF that is already here, an
   hang = waiting();
   const stalled = fetchDocument({ tabId: 5 });
   await hang; t.mock.timers.tick(10_000);
-  assert.equal((await stalled).tooLarge, true);
+  assert.equal((await stalled).slow, true);
+
+  // One that trickles for ever is given up too.
+  globalThis.fetch = async (_url, { method, signal }) => method === "HEAD" ? new Response(null, { headers: { "content-type": "application/pdf" } })
+    : new Response(new ReadableStream({ start(c) { signal.addEventListener("abort", () => c.error(signal.reason)); }, pull(c) { c.enqueue(new Uint8Array(9)); return new Promise(r => setTimeout(r, 5_000)); } }, { highWaterMark: 0 }), { headers: { "content-type": "application/pdf" } });
+  let trickled;
+  void fetchDocument({ tabId: 5 }).then(r => { trickled = r; });
+  for (let s = 0; s <= 45 && !trickled; s += 5) { await new Promise(setImmediate); await new Promise(setImmediate); t.mock.timers.tick(5_000); await new Promise(setImmediate); }
+  assert.equal(trickled?.slow, true);
 });
