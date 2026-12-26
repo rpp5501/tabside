@@ -73,7 +73,7 @@ Password, card and code fields are painted black in screenshots ([tools.js:1713-
 
 `get_page_html` writes `[hidden]` for the values of secret and hidden fields, for attributes and address parts named like a key or token, and for signed tokens (`extractPageHtmlInContent` in `extension/tools.js`). A secret that a site puts in an attribute with an ordinary name is not recognised.
 
-`inspect_page` never reads cookies or stored site data. It replaces values that look like keys or tokens, and whatever the page's password and hidden fields hold, with `[hidden]` (`hideSecrets` in `extension/tools.js`). Script files are downloaded again, with the user's cookies only when they are on the page's own site. The answer to a data request comes only from Chrome's store, so nothing is sent again and many answers are no longer there. Console messages, and scripts and requests inside embedded frames, are not read.
+`inspect_page` never reads cookies or stored site data. It replaces values that look like keys or tokens, the values of the site's cookies, which some sites copy into their data, and whatever the page's password and hidden fields hold, with `[hidden]` (`hideSecrets` in `extension/tools.js`). Script files are downloaded again, with the user's cookies only when they are on the page's own site. The answer to a data request comes only from Chrome's store, so nothing is sent again and many answers are no longer there. Console messages, and scripts and requests inside embedded frames, are not read.
 
 ## Known limits
 

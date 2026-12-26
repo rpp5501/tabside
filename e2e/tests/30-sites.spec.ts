@@ -173,7 +173,10 @@ test("inspect_page gives failed requests, script code and page data, without sec
   expect(own).toContain("USAGE-FACT-92");
   expect(s.hits.slice(before).filter(h => h.includes("/api/"))).toEqual([]);
   for (const text of [all, found, own]) expect(text).not.toContain("SECRET-");
+  expect(found).toContain("shop.place.place: seen sid2=[hidden]"); // a copy of the cookie in the page's data
   expect(await page.title()).toBe("Order form"); // no getter of the page ran
+  await page.evaluate(() => performance.clearResourceTimings());
+  expect(await inspect({})).toContain("cleared Chrome's list"); // as YouTube does
 });
 
 test("content hidden behind tabs and accordions", async ({ ext, s }) => {

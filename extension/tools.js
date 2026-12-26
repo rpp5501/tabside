@@ -2357,6 +2357,8 @@ async function pageInsidesInContent(open) {
   const secrets = [...document.querySelectorAll("input")].filter((i) => i.type === "password" || (i.type === "hidden" && /^(?=.*\d)\S{16,}$/.test(i.value)) || (getComputedStyle(i).webkitTextSecurity || "none") !== "none" ||
     /passw|pwd|cvv|cvc|csc|otp|ssn|one-time-code|cc-|card.?num|security.?code/i.test(`${i.autocomplete} ${i.name} ${i.id}`)).map((i) => i.value).filter((v) => v.length > 3);
   for (const m of document.querySelectorAll("meta")) if (/csrf|xsrf|token|nonce/i.test(m.name) && m.content.length > 3) secrets.push(m.content);
+  // Sites keep copies of their cookies in script data (seen on a real shop).
+  try { for (const c of document.cookie.split("; ")) { const v = c.slice(c.indexOf("=") + 1); if (/^(?=.*\d).{12,}$/.test(v)) secrets.push(v, decodeURIComponent(v)); } } catch {}
   if (open) {
     const entry = all.findLast((e) => data(e) && e.name.includes(open));
     if (!entry) return { error: `no data request on this page has "${open}" in its address` };
@@ -2369,7 +2371,7 @@ async function pageInsidesInContent(open) {
   }
   const code = [...document.scripts].filter((s) => !s.type || /javascript|module/.test(s.type));
   return {
-    secrets, full: all.length >= 250,
+    secrets, listed: all.length,
     inline: code.filter((s) => !s.src).map((s) => s.text).filter((t) => t.trim()),
     files: [...new Set([...code.map((s) => s.src), ...all.filter((e) => e.initiatorType === "script" || /\.m?js(\?|$)/.test(e.name)).filter((e) => !data(e)).map((e) => e.name)])].filter((u) => /^https?:/.test(u)),
     requests: all.filter((e) => e.responseStatus >= 400 || data(e)).map((e) => ({ url: e.name, status: e.responseStatus, ms: Math.round(e.duration) })),
@@ -2403,7 +2405,7 @@ function findPageDataInPage(words, secretName) {
   return found;
 }
 
-const INSPECT_SECRET = "csrf|xsrf|token|nonce|secret|passw|credential|signature|api[-_]?key|access[-_]?key|session[-_]?(id|key)|cvv|cvc|card.?num|(^|[-_])(auth|sig|sid|jwt|otp|pin|ssn)$";
+const INSPECT_SECRET = "csrf|xsrf|token|nonce|secret|passw|credential|signature|api[-_]?key|access[-_]?key|cookies?$|session[-_]?(id|key)|cvv|cvc|card.?num|(^|[-_])(auth|sig|sid|jwt|otp|pin|ssn)$";
 
 /** Takes keys, tokens and the page's own secret field values out of code and data. */
 export function hideSecrets(text, secrets = []) {
@@ -2441,7 +2443,8 @@ export async function inspectPage(args = {}) {
     scripts.push({ name: clean(src.slice(0, 220)), text });
   }));
   const out = [`Behind the page ${tab.url || ""}`];
-  if (page.requests.length) out.push(`Failed requests, and requests for data${page.full ? " (Chrome lists only the page's first 250 requests)" : ""}:\n` +
+  if (!page.requests.length) out.push(page.listed ? "No listed request failed or fetched data." : "This site cleared Chrome's list of its requests, so it isn't known whether any failed.");
+  else out.push(`Failed requests, and requests for data${page.listed >= 250 ? " (Chrome may have stopped listing after 250 requests)" : ""}:\n` +
     page.requests.slice(0, 60).map((r) => `${r.status >= 400 ? `FAILED ${r.status}` : r.status || "result unknown"} ${clean(r.url.slice(0, 220))} (${r.ms} ms)`).join("\n"));
   if (!words.length) return [...out, `Scripts:\n${scripts.map((s) => `${s.name} (${s.text ? `${s.text.length} characters` : "can't be read"})`).join("\n")}`].join("\n\n");
 
