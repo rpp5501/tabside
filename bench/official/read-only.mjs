@@ -1,7 +1,7 @@
 // Times the read-only tasks with the real helper and the real AI, without the panel's own page: the pages stay open in one
 // browser and the helper stays warm, so a round takes seconds and several rounds are cheap.
 //   npm run build
-//   node bench/official/read-only.mjs gemini 5 [task,task]
+//   node bench/official/read-only.mjs gemini 5 [task,task]      ("long" for the tasks on long texts)
 // ASK='another question' is asked about the same pages instead, and not scored.
 // CONFIG='{"contextChars":{"gemini":40000}}' is merged into the helper's config; THINKING=high picks another reasoning level.
 import { spawn, spawnSync } from "node:child_process";
@@ -10,11 +10,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { chromium } from "playwright";
-import { TASKS, score } from "./tasks.mjs";
+import { LONG_TASKS, TASKS, score } from "./tasks.mjs";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
 const [provider = "gemini", rounds = "3", only] = process.argv.slice(2);
-const tasks = TASKS.filter((t) => t.kind === "read" && (!only || only.split(",").includes(t.id)));
+const tasks = only === "long" ? LONG_TASKS : only ? [...TASKS, ...LONG_TASKS].filter((t) => only.split(",").includes(t.id)) : TASKS.filter((t) => t.kind === "read");
 if (process.env.ASK) for (const t of tasks) t.prompt = process.env.ASK;
 const PAGE_NOTE = "Attached: a screenshot of what the user currently sees on the page, including video frames, images and drawings that the page text does not contain."; // panel.js
 const dir = mkdtempSync(join(tmpdir(), "aisp-read-")), app = join(dir, "ai-side-panel"), real = join(process.env.LOCALAPPDATA ?? "", "ai-side-panel");
@@ -30,7 +30,7 @@ for (const t of tasks) {
   for (const url of t.urls) {
     const id = tabs.size + 1;
     t.tabs.push(id);
-    if (url.includes("/pdf/")) { const pdf = join(dir, `${id}.pdf`); writeFileSync(pdf, Buffer.from(await (await fetch(url)).arrayBuffer())); tabs.set(id, { pdf, tab: { id, url, title: "1706.03762", status: "complete", windowId: 1, active: true } }); continue; }
+    if (url.includes("/pdf/")) { const pdf = join(dir, `${id}.pdf`); writeFileSync(pdf, Buffer.from(await (await fetch(url)).arrayBuffer())); tabs.set(id, { pdf, tab: { id, url, title: url.split("/").pop(), status: "complete", windowId: 1, active: true } }); continue; }
     const page = await context.newPage();
     await page.goto(url, { waitUntil: "load" });
     tabs.set(id, { page, tab: { id, url: page.url(), title: await page.title(), status: "complete", windowId: 1, active: true } });
@@ -59,8 +59,8 @@ helper.stdout.on("data", (d) => {
 const next = (type) => new Promise((done, fail) => { waiting.push({ type, done }); setTimeout(() => fail(new Error(`no ${type}`)), 180_000).unref(); });
 async function answer({ callId, tool, args }) {
   try {
-    const pdf = tabs.get(args.tabId)?.pdf;
-    send({ type: "tool_result", callId, ok: true, result: tool === "fetch_document" && pdf ? { filePath: pdf, title: "1706.03762" } : await executeTool(tool, args) });
+    const { pdf, tab } = tabs.get(args.tabId) ?? {};
+    send({ type: "tool_result", callId, ok: true, result: tool === "fetch_document" && pdf ? { filePath: pdf, title: tab.title } : await executeTool(tool, args) });
   } catch (error) { send({ type: "tool_result", callId, ok: false, error: error.message }); }
 }
 

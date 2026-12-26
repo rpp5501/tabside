@@ -12,7 +12,7 @@ import { join } from "node:path";
 import { test, expect, sleep, REAL, ROOT, type Ext, type Panel, type ProviderId } from "../fixtures";
 import type { CDPSession, Page } from "@playwright/test";
 // @ts-ignore: plain ESM module shared with the worksheet
-import { TASKS, score } from "../../bench/official/tasks.mjs";
+import { LONG_TASKS, TASKS, score } from "../../bench/official/tasks.mjs";
 
 test.skip(!REAL && process.env.OFFICIAL_STUB !== "1", "real AIs on real websites: set E2E_REAL=1");
 test.use({ setup: { flags: {}, config: {}, sync: { agentMode: "act" }, noHost: false, args: [] } });
@@ -113,7 +113,7 @@ if (process.env.ONE_PAGE) for (const provider of providers) test(`${provider}: t
 });
 
 else for (const provider of providers)
-  for (const task of (TASKS as any[]).filter((t) => !only || only.includes(t.id))) test(`${provider}: ${task.id}`, async ({ ext }) => {
+  for (const task of only ? ([...TASKS, ...LONG_TASKS] as any[]).filter((t) => only.includes(t.id)) : TASKS as any[]) test(`${provider}: ${task.id}`, async ({ ext }) => {
     test.setTimeout(900_000);
     if (REAL) await ext.context.unrouteAll(); // the fixture blocks the internet
     const pages = [];
