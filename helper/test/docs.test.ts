@@ -1009,8 +1009,32 @@ test("a page bigger than the budget goes out as its beginning plus the passages 
   assert.ok(found.includes(filler[3_000]) && found.length < 20_500);
   const [, from, to] = found.match(/\[Characters (\d+) to (\d+)/)!;
   assert.ok(found.includes(text.slice(Number(from), Number(to))), "the offsets are where get_page_text can go on reading");
+  // Its beginning is in the chat now: a second question brings only what it is about, not the beginning again.
+  const next = await ask(h, sessionId, 42, pageOf(text), "inspect-content: and what is on Line 3500 about messages?");
+  const passage = next.find(b => b.text?.startsWith("<page"))!.text;
+  assert.ok(passage.includes(filler[3_500]) && !passage.includes("Line 10 ") && passage.length < 5_500, passage.slice(0, 300));
   const other = await h.session("claude"); // words that are on every screen of the page point nowhere: the plain cut
   assert.match((await ask(h, other.sessionId, 42, pageOf(text), "inspect-content: summarize the messages and servers"))[1].text, /has the rest\.\]\n<\/page>$/);
+});
+
+test("a PDF bigger than the budget comes with the passages the question is about, for Gemini after its beginning", { timeout: 30_000 }, async t => {
+  const h = await docHarness(t, "normal", { contextChars: { claude: 20_000, gemini: 20_000 } });
+  const doc = await PDFDocument.create();
+  for (let p = 0; p < 40; p++) {
+    const page = doc.addPage([612, 792]);
+    for (let l = 0; l < 40; l++) page.drawText(p === 30 && l === 5 ? "Training took 3.14E23 flops in total." : `Page ${p} line ${l} about models and data.`, { x: 20, y: 755 - l * 12, size: 8 });
+  }
+  const attachments = [{ kind: "file" as const, name: "paper.pdf", mimeType: "application/pdf", data: Buffer.from(await doc.save()).toString("base64") }];
+  for (const provider of ["claude", "gemini"] as const) {
+    const { sessionId } = await h.session(provider);
+    const texts = async (text: string) => { h.send({ type: "prompt", sessionId, text, attachments }); const blocks = JSON.parse((await h.next("text_delta")).text); await h.next("turn_done"); return blocks.filter((b: any) => b.type === "resource").map((b: any) => b.resource.text).join("\n") as string; };
+    const first = await texts("inspect-content: how many flops did training take?");
+    assert.match(first, /\[From page 3[01], found for this question:\][\s\S]*3\.14E23 flops/);
+    assert.equal(first.includes("Page 0 line 0 "), provider === "gemini");
+    assert.ok(first.length <= 20_000, `${first.length}`);
+    const second = await texts("inspect-content: what else is said about flops?");
+    assert.ok(second.includes("3.14E23") && !second.includes("Page 0 line 0 ") && second.length < 6_000, "a second question doesn't bring the beginning again");
+  }
 });
 
 test("a book bigger than the budget falls back to question-relevant sections plus outline", { timeout: 120_000 }, async t => {

@@ -535,7 +535,7 @@ function extractPageTextInContent(maxChars, search) {
 }
 
 const PAGE_TEXT_CHUNK = 200_000; // per call, keeps one tool result a sane size for the model; the rest pages via offset
-const PAGE_TEXT_MAX_CHARS = 1_000_000; // ceiling for internal helper page reads
+const PAGE_TEXT_MAX_CHARS = 3_000_000; // ceiling for internal helper page reads
 
 function resolvePageTextLimit(maxChars) {
   if (maxChars === undefined || maxChars === null) return PAGE_TEXT_CHUNK;
@@ -546,7 +546,7 @@ function resolvePageTextLimit(maxChars) {
 }
 
 /**
- * Tool: get_page_text { tabId?, offset? } (helper may attach internal maxChars up to 1,000,000)
+ * Tool: get_page_text { tabId?, offset? } (helper may attach internal maxChars up to 3,000,000)
  * Returns: { title, url, text, truncated, totalChars, nextOffset? }
  */
 export async function getPageText(args = {}) {
@@ -1504,6 +1504,7 @@ export async function searchHistory(args = {}) {
 // Length alone cannot detect same-size replacements. Scope that fallback to the current load;
 // a restarted service worker also gets a fresh token rather than trusting an old helper entry.
 const pdfLoads = new Map();
+const PDF_CHECK_MS = 3_000, PDF_ANSWER_MS = 20_000; // how long the site may take to say whether its PDF changed, and to begin sending it
 const loadingTabs = new Set();
 globalThis.chrome?.tabs?.onUpdated?.addListener((tabId, change, tab) => {
   if (change?.status === "loading") {
@@ -1595,12 +1596,14 @@ export async function fetchDocument(args = {}) {
     };
     let headCt = "", headValidator;
     try {
-      const headResp = await fetch(url, { method: "HEAD", credentials: "include", cache: "no-store" });
+      const headResp = await fetch(url, { method: "HEAD", credentials: "include", cache: "no-store", signal: AbortSignal.timeout(PDF_CHECK_MS) });
       if (headResp.ok) {
         headCt = (headResp.headers.get("content-type") || "").toLowerCase();
         headValidator = validatorOf(headResp);
       }
-    } catch {
+    } catch (err) {
+      // No answer: a download would hang too, and this check runs before every lookup. Keep the copy that this load of the page gave.
+      if (err?.name === "TimeoutError" && args?.cachedUrls?.includes?.(url) && args.cachedValidators?.[url]) return { url, title, contentType: "application/pdf", validator: args.cachedValidators[url], cached: true };
       // HEAD failed; fall back to GET rather than trusting an unvalidated cache entry.
     }
     if (!isPdfExtension && !isViewer) {
@@ -1615,14 +1618,18 @@ export async function fetchDocument(args = {}) {
     }
 
     let response;
+    const slow = new AbortController(), timer = setTimeout(() => slow.abort(), PDF_ANSWER_MS);
     try {
-      response = await fetch(url, { credentials: "include", cache: "no-store" });
+      response = await fetch(url, { credentials: "include", cache: "no-store", signal: slow.signal });
     } catch (err) {
+      // Seen with arxiv.org: a download inside Chrome hung for a minute while one outside it took 0.1 s. The helper tries it itself.
+      if (slow.signal.aborted && (isPdfExtension || isViewer)) return { url, title, contentType: "application/pdf", tooLarge: true };
       // An unreachable ordinary page (error page, offline server) is just "not a PDF"; only real PDFs report fetch failures.
       if (!isPdfExtension && !isViewer) throw new Error("This tab is not a PDF");
       throw new Error(`Failed to fetch document: ${err?.message || err}`);
     }
 
+    clearTimeout(timer); // the answer began; a large file may take longer
     if (!response.ok) {
       if (!isPdfExtension && !isViewer) throw new Error("This tab is not a PDF");
       throw new Error(`Failed to fetch document (HTTP ${response.status} ${response.statusText})`);

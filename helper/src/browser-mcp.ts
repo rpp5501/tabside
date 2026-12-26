@@ -363,14 +363,14 @@ export class BrowserBridge {
 
   // Text of an ordinary web page tab, read up front so the agent needs no get_page_text round trip.
   // Sends an internal maxChars limit so current extensions return one bounded extraction across frames;
-  // older extensions that ignore maxChars still page via nextOffset only up to the budget (capped at 1M).
+  // older extensions that ignore maxChars still page via nextOffset only up to the budget (capped at 3M).
   async pageText(
     sessionId: string,
     tabId: number,
     signal?: AbortSignal,
     maxChars?: number,
   ): Promise<{ title?: string; url?: string; text?: string; truncated?: boolean; totalChars?: number; nextOffset?: number }> {
-    const MAX_PAGE_TEXT = 1_000_000;
+    const MAX_PAGE_TEXT = 3_000_000;
     const budget = maxChars === undefined
       ? MAX_PAGE_TEXT
       : typeof maxChars !== "number" || Number.isNaN(maxChars) || maxChars <= 0
