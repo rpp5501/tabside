@@ -2418,10 +2418,123 @@ function findPageDataInPage(words, secretName) {
 /** Takes keys, tokens and the page's own secret field values out of code and data. */
 export function hideSecrets(text, secrets = []) {
   for (const s of secrets) text = text.replaceAll(s, "[hidden]");
-  return text.replace(/eyJ[\w-]{10,}\.[\w-]{10,}(\.[\w-]*)?/g, "[hidden]")
+  return text.replace(/\b(Bearer|Basic)\s+(?=\S*\d)[\w+/=.~-]{8,}/gi, "$1 [hidden]").replace(/eyJ[\w-]{10,}\.[\w-]{10,}(\.[\w-]*)?/g, "[hidden]")
     .replace(/((?:csrf|xsrf|token|nonce|secret|passw|credential|signature|api[-_]?key|access[-_]?key|session[-_]?id|authorization)[\w-]*\\?["']?\s*[:=]\s*\\?["'`])[^"'`\\\s]{6,}/gi, "$1[hidden]")
     .replace(/([?&](?:[\w-]*(?:token|key|secret|signature|auth|session)[\w-]*|sig|sid|code)=)[^&"'`\s]+/gi, "$1[hidden]")
     .replace(/\b(?=\w*\d)(?=\w*[a-z])\w{32,}\b/gi, "[hidden]");
+}
+
+/**
+ * Runs in the page's own world. What the page knows of the buttons, links and fields whose words were asked about: the functions its
+ * library keeps on them, the names its code could find them by, and what the HTML itself says they do.
+ */
+export function buttonsInPage(words) {
+  const EVENT = /^(?:on|\$\$|__|__zone_symbol__)?(click|submit|change|input|press|keydown|mousedown|pointerdown|select|toggle|tap|openchange|valuechange|checkedchange|dblclick)/i;
+  const squash = (t) => (t ?? "").replace(/\s+/g, " ").trim();
+  const roots = [document];
+  for (let i = 0; i < roots.length && i < 200; i++) for (const e of roots[i].querySelectorAll("*")) if (e.shadowRoot) roots.push(e.shadowRoot);
+  const all = (selector) => roots.flatMap((r) => [...r.querySelectorAll(selector)]);
+  const seen = (e) => { const r = e.getBoundingClientRect(); return r.width > 2 && r.height > 2; };
+  const label = (e) => squash(e.labels?.[0]?.innerText || e.getAttribute("aria-label") || e.innerText || e.title || (/^(submit|button|reset)$/.test(e.type) ? e.value : e.placeholder || e.name) || e.querySelector?.("img[alt],svg title")?.alt || e.querySelector?.("svg title")?.textContent);
+  const score = (e) => { const t = label(e).toLowerCase(), id = `${e.id} ${e.name ?? ""}`.toLowerCase(); return Math.max(0, ...words.map((w) => t === w ? 4 : t.length < 200 && t.includes(w) ? (t.startsWith(w) ? 3 : 2) : id.includes(w) ? 1 : 0)); };
+  let found = all("button,[role=button],[role=tab],[role=switch],[role=menuitem],[role=checkbox],input:not([type=hidden]),select,textarea,summary,a").filter((e) => seen(e) && score(e));
+  if (!found.length) found = all("div,span,li,td,img,label,p").filter((e) => e.children.length < 4 && score(e) && seen(e) && getComputedStyle(e).cursor === "pointer");
+  found.sort((a, b) => score(b) - score(a));
+
+  const source = (f) => {
+    for (let i = 0; i < 4; i++) { const inner = f.__sentry_original__ ?? f.__original ?? (typeof f.value === "function" ? f.value : undefined); if (typeof inner !== "function" || inner === f) break; f = inner; }
+    try {
+      for (let i = 0; i < 3 && /===?\s*("__ngUnwrap__"|Function)\)\s*\{?\s*return\b/.test(Function.prototype.toString.call(f)); i++) { const inner = f(/__ngUnwrap__/.test(Function.prototype.toString.call(f)) ? "__ngUnwrap__" : Function); if (typeof inner !== "function") break; f = inner; } // Angular's wrappers give back what they wrap when asked like this
+      return Function.prototype.toString.call(f);
+    } catch { return ""; }
+  };
+  // Vue 3 keeps the way from an element to its components only in its own tree: element -> what the components around it were given
+  let vue;
+  const parts = () => {
+    if (vue) return vue;
+    vue = new Map();
+    const wanted = new Set(found.slice(0, 60)), todo = all("*").filter((e) => e._vnode).map((e) => [e._vnode, []]);
+    for (let n = 0; todo.length && n < 60_000; n++) {
+      const [node, around] = todo.pop();
+      if (!node || typeof node !== "object") continue;
+      if (node.component) todo.push([node.component.subTree, [...around, node.props].slice(-6)]);
+      else if (wanted.has(node.el)) vue.set(node.el, around.toReversed());
+      if (!node.component) for (const c of Array.isArray(node.children) ? node.children : node.ssContent ? [node.ssContent] : []) todo.push([c, node.el?.nodeType === 1 && typeof node.type === "string" ? [] : around]);
+    }
+    return vue;
+  };
+  const handlers = (el) => {
+    const out = [], told = new Set();
+    const add = (f, type) => { if (typeof f !== "function" || out.length > 11) return; const src = source(f); if (src.length > 8 && !/\[native code\]|\{\s*\}$|_sentryCaptured|__ngNextListenerFn__/.test(src) && !told.has(src)) { told.add(src); out.push({ type, src }); } };
+    const dig = (v, type, left = 3) => {
+      if (typeof v === "function") return left && Array.isArray(v.value) ? dig(v.value, type, left - 1) : add(v, type);
+      if (!v || typeof v !== "object" || !left || v instanceof Node) return;
+      if (Array.isArray(v)) return v.slice(0, 20).forEach((x) => dig(x, type, left - 1));
+      for (const k of ["handler", "value", "callback", "fn", "fns", "listener"]) try { dig(v[k], type, left - 1); } catch {}
+    };
+    const props = (p) => { for (const k in p) { const type = k.startsWith("on") && EVENT.exec(k)?.[1]; if (type) dig(p[k], type.toLowerCase()); } };
+    for (let e = el, depth = 0; e && depth < 5 && e !== document.body; e = e.parentElement, depth++) {
+      for (const key of Reflect.ownKeys(e)) {
+        const name = String(key.description ?? key), v = e[key];
+        if (!v) continue;
+        if (/^__react(Props|EventHandlers)/.test(name)) props(v);
+        else if (/^__react(Fiber|InternalInstance)/.test(name) && !depth) { // what the components around the button were given
+          for (let f = v.return, n = 0; f && n < 12 && typeof f.type !== "string"; f = f.return, n++) props(f.memoizedProps);
+        }
+        else if (name === "__vue__") { for (let c = v, n = 0; c && n < 4 && c.$el === e; c = c.$parent, n++) for (const k in c.$listeners) if (EVENT.test(k)) dig(c.$listeners[k], k); }
+        else if (/^jQuery\d+/.test(name) && v.events) { for (const t in v.events) if (EVENT.test(t)) for (const h of v.events[t]) if (h.selector ? el.closest(h.selector) : !depth || t === "submit") add(h.handler, t); }
+        else if (EVENT.test(name)) { if (!depth || !/^on/.test(name)) dig(v, EVENT.exec(name)[1].toLowerCase()); }
+        else if (typeof v === "object" && !(v instanceof Node) && /vei|event|listen|^l$/i.test(name)) for (const k in v) if (EVENT.test(k)) dig(v[k], EVENT.exec(k)[1].toLowerCase());
+      }
+      for (const t of ["click", "submit", "change", "input", "mousedown"]) if ((!depth || t === "submit") && typeof e[`on${t}`] === "function") add(e[`on${t}`], t);
+    }
+    for (const p of parts().get(el) ?? []) props(p);
+    const page = window.jQuery?._data?.(document, "events") ?? {}; // jQuery handlers kept on the document for buttons added later
+    for (const t of ["click", "change", "submit"]) for (const h of page[t] ?? []) if (h.selector) try { if (el.closest(h.selector)) add(h.handler, t); } catch {}
+    return out.sort((a, b) => /^key/.test(a.type) - /^key/.test(b.type));
+  };
+
+  const buttons = [], told = new Set();
+  for (const el of found.slice(0, 60)) {
+    const kind = { A: "link", INPUT: /^(checkbox|radio|submit|button)$/.test(el.type) ? el.type === "submit" ? "button" : el.type : "field", TEXTAREA: "field", SELECT: "menu" }[el.nodeName] ?? (el.nodeName === "BUTTON" || el.getAttribute("role") === "button" ? "button" : "part");
+    const attributes = [...el.attributes], keys = [], actions = [];
+    const key = (k) => { if (/^[\w.-]{3,60}$/.test(k) && /[a-z]{3}/i.test(k) && !keys.includes(k)) keys.push(k); };
+    if (!/[_:]r|\d{3}|:/.test(el.id)) key(el.id);
+    for (const { name, value } of attributes) {
+      if (!/^(data-|phx-|js)/.test(name) || /^data-(ga|gtm|analytics|track|qa|v)\b/.test(name)) continue;
+      if (/test/.test(name)) { key(value); continue; } // only leads to the file
+      if (/action$/.test(name)) for (const [, event, owner, method] of value.matchAll(/(?:([\w:]+)(?:@\w+)?->)?([\w-]+)[#.](\w+)/g)) actions.push({ event: event ?? "click", owner, method, near: attributes.filter((a) => a.name.startsWith(`data-${owner}-`)).flatMap((a) => a.name.endsWith("-target") ? a.value.split(/\s+/) : a.name.slice(owner.length + 6).split("-")[0]) });
+      if (/^(phx-hook|data-(js|controller|module|component|behaviou?r|hook|widget|action|toggle|role))$/.test(name)) value.split(/[\s,]+/).forEach(key);
+      if (name.length > 7 && !/^data-(value|name|type|title|text|state|id|index|label|slot|action|size|color|variant)$/.test(name)) { key(name); key(`dataset.${name.replace(/^data-/, "").replace(/-(\w)/g, (_, c) => c.toUpperCase())}`); }
+    }
+    // @click="save", data-bind="click: save", onclick="save(5)": the function's name is in the HTML
+    for (const { name, value } of attributes) {
+      const event = EVENT.exec(name.replace(/^(@|x-on:|v-on:|on:|wire:|ng-|\()/, ""))?.[1] ?? (name === "data-bind" ? /\b(click|submit|change)\s*:/.exec(value)?.[1] : undefined);
+      if (event && !/^data-(?!bind)/.test(name)) for (const [, method] of (name === "data-bind" ? value.slice(value.indexOf(event) + event.length) : value).matchAll(/(?:^|[\s:.;($!])([a-z_$][\w$]{2,})(?=\s*(?:\(|$|,))/gi)) if (!/^(event|return|this|preventDefault|stopPropagation|if|console|log|window|true|false)$/.test(method) && actions.length < 5) actions.push({ event: event.toLowerCase(), owner: "", method, near: [] });
+    }
+    if (el.name) key(el.name);
+    const classes = [...el.classList].filter((c) => !/[:[\]/!]|^(btn|button|active|hidden|flex|icon|link|open|is-|has-|text-|bg-|svelte-|css-)/.test(c)).map((c) => [document.getElementsByClassName(c).length, c]).filter(([n]) => n < 30).sort((a, b) => /^js-/.test(b[1]) - /^js-/.test(a[1]) || a[0] - b[0]);
+    classes.slice(0, 5).forEach(([, c]) => key(c));
+
+    // The element and those around it, so that a selector in the code can be tried on it
+    const path = [];
+    for (let e = el; e && path.length < 10; e = e.parentElement ?? e.getRootNode().host) path.push({ tag: e.localName, id: e.id, classes: [...e.classList], attributes: Object.fromEntries([...e.attributes].slice(0, 30).map((a) => [a.name, a.value.slice(0, 80)])) });
+
+    // What the HTML alone makes it do
+    const own = attributes.filter(({ name, value }) => value && (/^(on|hx-|x-|@|:|v-|wire:|ng-|data-(bind$|bs-|toggle|target|confirm|method|remote|turbo|dismiss)|popovertarget|command|formaction|required|pattern|min|max|step|maxlength|accept|download)/.test(name))).map(({ name, value }) => `${name}="${value.slice(0, 160)}"`);
+    const html = [el.disabled && "greyed out now", el.required && "must be filled in", ...own.slice(0, 8)].filter(Boolean);
+    if (el.nodeName === "A" && el.getAttribute("href") && !/^(#|javascript:)/.test(el.getAttribute("href"))) html.push(`opens ${el.href.slice(0, 200)}`);
+    if (el.form && /^(submit|image)$/.test(el.type)) {
+      const must = [...el.form.elements].filter((f) => f.willValidate && (f.required || f.pattern || f.min || f.max || f.minLength > 0)).slice(0, 12).map((f) => `${label(f).slice(0, 40) || f.name}${[f.required && " must be filled in", f.pattern && ` must match ${f.pattern}`, f.min && ` at least ${f.min}`, f.max && ` at most ${f.max}`, f.minLength > 0 && ` at least ${f.minLength} characters`].filter(Boolean).join(",")}`);
+      html.push(`sends its form by ${el.form.method.toUpperCase()} to ${(el.form.getAttribute("action") || "this address").slice(0, 200)}${must.length && !el.form.noValidate ? ` (checked first: ${must.join("; ")})` : ""}`);
+    }
+    const list = handlers(el), name = `${kind} "${label(el).slice(0, 60)}"`, sign = JSON.stringify([name, list, html]);
+    if (told.has(sign)) continue;
+    told.add(sign);
+    buttons.push({ name, handlers: list, keys: keys.slice(0, 14), actions, html, path });
+    if (buttons.length > 5) break;
+  }
+  return buttons;
 }
 
 /**
@@ -2470,19 +2583,36 @@ export async function inspectPage(args = {}) {
   for (const { src } of scripts) if (src && !src.startsWith(site)) { const u = new URL(src); hosts.set(u.host, [...(hosts.get(u.host) ?? []), u.pathname.split("/").at(-1)]); }
   if (hosts.size) out.push(`Other sites it loads code from:\n${[...hosts].slice(0, 30).map(([host, files]) => words.length ? host : `${host}: ${[...new Set(files)].slice(0, 4).join(", ")}${files.length > 4 ? ", …" : ""}`).join(words.length ? ", " : "\n")}`);
 
-  // The page's own code is usually in the small files, libraries in the large ones. A large file is read only when it has one of the words.
+  // The page's own code is usually in the small files, libraries in the large ones. A large file is read only when it has one of the words,
+  // or leads to a button asked about: first the files with a function that the page keeps on it, then those with a name the button has.
+  const buttons = words.length ? await executeScriptOnTab(tab, buttonsInPage, [words], { world: "MAIN" }).catch(() => []) ?? [] : [];
+  const sources = buttons.flatMap((b) => b.handlers.map((h) => h.src)), keys = [...new Set(buttons.flatMap((b) => [...b.keys, ...b.actions.map((a) => a.method), ...b.path.slice(0, 4).flatMap((e) => [e.id, ...e.classes.filter((c) => /^[\w-]{6,}$/.test(c))]).filter(Boolean)]))];
+  const rank = (text) => sources.some((src) => text.includes(src)) ? 0 : keys.some((k) => text.includes(k)) ? 1 : 2;
   const facts = [], stop = Date.now() + 2000;
   let unread = 0, big = 0, lost = 0, dropped = 0;
-  for (const { text } of scripts.sort((a, b) => a.text.length - b.text.length)) {
+  for (const { text, src, order } of scripts.map((s) => ({ ...s, order: rank(s.text) })).sort((a, b) => a.order - b.order || a.text.length - b.text.length)) {
     if (!text) { lost++; continue; }
     const low = text.toLowerCase();
-    if (text.length >= 40_000 && !words.some((w) => low.includes(w))) { big++; continue; }
-    const found = Date.now() < stop && text.length < 5_000_000 ? scriptFacts(text, { words, labels: page.labels, stop }) : null;
+    if (text.length >= 40_000 && order === 2 && !words.some((w) => low.includes(w))) { big++; continue; }
+    const found = Date.now() < stop && text.length < 5_000_000 ? scriptFacts(text, { words, labels: page.labels, buttons, src, stop }) : null;
     if (found) facts.push(...found); else unread++;
+  }
+  // A handler written in the HTML, or made while the page runs, is in no file: the page's own copy is read.
+  buttons.forEach((b, i) => { if (!facts.some((f) => f.button === i)) for (const h of b.handlers.slice(0, 3)) facts.push(...(scriptFacts(`(${h.src})`, { buttons: [{ ...b, handlers: [h], keys: [], actions: [] }] }) ?? scriptFacts(`({${h.src}})`, { buttons: [{ ...b, handlers: [h], keys: [], actions: [] }] }) ?? []).filter((f) => f.button === 0).map((f) => ({ ...f, button: i }))); });
+  // Of the handlers found by name, only those with the closest match: the button's own id before a class that many have.
+  buttons.forEach((_, i) => { const best = Math.min(...facts.filter((f) => f.button === i).map((f) => f.rank)); for (let n = facts.length; n--;) if (facts[n].button === i && facts[n].rank > best) facts.splice(n, 1); });
+  const told = buttons.filter((b) => b.html.length);
+  if (told.length) out.push(clean(`In the page's HTML:\n${told.map((b) => `- ${b.name}: ${b.html.join(", ")}`).join("\n")}`));
+  // Nothing found for a button: the nearest code itself, so that a miss is never silent.
+  const known = (b, i) => facts.some((f) => f.button === i || (f.kind === "action" && f.text.startsWith("On ") && f.text.split("\n")[0].includes(b.name.slice(b.name.indexOf('"')))));
+  const missed = buttons.filter((b, i) => (b.handlers.length || b.actions.length || !b.html.length) && !known(b, i));
+  if (missed.length) {
+    const near = (b) => { for (const k of [...b.handlers.map((h) => h.src), ...b.actions.map((a) => a.method), ...b.keys]) for (const { text } of scripts) { const at = text.indexOf(k); if (at >= 0) return text.slice(Math.max(0, at - 100), at + 300).replace(/\s+/g, " "); } };
+    out.push(clean(missed.slice(0, 3).map((b) => { const code = near(b); return `What ${b.name} does couldn't be worked out.${code ? ` The nearest code: ${code}` : ""}`; }).join("\n")).slice(0, 1500));
   }
   const ORDER = { action: 0, shown: 0, load: 1, function: 2, table: 3, message: 4 };
   const most = words.length ? 5000 : 3000;
-  let left = most, aside = words.length ? 1200 : most; // aside: for facts without any of the words
+  let left = most, aside = buttons.some(known) ? 400 : words.length ? 1200 : most; // aside: for facts without any of the words
   for (let { text, hit } of facts.sort((a, b) => Math.sign(b.hit) - Math.sign(a.hit) || ORDER[a.kind] - ORDER[b.kind] || b.hit - a.hit)) {
     if (text.length > 2500) text = `${text.slice(0, 2500)}… [cut]`;
     if (text.length > (hit ? left : Math.min(left, aside))) { if (hit || !words.length) dropped++; continue; }
@@ -2500,7 +2630,7 @@ export async function inspectPage(args = {}) {
       lists.set(list, [...(lists.get(list) ?? []), record]);
     }
     if (lists.size) out.push(clean(`Data the page keeps:\n${[...lists].map(([path, records]) => tableText(records.length > 1 ? records : records[0], path)).join("\n").slice(0, 4000)}`));
-    if (!lists.size && !facts.some((f) => f.hit)) out.push("None of these words are in the page's scripts or data.");
+    if (!lists.size && !told.length && !facts.some((f) => f.hit)) out.push("None of these words are in the page's scripts or data.");
   }
   return out.join("\n\n");
 }

@@ -55,3 +55,44 @@ test("values under secret names never come out, in tables or where a handler use
   has(text, "[hidden]", "Use at least 14 characters", "plan team", "sends POST /x");
   for (const s of ["zz91kdQ", "ab12cd34", "k3y-9f2a", "s-778899", "Basic-77x"]) assert.ok(!text.includes(s), `${s} in ${text}`);
 });
+
+/** What the script says of one button, given what buttonsInPage found of it. */
+const button = (code, { name = 'button "Save"', handlers = [], keys = [], actions = [], path = [] }) => {
+  const el = ({ tag = "button", id = "", attributes = {}, ...e }) => ({ tag, id, classes: (e.class ?? "").split(" ").filter(Boolean), attributes });
+  return (scriptFacts(code, { words: ["save"], buttons: [{ name, handlers: handlers.map((src) => ({ type: "click", src })), keys, actions, html: [], path: path.map(el) }], src: "/app.js" }) ?? []).filter((f) => f.button === 0).map((f) => f.text).join("\n");
+};
+
+test("a button's code is found by the function the page keeps on it, whatever library put it there", () => {
+  const save = '()=>{n>3?r("Too many"):fetch("/orders",{method:"POST"})}';
+  has(button(`function x(n,r){return h("button",{onClick:${save}})}`, { handlers: [save] }), 'On click of button "Save"', "sends POST /orders", "n > 3");
+});
+
+test("a selector counts only when it fits this button", () => {
+  const code = `document.querySelector(".js-save").addEventListener("click",()=>{location.href="/saved"});document.querySelectorAll("button, [href]").forEach(b=>b.addEventListener("click",()=>{location.href="/any"}));
+    document.querySelector("#tools").addEventListener("click",e=>{if(e.target.closest(".js-print"))location.href="/print"});`;
+  const text = button(code, { path: [{ class: "btn js-save" }, { tag: "div", id: "tools" }] });
+  has(text, 'goes to "/saved"');
+  assert.ok(!/any|print/.test(text), text);
+  assert.equal(button(code, { path: [{ class: "btn js-other" }] }), "");
+});
+
+test("buttons found inside a box, in a list or made by the code itself", () => {
+  has(button(`var b=document.querySelector(".js-notice"),n=b==null?void 0:b.querySelector("button");n==null||n.addEventListener("click",()=>{localStorage.setItem("seen","yes")})`, { path: [{ class: "x" }, { tag: "section", class: "js-notice" }] }), 'keeps "yes" as "seen"');
+  has(button(`const all=document.getElementsByClassName("theme-toggle");Array.from(all).forEach(b=>{b.addEventListener("click",()=>{localStorage.setItem("theme","dark")})})`, { path: [{ class: "theme-toggle" }] }), 'keeps "dark" as "theme"');
+  const made = `const link=(t)=>{const a=document.createElement("button");a.addEventListener("click",()=>{location.href="/made"});a.textContent=t;return a};document.body.append(link("Save"),link("Close"))`;
+  has(button(made, { path: [{}] }), 'goes to "/made"');
+  assert.equal(button(made, { name: 'button "Other"', path: [{}] }), "");
+});
+
+test("a method named in the HTML is taken from the class that is registered under that name", () => {
+  has(button(`class A{save(){location.href="/a"}}class B{save(){location.href="/b"}}app.register("list",A);app.register("form",B)`, { actions: [{ event: "click", owner: "form", method: "save", near: [] }] }), 'goes to "/b"');
+});
+
+test("async code made for older browsers is followed, with its error branch", () => {
+  const text = button(`var s=function(){return w(r().mark(function n(){var o;return r().wrap(function(n){for(;;)switch(n.prev=n.next){case 0:return n.prev=0,n.next=3,fetch("/orders",{method:"POST"});case 3:o=n.sent,document.querySelector("#out").textContent="Saved",n.next=9;break;case 6:n.prev=6,n.t0=n.catch(0),document.querySelector("#out").textContent="Offline";case 9:case"end":return n.stop()}},n,null,[[0,6]])}))()};document.getElementById("save").addEventListener("click",function(){s()})`, { path: [{ id: "save" }] });
+  has(text, "sends POST /orders", '#out shows "Saved"', 'on an error:\n  - #out shows "Offline"');
+});
+
+test("a wrapper that only hands the click on says nothing", () => assert.equal(button(`const f=(...e)=>{r.current?.(...e)};h("button",{onClick:f})`, { handlers: ["(...e)=>{r.current?.(...e)}"] }), ""));
+
+test("a sign-in header is hidden", () => assert.ok(!/abc123/.test(tableText({ headers: { authorization: "Bearer abc123def456", accept: "json" } }) + facts(`const h={authorization:"Bearer abc123def456",accept:"json",method:"POST"};fetch("/x",{headers:h})`))));

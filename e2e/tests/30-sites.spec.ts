@@ -180,6 +180,16 @@ test("inspect_page gives failed requests, what the scripts do and page data, wit
   expect(await inspect({})).toContain("cleared Chrome's list"); // as YouTube does
 });
 
+test("inspect_page starts from the button: its own function, its form, or the nearest code when neither says", async ({ ext, s }) => {
+  const { panel, tabId } = await setup(ext, `${s.a}/buttons.html`);
+  const inspect = async (find: string) => (await panel.askTimed(`look #mcp:inspect_page:${JSON.stringify({ tabId, find })}`)).text;
+  const save = await inspect("save order"), join = await inspect("join team"), odd = await inspect("archive order");
+  for (const text of [save, join, odd]) expect.soft(text).not.toContain("SECRET-");
+  for (const f of ['On click of button "Save order"', "SAVE-FACT-93", "sends POST /api/save"]) expect.soft(save, f).toContain(f);
+  for (const f of ['button "Join team"', "sends its form by POST to /join", "Team code"]) expect.soft(join, f).toContain(f);
+  for (const f of ['What button "Archive order" does couldn\'t be worked out. The nearest code:', "ODD-FACT-94"]) expect.soft(odd, f).toContain(f);
+});
+
 test("content hidden behind tabs and accordions", async ({ ext, s }) => {
   const { panel, tabId } = await setup(ext, `${s.a}/hidden.html`);
   const t = await ask(ext, panel, "hidden", "What does every tab and FAQ say?");

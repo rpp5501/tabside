@@ -42,6 +42,9 @@ export async function startSites30(): Promise<Sites30> {
     if (path === "/late.png") return /sid=ok/.test(req.headers.cookie ?? "") ? send(BLUE_PNG, "image/png") : res.writeHead(403).end();
     if (path === "/links.html") return send(links());
     if (path === "/order.js") return send(`place.onclick=()=>{if(zip.value.startsWith("995"))members.textContent="ORDER-FACT-91";send({csrfToken:"SECRET-CODE"})}`, "text/javascript");
+    if (path === "/buttons.js") return send(`(()=>{const out=(t)=>{document.title=t},b=document.getElementById("r1"),odd=document.querySelector("main"),save=()=>{out("SAVE-FACT-93");fetch("/api/save",{method:"POST",headers:{authorization:"Bearer SECRET-HANDLER-0123456789"}})};
+      Object.defineProperty(b,"__reactProps$ab",{value:{onClick:save},enumerable:true});b.addEventListener("click",(...e)=>{b.__reactProps$ab.onClick(...e)});
+      const kinds={"odd-widget":{run:"ODD-FACT-94",apiKey:"SECRET-NEAR-0123456789"}};odd.addEventListener("click",(e)=>{for(const k in kinds)if(e.target.className===k)out(kinds[k].run)})})()`, "text/javascript");
     if (path === "/api/members") return res.writeHead(503).end();
     if (path === "/api/usage") return send('{"used":"USAGE-FACT-92","api_key":"SECRET-ANSWER"}', "application/json", { "Cache-Control": "max-age=600" });
     if (path === "/sjis.html") return send(SJIS_BODY, "text/html; charset=Shift_JIS");

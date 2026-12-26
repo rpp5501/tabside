@@ -2,7 +2,9 @@
  * Turns a page's JavaScript, minified or not, into short facts for the AI: what each button checks and does, what happens when
  * the page loads, the tables the code holds and the messages it can show. The code itself is never part of the result, except
  * for a condition or formula written out with names replaced by what they stand for.
- * shortcut: one file at a time, and only names that are set once are looked through; code that builds its handlers at run time gives nothing.
+ * A button is followed from the page to its code: by the source of the function the page keeps on it, or by the id, class or
+ * attribute that the code finds it with.
+ * shortcut: one file at a time, and only names that are set once are looked through; a handler that leaves none of these traces isn't found.
  */
 import { parse } from "./vendor/acorn.mjs";
 
@@ -20,10 +22,10 @@ const keyOf = (p) => p.computed && p.key?.type !== "Literal" ? undefined : p.key
 const propOf = (m) => m?.type === "MemberExpression" ? m.computed ? (m.property.type === "Literal" ? String(m.property.value) : undefined) : m.property.name : undefined;
 
 /** Names whose values are kept from the AI. */
-export const INSPECT_SECRET = "csrf|xsrf|token|nonce|secret|passw|credential|signature|api[-_]?key|access[-_]?key|cookies?$|session[-_]?(id|key)|cvv|cvc|card.?num|(^|[-_])(auth|sig|sid|jwt|otp|pin|ssn)$";
+export const INSPECT_SECRET = "csrf|xsrf|token|nonce|secret|passw|credential|signature|api[-_]?key|access[-_]?key|cookies?$|session[-_]?(id|key)|cvv|cvc|card.?num|(^|[-_])(auth|authorization|sig|sid|jwt|otp|pin|ssn)$";
 const SECRET = new RegExp(INSPECT_SECRET, "i");
 /** The value, or "[hidden]" for one word of 6 characters or more under such a name. A sentence, like a password rule, stays. */
-const kept = (name, v) => typeof v === "string" && /^\S{6,}$/.test(v) && SECRET.test(name ?? "") ? "[hidden]" : v;
+const kept = (name, v) => typeof v === "string" && /^((bearer|basic|token) )?\S{6,}$/i.test(v) && SECRET.test(name ?? "") ? "[hidden]" : v;
 const withoutSecrets = (v, name) => v === null || typeof v !== "object" ? kept(name, v) : Array.isArray(v) ? v.map((x) => withoutSecrets(x, name)) : Object.fromEntries(Object.entries(v).map(([k, x]) => [k, withoutSecrets(x, SECRET.test(name ?? "") ? name : k)]));
 
 /** One line per row for a list of records, `key value` pairs for a record. */
@@ -50,10 +52,11 @@ function table(value, name, max) {
 
 /**
  * Facts from one script. `words`: what the question is about; `labels`: element id -> what the user sees on it;
- * `stop`: the time after which it returns what it has.
- * Returns [{ kind: "action" | "shown" | "load" | "function" | "table" | "message", text, hit }], or null when the script can't be parsed.
+ * `buttons`: what the page knows of the buttons asked about, from `buttonsInPage` in tools.js; `src`: the script's address; `stop`: the time after which it returns what it has.
+ * Returns [{ kind: "action" | "shown" | "load" | "function" | "table" | "message", text, hit, button }], or null when the script can't be parsed;
+ * `button` is the button's place in `buttons`.
  */
-export function scriptFacts(source, { words = [], labels = {}, stop = Date.now() + 1000 } = {}) {
+export function scriptFacts(source, { words = [], labels = {}, buttons = [], src = "", stop = Date.now() + 1000 } = {}) {
   let program;
   try { program = parse(source, { ecmaVersion: "latest", sourceType: "module", allowReturnOutsideFunction: true, allowHashBang: true }); }
   catch { try { program = parse(source, { ecmaVersion: "latest", sourceType: "script", allowReturnOutsideFunction: true }); } catch { return null; } }
@@ -61,22 +64,30 @@ export function scriptFacts(source, { words = [], labels = {}, stop = Date.now()
   // Which name means what, scope by scope.
   const scopes = new Map([[program, new Map()]]), writes = [];
   const scopeOf = (node, functionOnly) => { for (let n = node; n; n = n.parent) if (scopes.has(n) && (!functionOnly || n === program || isFunction(n))) return scopes.get(n); };
-  const declare = (pattern, init, scope) => {
+  const declare = (pattern, init, scope, given) => { // given: the name it has where it comes from, as in { onSave: a }
     if (!pattern) return;
-    if (pattern.type === "Identifier") scope.set(pattern.name, { name: pattern.name, init: scope.get(pattern.name)?.init ?? init, writes: scope.get(pattern.name)?.init && init ? 1 : 0 });
-    else if (pattern.type === "AssignmentPattern") declare(pattern.left, undefined, scope);
+    if (pattern.type === "Identifier") scope.set(pattern.name, { name: pattern.name, given, init: scope.get(pattern.name)?.init ?? init, writes: scope.get(pattern.name)?.init && init ? 1 : 0 });
+    else if (pattern.type === "AssignmentPattern") declare(pattern.left, undefined, scope, given);
     else if (pattern.type === "RestElement") declare(pattern.argument, undefined, scope);
-    else if (pattern.type === "ObjectPattern") for (const p of pattern.properties) declare(p.value ?? p.argument, init && p.key && !p.computed && p.value.type === "Identifier" ? { type: "MemberExpression", object: init, property: p.key, computed: false, parent: init.parent } : undefined, scope);
+    else if (pattern.type === "ObjectPattern") for (const p of pattern.properties) declare(p.value ?? p.argument, init && p.key && !p.computed && p.value.type === "Identifier" ? { type: "MemberExpression", object: init, property: p.key, computed: false, parent: init.parent } : undefined, scope, p.key && keyOf(p));
     else if (pattern.type === "ArrayPattern") for (const p of pattern.elements) declare(p, undefined, scope);
   };
-  const functions = [], states = [], props = [], methods = new Map(), fromPage = new Set(); // methods: name -> function, from classes and Vue's `methods`
+  const functions = [], states = [], props = [], calls = [], drawn = [], methods = new Map(), fromPage = new Set(); // methods: name -> function, from classes and Vue's `methods`
+  const addMethod = (name, fn) => methods.set(name, [...(methods.get(name) ?? []), fn]);
+  /** Of the methods with this name, the last one written before the place that names it: a component's methods come before its drawing. */
+  const method = (name, at) => { const all = methods.get(name); return all?.findLast((f) => f.start < at) ?? all?.[0]; };
   const walk = (node, parent) => {
     node.parent = parent;
     if (node.type === "CallExpression" && node.callee.type === "SequenceExpression") node.callee = node.callee.expressions.at(-1); // (0, react.useState)()
     if (node.type === "VariableDeclarator" && node.id.type === "ArrayPattern" && node.init?.type === "CallExpression") states.push(node);
     if (node.type === "ObjectExpression") props.push(node);
-    if (node.type === "MethodDefinition" && node.kind === "method" && !node.computed) methods.set(node.key.name, node.value);
-    if (node.type === "Property" && node.value.type === "ObjectExpression" && /^(methods|computed)$/.test(keyOf(node))) for (const m of node.value.properties) if (isFunction(m.value)) { methods.set(keyOf(m), m.value); fromPage.add(m.value); }
+    if (/^(Call|New)Expression$/.test(node.type)) calls.push(node);
+    if (node.type === "TemplateLiteral") node.quasis.forEach((q, i) => { // Lit: html`<button @click=${this.save}>Save</button>`
+      const event = /[@.]?on([a-z]+)=["']?$|@([a-z]+)=["']?$/.exec(q.value.raw);
+      if (event && node.expressions[i]) drawn.push({ event: event[1] ?? event[2], handler: node.expressions[i], name: /^[^>]*>\s*([^<]*)/.exec(node.quasis.slice(i + 1).map((x) => x.value.raw).join("…"))?.[1].trim() });
+    });
+    if (node.type === "MethodDefinition" && node.kind === "method" && !node.computed) addMethod(node.key.name, node.value);
+    if (node.type === "Property" && node.value.type === "ObjectExpression" && /^(methods|computed)$/.test(keyOf(node))) for (const m of node.value.properties) if (isFunction(m.value)) { addMethod(keyOf(m), m.value); fromPage.add(m.value); }
     if (isFunction(node)) {
       const own = new Map();
       if (node.type === "FunctionDeclaration" && node.id) declare(node.id, node, scopeOf(parent));
@@ -94,10 +105,33 @@ export function scriptFacts(source, { words = [], labels = {}, stop = Date.now()
   const find = (name, from) => { for (let n = from; n; n = n.parent) { const b = scopes.get(n)?.get(name); if (b) return b; } };
   for (const w of writes) { const t = w.left ?? w.argument; if (t.type === "Identifier") { const b = find(t.name, w); if (b) b.writes++; } }
   const bound = (node) => { const b = node?.type === "Identifier" ? find(node.name, node) : undefined; return b && !b.writes ? b : undefined; };
+  /** The function called `name` of the class or object around a node. */
+  const member = (node, name) => {
+    for (let n = node.parent; n; n = n.parent) {
+      const own = (n.type === "ClassBody" ? n.body : n.type === "ObjectExpression" ? n.properties : []).find((m) => m.key && keyOf(m) === name && isFunction(m.value));
+      if (own) return own.value;
+    }
+  };
+  /** The switch that steps through an async function made for older browsers: switch (e.prev = e.next) or switch (a.label). */
+  const machines = new Map();
+  const machine = (fn) => {
+    if (!isFunction(fn) || !fn.params[0]?.name || fn.body.type !== "BlockStatement") return;
+    if (!machines.has(fn)) { const s = fn.body.body.map((s) => (/^(For|While)Statement$/.test(s.type) ? s.body.body?.[0] ?? s.body : s)).find((s) => s.type === "SwitchStatement"), d = s?.discriminant; machines.set(fn, d && ((d.type === "AssignmentExpression" && propOf(d.left) === "prev") || propOf(d) === "label") && (d.left ?? d).object.name === fn.params[0].name ? s : undefined); }
+    return machines.get(fn);
+  };
   const functionOf = (node) => {
     if (node?.type === "LogicalExpression") return functionOf(node.right); // Vue keeps handlers: cache[0] || (cache[0] = …)
     if (node?.type === "AssignmentExpression") return functionOf(node.right);
-    if (node?.type === "MemberExpression" && (node.object.type === "ThisExpression" || (node.object.type === "Identifier" && find(node.object.name, node)?.param === 0))) return methods.get(propOf(node));
+    if (node?.type === "MemberExpression" && (node.object.type === "ThisExpression" || (node.object.type === "Identifier" && (find(node.object.name, node)?.param === 0 || find(node.object.name, node)?.init?.type === "ThisExpression")))) return member(node, propOf(node)) ?? method(propOf(node), node.start);
+    if (node?.type === "MemberExpression" && node.object.type === "Identifier" && find(node.object.name, node)?.param !== undefined && propOf(node)?.length > 3) { const drawing = scopes.get([...ancestors(node)].find((n) => isFunction(n) && scopes.get(n)?.get(node.object.name)?.param > 1)) ? 1 : 0, all = methods.get(propOf(node)) ?? []; return all.length === 1 || drawing ? method(propOf(node), node.start) : undefined; } // Angular: ctx.save(); Vue: function render(ctx, cache, props, setup, data, options) { … options.save }
+    if (node?.type === "CallExpression" && propOf(node.callee) === "bind") return functionOf(node.callee.object);
+    if (node?.type === "CallExpression") { // async code made for older browsers: later(regenerator().mark(function () { … })), and functions that return one
+      const last = node.arguments.at(-1), maker = isFunction(node.callee) ? node.callee : undefined;
+      if (last?.generator || (propOf(node.callee) === "mark" && isFunction(node.arguments[0]))) return isFunction(node.arguments[0]) ? node.arguments[0] : last;
+      if (propOf(node.arguments[0]?.callee) === "mark") return functionOf(node.arguments[0]);
+      const back = maker?.body.body?.findLast((s) => s.type === "ReturnStatement")?.argument;
+      return isFunction(back) ? back : undefined;
+    }
     return isFunction(node) ? node : isFunction(bound(node)?.init) ? bound(node).init : undefined;
   };
 
@@ -165,12 +199,13 @@ export function scriptFacts(source, { words = [], labels = {}, stop = Date.now()
       for (const k of ["value", "checked"]) { const b = bound(prop(o, k)); if (b && !fields.has(b)) { const l = beside(o); if (l) fields.set(b, `"${cut(l, 40)}"${k === "checked" ? " is ticked" : ""}`); } }
       const inside = prop(o, "children"); for (const e of inside?.type === "ArrayExpression" ? inside.elements : [inside]) { const b = bound(e); if (b) shown.set(b, true); }
     }
-    for (const { id, init } of states) if ((propOf(init.callee) ?? init.callee.name) === "useState" && id.elements[0]?.type === "Identifier") {
-      const value = bound(id.elements[0]), first = fixed(init.arguments[0]), set = bound(id.elements[1]);
-      if (!value) continue;
-      const name = fields.get(value) ?? (first !== NOTHING && typeof first !== "object" ? `${value.name} (at first ${JSON.stringify(first)})` : value.name);
-      names.set(value, name);
-      if (set) setters.set(set, shown.has(value) && !fields.has(value) ? "the page shows" : `${name.replace(/ \(at first.*| is ticked$/, "")} becomes`);
+    for (const { id, init } of states) if (id.elements[0]?.type === "Identifier") {
+      const own = (propOf(init.callee) ?? init.callee.name) === "useState", value = bound(id.elements[0]), set = bound(id.elements[1]);
+      if (!value || (!own && (!set || id.elements.length !== 2 || functionOf(init.callee)))) continue;
+      const first = own ? fixed(init.arguments[0]) : NOTHING, name = fields.get(value) ?? (first !== NOTHING && typeof first !== "object" ? `${value.name} (at first ${JSON.stringify(first)})` : value.name);
+      if (own) names.set(value, name);
+      const plain = name.replace(/ \(at first.*| is ticked$/, "");
+      if (set) setters.set(set, !own ? `changes ${plain}:` : shown.has(value) && !fields.has(value) ? "the page shows" : `${plain} becomes`); // [open, setOpen] = useStored("menu")
     }
   }
   const LOOKUP = /^(getElementById|querySelector|querySelectorAll|getElementsByClassName|getElementsByName|closest)$/;
@@ -183,7 +218,8 @@ export function scriptFacts(source, { words = [], labels = {}, stop = Date.now()
       const id = name === "getElementById" ? v : /^#([\w-]+)$/.exec(v)?.[1];
       return id ? `#${id}` : name === "getElementsByClassName" ? `.${v}` : v;
     }
-    if (/^(\$|jQuery)$/.test(node.callee.name ?? "") && !functionOf(node.callee)) { const v = text(); return typeof v === "string" && v.length < 100 && !v.startsWith("<") ? v : undefined; }
+    if (name === "find" && element(node.callee.object)) { const v = text(); if (typeof v === "string") return `${element(node.callee.object)} ${v}`; }
+    if (name === undefined || /^(\$|jQuery)$/.test(node.callee.name ?? "")) { const v = fixed(node.arguments[0]) === NOTHING && !/^(\$|jQuery)$/.test(node.callee.name ?? "") ? undefined : text(); return typeof v === "string" && v.length < 100 && !v.startsWith("<") && (/^[#.][a-z][\w-]*/i.test(v) || (/^(\$|jQuery)$/.test(node.callee.name ?? "") && !functionOf(node.callee))) ? v : undefined; } // also a bundled jQuery under another name
   }
   /** Runs `use` with a helper's parameters standing for the arguments of this call. */
   function within(fn, args, use) {
@@ -227,12 +263,16 @@ export function scriptFacts(source, { words = [], labels = {}, stop = Date.now()
         if (given !== undefined) return given;
         if (!b) return node.name;
         if (b.init && !isFunction(b.init) && b.init.type !== "ClassDeclaration") { const t = show(b.init); return t.length <= MAX ? (loose(b.init) ? `(${t})` : t) : node.name; }
-        return node.name;
+        return node.name.length < 3 && b.given ? b.given : node.name;
       }
       case "MemberExpression": {
+        if (propOf(node) === "sent" && machine([...ancestors(node)].find(isFunction))) return "the answer";
         const p = propOf(node), o = node.object;
         if (p === undefined) { const t = show(o); return `${/ /.test(t) ? `{${t}}` : t || "the list"} for ${show(node.property)}`; }
         if (/^(target|currentTarget)$/.test(p)) return "it";
+        const module = (n) => n?.type === "CallExpression" && n.arguments.length === 1 && typeof n.arguments[0].value === "number" && (n.callee.name ?? propOf(n.callee) ?? "").length < 3;
+        if (module(o) || module(bound(o)?.init)) return p; // e.i(1234).useRef: the number of a bundled file says nothing
+        if (p === "current" && /\buseRef\(/.test(show(o))) return "a part of the page";
         if (o.type === "MemberExpression" && propOf(o) === "dataset") return `${show(o.object)}'s data-${p}`;
         if (/^(value|current|innerHTML)$/.test(p) && /^(#|\.|\[|it$)/.test(show(o))) return show(o);
         if (p === "checked") return `${show(o)} is ticked`;
@@ -293,8 +333,9 @@ export function scriptFacts(source, { words = [], labels = {}, stop = Date.now()
   const covered = new Set(); // functions whose steps are told where they are called
   const used = new Set(); // functions a fact mentions by name
   const numbers = new Map(); // functions without a readable name
+  const nameOf = (fn) => fn.id?.name ?? fn.parent?.id?.name ?? (/^(Property|MethodDefinition|PropertyDefinition)$/.test(fn.parent?.type) ? keyOf(fn.parent) : fn.parent?.type === "AssignmentExpression" ? propOf(fn.parent.left) ?? fn.parent.left.name : undefined);
   const title = (fn) => {
-    const name = fn.id?.name ?? fn.parent?.id?.name ?? (/^(Property|MethodDefinition|PropertyDefinition)$/.test(fn.parent?.type) ? keyOf(fn.parent) : undefined);
+    const name = nameOf(fn);
     if (name?.length > 2) return name;
     if (!numbers.has(fn)) numbers.set(fn, `helper${numbers.size + 1}`);
     return numbers.get(fn);
@@ -312,7 +353,7 @@ export function scriptFacts(source, { words = [], labels = {}, stop = Date.now()
       if (!target) return add(when, `runs ${show(f)}`);
       if (stack.includes(target) || stack.length > 3) return;
       covered.add(target);
-      within(target, args, () => { for (const s of steps(target, [...stack, target])) if (!/^gives /.test(s.what)) add([...when, ...s.when], s.what); else if (result) add([...when, ...s.when], s.what.replace("gives", "the result is")); });
+      within(target, args, () => { for (const s of steps(target, [...stack, target])) if (!/^gives /.test(s.what)) add([...when, ...s.when], s.what); else if (result && !VAGUE.test(s.what)) add([...when, ...s.when], s.what.replace("gives", "the result is")); });
     };
     const block = (list, when) => { for (const s of list) when = statement(s, when) ?? when; };
     const statement = (s, when) => {
@@ -321,8 +362,10 @@ export function scriptFacts(source, { words = [], labels = {}, stop = Date.now()
         case "BlockStatement": block(s.body, when); return;
         case "ExpressionStatement": expression(s.expression, when); return;
         case "ReturnStatement": {
+          if (s.argument?.type === "ArrayExpression" && machine(fn)) { effects(s.argument.elements[1], when); return; } // return [4, fetch("/save")]: TypeScript's await
           const list = s.argument?.type === "SequenceExpression" ? s.argument.expressions : s.argument ? [s.argument] : [];
           for (const e of list.slice(0, -1)) expression(e, when);
+          if (ofMachine(list.at(-1)?.callee)) { expression(list.at(-1), when); return; }
           if (list.length && !effects(list.at(-1), when)) add(when, `gives ${show(list.at(-1))}`);
           return;
         }
@@ -336,9 +379,10 @@ export function scriptFacts(source, { words = [], labels = {}, stop = Date.now()
           return ends(s.consequent) ? [...when, not(s.test)] : ends(s.alternate) ? [...when, show(s.test)] : undefined;
         }
         case "TryStatement": statement(s.block, when); if (s.handler) s.handler.body.body.length ? statement(s.handler.body, [...when, "on an error"]) : add([...when, "on an error"], "nothing is shown"); if (s.finalizer) statement(s.finalizer, when); return;
-        case "SwitchStatement": for (const c of s.cases) block(c.consequent, [...when, c.test ? `${show(s.discriminant)} = ${show(c.test)}` : "none of these cases"]); return;
+        case "SwitchStatement": if (machine(fn) === s) { for (const c of s.cases) block(c.consequent, /\.catch\(\d+\)/.test(source.slice(c.start, c.end)) ? [...when, "on an error"] : when); return; }
+          for (const c of s.cases) block(c.consequent, [...when, c.test ? `${show(s.discriminant)} = ${show(c.test)}` : "none of these cases"]); return;
         case "ForOfStatement": case "ForInStatement": statement(s.body, [...when, `for each of ${show(s.right)}`]); return;
-        case "ForStatement": case "WhileStatement": case "DoWhileStatement": statement(s.body, [...when, "repeatedly"]); return;
+        case "ForStatement": case "WhileStatement": case "DoWhileStatement": statement(s.body, s.body === machine(fn) ? when : [...when, "repeatedly"]); return;
         case "LabeledStatement": statement(s.body, when); return;
       }
     };
@@ -361,7 +405,9 @@ export function scriptFacts(source, { words = [], labels = {}, stop = Date.now()
         case "BinaryExpression": effects(e.left, when); effects(e.right, when); return;
       }
     };
+    const ofMachine = (n) => n?.type === "MemberExpression" && n.object.type === "Identifier" && machine(fn) && n.object.name === fn.params[0]?.name;
     const assignment = (e, when) => {
+      if (ofMachine(e.left)) return void effects(e.right, when);
       const { left, right } = e, p = propOf(left), op = e.operator === "=" ? "=" : e.operator.replace("=", " by");
       if (isFunction(right) || /^on[a-z]+$/.test(p ?? "")) return;
       const did = effects(right, when);
@@ -377,11 +423,18 @@ export function scriptFacts(source, { words = [], labels = {}, stop = Date.now()
     const call = (e, when, value) => {
       const { callee, arguments: args } = e, p = propOf(callee), o = callee.object, name = callee.name;
       if (element(e)) return;
+      if (ofMachine(callee)) { if (args[1]) effects(args[1], when); return; }
+      if (p === "wrap" && machine(args[0])) return run(args[0], when, [], value);
+      if (/^(call|apply)$/.test(p ?? "") && functionOf(o)) return run(o, when, p === "call" ? args.slice(1) : [], value);
+      if (args.at(-1)?.generator || machine(args.at(-1))) return run(args.at(-1), when, [], value); // __awaiter(this, void 0, void 0, function* () { … })
       if (isFunction(callee)) return run(callee, when, args, value); // (() => { … })()
-      if (/^(then|catch|finally)$/.test(p ?? "") && args.length) {
-        expression(o, when, true);
-        const good = functionOf(args[0]), bad = p === "catch" ? good : functionOf(args[1]);
-        if (p !== "catch" && good) run(good, [...when, "it answers"], ["answer"]);
+      const maker = callee.type === "CallExpression" && functionOf(callee.callee), made = maker && (maker.expression ? maker.body : maker.body.body.findLast((s) => s.type === "ReturnStatement")?.argument);
+      if (functionOf(made)) return within(maker, callee.arguments, () => run(made, when, args, value)); // close("all")()
+      if (callee.type === "CallExpression" && functionOf(callee)) return run(callee, when, args, value); // later(regenerator().mark(…))()
+      if (/^(then|catch|finally|done|fail|always)$/.test(p ?? "") && (functionOf(args[0]) || functionOf(args[1]))) {
+        expression(o, when, o.type !== "CallExpression" || !!functionOf(o.callee)); // navigator.clipboard.writeText(…).then(…)
+        const good = functionOf(args[0]), bad = /^(catch|fail)$/.test(p) ? good : functionOf(args[1]);
+        if (!/^(catch|fail)$/.test(p) && good) run(good, [...when, "it answers"], ["answer"]);
         if (bad) !bad.expression && !bad.body.body.length ? add([...when, "it fails"], "nothing is shown") : run(bad, [...when, "it fails"], ["error"]);
         return;
       }
@@ -395,7 +448,7 @@ export function scriptFacts(source, { words = [], labels = {}, stop = Date.now()
       if (p === "setItem" && args.length === 2) return add(when, `keeps ${show(args[1])} as ${show(args[0])} in ${/session/.test(show(o)) ? "this tab, until it is closed" : "this browser"}`);
       if (p === "getItem") return add(when, `reads ${show(args[0])} back from ${/session/.test(show(o)) ? "this tab" : "this browser"}`);
       if (/^(setTimeout|setInterval|requestAnimationFrame)$/.test(name ?? p ?? "")) { if (/Timeout|Interval/.test(name ?? p)) run(args[0], [...when, `${/Timeout/.test(name ?? p) ? "after" : "every"} ${seconds(fixed(args[1]))}`]); else run(args[0], when); return; }
-      if (p === "ajax" && /^(\$|jQuery)$/.test(o.name ?? "") && args.at(-1)?.type === "ObjectExpression") {
+      if (p === "ajax" && args.at(-1)?.type === "ObjectExpression") {
         const of = (...keys) => args.at(-1).properties.find((x) => x.key && keys.includes(keyOf(x)))?.value, m = fixed(of("type", "method"));
         add(when, request(typeof m === "string" ? m.toUpperCase() : "GET", of("url") ?? args[0], of("data")));
         for (const [f, then] of [[of("success"), "it answers"], [of("error"), "it fails"]]) if (functionOf(f)) run(f, [...when, then], [then === "it answers" ? "answer" : "error"]);
@@ -411,13 +464,25 @@ export function scriptFacts(source, { words = [], labels = {}, stop = Date.now()
       if (/^(submit|reset|focus|click|showModal|close|remove|reload|scrollIntoView|play|pause)$/.test(p ?? "")) return add(when, `${show(o)}: ${p}`);
       if (p === undefined && callee.computed && o?.type === "ThisExpression") return add(when, `runs the method named by ${show(callee.property)}`);
       if (/^(assign|replace)$/.test(p ?? "") && /(^|\.)location$/.test(show(o))) return add(when, `goes to ${show(args[0])}`);
+      if (/^\$?emit$/.test(p ?? "") && typeof fixed(args[0]) === "string") return add(when, `tells the parts around it "${fixed(args[0])}"${args[1] ? `: ${args.slice(1).map(show).join(", ")}` : ""}`); // Vue
       const setter = setters.get(bound(callee));
       if (setter) return add(when, `${setter} ${show(args[0])}`);
       const fn = functionOf(callee);
-      if (fn) { if (value && fn.expression && !/Call|Assignment/.test(fn.body.type)) return; if (value) { used.add(fn); return; } return run(callee, when, args); }
+      if (fn) { if (value && fn.expression && !/Call|Assignment/.test(fn.body.type)) return; if (value) { used.add(fn); return; }
+        const before = out.length;
+        run(callee, when, args);
+        // A library's own machinery, such as Svelte's set(state, "Saved"): what it is given says more than how it works.
+        if (out.length === before || out.slice(before).some((s) => INNER.test([...s.when, s.what].join(" ")))) { out.length = before; const text = args.filter((a) => !isFunction(a)).map(show).filter((t) => t.length > 5 && !/^helper\d|^\w+\.\w+$/.test(t)).join(", "); if (text) add(when, `hands ${cut(text, 100)} to other code`); }
+        return;
+      }
       expression(o, when, true);
       for (const a of args) if (!isFunction(a)) expression(a, when, true);
-      if (!value && p && p.length > 3 && !/^(push|concat|call|apply|bind|slice|join|keys|assign|create|json|text|toString|preventDefault|define\w*|log|warn|error|info|debug)$/.test(p)) add(when, `calls ${cut(show(e), 120)}`);
+      if (!value && name) { // code that this file doesn't have
+        const b = find(name, callee), full = name.length > 2 ? name : b?.given ?? propOf(b?.init?.expression ?? b?.init), text = args.filter((a) => !isFunction(a)).map(show).join(", ");
+        if (full?.length > 2) add(when, `calls ${full}(${cut(text, 100)})`);
+        else if (text.length > 5 && text !== "answer") add(when, `hands ${cut(text, 100)} to other code`);
+      }
+      if (!value && p && (p.length > 3 || args.some((a) => /^"\S+ \S/.test(show(a)))) && !/^(push|concat|call|apply|bind|slice|join|keys|assign|create|json|text|toString|preventDefault|define\w*|log|warn|error|info|debug)$/.test(p)) add(when, `calls ${cut(show(e), 120)}`);
     };
     if (fn.type === "Program") block(fn.body, []);
     else if (fn.expression) { expression(fn.body, []); if (!out.length) add([], `gives ${show(fn.body)}`); }
@@ -450,6 +515,155 @@ export function scriptFacts(source, { words = [], labels = {}, stop = Date.now()
     if (kind === "function" ? DOES.test(text.replace(/^\s*- fails with.*$/gm, "")) || /gives "/.test(text) || fromPage.has(at) : hit || kind !== "action" || DOES.test(text)) return facts.push({ kind, text, hit }); };
   const label = (el) => { const l = labels[/^#([\w-]+)$/.exec(el)?.[1]]; return l ? `${el} (${l})` : typeof labels[el] === "string" ? `#${el} (${labels[el]})` : el; }; // place.onclick: an id is also a global name
   const written = new Set();
+  const EVENT = /^(click|dblclick|submit|change|input|key(down|up|press)|mousedown|pointerdown|tap|toggle|select)$/;
+  /** { event, target, handler } when a call ties a function to an event, whatever the library calls it: on(el, "click", fn), el.on("click", ".save", fn), listener("click", fn). */
+  const tie = (node) => {
+    if (node.type === "AssignmentExpression") { const event = /^(?:on|\$\$)([a-z]+)$/.exec(propOf(node.left) ?? "")?.[1]; return event && EVENT.test(event) ? { event, target: node.left.object, handler: node.right } : undefined; }
+    const args = node.arguments ?? [], word = (a) => { const v = /Literal|Identifier/.test(a?.type) ? fixed(a) : undefined; return typeof v === "string" ? v : undefined; }, at = args.slice(0, 3).findIndex((a) => EVENT.test(word(a)?.split(/[ .]/)[0]));
+    const quick = /^(click|submit|change)$/.exec(propOf(node.callee) ?? "")?.[0];
+    if (at < 0) return quick && functionOf(args[0]) ? { event: quick, target: node.callee.object, handler: args[0] } : undefined;
+    const handler = args.slice(at + 1).find((a) => functionOf(a));
+    if (!handler) return;
+    const inner = args.slice(at + 1).find((a) => word(a));
+    return { event: word(args[at]).split(/[ .]/)[0], target: inner ?? (at > 0 ? args[0] : node.callee.object), handler };
+  };
+  /** The expressions a value may come from: what a name was set to, the list a loop goes through, what callers hand over. */
+  const origins = (node, seen = new Set()) => {
+    if (!node || seen.size > 40 || seen.has(node)) return seen;
+    seen.add(node);
+    const from = (fn, i) => {
+      const maker = fn.parent?.kind === "constructor" ? fn.parent.parent.parent : fn;
+      if (fn.parent?.type === "CallExpression" && fn.parent.arguments.includes(fn)) origins(fn.parent.callee.object ?? fn.parent.arguments[0], seen); // list.forEach((el) => …)
+      for (const c of callers().get(maker) ?? []) origins(c.arguments[i], seen);
+    };
+    if (node.type === "Identifier") {
+      const b = find(node.name, node);
+      if (b?.init) origins(b.init, seen);
+      else if (b?.writes) for (const w of writes.filter((w) => w.left?.type === "Identifier" && w.left.name === node.name && find(w.left.name, w) === b).slice(0, 3)) origins(w.right, seen); // (t = document.querySelector(".open")) && t.addEventListener(…)
+      if (b?.param !== undefined) { const fn = [...ancestors(node)].find((n) => isFunction(n) && scopes.get(n)?.get(node.name) === b); if (fn) from(fn, b.param); }
+      const loop = [...ancestors(node)].find((n) => n.type === "ForOfStatement" && n.left.declarations?.[0].id.name === node.name);
+      if (loop) origins(loop.right, seen);
+    } else if (node.type === "MemberExpression" && node.object.type === "ThisExpression") {
+      const body = [...ancestors(node)].find((n) => n.type === "ClassBody" || n.type === "ObjectExpression");
+      for (const w of writes) if (w.left?.type === "MemberExpression" && w.left.object.type === "ThisExpression" && propOf(w.left) === propOf(node) && w.start > body?.start && w.end < body.end) origins(w.right, seen);
+      if (body?.type === "ObjectExpression") seen.add(body); // hooks: { Copy: { mounted() { this.el… } } }
+    } else if (node.type === "MemberExpression") origins(node.object, seen);
+    else if (/^(Conditional|Logical|Chain|Assignment)Expression$/.test(node.type)) for (const x of [node.consequent, node.alternate, node.operator === "=" ? undefined : node.left, node.right, node.expression]) origins(x, seen); // box == null ? undefined : box.querySelector("button")
+    else if (node.type === "ArrayExpression") for (const x of node.elements) origins(x?.argument ?? x, seen);
+    else if (node.type === "CallExpression" && /^(from|slice|call|filter|toArray|concat)$/.test(propOf(node.callee) ?? "")) { origins(node.callee.object, seen); origins(node.arguments[0], seen); } // Array.from(buttons)
+    return seen;
+  };
+  let calledBy;
+  const callers = () => {
+    if (!calledBy) { calledBy = new Map(); for (const c of calls) { const b = bound(c.callee), to = isFunction(b?.init) || /^Class/.test(b?.init?.type) ? b.init : undefined; if (to) calledBy.set(to, [...(calledBy.get(to) ?? []), c]); } }
+    return calledBy;
+  };
+  const token = (key) => new RegExp(`(?<![\\w-])${key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w-])`);
+  /** How closely a selector fits a button: 0 its id, 1 a class or attribute, 3 and up something around it; undefined when it doesn't, or when it fits any button. */
+  const fit = (selector, path) => {
+    const one = (part, e) => {
+      const plain = part.replace(/::?[\w-]+(\([^)]*\))?/g, ""), tag = /^[a-z][\w-]*/i.exec(plain)?.[0], names = [...plain.replace(/\[[^\]]*\]/g, "").matchAll(/([#.])((?:[\w-]|\\.)+)/g)], attributes = [...plain.matchAll(/\[\s*([\w-]+)\s*(?:([~|^$*]?)=\s*["']?([^"'\]]*)["']?\s*i?)?\]/g)];
+      if (!names.length && !attributes.length) return tag && low(tag) === e.tag ? 2 : undefined;
+      if (tag && low(tag) !== e.tag) return;
+      if (!names.every(([, kind, name]) => (name = name.replace(/\\/g, ""), kind === "#" ? e.id === name : e.classes.includes(name)))) return;
+      if (!attributes.every(([, name, how, value]) => { const v = e.attributes[name]; return v !== undefined && (value === undefined || { "": v === value, "^": v.startsWith(value), $: v.endsWith(value), "*": v.includes(value), "~": v.split(" ").includes(value), "|": v.split("-")[0] === value }[how]); })) return;
+      return names.some(([, kind]) => kind === "#") ? 0 : names.length || attributes.some(([, name, , value]) => value !== undefined ? !/^(type|role|tabindex)$/.test(name) : /-/.test(name)) ? 1 : 2; // [href] and [type="button"] fit too many
+    };
+    const ranks = selector.split(/,(?![^[(]*[\])])/).map((whole) => {
+      const parts = whole.trim().split(/\s*[>+~]\s*|\s+(?![^[]*\])/).filter(Boolean);
+      for (let at = 0; at < path.length; at++) {
+        const last = one(parts.at(-1), path[at]);
+        if (last === undefined) continue;
+        let from = at + 1, named = last < 2;
+        const all = parts.slice(0, -1).toReversed().every((p) => { while (from < path.length) { const r = one(p, path[from++]); if (r !== undefined) { named ||= r < 2; return true; } } });
+        if (all && named) return at ? 2 + at : last;
+      }
+    });
+    return Math.min(...ranks.map((r) => r ?? 99));
+  };
+  /** The handlers of one button: function -> { event, rank }, the lowest rank being the closest match. */
+  const handlersOf = ({ handlers, keys, actions, name = "", path = [] }) => {
+    const found = new Map(), take = (event, fn, rank) => { if (fn && !(found.get(fn)?.rank <= rank)) found.set(fn, { event, rank }); };
+    // The page has the function itself: the same text is in this file.
+    for (const { type, src } of handlers) {
+      const at = source.indexOf(src), end = at + src.length;
+      if (at >= 0 && source.indexOf(src, at + 1) < 0) take(type, functions.find((f) => f.end === end && f.start >= at), -1);
+    }
+    // data-action="clipboard#copy": a method, of the class that knows most of the button's other names
+    for (const { event, owner, method, near } of actions) {
+      const plain = (t) => low(t).replace(/[-_]/g, "");
+      const registered = (body) => calls.some((c) => c.arguments[0] && fixed(c.arguments[0]) === owner && c.arguments.some((a) => a === body || (body.id && bound(a)?.init === body) || bound(a)?.init === body)); // register("shop", class { … })
+      const score = (fn) => { const body = [...ancestors(fn)].find((n) => /^Class(D|E)/.test(n.type)), text = body && source.slice(body.start, body.end); return !owner ? 1 : !text ? 0 : near.filter((k) => token(k).test(text)).length + (plain(src).includes(plain(owner)) ? 3 : 0) + (registered(body) ? 4 : 0); };
+      const called = functions.filter((f) => nameOf(f) === method).map((f) => [score(f), f]).filter(([n]) => n).sort((a, b) => b[0] - a[0]);
+      if (called.length && (owner || called.length < 3)) for (const [n, f] of owner ? called.slice(0, 1) : called) take(event, f, owner ? -1 / n : 1);
+    }
+    for (const fn of found.keys()) if (!says(fn)) found.delete(fn);
+    if (found.size) return found;
+    const literals = (n) => { const v = n && /Literal/.test(n.type) ? fixed(n) : undefined; return typeof v === "string" && v.length < 300 ? [v] : n?.arguments ? n.arguments.flatMap(literals) : []; };
+    const lookedUp = (n) => {
+      const how = n.type === "CallExpression" ? propOf(n.callee) : "", own = literals(n).map((v) => (how === "getElementById" ? `#${v}` : how === "getElementsByClassName" ? `.${v}` : v));
+      const around = /^(querySelector(All)?|find|getElementsBy\w+)$/.test(how ?? "") && own.length === 1 && !/[#.[]/.test(own[0]) ? [...origins(n.callee.object)].filter((x) => x.type === "CallExpression" && x !== n).flatMap(lookedUp) : []; // box.querySelector("button"), box being ".notice"
+      return around.length ? around.map((a) => `${a} ${own[0]}`) : own;
+    };
+    /** Whether the code makes this element itself, with this text: 1 when the text is there in full, 1.9 when only a part of it is. */
+    const label = low(/"(.*)"/.exec(name)?.[1] ?? "");
+    const made = (from) => {
+      const maker = from.find((n) => n.type === "CallExpression" && propOf(n.callee) === "createElement" && literals(n)[0]?.toLowerCase() === path[0]?.tag), fn = maker && [...ancestors(maker)].find(isFunction);
+      if (!fn || fn.end - fn.start > 3000) return 99;
+      const values = [...calls.filter((c) => /^(createTextNode|append)$/.test(propOf(c.callee) ?? "")).map((c) => [c, c.arguments[0]]), ...writes.filter((w) => /^(textContent|innerText|innerHTML|value)$/.test(propOf(w.left) ?? "")).map((w) => [w, w.right])].filter(([n, v]) => v && n.start > fn.start && n.end < fn.end).map(([, v]) => v);
+      const whole = values.flatMap((v) => [...origins(v)].flatMap(literals)).map((v) => low(v.replace(/<[^>]*>/g, "").trim())).filter(Boolean);
+      if (whole.length) return whole.includes(label) ? 1 : 99;
+      const parts = values.filter((v) => /Binary|Template/.test(v.type)).map((v) => [...source.slice(v.start, v.end).matchAll(/["'`}]([^"'`$]*)/g)].flatMap(([, t]) => t.replace(/<[^>]*>/g, " ").match(/[a-z]{3,}/gi) ?? []));
+      return parts.length && parts.every((p) => p.every((w) => label.includes(low(w)))) && (parts.flat().length || /^\d+$/.test(label)) ? 1.9 : 99;
+    };
+    for (const t of ties()) {
+      if (Date.now() > stop) break;
+      const fn = functionOf(t.handler), from = [...origins(t.target)];
+      const selectors = from.flatMap(lookedUp);
+      let rank = Math.min(99, ...selectors.map((v) => fit(v, path)));
+      if (rank > 2 && t.event === "dblclick") continue;
+      if (rank > 6) rank = made(from);
+      if (!selectors.length && !from.some((n) => n.type === "ThisExpression")) for (const c of inside(fn)) if (/^(closest|matches|is)$/.test(propOf(c.callee) ?? "")) rank = Math.min(rank, ...literals(c.arguments[0]).map((v) => fit(v, path) + 0.5)); // one handler for many buttons, on the page or a part of it
+      // hooks: { Copy: { mounted() { this.el… } } }, or an element found by a name in its data
+      const named = (k) => (n) => n.type === "ObjectExpression" ? (n.parent?.type === "Property" && keyOf(n.parent) === k) || props.some((o) => o.properties.some((x) => x.type === "Property" && keyOf(x) === k && bound(x.value)?.init === n)) : n.type === "MemberExpression" && token(k).test(source.slice(n.start, n.end).slice(0, 300));
+      if (rank > 1 && keys.some((k) => from.some(named(k)))) rank = 1;
+      if (rank < 7) take(t.event, fn, rank);
+    }
+    // React or Vue code that draws an element with this id, class or data: h("button", { "data-testid": "save", onClick: save })
+    const [el] = path;
+    for (const { o, event, handler } of el ? bags() : []) {
+      let rank = 99;
+      const look = (bag) => { for (const x of bag.properties) {
+        const name = x.type === "Property" ? keyOf(x) : undefined, v = name && (/^(class|className|staticClass)$/.test(name) ? literals(x.value.type === "CallExpression" && x.value.arguments[0]?.type === "ArrayExpression" ? { arguments: x.value.arguments[0].elements.filter(Boolean) } : x.value).join(" ") : /Literal/.test(x.value.type) ? fixed(x.value) : undefined);
+        if (/^(attrs|domProps)$/.test(name) && x.value.type === "ObjectExpression") look(x.value);
+        else if (typeof v !== "string" || v.length < 3) continue;
+        else if (name === "id") rank = v === el.id ? 0 : NaN;
+        else if (/^data-/.test(name) && el.attributes[name] !== undefined) rank = v === el.attributes[name] ? Math.min(rank, 1) : NaN;
+        else if (/^(class|className|staticClass)$/.test(name)) { const list = v.split(/\s+/).filter(Boolean); if (list.every((c) => el.classes.includes(c)) && list.some((c) => keys.includes(c))) rank = Math.min(rank, 1.5); }
+      } };
+      look(o);
+      if (rank < 7) take(event, functionOf(handler), rank);
+    }
+    const best = Math.min(...[...found.values()].map((f) => f.rank)), close = [...found].filter(([, f]) => f.rank === best), main = close.filter(([, f]) => !/^(key|mousedown|pointerdown)/.test(f.event));
+    return new Map((main.length ? main : close).slice(0, 4));
+  };
+  const inside = (fn) => fn.end - fn.start < 8000 ? calls.filter((c) => c.start >= fn.start && c.end <= fn.end) : [];
+  const saying = new Map();
+  /** What a handler does, or "" when it only hands the event on. */
+  const says = (fn) => { if (!saying.has(fn)) { work = 0; const done = steps(fn, [fn]); saying.set(fn, done.every((s) => VAGUE.test(s.what)) ? "" : lines(done)); } return saying.get(fn); };
+  const INNER = / & \d{2,}\b| & \d+\) [=≠]|new Error\("https:/; // bit flags and links to a library's own errors
+  // Steps that only hand the event on, as a library's own wrapper does: they say nothing.
+  const VAGUE = /^(gives (?!.{3,}\()|(gives|calls|runs) (not )?\W*[\w$]{0,2}\W*\(|.*\.(current|apply|call|_?trigger\w*)\(|tells the parts around it "(click|change|input|press|submit)"|\w+\._\w+ = )/;
+  let tied, drawnWith;
+  const bags = () => drawnWith ??= props.flatMap((o) => o.properties.flatMap((x) => {
+    const name = x.type === "Property" ? keyOf(x) : undefined, event = /^on([A-Z]?[a-z]+)$/.exec(name ?? "")?.[1].toLowerCase();
+    if (name === "on" && x.value.type === "ObjectExpression") return x.value.properties.filter((y) => EVENT.test(y.key && keyOf(y)) && functionOf(y.value)).map((y) => ({ o, event: keyOf(y), handler: y.value }));
+    return EVENT.test(event ?? "") && functionOf(x.value) ? [{ o, event, handler: x.value }] : [];
+  }));
+  const ties = () => tied ??= [...[...calls, ...writes].map(tie),
+    // Backbone: events: { "click .save": "save" }
+    ...props.flatMap((o) => o.properties.map((x) => { const [, event, selector] = /^(click|submit|change|input) (.+)$/.exec(x.key?.value ?? "") ?? []; const name = event && fixed(x.value); return event && { event, target: { type: "CallExpression", callee: x.key, arguments: [{ type: "Literal", value: selector, raw: selector }] }, handler: typeof name === "string" ? member(o, name) : x.value }; })),
+  ].filter((t) => t && functionOf(t.handler));
   const onEvent = (event, target, handler, at) => {
     const fn = functionOf(handler);
     if (!fn || written.has(fn) || /^(update:.*|message|error|unhandledrejection|visibilitychange|pagehide|beforeunload|scroll|resize|mousemove|touch\w*|pointer\w*)$/.test(event) && !words.length) return;
@@ -489,7 +703,7 @@ export function scriptFacts(source, { words = [], labels = {}, stop = Date.now()
       else if (/^(click|submit|change|input)$/.test(p ?? "") && functionOf(a[0]) && element(node.callee.object)) onEvent(p, element(node.callee.object), a[0], node);
     } else if (node.type === "AssignmentExpression" && /^on[a-z]+$/.test(propOf(node.left) ?? "")) onEvent(propOf(node.left).slice(2), show(node.left.object), node.right, node);
     else if (node.type === "ObjectExpression") {
-      const handler = node.properties.find((x) => x.type === "Property" && /^on[A-Z]/.test(keyOf(x) ?? "") && functionOf(x.value));
+      const handler = node.properties.find((x) => x.type === "Property" && (/^on[A-Z]/.test(keyOf(x) ?? "") || EVENT.test(/^on(\w+)$/.exec(keyOf(x) ?? "")?.[1] ?? "")) && functionOf(x.value));
       if (handler) { // a component's props: the words on it name it
         const text = (n) => { const v = n && fixed(n); return typeof v === "string" ? v : Array.isArray(n?.elements) ? n.elements.map(text).filter(Boolean).join(" ") : n?.type === "CallExpression" ? text(n.arguments[1]?.properties?.find((x) => keyOf(x) === "children")?.value) : ""; };
         const of = (k) => text(node.properties.find((x) => x.type === "Property" && keyOf(x) === k)?.value);
@@ -516,6 +730,18 @@ export function scriptFacts(source, { words = [], labels = {}, stop = Date.now()
   const lookup = (fn) => { const e = fn.expression ? fn.body : fn.body.body?.[0]?.argument; return e?.type === "CallExpression" && LOOKUP.test(propOf(e.callee) ?? ""); }; // i = (id) => document.getElementById(id)
   const loaded = [];
   nameStates();
+  // Angular: listener("click", () => ctx.save()), text(3, "Save")
+  for (const c of calls) if (EVENT.test(c.arguments[0]?.value ?? "") && functionOf(c.arguments[1])) { const name = /^[\s,;)]*[\w$.]*\(\d+,\s*["'`]([^"'`]{2,60})/.exec(source.slice(c.end, c.end + 200))?.[1]; if (name) drawn.push({ event: c.arguments[0].value, handler: c.arguments[1], name }); }
+  for (const { event, handler, name } of drawn) onEvent(event, name ? `"${cut(name.replace(/\s+/g, " "), 60)}"` : "an unnamed part", handler, handler);
+  buttons.forEach((b, i) => {
+    for (const [fn, { event, rank }] of handlersOf(b)) {
+      work = 0;
+      const text = says(fn);
+      if (!text) continue;
+      written.add(fn);
+      facts.push({ kind: "action", text: `On ${event} of ${rank > 2 ? "the part of the page around " : ""}${b.name}:\n${text}`, hit: 100, button: i, rank });
+    }
+  });
   visit(program);
   // Text drawn with a worked-out value in it, ["Total $", price(…)]: no button leads to those, so all of them are looked at.
   const jsx = (n) => /jsx|createElement/i.test(propOf(n?.callee) ?? n?.callee?.name ?? "");
@@ -546,7 +772,7 @@ export function scriptFacts(source, { words = [], labels = {}, stop = Date.now()
     if (Date.now() > stop) break;
     const name = `${title(fn)}(`, fact = !written.has(fn) && !lookup(fn) && facts.find((f) => f.text.includes(name));
     const text = fact && lines(steps(fn, [fn]), !small && fn.end - fn.start > 600);
-    if (text) { written.add(fn); fact.text += `\n${name}${fn.params.map((p) => p.name ?? "…").join(", ")}):\n${text}`; }
+    if (text && !INNER.test(text) && !(fact.button !== undefined && /^helper/.test(name) && !DOES.test(text) && !/^- gives [^{\n]*[<>≤≥=×/+-][^{\n]*$/.test(text))) { written.add(fn); fact.text += `\n${name}${fn.params.map((p) => p.name ?? "…").join(", ")}):\n${text}`; }
   }
   // What a handler already says isn't told again on its own.
   return facts.filter((f) => !/^(table|message)$/.test(f.kind) || !facts.some((g) => g !== f && /action|load|function/.test(g.kind) && g.text.includes(f.text)));
