@@ -40,6 +40,22 @@ Not counted, or scored again:
 
 Before [pull request 17](https://github.com/rpp5501/ai-side-panel/pull/17), Gemini in the panel failed `long-page` and `filter-pages`. Its program cut long messages, which lost the question, and it could not open the panel's screenshots.
 
+### Read-only answers with Gemini on Low, 2026-12-26
+
+The four reading tasks with the real helper and the same account, Gemini Helium on Low, timed by [read-only.mjs](../../bench/official/read-only.mjs) on the same PC. Middle of 3 runs before and 5 after, in seconds; every answer was right:
+
+| Task | Before | After | Range after | What changed |
+| --- | --- | --- | --- | --- |
+| `long-page` | 13.4 | 3.7 | 3.1 to 4.7 | The passages the question is about go with the page, so Gemini no longer searches for them |
+| `pdf-table` | 8.4 | 8.0 | 4.4 to 10.1 | Gemini is ready before the question |
+| `two-tabs` | 22.0 | 11.0 | 9.9 to 23.8 | No request for exact quotes in every cell |
+| `book-cover` | 6.1 | 3.8 | 2.9 to 6.0 | Gemini is ready before the question |
+| **Together** | **50.0** | **26.5** | | |
+
+- "After" waits 3 s between opening the chat and asking, as a person who types does; "before" asked at once. Asked at once, the first question still waits about 2.3 s for Gemini, and in one of 8 such runs it waited 15 s. The cause of that one is unknown.
+- What is left is Gemini's own thinking, which varies from run to run.
+- The times leave out the panel's own drawing.
+
 ## Every feature, with signed-in accounts
 
 [91-real-ai.spec.ts](../../e2e/tests/91-real-ai.spec.ts) covers page questions, History, stopping and editing, comparing tabs, attachments, PDFs, memory, watching, schedules, screenshots, Guide mode, dry run and Act mode.

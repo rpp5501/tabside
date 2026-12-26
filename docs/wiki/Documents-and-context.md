@@ -58,7 +58,7 @@ It applies only when all of this holds ([context.ts:219-234](https://github.com/
 
 ## Comparing sources
 
-When the question asks for a comparison and at least two sources are shared, the helper asks for a table and a citation in each cell ([helper.ts:250-262](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/helper.ts#L250-L262)) ([helper.ts:1150](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/helper.ts#L1150)). Gemini is asked for the table but not for quotes from web pages, because on its Low level they made it think for about 7 s longer (18 s instead of 11 s for one question, seven runs or fewer each). The "Compare open tabs" skill still asks every AI for quotes. It also tells the model which sources were cut or could not be read.
+When the question asks for a comparison and at least two sources are shared, the helper asks for a table and a citation in each cell ([helper.ts:250-262](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/helper.ts#L250-L262)) ([helper.ts:1150](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/helper.ts#L1150)). Gemini is asked for the table but not for quotes from web pages, because on its Low level they made it think for about 7 s longer (18 s instead of 11 s for one question, the middle of seven runs each). The "Compare open tabs" skill still asks every AI for quotes. It also tells the model which sources were cut or could not be read.
 
 | Source | Citation | Opens |
 | --- | --- | --- |
