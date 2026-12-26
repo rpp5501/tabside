@@ -148,6 +148,7 @@ test("Gemini is asked for a table but not for quotes, which make it think for se
   assert.match(text, /Compare in a table\. Name tabs by title/);
   assert.match(text, /do not guess\./);
   assert.doesNotMatch(text, /[Cc]ite/);
+  assert.doesNotMatch(text, /give just those, briefly/, "no note when the guide is off"); // this harness has it off
   assert.ok(turn.some(e => e.kind === "send" && e.msg.type === "comparison_sources"), "a quote it gives anyway still becomes a link");
 });
 

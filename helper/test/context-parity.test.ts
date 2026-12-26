@@ -201,15 +201,15 @@ test("pageText requests one bounded extraction with metadata, ceiling clamping, 
   assert.deepEqual(c1.args, { tabId: 11, maxChars: 100_000 });
   assert.equal((await custom).nextOffset, 100_000);
 
-  const clamped = h.bridge.pageText("chat", 11, undefined, 2_000_000);
-  const c2 = await replyNext(2, true, { title: "Large", url: "https://fixture.invalid/large", text: "z".repeat(1_000_000),
-    truncated: true, totalChars: 1_050_000, nextOffset: 1_000_000 });
-  assert.deepEqual(c2.args, { tabId: 11, maxChars: 1_000_000 });
-  assert.equal((await clamped).text?.length, 1_000_000);
+  const clamped = h.bridge.pageText("chat", 11, undefined, 4_000_000);
+  const c2 = await replyNext(2, true, { title: "Large", url: "https://fixture.invalid/large", text: "z".repeat(3_000_000),
+    truncated: true, totalChars: 3_050_000, nextOffset: 3_000_000 });
+  assert.deepEqual(c2.args, { tabId: 11, maxChars: 3_000_000 });
+  assert.equal((await clamped).text?.length, 3_000_000);
 
   const defaultRead = h.bridge.pageText("chat", 11);
   const c3 = await replyNext(3, true, { title: "Small", url: "https://fixture.invalid/small", text: "ok", truncated: false, totalChars: 2 });
-  assert.deepEqual(c3.args, { tabId: 11, maxChars: 1_000_000 });
+  assert.deepEqual(c3.args, { tabId: 11, maxChars: 3_000_000 });
   assert.deepEqual(await defaultRead, { title: "Small", url: "https://fixture.invalid/small", text: "ok", truncated: false, totalChars: 2 });
 });
 

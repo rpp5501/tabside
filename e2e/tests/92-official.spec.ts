@@ -1,6 +1,7 @@
 // The tasks in bench/official on public websites, with the real AIs signed in as the user. Skipped unless E2E_REAL=1.
 //   E2E_REAL=1 REAL_PROVIDERS=claude node e2e/run.mjs 92-official --trace off      (OFFICIAL_TASKS=fill-form,fill-cart for some of them)
 // Allow is pressed as soon as a card shows; `cardMs` is the time the AI spent waiting for it. OFFICIAL_STUB=1 tries the steps with the stand-in AI, offline.
+// WAIT=3000 waits that many ms before asking, as a person who types does; without it the first question also waits for the AI to start.
 // THINKING=low picks that reasoning level first. `steps` in the results is what the helper did, with ms since the question was sent.
 // ONE_PAGE=<address of the page made by bench/official/one-page.mjs> instead gives the panel that page and the prompt shown there.
 // With RECORD=<folder> as well, that run is filmed: demo.mp4 (1920x1080, page left, panel right) and events.txt. An address on
@@ -11,7 +12,7 @@ import { join } from "node:path";
 import { test, expect, sleep, REAL, ROOT, type Ext, type Panel, type ProviderId } from "../fixtures";
 import type { CDPSession, Page } from "@playwright/test";
 // @ts-ignore: plain ESM module shared with the worksheet
-import { TASKS, score } from "../../bench/official/tasks.mjs";
+import { LONG_TASKS, TASKS, score } from "../../bench/official/tasks.mjs";
 
 test.skip(!REAL && process.env.OFFICIAL_STUB !== "1", "real AIs on real websites: set E2E_REAL=1");
 test.use({ setup: { flags: {}, config: {}, sync: { agentMode: "act" }, noHost: false, args: [] } });
@@ -112,7 +113,7 @@ if (process.env.ONE_PAGE) for (const provider of providers) test(`${provider}: t
 });
 
 else for (const provider of providers)
-  for (const task of (TASKS as any[]).filter((t) => !only || only.includes(t.id))) test(`${provider}: ${task.id}`, async ({ ext }) => {
+  for (const task of only ? ([...TASKS, ...LONG_TASKS] as any[]).filter((t) => only.includes(t.id)) : TASKS as any[]) test(`${provider}: ${task.id}`, async ({ ext }) => {
     test.setTimeout(900_000);
     if (REAL) await ext.context.unrouteAll(); // the fixture blocks the internet
     const pages = [];
@@ -131,6 +132,7 @@ else for (const provider of providers)
       await expect(option).toBeVisible();
       await panel.press(option);
     }
+    if (process.env.WAIT) await sleep(Number(process.env.WAIT));
     const tools = ext.nm("tool_call", "out").length, start = Date.now();
     const stop = allowCards(panel);
     let failure = "";
