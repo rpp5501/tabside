@@ -344,8 +344,9 @@ export async function listTabs(args = {}) {
 /**
  * Content script function for get_page_text, run in every frame.
  * Extracts the whole document: <article>/<main> first, then the rest of the body,
- * including collapsed content (hidden tabs, closed <details>), open shadow roots and same-origin iframes.
- * Pictures give their alt text, SVG drawings their labels, and form fields their values (never those of secret fields).
+ * including collapsed content (hidden tabs, closed <details>), shadow roots (closed ones too) and same-origin iframes.
+ * Pictures give their alt text, SVG drawings their labels, videos their loaded captions,
+ * wordless icons their names, and form fields their values (never those of secret fields).
  * Block elements become line breaks, table cells are joined with " | ", <pre> keeps its whitespace.
  * A frame whose parent can read it (same origin) returns { skip: true }: the parent already walked it.
  * Returns only the prefix needed for this page, plus the full length for frame offsets.
@@ -369,6 +370,7 @@ function extractPageTextInContent(maxChars, search) {
 
   const SKIP = new Set(["SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE", "CANVAS", "OBJECT", "EMBED"]);
   const BLOCK = /^(ADDRESS|ARTICLE|ASIDE|BLOCKQUOTE|BR|CAPTION|DD|DETAILS|DIALOG|DIV|DL|DT|FIELDSET|FIGCAPTION|FIGURE|FOOTER|FORM|H[1-6]|HEADER|HR|IFRAME|LI|MAIN|NAV|OL|P|PRE|SECTION|SUMMARY|TABLE|TR|UL)$/;
+  const HOST = /-|^(ARTICLE|ASIDE|BLOCKQUOTE|DIV|FOOTER|H[1-6]|HEADER|MAIN|NAV|P|SECTION|SPAN)$/; // the only tags that can hold a shadow root
   const BREAK = "\u0001"; // structural line break, merged with surrounding spaces at the end; real newlines in <pre> stay
   const out = [];
   let lead = null; // walked first, then skipped in the body pass
@@ -409,14 +411,14 @@ function extractPageTextInContent(maxChars, search) {
     if (/^(submit|button|reset)$/.test(type)) return el.value;
     if (type === "checkbox" || type === "radio") return el.checked ? "[x]" : "[ ]";
     const value = tag === "SELECT" ? [...el.selectedOptions].map(o => o.textContent.trim()).filter(Boolean).join(", ") : el.value;
-    if (!value) return "";
+    if (!value) return el.placeholder ? `[empty: ${el.placeholder}]` : "";
     return secret(el) || (getComputedStyle(el).webkitTextSecurity || "none") !== "none" ? "[value hidden]" : `[${tag === "SELECT" ? "selected" : "value"}: ${value}]`;
   };
   // Labels of a drawn chart or diagram. Icons are left out by size.
   const drawingText = (svg) => {
     const { width, height } = svg.getBoundingClientRect();
     if (width < 64 || height < 40) return "";
-    const labels = [svg.getAttribute("aria-label"), ...[...svg.querySelectorAll("title, text, foreignObject")].map(n => n.textContent)];
+    const labels = [svg.getAttribute("aria-label"), ...[...svg.querySelectorAll("title, text, foreignObject > :not(style)")].map(n => n.innerText ?? n.textContent)];
     return [...new Set(labels.map(t => (t || "").replace(/\s+/g, " ").trim()).filter(Boolean))].join("; ");
   };
   const imageText = (img) => {
@@ -425,9 +427,24 @@ function extractPageTextInContent(maxChars, search) {
     if (img.parentElement?.querySelector("math")) return ""; // Wikipedia's picture of a formula already read as TeX
     return img.closest("a, figure")?.textContent.includes(alt) ? "" : alt; // its link or caption says the same
   };
+  // An old price is only told from the new one by the line through it.
+  const crossedOut = (text) => {
+    if (text.length > 40 || !/\d/.test(text.data) || !/\p{Sc}|\b(USD|EUR|GBP|kr|zł)\b/u.test(text.parentElement?.parentElement?.textContent.slice(0, 200) || "")) return false;
+    for (let el = text.parentElement, i = 0; el && i < 3; el = el.parentElement, i++) if (getComputedStyle(el).textDecorationLine.includes("line-through")) return true;
+    return false;
+  };
+  // Which tab, page or option is active, and how far a bar is: drawn by CSS, written only in the ARIA attributes.
+  const stateText = (el, tag) => {
+    const is = (name) => el.getAttribute?.(name);
+    if (tag === "PROGRESS" || tag === "METER") return el.hasAttribute("value") ? `[${el.value} of ${el.max}]` : "";
+    if (/^(progressbar|meter|slider)$/.test(is("role"))) return is("aria-valuetext") || is("aria-valuenow") ? `[${is("aria-valuetext") || is("aria-valuenow")}]` : "";
+    if (/^(true|false|mixed)$/.test(is("aria-checked"))) return { true: "[x]", false: "[ ]", mixed: "[-]" }[is("aria-checked")];
+    return is("aria-selected") === "true" || is("aria-pressed") === "true" || /^(true|page|step|date|time|location)$/.test(is("aria-current")) ? "[selected]" : "";
+  };
   const walk = (node, pre) => {
     if (node.nodeType === Node.TEXT_NODE) {
-      out.push(pre ? node.data : node.data.replace(/\s+/g, " "));
+      const data = pre ? node.data : node.data.replace(/\s+/g, " ");
+      out.push(crossedOut(node) ? ` ~~${data.trim()}~~ ` : data);
       return;
     }
     if (node.nodeType !== Node.ELEMENT_NODE && node.nodeType !== Node.DOCUMENT_FRAGMENT_NODE) return;
@@ -437,6 +454,11 @@ function extractPageTextInContent(maxChars, search) {
     if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA") { const field = fieldText(node, tag); if (field) out.push(` ${field} `); return; }
     if (tag === "SVG") { const labels = drawingText(node); if (labels) out.push(`${BREAK}[Drawing: ${labels}]${BREAK}`); return; }
     if (tag === "IMG") { const alt = imageText(node); if (alt) out.push(` [Image: ${alt}] `); return; }
+    if (tag === "VIDEO" || tag === "AUDIO") { // captions the player has loaded, usually once they are turned on
+      const cues = [...node.textTracks].flatMap(t => [...(t.cues || [])]).map(c => (c.text || "").replace(/<[^>]*>/g, "").replace(/\s+/g, " ").trim()).filter(Boolean);
+      if (cues.length) out.push(`${BREAK}[Captions: ${[...new Set(cues)].join(" ")}]${BREAK}`);
+      return;
+    }
     const formula = tag === "MATH" ? node : tag === "MJX-CONTAINER" ? node.querySelector("math") : null;
     if (formula) { math(texOf(formula), formula.getAttribute("display") === "block"); return; }
     const block = BLOCK.test(tag);
@@ -450,7 +472,9 @@ function extractPageTextInContent(maxChars, search) {
     }
     if ((tag === "TD" || tag === "TH") && node.cellIndex > 0) out.push(" | ");
     pre = pre || tag === "PRE";
-    let children = node.shadowRoot ? node.shadowRoot.childNodes : node.childNodes;
+    // chrome.dom also opens closed shadow roots, which many web components use.
+    const root = node.shadowRoot || (HOST.test(tag) && node.namespaceURI?.endsWith("xhtml") ? chrome.dom.openOrClosedShadowRoot(node) : null);
+    let children = root ? root.childNodes : node.childNodes;
     if (tag === "SLOT") {
       const assigned = node.assignedNodes({ flatten: true });
       if (assigned.length) children = assigned;
@@ -459,7 +483,12 @@ function extractPageTextInContent(maxChars, search) {
       try { body = node.contentDocument?.body; } catch {} // cross-origin: read by its own injection
       children = body ? [body] : [];
     }
+    const before = out.length;
     for (const child of children) walk(child, pre);
+    // An icon with no words of its own: the label says what it is.
+    if (label && !node.getAttribute("href")?.startsWith("#") && /^(BUTTON|A)$|^(button|link|img|tab)$/.test(tag === "BUTTON" || tag === "A" ? tag : node.getAttribute?.("role")) && !out.slice(before).join("").trim()) out.push(` [${label.trim().slice(0, 80)}] `);
+    const state = node.nodeType === Node.ELEMENT_NODE ? stateText(node, tag) : "";
+    if (state) out.push(` ${state} `);
     if (block) out.push(BREAK);
   };
 
@@ -565,6 +594,79 @@ function extractPageTextInContent(maxChars, search) {
   return { title: document.title || "", url: window.location.href || "", text: text.slice(0, maxChars), totalChars: text.length };
 }
 
+/**
+ * Runs in the page's own world, where chart libraries leave the numbers they drew: on their global, on the chart's
+ * elements, or in the props of the React component around it. Reads only; returns one line per series.
+ * shortcut: Chart.js, ECharts and uPlot bundled without a global and without React aren't found; the screenshot covers those.
+ */
+function readChartsInPage() {
+  const POINTS = 200, CHARTS = 30, DEPTH = 15;
+  const charts = [], seen = new Set();
+  const show = (v) => typeof v === "number" ? String(+v.toPrecision(8)) : v instanceof Date ? v.toISOString() : String(v ?? "").slice(0, 80);
+  const flat = (o) => Object.entries(o).filter(([k, v]) => /^(string|number)$/.test(typeof v) && !/colou?r|fill|stroke|^_/i.test(k)).slice(0, 8).map(([k, v]) => `${k} ${show(v)}`).join(", ");
+  const point = (p, label) => {
+    const v = p?.value ?? p;
+    const text = Array.isArray(v) ? v.map(show).join(", ") : v && typeof v === "object" && !(v instanceof Date) ? flat(v) : show(v);
+    const name = label ?? p?.name;
+    return name === undefined || name === "" ? text : `${show(name)}: ${text}`;
+  };
+  const line = (name, data, labels) => {
+    const all = Array.from(data || []);
+    const points = all.slice(0, POINTS).map((p, i) => point(p, labels?.[i])).filter(Boolean);
+    return points.length ? `${name ? `${show(name)}: ` : ""}${points.join("; ")}${all.length > POINTS ? `; and ${all.length - POINTS} more points` : ""}` : "";
+  };
+  const chartjs = (d) => d.datasets.map((s) => line(s.label, s.data, d.labels));
+  const echart = (o) => {
+    const axis = [o.xAxis, o.yAxis].flat().find((a) => a?.data?.length);
+    return [o.series].flat().filter(Boolean).map((s) => line(s.name, s.data, axis?.data?.map((l) => l?.value ?? l)));
+  };
+  const props = (p) => {
+    if (p?.data?.datasets) return chartjs(p.data);
+    if (p?.option?.series) return echart(p.option);
+    if (Array.isArray(p?.data) && p.data.length && p.data.every((d) => d && typeof d === "object") && /\d/.test(flat(p.data[0]))) return [line("", p.data)];
+  };
+  const react = (el) => {
+    let key;
+    for (let i = 0; el && i < 5 && !(key = Object.keys(el).find((k) => k.startsWith("__reactFiber$"))); i++) el = el.parentElement;
+    for (let f = key && el[key], i = 0; f && i < DEPTH; f = f.return, i++) {
+      const found = props(f.memoizedProps);
+      if (found) return found;
+    }
+  };
+  const read = (el, root) => {
+    if (el.nodeName === "CANVAS") {
+      const chart = window.Chart?.getChart?.(el);
+      if (chart) return chartjs(chart.data);
+    }
+    const ec = window.echarts?.getInstanceByDom?.(root);
+    if (ec) return echart(ec.getOption());
+    if (root.classList.contains("js-plotly-plot") && root.data) return root.data.map((t) => line(t.name, t.y ?? t.values ?? t.z, t.x ?? t.labels));
+    const inner = [...root.querySelectorAll("*")].slice(0, 3000);
+    const high = inner.find((n) => n.point?.series?.chart)?.point.series.chart;
+    if (high) return high.series.map((s) => line(s.name, s.points.map((p) => p.y), s.points.map((p) => p.category ?? p.name ?? p.x)));
+    if (root.classList.contains("apexcharts-canvas")) return [...root.querySelectorAll(".apexcharts-series")].map((g) => line(g.getAttribute("seriesName"), [...g.querySelectorAll("[val]")].map((n) => n.getAttribute("val"))));
+    const found = react(el) || inner.slice(0, 5).map(react).find(Boolean);
+    if (found) return found;
+    const data = new Set(inner.map((n) => n.__data__?.datum ?? n.__data__?.data ?? n.__data__).filter((d) => d !== undefined && d !== null));
+    return [line("", [...data].map((d) => typeof d === "object" ? flat(d) : show(d)).filter((d) => /\d/.test(d)))];
+  };
+  for (const el of document.querySelectorAll("canvas, svg")) {
+    const { width, height } = el.getBoundingClientRect();
+    if (width < 100 || height < 60 || charts.length >= CHARTS) continue;
+    const root = el.closest("[_echarts_instance_], .highcharts-container, .apexcharts-canvas, .js-plotly-plot") || el;
+    if (seen.has(root)) continue;
+    seen.add(root);
+    try {
+      const lines = read(el, root).filter(Boolean);
+      if (!lines.length) continue;
+      let title = "";
+      for (let a = root.parentElement, i = 0; a && !title && i < 5; a = a.parentElement, i++) title = a.querySelector("h1, h2, h3, h4, h5, h6, figcaption")?.textContent.replace(/\s+/g, " ").trim().slice(0, 100) || "";
+      charts.push(`${title ? ` under "${title}"` : ""}]\n${lines.join("\n")}`);
+    } catch {} // a page can put anything on its elements; its text is still read
+  }
+  return [...new Set(charts)].map((c, i) => `[Chart ${i + 1} data${c}`).join("\n");
+}
+
 const PAGE_TEXT_CHUNK = 200_000; // per call, keeps one tool result a sane size for the model; the rest pages via offset
 const PAGE_TEXT_MAX_CHARS = 1_000_000; // ceiling for internal helper page reads
 
@@ -574,6 +676,16 @@ function resolvePageTextLimit(maxChars) {
     throw new Error("Invalid argument: maxChars must be a non-negative integer");
   }
   return Math.min(maxChars, PAGE_TEXT_MAX_CHARS);
+}
+
+/** The numbers behind the page's charts, or "" when there are none or the page can't be read. */
+async function chartData(tab) {
+  try {
+    const frames = await chrome.scripting.executeScript({ target: { tabId: tab.id, allFrames: true }, func: readChartsInPage, world: "MAIN" });
+    return frames.map((f) => f.result).filter((t) => typeof t === "string" && t).join("\n").slice(0, 50_000);
+  } catch {
+    return "";
+  }
 }
 
 /**
@@ -614,6 +726,8 @@ export async function getPageText(args = {}) {
       const header = `\n\n[Frame: ${frame.result.url}]\n`;
       parts.push({ text: header + frame.result.text, totalChars: header.length + frame.result.totalChars });
     }
+    const charts = await chartData(tab);
+    if (charts) parts.push({ text: `\n\n${charts}`, totalChars: charts.length + 2 });
     const totalChars = parts.reduce((sum, part) => sum + part.totalChars, 0);
     const offset = Math.min(requestedOffset, totalChars);
     const rangeEnd = offset + limit;
