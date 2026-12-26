@@ -583,6 +583,17 @@ test("fetch_document flow via fake extension: filePath and base64 variants in Br
   const ready2 = messages.find(m => m.type === "document_ready");
   assert.ok(ready2 && ready2.type === "document_ready");
   assert.equal(ready2.title, "Base64 Book");
+
+  // 3. The site sent it too slowly in the browser, and does so to the helper too: it gives up and says so.
+  messages.length = 0;
+  const late = AbortSignal.timeout.bind(AbortSignal);
+  t.mock.method(AbortSignal, "timeout", () => late(50));
+  t.mock.method(globalThis, "fetch", async (_url: string, { signal }: { signal: AbortSignal }) =>
+    new Response(new ReadableStream({ start(c) { c.enqueue(new Uint8Array(9)); signal.addEventListener("abort", () => c.error(signal.reason)); } })));
+  const slow = (bridge as any).handleDocTool("session-1", "doc_outline", { tabId: 30 });
+  const toolCall3 = messages.find(m => m.type === "tool_call") as any;
+  bridge.result(toolCall3.callId, true, { url: "https://example.com/slow.pdf", tooLarge: true, slow: true });
+  await assert.rejects(slow, /sending this PDF too slowly/);
 });
 
 test("resume_session via session/load ignores replayed history notifications", { timeout: 20_000 }, async (t) => {
