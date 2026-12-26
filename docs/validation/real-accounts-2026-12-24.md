@@ -56,6 +56,41 @@ The four reading tasks with the real helper and the same account, Gemini Helium 
 - What is left is Gemini's own thinking, which varies from run to run.
 - The times leave out the panel's own drawing.
 
+### The same tasks in the real panel, against Gemini in Chrome, 2026-12-26
+
+Seconds, with Gemini Helium on both sides. The panel was on Low, in a separate test browser without a window, asked 3 s after the chat opened. Gemini in Chrome had extended thinking off and was timed from Enter until its stop button went away. Middle of 3 runs each; all 24 answers were right.
+
+| Task | Panel, `21224ce` | Gemini in Chrome |
+| --- | --- | --- |
+| `long-page` | 2.9 | 8.7 |
+| `pdf-table` | 6.8 | 8.9 |
+| `two-tabs` | 6.9 | 7.3 |
+| `book-cover` | 3.8 | 3.1 |
+| **Together** | **20.4** | **28.0** |
+
+That is about 1.37 times as fast together, but not on each task: `two-tabs` is about even and `book-cover` is slower. The panel's times still include about 1 s for encoding a screenshot in a hidden page, which was fixed afterwards. The two products were timed hours apart.
+
+What changed: Gemini gets a note under a question that looks like a lookup ([Documents and context](../wiki/Documents-and-context.md)). Its word list was chosen with these tasks in mind, so other questions may gain less.
+
+### Long texts with Gemini on Low, 2026-12-26
+
+Six more tasks (`LONG_TASKS` in [tasks.mjs](../../bench/official/tasks.mjs)), timed without the panel page by [read-only.mjs](../../bench/official/read-only.mjs). Middle of 2 runs before and 3 after, in seconds; every answer was right:
+
+| Task | Text | Before | After |
+| --- | --- | --- | --- |
+| `long-book` | A whole novel, over a million characters | 36.0 | 4.3 |
+| `long-pdf` | A fact in the appendix of a 75-page paper | 23.7 | 5.8 |
+| `long-pdfs` | Two long papers compared | 8.1 | 8.6 |
+| `long-tabs` | Three release notes compared | 4.3 | 3.7 |
+| `long-summary` | A release summed up | 6.9 | 8.0 |
+| `long-pdf-summary` | A paper's admitted limits | 53.2 | 8.9 |
+
+- The gain is in the three tasks where Gemini had to search for text that was left out. The other three did not change beyond the usual variation.
+- Gemini in Chrome was not timed on these six.
+- Explanation questions about a long page still take 7 to 26 s, because Gemini searches the page several times first. Three wordings telling it that the matching parts were already there did not stop that.
+- Not done: these six in the real panel. The account's Gemini allowance ran out during that run, after about 320 questions in five hours.
+- Before the wait for a website's answer was limited, one run hung because arXiv did not answer inside Chrome for about a minute. The cause is unknown.
+
 ## Every feature, with signed-in accounts
 
 [91-real-ai.spec.ts](../../e2e/tests/91-real-ai.spec.ts) covers page questions, History, stopping and editing, comparing tabs, attachments, PDFs, memory, watching, schedules, screenshots, Guide mode, dry run and Act mode.
