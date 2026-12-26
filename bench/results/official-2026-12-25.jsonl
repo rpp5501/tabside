@@ -8,13 +8,13 @@
 {"product": "gemini-in-chrome", "ai": "gemini", "model": null, "task": "find-release", "pass": true, "ms": 43336, "note": "run and timed by hand, overlapped filter-pages"}
 {"product": "gemini-in-chrome", "ai": "gemini", "model": null, "task": "fill-form", "pass": null, "ms": 62362, "note": "run and timed by hand, answer was empty, so not checked; overlapped fill-cart"}
 {"product": "gemini-in-chrome", "ai": "gemini", "model": null, "task": "fill-cart", "pass": true, "ms": 59522, "note": "run and timed by hand, overlapped fill-form"}
-{"product": "ai-side-panel", "ai": "gemini", "model": "gemini-helium", "effort": "low", "task": "long-page", "pass": true, "ms": 11500, "note": "time rounded to 0.1 s"}
-{"product": "ai-side-panel", "ai": "gemini", "model": "gemini-helium", "effort": "low", "task": "pdf-table", "pass": true, "ms": 11100, "note": "time rounded to 0.1 s"}
-{"product": "ai-side-panel", "ai": "gemini", "model": "gemini-helium", "effort": "low", "task": "two-tabs", "pass": true, "ms": 16100, "note": "time rounded to 0.1 s"}
-{"product": "ai-side-panel", "ai": "gemini", "model": "gemini-helium", "effort": "low", "task": "book-cover", "pass": true, "ms": 6800, "note": "time rounded to 0.1 s"}
-{"product": "ai-side-panel", "ai": "gemini", "model": "gemini-helium", "effort": "low", "task": "filter-pages", "pass": true, "ms": 81300, "note": "time rounded to 0.1 s"}
-{"product": "ai-side-panel", "ai": "gemini", "model": "gemini-helium", "effort": "low", "task": "cheapest", "pass": true, "ms": 21200, "note": "time rounded to 0.1 s"}
-{"product": "ai-side-panel", "ai": "gemini", "model": "gemini-helium", "effort": "low", "task": "endless-scroll", "pass": true, "ms": 73400, "note": "time rounded to 0.1 s"}
-{"product": "ai-side-panel", "ai": "gemini", "model": "gemini-helium", "effort": "low", "task": "find-release", "pass": true, "ms": 60600, "note": "time rounded to 0.1 s"}
-{"product": "ai-side-panel", "ai": "gemini", "model": "gemini-helium", "effort": "low", "task": "fill-form", "pass": true, "ms": 37400, "note": "time rounded to 0.1 s"}
-{"product": "ai-side-panel", "ai": "gemini", "model": "gemini-helium", "effort": "low", "task": "fill-cart", "pass": true, "ms": 37500, "note": "time rounded to 0.1 s"}
+{"product": "ai-side-panel", "ai": "gemini", "model": "gemini-helium", "effort": "low", "task": "long-page", "pass": true, "ms": 11507, "note": "code at 6988e8e; 0 Allow cards pressed by a script"}
+{"product": "ai-side-panel", "ai": "gemini", "model": "gemini-helium", "effort": "low", "task": "pdf-table", "pass": true, "ms": 11062, "note": "code at 6988e8e; 0 Allow cards pressed by a script"}
+{"product": "ai-side-panel", "ai": "gemini", "model": "gemini-helium", "effort": "low", "task": "two-tabs", "pass": true, "ms": 16092, "note": "code at 6988e8e; 0 Allow cards pressed by a script"}
+{"product": "ai-side-panel", "ai": "gemini", "model": "gemini-helium", "effort": "low", "task": "book-cover", "pass": true, "ms": 6754, "note": "code at 6988e8e; 0 Allow cards pressed by a script"}
+{"product": "ai-side-panel", "ai": "gemini", "model": "gemini-helium", "effort": "low", "task": "filter-pages", "pass": true, "ms": 81287, "note": "code at 6988e8e; 1 Allow cards pressed by a script"}
+{"product": "ai-side-panel", "ai": "gemini", "model": "gemini-helium", "effort": "low", "task": "cheapest", "pass": true, "ms": 21154, "note": "code at 6988e8e; 2 Allow cards pressed by a script"}
+{"product": "ai-side-panel", "ai": "gemini", "model": "gemini-helium", "effort": "low", "task": "endless-scroll", "pass": true, "ms": 73410, "note": "code at 6988e8e; 0 Allow cards pressed by a script"}
+{"product": "ai-side-panel", "ai": "gemini", "model": "gemini-helium", "effort": "low", "task": "find-release", "pass": true, "ms": 60594, "note": "code at 6988e8e; 2 Allow cards pressed by a script"}
+{"product": "ai-side-panel", "ai": "gemini", "model": "gemini-helium", "effort": "low", "task": "fill-form", "pass": true, "ms": 37448, "note": "code at 6988e8e; 9 Allow cards pressed by a script"}
+{"product": "ai-side-panel", "ai": "gemini", "model": "gemini-helium", "effort": "low", "task": "fill-cart", "pass": true, "ms": 37531, "note": "code at 6988e8e; 6 Allow cards pressed by a script"}
