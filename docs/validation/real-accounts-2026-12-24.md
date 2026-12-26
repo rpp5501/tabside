@@ -32,7 +32,7 @@ How to read the times:
 - ChatGPT used GPT-6.3 Astra on Ultra for its first seven tasks in both places. The extension's last three used GPT-6.2 Sol on High. The numbers in brackets are the panel on that same model.
 - In the panel, the test pressed each Allow card itself. The ChatGPT extension's times for `pdf-table` and `fill-form` include waiting for a person to deny its request to control all of Chrome.
 - The ChatGPT extension was started from ChatGPT's own app, and single steps often took 10 to 30 seconds or timed out. The cause was not found.
-- Gemini in Chrome was run by hand, without a timer. Its last five tasks were not run that day; the timed runs are below.
+- Gemini in Chrome was run by hand, without a timer. Its last five tasks were not run then; the later run of all ten is below.
 
 Not counted, or scored again:
 
@@ -42,31 +42,11 @@ Not counted, or scored again:
 
 Before [pull request 17](https://github.com/rpp5501/ai-side-panel/pull/17), Gemini in the panel failed `long-page` and `filter-pages`. Its program cut long messages, which lost the question, and it could not open the panel's screenshots.
 
-### Gemini in Chrome, timed
+### Gemini in Chrome, all ten tasks
 
-The person ran all ten tasks again in Gemini in Chrome with a timer. The panel ran them again with Gemini Helium on Low, the level the person reports for Chrome. Every task started with its page open. Seconds:
+The person ran all ten tasks in Gemini in Chrome on December 24 and timed them by hand. They later found errors in those times, so the times are left out here and no speed is compared until the tasks are timed again. Its answers: eight right, `book-cover` wrong (it said the page names no author), and `fill-form` empty, so not checked.
 
-| Task | Gemini in Chrome | Panel: Gemini on Low | Panel: Claude, from the table above |
-| --- | --- | --- | --- |
-| `long-page` | 10 | 12 | 2 |
-| `pdf-table` | 17 | 11 | 11 |
-| `two-tabs` | 11 | 16 | 4 |
-| `book-cover` | 6 | 7 | 7 |
-| `filter-pages` | 61 | 81 | 19 |
-| `cheapest` | 42 | 21 | 12 |
-| `endless-scroll` | 174 | 73 | 21 |
-| `find-release` | 43 | 61 | 6 |
-| `fill-form` | 62 | 37 | 21 |
-| `fill-cart` | 60 | 38 | 28 |
-| **Total** | **486** | **357** | **131** |
-| **Right** | **8 of 10** | **10 of 10** | **10 of 10** |
-
-The runs are in [official-2026-12-25.jsonl](../../bench/results/official-2026-12-25.jsonl).
-
-- Over the total, the panel was [1.4 times as fast on the same model](../../store/images/speed-gemini-same-model.png), but slower on five of the ten tasks. It was [3.7 times as fast with Claude Sonnet 5.6](../../store/images/speed-gemini-in-chrome.png), where most of the gain comes from the model.
-- Gemini in Chrome said the `book-cover` page names no author. Its `fill-form` answer was empty, so that task could not be checked and is not counted as right.
-- In Gemini in Chrome, `filter-pages` ran at the same time as `find-release`, and `fill-form` at the same time as `fill-cart`. That may have slowed them. Without those four, the panel was still faster in total with both models.
-- A script pressed each Allow card in the panel within a few seconds. That wait is in the panel's times.
+On December 25 the panel ran the ten tasks with Gemini Helium on Low, the level the person reports for Chrome. All ten were right, in 357 s: `long-page` 12, `pdf-table` 11, `two-tabs` 16, `book-cover` 7, `filter-pages` 81, `cheapest` 21, `endless-scroll` 73, `find-release` 61, `fill-form` 37, `fill-cart` 38. The runs are in [official-2026-12-25.jsonl](../../bench/results/official-2026-12-25.jsonl).
 
 ## Every feature, with signed-in accounts
 
@@ -104,6 +84,7 @@ On the code merged as `99afb5b`: 689 unit tests passed, 0 failed, 3 skipped (Win
 ## Not tested
 
 - DeepSeek, because the OpenRouter key had expired.
+- How fast Gemini in Chrome is, until its tasks are timed again.
 - Step 5, because NVIDIA's service did not answer.
 - What the panel shows when ChatGPT reaches its usage limit.
 - The installed panel in the person's own Chrome. The runs used a separate test browser.

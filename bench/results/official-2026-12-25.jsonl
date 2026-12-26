@@ -1,13 +1,13 @@
-{"product": "gemini-in-chrome", "ai": "gemini", "model": null, "task": "long-page", "pass": true, "ms": 10120, "note": "run and timed by hand"}
-{"product": "gemini-in-chrome", "ai": "gemini", "model": null, "task": "pdf-table", "pass": true, "ms": 17123, "note": "run and timed by hand"}
-{"product": "gemini-in-chrome", "ai": "gemini", "model": null, "task": "two-tabs", "pass": true, "ms": 10804, "note": "run and timed by hand"}
-{"product": "gemini-in-chrome", "ai": "gemini", "model": null, "task": "book-cover", "pass": false, "ms": 6068, "note": "run and timed by hand, said that the page names no author; it is on the cover"}
-{"product": "gemini-in-chrome", "ai": "gemini", "model": null, "task": "filter-pages", "pass": true, "ms": 60555, "note": "run and timed by hand, overlapped find-release"}
-{"product": "gemini-in-chrome", "ai": "gemini", "model": null, "task": "cheapest", "pass": true, "ms": 41689, "note": "run and timed by hand"}
-{"product": "gemini-in-chrome", "ai": "gemini", "model": null, "task": "endless-scroll", "pass": true, "ms": 174386, "note": "run and timed by hand"}
-{"product": "gemini-in-chrome", "ai": "gemini", "model": null, "task": "find-release", "pass": true, "ms": 43336, "note": "run and timed by hand, overlapped filter-pages"}
-{"product": "gemini-in-chrome", "ai": "gemini", "model": null, "task": "fill-form", "pass": null, "ms": 62362, "note": "run and timed by hand, answer was empty, so not checked; overlapped fill-cart"}
-{"product": "gemini-in-chrome", "ai": "gemini", "model": null, "task": "fill-cart", "pass": true, "ms": 59522, "note": "run and timed by hand, overlapped fill-form"}
+{"product": "gemini-in-chrome", "ai": "gemini", "model": null, "task": "long-page", "pass": true, "ms": null, "note": "run by hand; time left out, the person reported errors in the timing"}
+{"product": "gemini-in-chrome", "ai": "gemini", "model": null, "task": "pdf-table", "pass": true, "ms": null, "note": "run by hand; time left out, the person reported errors in the timing"}
+{"product": "gemini-in-chrome", "ai": "gemini", "model": null, "task": "two-tabs", "pass": true, "ms": null, "note": "run by hand; time left out, the person reported errors in the timing"}
+{"product": "gemini-in-chrome", "ai": "gemini", "model": null, "task": "book-cover", "pass": false, "ms": null, "note": "run by hand; time left out, the person reported errors in the timing, said that the page names no author; it is on the cover"}
+{"product": "gemini-in-chrome", "ai": "gemini", "model": null, "task": "filter-pages", "pass": true, "ms": null, "note": "run by hand; time left out, the person reported errors in the timing, overlapped find-release"}
+{"product": "gemini-in-chrome", "ai": "gemini", "model": null, "task": "cheapest", "pass": true, "ms": null, "note": "run by hand; time left out, the person reported errors in the timing"}
+{"product": "gemini-in-chrome", "ai": "gemini", "model": null, "task": "endless-scroll", "pass": true, "ms": null, "note": "run by hand; time left out, the person reported errors in the timing"}
+{"product": "gemini-in-chrome", "ai": "gemini", "model": null, "task": "find-release", "pass": true, "ms": null, "note": "run by hand; time left out, the person reported errors in the timing, overlapped filter-pages"}
+{"product": "gemini-in-chrome", "ai": "gemini", "model": null, "task": "fill-form", "pass": null, "ms": null, "note": "run by hand; time left out, the person reported errors in the timing, answer was empty, so not checked; overlapped fill-cart"}
+{"product": "gemini-in-chrome", "ai": "gemini", "model": null, "task": "fill-cart", "pass": true, "ms": null, "note": "run by hand; time left out, the person reported errors in the timing, overlapped fill-form"}
 {"product": "ai-side-panel", "ai": "gemini", "model": "gemini-helium", "effort": "low", "task": "long-page", "pass": true, "ms": 11507, "note": "code at 6988e8e; 0 Allow cards pressed by a script"}
 {"product": "ai-side-panel", "ai": "gemini", "model": "gemini-helium", "effort": "low", "task": "pdf-table", "pass": true, "ms": 11062, "note": "code at 6988e8e; 0 Allow cards pressed by a script"}
 {"product": "ai-side-panel", "ai": "gemini", "model": "gemini-helium", "effort": "low", "task": "two-tabs", "pass": true, "ms": 16092, "note": "code at 6988e8e; 0 Allow cards pressed by a script"}
