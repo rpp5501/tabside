@@ -157,23 +157,24 @@ test("a page's description, product data and CSS text are read; its pictures and
   expect(link).toContain("/buy?item=7"); expect(link).not.toContain("/help"); expect(link).not.toContain("SECRET-");
 });
 
-test("inspect_page gives failed requests, script code and page data, without secrets and without asking the site again", async ({ ext, s }) => {
+test("inspect_page gives failed requests, what the scripts do and page data, without code or secrets and without asking the site again", async ({ ext, s }) => {
   await ext.context.unrouteAll(); // a routed browser keeps no answers
   const { page, panel, tabId } = await setup(ext, `${s.a}/inspect.html`);
   await expect.poll(() => page.evaluate(() => performance.getEntriesByType("resource").filter(e => e.name.includes("/api/")).length)).toBe(3);
   const inspect = async (args: object) => (await panel.askTimed(`look #mcp:inspect_page:${JSON.stringify({ tabId, ...args })}`)).text;
   const all = await inspect({});
-  for (const f of [`FAILED 503 ${s.a}/api/members`, `200 ${s.a}/api/usage`, `result unknown ${s.b}/api/usage`, `${s.a}/order.js (`, `${s.b}/order.js?other (can't be read)`]) expect.soft(all, f).toContain(f); // the other origin is on 127.0.0.1
+  for (const f of [`503 ${s.a}/api/members`, "from its own site:\n/api/usage", "sent data to:\n127.0.0.1", 'On click of #place (button "Place order")', 'only if zip.value starts with "995"', "ORDER-FACT-91"]) expect.soft(all, f).toContain(f); // the other origin is on 127.0.0.1 too
+  expect(all).not.toMatch(/=>|onclick|function/);
   const found = await inspect({ find: "place|wide-fact|typed|secret" });
-  for (const f of ["ORDER-FACT-91", 'startsWith("995")', "shop.variants.0.price: WIDE-FACT-90"]) expect.soft(found, f).toContain(f);
+  for (const f of ["ORDER-FACT-91", "shop.variants: price WIDE-FACT-90, size 12"]) expect.soft(found, f).toContain(f);
   expect(await inspect({ find: "zebra" })).toContain("None of these words");
   const before = s.hits.length, answer = await inspect({ open: `${s.b}/api/usage` });
   expect(answer).toContain("came from another site");
   const own = await inspect({ open: `${s.a}/api/usage` });
-  expect(own).toContain("USAGE-FACT-92");
+  expect(own).toContain("used USAGE-FACT-92");
   expect(s.hits.slice(before).filter(h => h.includes("/api/"))).toEqual([]);
   for (const text of [all, found, own]) expect(text).not.toContain("SECRET-");
-  expect(found).toContain("shop.place.place: seen sid2=[hidden]"); // a copy of the cookie in the page's data
+  expect(found).toContain("place seen sid2=[hidden]"); // a copy of the cookie in the page's data
   expect(await page.title()).toBe("Order form"); // no getter of the page ran
   await page.evaluate(() => performance.clearResourceTimings());
   expect(await inspect({})).toContain("cleared Chrome's list"); // as YouTube does

@@ -1,6 +1,7 @@
 // Browser tools executed by the extension on behalf of the helper MCP server.
 
 import { actionTool, describeActionTool } from "./act.js";
+import { INSPECT_SECRET, scriptFacts, tableText } from "./script-facts.js";
 
 // act.js knows this error by its first words, and the readers below by "doc_outline".
 const pdfTabError = (tab) => new Error(`This tab is a PDF document. Use doc_outline, doc_search, or doc_read with tabId ${tab.id} instead.`);
@@ -2372,9 +2373,12 @@ async function pageInsidesInContent(open) {
   const code = [...document.scripts].filter((s) => !s.type || /javascript|module/.test(s.type));
   return {
     secrets, listed: all.length,
+    // What the user sees on the elements that scripts know by id
+    labels: Object.fromEntries([...document.querySelectorAll("[id]")].slice(0, 3000).filter((e) => /^(BUTTON|A|INPUT|SELECT|TEXTAREA|FORM)$/.test(e.nodeName)).map((e) =>
+      [e.id, `${{ A: "link", INPUT: "field", TEXTAREA: "field", SELECT: "menu" }[e.nodeName] ?? e.nodeName.toLowerCase()}${((t) => t ? ` "${t}"` : "")((e.labels?.[0]?.textContent || e.getAttribute("aria-label") || (/^(BUTTON|A)$/.test(e.nodeName) ? e.textContent : e.placeholder) || "").replace(/\s+/g, " ").trim().slice(0, 60))}`])),
     inline: code.filter((s) => !s.src).map((s) => s.text).filter((t) => t.trim()),
     files: [...new Set([...code.map((s) => s.src), ...all.filter((e) => e.initiatorType === "script" || /\.m?js(\?|$)/.test(e.name)).filter((e) => !data(e)).map((e) => e.name)])].filter((u) => /^https?:/.test(u)),
-    requests: all.filter((e) => e.responseStatus >= 400 || data(e)).map((e) => ({ url: e.name, status: e.responseStatus, ms: Math.round(e.duration) })),
+    requests: all.filter((e) => e.responseStatus >= 400 || data(e)).map((e) => ({ url: e.name, status: e.responseStatus })),
   };
 }
 
@@ -2384,15 +2388,21 @@ function findPageDataInPage(words, secretName) {
   let budget = 400_000; // values looked at, about 0.2 s
   const walk = (value, path, name, depth) => {
     if (budget-- < 0 || depth > 14 || found.length >= 40 || value == null || typeof value === "function" || secret.test(name)) return;
-    if (typeof value === "object") {
-      if (seen.has(value) || value instanceof Node || value === window) return;
-      seen.add(value);
-      let keys; try { keys = Object.keys(value).slice(0, 3000); } catch { return; }
-      for (const key of keys) try { walk(Object.getOwnPropertyDescriptor(value, key)?.value, `${path}.${key}`, key, depth + 1); } catch {}
-      return;
+    if (typeof value !== "object" || seen.has(value) || value instanceof Node || value === window) return;
+    seen.add(value);
+    let keys; try { keys = Object.keys(value).slice(0, 3000); } catch { return; }
+    // A value with one of the words comes with the other values of its record, such as the price beside a size.
+    const plain = [], record = {};
+    for (const key of keys) {
+      let v; try { v = Object.getOwnPropertyDescriptor(value, key)?.value; } catch { continue; }
+      if (v && typeof v === "object") walk(v, `${path}.${key}`, key, depth + 1);
+      else if (/^(string|number|boolean)$/.test(typeof v) && v !== "" && !secret.test(key) && String(v).length < 5000 && !/^(data:|(https?:)?\/\/\S+\.(png|jpe?g|gif|svg|webp|avif|css|m?js)\b)|^(?=\S*\d)[\w-]{24,}$/.test(v)) plain.push([key, v]);
     }
-    const text = String(value);
-    if (text.length < 5000 && words.some((w) => `${name} ${text}`.toLowerCase().includes(w))) found.push(`${path}: ${text.slice(0, 300)}`);
+    const hit = plain.filter(([k, v]) => words.some((w) => `${k} ${v}`.toLowerCase().includes(w)));
+    if (!hit.length) return;
+    const list = Array.isArray(value);
+    for (const [k, v] of [...hit, ...(list ? [] : plain)].slice(0, 14)) record[k] = typeof v === "string" ? v.slice(0, 300) : v;
+    found.push({ path, record: list ? Object.values(record) : record });
   };
   for (const s of document.querySelectorAll('script[type*="json" i]')) try { walk(JSON.parse(s.text), s.id || "JSON", "", 0); } catch {}
   // A fresh window tells the browser's own names from the page's.
@@ -2401,11 +2411,9 @@ function findPageDataInPage(words, secretName) {
   document.documentElement.append(frame);
   const own = new Set(Object.getOwnPropertyNames(frame.contentWindow ?? window));
   frame.remove();
-  for (const key of Object.getOwnPropertyNames(window)) if (!own.has(key) && !/^\d+$/.test(key)) walk(Object.getOwnPropertyDescriptor(window, key)?.value, key, key, 0);
+  for (const key of Object.getOwnPropertyNames(window)) if (!own.has(key) && !/^(\d+$|dataLayer|goog|ga$|gtag|pbjs|apstag|OneTrust|Optanon|didomi|permutive|_satellite|utag|optimizely|newrelic|NREUM|_*sentry)/i.test(key)) walk(Object.getOwnPropertyDescriptor(window, key)?.value, key, key, 0);
   return found;
 }
-
-const INSPECT_SECRET = "csrf|xsrf|token|nonce|secret|passw|credential|signature|api[-_]?key|access[-_]?key|cookies?$|session[-_]?(id|key)|cvv|cvc|card.?num|(^|[-_])(auth|sig|sid|jwt|otp|pin|ssn)$";
 
 /** Takes keys, tokens and the page's own secret field values out of code and data. */
 export function hideSecrets(text, secrets = []) {
@@ -2418,7 +2426,7 @@ export function hideSecrets(text, secrets = []) {
 
 /**
  * Tool: inspect_page { tabId?, find?, open? }: what Chrome's Inspect shows behind the main page.
- * Returns: text. Cookies and stored site data are never read; console messages can't be, once the page has loaded.
+ * Returns: text, facts instead of code (script-facts.js). Cookies and stored site data are never read; console messages can't be, once the page has loaded.
  */
 export async function inspectPage(args = {}) {
   const words = String(args?.find ?? "").toLowerCase().split("|").map((w) => w.trim()).filter(Boolean);
@@ -2427,10 +2435,16 @@ export async function inspectPage(args = {}) {
   const page = await executeScriptOnTab(tab, pageInsidesInContent, [args?.open || ""]);
   if (page.error) throw new Error(`Invalid argument: open: ${page.error}.`);
   const clean = (text) => hideSecrets(text, page.secrets);
-  if (page.answer !== undefined) return clean(page.answer.slice(0, 30_000)) + (page.answer.length > 30_000 ? `\n[cut at 30,000 of ${page.answer.length} characters]` : "");
+  if (page.answer !== undefined) {
+    let text = page.answer;
+    try { text = tableText(JSON.parse(text), "", 1000); } catch {}
+    const rows = text.split("\n");
+    if (words.length && rows.length > 5) text = rows.filter((l, i) => !i || words.some((w) => l.toLowerCase().includes(w))).join("\n");
+    return clean(text.slice(0, 20_000)) + (text.length > 20_000 ? `\n[cut at 20,000 of ${text.length} characters; pass find to get only the rows with those words]` : "");
+  }
 
-  const scripts = page.inline.map((text, i) => ({ name: `inline script ${i + 1}`, text }));
-  await Promise.all(page.files.slice(0, 80).map(async (src) => {
+  const scripts = page.inline.map((text) => ({ src: "", text }));
+  await Promise.all(page.files.slice(0, 200).map(async (src) => {
     let text = "";
     try {
       // As for pictures: cookies only to the page's own site, and never a local address of another one.
@@ -2440,32 +2454,54 @@ export async function inspectPage(args = {}) {
         if (response.ok && !/html/.test(response.headers.get("content-type") ?? "")) text = await response.text();
       }
     } catch {}
-    scripts.push({ name: clean(src.slice(0, 220)), text });
+    scripts.push({ src, text });
   }));
-  const out = [`Behind the page ${tab.url || ""}`];
-  if (!page.requests.length) out.push(page.listed ? "No listed request failed or fetched data." : "This site cleared Chrome's list of its requests, so it isn't known whether any failed.");
-  else out.push(`Failed requests, and requests for data${page.listed >= 250 ? " (Chrome may have stopped listing after 250 requests)" : ""}:\n` +
-    page.requests.slice(0, 60).map((r) => `${r.status >= 400 ? `FAILED ${r.status}` : r.status || "result unknown"} ${clean(r.url.slice(0, 220))} (${r.ms} ms)`).join("\n"));
-  if (!words.length) return [...out, `Scripts:\n${scripts.map((s) => `${s.name} (${s.text ? `${s.text.length} characters` : "can't be read"})`).join("\n")}`].join("\n\n");
+  const out = [`Behind the page ${tab.url || ""}`], site = new URL(tab.url).origin;
+  const failed = page.requests.filter((r) => r.status >= 400), others = page.requests.filter((r) => !(r.status >= 400));
+  const lines = (list) => [...new Set(list)].slice(0, 25).join("\n");
+  if (!page.listed) out.push("This site cleared Chrome's list of its requests, so it isn't known whether any failed.");
+  else out.push(failed.length ? `Requests that failed:\n${lines(failed.map((r) => `${r.status} ${clean(r.url.slice(0, 220))}`))}` : "No listed request failed.");
+  const own = others.filter((r) => r.url.startsWith(site)), away = others.filter((r) => !r.url.startsWith(site));
+  const once = [...new Map(own.map((r) => [new URL(r.url).pathname, r])).values()]; // the same address with another query counts once
+  if (own.length) out.push(`Data it fetched from its own site:\n${lines(once.map((r) => clean(r.url.slice(site.length, 200))))}`);
+  if (away.length) out.push(`Other sites it fetched data from or sent data to:\n${lines(away.map((r) => { const u = new URL(r.url); return u.host + (u.pathname.length < 60 ? u.pathname : ""); }))}`);
+  if (page.listed >= 250) out.push("Chrome may have stopped listing requests after the first 250.");
+  const hosts = new Map();
+  for (const { src } of scripts) if (src && !src.startsWith(site)) { const u = new URL(src); hosts.set(u.host, [...(hosts.get(u.host) ?? []), u.pathname.split("/").at(-1)]); }
+  if (hosts.size) out.push(`Other sites it loads code from:\n${[...hosts].slice(0, 30).map(([host, files]) => words.length ? host : `${host}: ${[...new Set(files)].slice(0, 4).join(", ")}${files.length > 4 ? ", …" : ""}`).join(words.length ? ", " : "\n")}`);
 
-  let left = 12_000;
-  scripts.sort((a, b) => a.text.length - b.text.length); // the page's own code is usually the small files, libraries the large ones
-  for (const { name, text } of scripts) {
-    const low = text.toLowerCase(), hits = [];
-    for (const w of words) for (let at = low.indexOf(w), n = 0; at >= 0 && n < 6; at = low.indexOf(w, at + w.length), n++) hits.push(at);
-    let end = -1;
-    for (const at of hits.sort((a, b) => a - b)) {
-      if (at < end || left <= 0) continue;
-      const from = Math.max(0, at - 400, end);
-      end = at + 900;
-      const piece = clean(text.slice(from, end)).slice(0, left);
-      left -= piece.length;
-      out.push(`${name}, from character ${from}:\n${piece}`);
-    }
+  // The page's own code is usually in the small files, libraries in the large ones. A large file is read only when it has one of the words.
+  const facts = [], stop = Date.now() + 2000;
+  let unread = 0, big = 0, lost = 0, dropped = 0;
+  for (const { text } of scripts.sort((a, b) => a.text.length - b.text.length)) {
+    if (!text) { lost++; continue; }
+    const low = text.toLowerCase();
+    if (text.length >= 40_000 && !words.some((w) => low.includes(w))) { big++; continue; }
+    const found = Date.now() < stop && text.length < 5_000_000 ? scriptFacts(text, { words, labels: page.labels, stop }) : null;
+    if (found) facts.push(...found); else unread++;
   }
-  const data = await executeScriptOnTab(tab, findPageDataInPage, [words, INSPECT_SECRET], { world: "MAIN" });
-  if (data.length) out.push(`Data in the page:\n${clean(data.join("\n"))}`);
-  if (left === 12_000 && !data.length) out.push("None of these words are in the page's scripts or data.");
+  const ORDER = { action: 0, shown: 0, load: 1, function: 2, table: 3, message: 4 };
+  const most = words.length ? 5000 : 3000;
+  let left = most, aside = words.length ? 1200 : most; // aside: for facts without any of the words
+  for (let { text, hit } of facts.sort((a, b) => Math.sign(b.hit) - Math.sign(a.hit) || ORDER[a.kind] - ORDER[b.kind] || b.hit - a.hit)) {
+    if (text.length > 2500) text = `${text.slice(0, 2500)}… [cut]`;
+    if (text.length > (hit ? left : Math.min(left, aside))) { if (hit || !words.length) dropped++; continue; }
+    if (!hit) aside -= text.length;
+    left -= text.length;
+    out.push(clean(text));
+  }
+  const omitted = [dropped && `${dropped} more facts (use more exact words)`, big && !words.length && `${big} large script files (pass find to search them)`, unread && `${unread} scripts that can't be summarised`, lost && `${lost} script files that can't be read`].filter(Boolean);
+  if (omitted.length) out.push(`Left out: ${omitted.join(", ")}.`);
+  if (words.length) {
+    // Records from one list become one table.
+    const lists = new Map();
+    for (const { path, record } of await executeScriptOnTab(tab, findPageDataInPage, [words, INSPECT_SECRET], { world: "MAIN" })) {
+      const list = Array.isArray(record) ? path : path.replace(/\.\d+$/, "");
+      lists.set(list, [...(lists.get(list) ?? []), record]);
+    }
+    if (lists.size) out.push(clean(`Data the page keeps:\n${[...lists].map(([path, records]) => tableText(records.length > 1 ? records : records[0], path)).join("\n").slice(0, 4000)}`));
+    if (!lists.size && !facts.some((f) => f.hit)) out.push("None of these words are in the page's scripts or data.");
+  }
   return out.join("\n\n");
 }
 
