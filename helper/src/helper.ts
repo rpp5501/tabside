@@ -46,6 +46,8 @@ interface Session {
   cancelled: boolean;
   suspended: boolean;
   closing?: boolean; // closed by the panel mid-turn: takes no new prompts, but drains its turn before it is removed
+  rebuildTimer?: NodeJS.Timeout;
+  rebuilding?: Promise<void>; // Gemini taking over a changed setting; the next question or change waits for it
   restoring?: Promise<void>;
   titles: Map<string, string>;
   options: ConfigOption[];
@@ -853,6 +855,7 @@ export class Helper {
   private async setConfig(msg: Extract<PanelToHelper, { type: "set_config" }>): Promise<void> {
     const session = this.session(msg.sessionId);
     try {
+      await session.rebuilding;
       await this.resume(msg.sessionId, session);
       const option = session.options.find(o => o.id === msg.optionId);
       if (!option) throw new Error("Setting not found; choose an available setting.");
@@ -863,10 +866,26 @@ export class Helper {
       });
       session.options = configOptions(session, reply.configOptions);
       timing(`${session.adapter.provider} set ${msg.optionId}=${msg.value} ${since(started)}`);
+      if (session.adapter.provider === "gemini") this.rebuild(msg.sessionId, session);
     } catch (error) {
       this.send({ type: "error", sessionId: msg.sessionId, message: `Could not change ${msg.optionId} for ${session.adapter.provider}: ${(error as Error).message}. Choose an available value and try again.` });
     }
     this.send({ type: "session_config", sessionId: msg.sessionId, options: session.options });
+  }
+
+  /** Gemini's adapter starts its agent again at the first question after a changed setting, about 2 s. Resuming the chat does that now. */
+  private rebuild(id: string, session: Session): void {
+    clearTimeout(session.rebuildTimer); // the panel sets the model and the reasoning level one after the other
+    session.rebuildTimer = setTimeout(() => {
+      const { adapter } = session, started = performance.now();
+      if (session.busy || session.suspended || session.closing || this.closing || this.sessions.get(id) !== session || adapter.capabilities.sessionCapabilities?.resume == null) return;
+      session.rebuilding = adapter.connection.agent.request<ResumeSessionResponse>("session/resume", {
+        sessionId: session.remoteId, cwd: session.cwd, mcpServers: this.mcpServers(id, adapter), ...systemPrompt(adapter, session.guide), ...lockdown(session),
+      }).then(reply => resetGeminiMode(session, reply.configOptions))
+        .then(() => timing(`gemini ready with the new setting ${since(started)}`), () => { session.suspended = true; }) // the next question opens the chat again, and reports it if that fails too
+        .finally(() => { session.rebuilding = undefined; });
+    }, 100);
+    session.rebuildTimer.unref();
   }
 
   private async prewarm(msg: Extract<PanelToHelper, { type: "prewarm" }>): Promise<void> {
@@ -1063,7 +1082,7 @@ export class Helper {
         }
       });
       const prepared = await this.awaitOrCancel(
-        Promise.all([Promise.all(pendingDocuments), Promise.all(pendingTabs), this.resume(msg.sessionId, session)]),
+        Promise.all([Promise.all(pendingDocuments), Promise.all(pendingTabs), Promise.resolve(session.rebuilding).then(() => this.resume(msg.sessionId, session))]),
         turnAbort.signal,
       );
       if (!prepared || session.cancelled) { finishCancelled(); return; }

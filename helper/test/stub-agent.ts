@@ -94,7 +94,7 @@ async function handle(m: any): Promise<void> {
       assert.ok(sessions.delete(m.params.sessionId)); cancelled.get(m.params.sessionId)?.(); break;
     case "session/resume": case "session/load": {
       assert.equal(m.method, mode === "load" ? "session/load" : "session/resume");
-      assert.deepEqual(Object.keys(m.params).filter(k => k !== "systemPrompt").sort(), ["cwd", "mcpServers", "sessionId"]);
+      assert.deepEqual(Object.keys(m.params).filter(k => k !== "systemPrompt" && k !== "_meta").sort(), ["cwd", "mcpServers", "sessionId"]);
       assertSystemPrompt(m.params);
       if (mode === "resume-fail" || mode === "codex-mode") {
         send({ jsonrpc: "2.0", id: m.id, error: { code: -32603, message: "Session unavailable" } }); return;
