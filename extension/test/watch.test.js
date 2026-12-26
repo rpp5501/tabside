@@ -8,6 +8,7 @@ test("normalize: clocks and relative times are noise, other numbers and words ar
   assert.equal(a, b);
   assert.equal(a, "Updated <ago> <time> Score: 41 <time>");
   assert.notEqual(normalize("Score: 41"), normalize("Score: 42"));
+  assert.equal(normalize("A [Image 3] b [Image 4: Red shoe]"), normalize("A b [Image 7: Red shoe]")); // picture numbers shift when an advert appears
   assert.notEqual(await hashText(normalize("Grade: pending")), await hashText(normalize("Grade: 92")));
   assert.equal(await hashText("x"), await hashText("x"));
   assert.match(await hashText("x"), /^[0-9a-f]{64}$/);

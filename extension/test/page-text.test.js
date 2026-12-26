@@ -12,8 +12,9 @@ function page(body, { url = "https://example.test/page", title = "Page", lead = 
     window, top: parentReadable ? {} : window,
     document: {
       body, title, contentType: isPdf ? "application/pdf" : "text/html",
-      querySelector: selector => selector === "article" ? lead : null,
+      querySelector: selector => selector === "article" ? lead : null, querySelectorAll: () => [],
     },
+    getComputedStyle: () => ({ content: "none" }),
     Node: { TEXT_NODE: 3, ELEMENT_NODE: 1, DOCUMENT_FRAGMENT_NODE: 11 },
   };
 }

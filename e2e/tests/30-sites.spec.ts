@@ -115,6 +115,41 @@ test("picture descriptions, chart data, long lists, filled-in fields, states and
     "[List 1, all 50 rows under \"Order list\"]\nname | total\nROW-FACT-0 | 1200.5\n", "ROW-FACT-49 | 1249.5"], ["SECRET-", "ICON-NOISE", "[Image: SAME-TEXT]", "Basic-OPTION", "old note"], tabId);
 });
 
+test("a page's description, product data and CSS text are read; its pictures and links can be opened without what it hides", async ({ ext, s }) => {
+  const { page, panel, tabId } = await setup(ext, `${s.a}/pictures.html`);
+  const t = await ask(ext, panel, "pictures", "What does this page show?");
+  await facts(ext, panel, "pictures", t, ["description: DESCRIPTION-FACT-80", "Product.sku: SKU-FACT-81", "Product.offers.availability: InStock", "CSS-FACT-82 59.90", "[Image 1: Side view]", "[Image: Badge]"],
+    ["SECRET-", "HIDDEN-TIP", "Product.offers.price"], tabId);
+  const numbers = [...t.pages[0].matchAll(/\[Image (\d+)/g)].map(m => Number(m[1]));
+  expect(numbers).toEqual([1, 2, 3, 4, 5, 6, 7]);
+
+  // once.png can't be downloaded again; late.png is far down the page, not loaded yet, and needs the site's cookie.
+  const colour = async (images: number[]) => {
+    const before = ext.agent("mcp/image").length;
+    const text = (await panel.askTimed(`look #mcp:get_page_images:{"tabId":${tabId},"images":[${images}]}`)).text;
+    const rgb = await page.evaluate(async list => Promise.all(list.map(async ({ mimeType, data }) => {
+      const bmp = await createImageBitmap(new Blob([Uint8Array.from(atob(data), c => c.charCodeAt(0))], { type: mimeType }));
+      const g = new OffscreenCanvas(bmp.width, bmp.height).getContext("2d")!; g.drawImage(bmp, 0, 0);
+      return [...g.getImageData(bmp.width >> 1, bmp.height >> 1, 1, 1).data].slice(0, 3).map(v => Math.round(v / 85)).join(""); // 0 to 3 per channel
+    })), ext.agent("mcp/image").slice(before) as any);
+    return { text, rgb };
+  };
+  const first = await colour([1, 2, 3, 4]);
+  expect(first.rgb, first.text).toEqual(["003", "300", "300", "020"]); // served once, SVG, CSS background, canvas
+  expect(first.text).toContain("Image 1: Side view");
+  const rest = await colour([5, 6, 7]);
+  expect(rest.rgb, rest.text).toEqual(["003"]);
+  expect(rest.text).toContain("Image 5: this drawing can't be read from the page; take a screenshot");
+  expect(rest.text).toContain("Image 7: it could not be opened: its address is on the user's own network"); // another origin, on 127.0.0.1
+  expect((await panel.askTimed(`look #mcp:get_page_images:{"tabId":${tabId},"images":[99]}`)).text).toContain("mcp-error: Picture 99: no picture with this number");
+
+  const html = (await panel.askTimed(`look #mcp:get_page_html:{"tabId":${tabId}}`)).text;
+  for (const f of ["CLOSED-FACT-85", "CITY-FACT-84", "DESCRIPTION-FACT-80", "token=[hidden]"]) expect.soft(html, f).toContain(f);
+  expect(html).not.toContain("SECRET-");
+  const link = (await panel.askTimed(`look #mcp:get_page_html:{"tabId":${tabId},"containing":"buy link-fact-83"}`)).text;
+  expect(link).toContain("/buy?item=7"); expect(link).not.toContain("/help"); expect(link).not.toContain("SECRET-");
+});
+
 test("content hidden behind tabs and accordions", async ({ ext, s }) => {
   const { panel, tabId } = await setup(ext, `${s.a}/hidden.html`);
   const t = await ask(ext, panel, "hidden", "What does every tab and FAQ say?");

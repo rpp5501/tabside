@@ -345,8 +345,9 @@ export async function listTabs(args = {}) {
  * Content script function for get_page_text, run in every frame.
  * Extracts the whole document: <article>/<main> first, then the rest of the body,
  * including collapsed content (hidden tabs, closed <details>), shadow roots (closed ones too) and same-origin iframes.
- * Pictures give their alt text, SVG drawings their labels, videos their loaded captions,
+ * Pictures give their alt text and, when large, a number for get_page_images; SVG drawings their labels, videos their loaded captions,
  * wordless icons their names, and form fields their values (never those of secret fields).
+ * Text that CSS writes before or after an element is included, and what the page tells search engines but doesn't show goes last.
  * Block elements become line breaks, table cells are joined with " | ", <pre> keeps its whitespace.
  * A frame whose parent can read it (same origin) returns { skip: true }: the parent already walked it.
  * Returns only the prefix needed for this page, plus the full length for frame offsets.
@@ -368,7 +369,7 @@ function extractPageTextInContent(maxChars, search) {
     }
   }
 
-  const SKIP = new Set(["SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE", "CANVAS", "OBJECT", "EMBED"]);
+  const SKIP = new Set(["SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE", "OBJECT", "EMBED"]);
   const BLOCK = /^(ADDRESS|ARTICLE|ASIDE|BLOCKQUOTE|BR|CAPTION|DD|DETAILS|DIALOG|DIV|DL|DT|FIELDSET|FIGCAPTION|FIGURE|FOOTER|FORM|H[1-6]|HEADER|HR|IFRAME|LI|MAIN|NAV|OL|P|PRE|SECTION|SUMMARY|TABLE|TR|UL)$/;
   const HOST = /-|^(ARTICLE|ASIDE|BLOCKQUOTE|DIV|FOOTER|H[1-6]|HEADER|MAIN|NAV|P|SECTION|SPAN)$/; // the only tags that can hold a shadow root
   const BREAK = "\u0001"; // structural line break, merged with surrounding spaces at the end; real newlines in <pre> stay
@@ -422,11 +423,29 @@ function extractPageTextInContent(maxChars, search) {
     return [...new Set(labels.map(t => (t || "").replace(/\s+/g, " ").trim()).filter(Boolean))].join("; ");
   };
   const hasMath = Boolean(document.querySelector("math"));
-  const imageText = (img) => {
+  // A picture keeps its number for as long as the page is open. The numbers live in the extension's own world, where get_page_images finds them.
+  const pictures = window === top ? (globalThis.__aispPictures ??= { list: [], of: new WeakMap() }) : null; // shortcut: pictures in frames of other sites get no number
+  const numberOf = (el) => {
+    if (!pictures.of.has(el)) pictures.of.set(el, pictures.list.push(new WeakRef(el)));
+    return pictures.of.get(el);
+  };
+  const pictureText = (el, alt) => {
+    const { width, height } = el.getBoundingClientRect();
+    const number = pictures && width >= 100 && height >= 80 ? ` ${numberOf(el)}` : "";
+    return number || alt ? ` [Image${number}${alt ? `: ${alt}` : ""}] ` : "";
+  };
+  const imageAlt = (img) => {
     const alt = (img.getAttribute("alt") || "").replace(/\s+/g, " ").trim(), { width } = img.getBoundingClientRect();
     if (!alt || (width > 0 && width < 32) || /^(image|photo|picture|logo|icon|img)$/i.test(alt)) return "";
-    if (hasMath && img.parentElement?.querySelector("math")) return ""; // Wikipedia's picture of a formula already read as TeX
     return img.closest("a, figure")?.textContent.includes(alt) ? "" : alt; // its link or caption says the same
+  };
+  // Words a style sheet writes on the page ("Sold out" on a badge). Icon fonts and bullets have no letters or digits.
+  let cssChecks = 30_000; // about 4 ms per 1,000 on a real page
+  const cssText = (el, side) => {
+    if (el.nodeType !== Node.ELEMENT_NODE || cssChecks-- <= 0) return;
+    const style = getComputedStyle(el, side), { content } = style;
+    if (!content?.startsWith('"') || !/[\p{L}\p{N}]/u.test(content) || style.opacity === "0" || style.visibility === "hidden" || style.display === "none") return; // a tooltip waits unseen
+    out.push(` ${[...content.replace(/ \/ .*$/, "").matchAll(/"((?:[^"\\]|\\.)*)"/g)].map((m) => m[1].replace(/\\(.)/g, "$1")).join("")} `);
   };
   // An old price is only told from the new one by the line through it. The style is checked first: a parent can hold the whole page.
   const crossedOut = (text) => {
@@ -455,7 +474,11 @@ function extractPageTextInContent(maxChars, search) {
     if (SKIP.has(tag) || (node === lead && out.length) || renderedCopy(node)) return;
     if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA") { const field = fieldText(node, tag); if (field) out.push(` ${field} `); return; }
     if (tag === "SVG") { const labels = drawingText(node); if (labels) out.push(`${BREAK}[Drawing: ${labels}]${BREAK}`); return; }
-    if (tag === "IMG") { const alt = imageText(node); if (alt) out.push(` [Image: ${alt}] `); return; }
+    if (tag === "IMG") {
+      if (!(hasMath && node.parentElement?.querySelector("math"))) out.push(pictureText(node, imageAlt(node))); // Wikipedia's picture of a formula already read as TeX
+      return;
+    }
+    if (tag === "CANVAS") { if (pictures) out.push(pictureText(node, "")); return; }
     if (tag === "VIDEO" || tag === "AUDIO") { // captions the player has loaded, usually once they are turned on
       const cues = [...node.textTracks].flatMap(t => [...(t.cues || [])]).map(c => (c.text || "").replace(/<[^>]*>/g, "").replace(/\s+/g, " ").trim()).filter(Boolean);
       if (cues.length) out.push(`${BREAK}[Captions: ${[...new Set(cues)].join(" ")}]${BREAK}`);
@@ -485,13 +508,39 @@ function extractPageTextInContent(maxChars, search) {
       try { body = node.contentDocument?.body; } catch {} // cross-origin: read by its own injection
       children = body ? [body] : [];
     }
+    if (/url\(/.test(node.style?.backgroundImage)) out.push(pictureText(node, ""));
+    cssText(node, "::before");
     const before = out.length;
     for (const child of children) walk(child, pre);
+    cssText(node, "::after");
     // An icon with no words of its own: the label says what it is.
     if (label && !node.getAttribute("href")?.startsWith("#") && /^(BUTTON|A)$|^(button|link|img|tab)$/.test(tag === "BUTTON" || tag === "A" ? tag : node.getAttribute?.("role")) && !out.slice(before).join("").trim()) out.push(` [${label.trim().slice(0, 80)}] `);
     const state = node.nodeType === Node.ELEMENT_NODE ? stateText(node, tag) : "";
     if (state) out.push(` ${state} `);
     if (block) out.push(BREAK);
+  };
+
+  // What the page tells search engines and link previews: often a product's code, stock or rating, or a place's opening hours.
+  const unshownFacts = (shown) => {
+    const plain = (v) => String(v).replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
+    const description = document.querySelector('meta[name="description" i], meta[property="og:description"]')?.content;
+    const data = document.querySelectorAll('script[type="application/ld+json" i]');
+    if (!description && !data.length) return "";
+    const all = shown.replace(/\s+/g, " "), lines = new Set();
+    const add = (name, value) => {
+      const v = plain(value).replace(/^https?:\/\/schema\.org\//, "");
+      if (v && !/^(https?:)?\/\//.test(v) && !all.includes(v.slice(0, 80))) lines.add(`${name}: ${v.slice(0, 400)}`);
+    };
+    const leaves = (value, path, depth) => {
+      if (value === null || typeof value === "boolean" || depth > 6 || lines.size >= 60) return;
+      if (typeof value !== "object") return add(path, value);
+      if (Array.isArray(value)) { for (const v of value.slice(0, 20)) leaves(v, path, depth + 1); return; }
+      if (/^(BreadcrumbList|WebSite|ImageObject|SearchAction)$/.test(value["@type"])) return;
+      for (const [k, v] of Object.entries(value)) if (k === "@graph" || !/^@|^(url|image|logo|sameAs|thumbnailUrl|potentialAction|breadcrumb|mainEntityOfPage|inLanguage)$/.test(k)) leaves(v, k === "@graph" ? path : `${path || value["@type"] || ""}.${k}`.replace(/^\./, ""), depth + 1);
+    };
+    if (description) add("description", description);
+    for (const el of data) try { leaves(JSON.parse(el.textContent), "", 0); } catch {} // broken data is common
+    return lines.size ? `\n[Not shown on the page, from its description and product data]\n${[...lines].join("\n").slice(0, 3000)}` : "";
   };
 
   const body = document.body;
@@ -501,7 +550,8 @@ function extractPageTextInContent(maxChars, search) {
     walk(body, false);
   }
   // The lookbehind keeps a long run of spaces without a break linear: only its first space starts a match.
-  const text = out.join("").replace(new RegExp(`(?<! ) *${BREAK}[ ${BREAK}]*`, "g"), "\n").trim();
+  let text = out.join("").replace(new RegExp(`(?<! ) *${BREAK}[ ${BREAK}]*`, "g"), "\n").trim();
+  if (window === top) text += unshownFacts(text);
   if (searchOpts) {
     const query = typeof searchOpts.query === "string" ? searchOpts.query : "";
     const contextChars = Math.max(0, Math.min(400, Number(searchOpts.contextChars) || 0));
@@ -815,6 +865,24 @@ async function pageData(tab) {
   return [charts.slice(0, 50_000), lists.slice(0, 400_000)].filter(Boolean).join("\n");
 }
 
+/** Joins the page's text (or HTML) with that of its other-site frames, each given as a clipped prefix with its full length, and cuts out one page of it. */
+function pageRange(parts, requestedOffset, limit) {
+  const totalChars = parts.reduce((sum, part) => sum + part.totalChars, 0);
+  const offset = Math.min(requestedOffset, totalChars);
+  const rangeEnd = offset + limit;
+  let text = "", position = 0;
+  // Advance by full lengths, not clipped prefixes, to keep paging across frames exact.
+  for (const part of parts) {
+    if (position >= rangeEnd) break;
+    text += part.text.slice(Math.max(0, offset - position), Math.max(0, rangeEnd - position));
+    position += part.totalChars;
+  }
+  // Never end inside a surrogate pair: half a character is invalid text to the AI's API. The next chunk starts with all of it.
+  if (offset + text.length < totalChars && text.length > 1 && /[\ud800-\udbff]$/.test(text)) text = text.slice(0, -1);
+  const end = offset + text.length;
+  return { text, truncated: end < totalChars, totalChars, ...(end < totalChars ? { nextOffset: end } : {}) };
+}
+
 /**
  * Tool: get_page_text { tabId?, offset? } (helper may attach internal maxChars up to 3,000,000)
  * Returns: { title, url, text, truncated, totalChars, nextOffset? }
@@ -855,28 +923,7 @@ export async function getPageText(args = {}) {
     }
     const extra = await pageData(tab);
     if (extra) parts.push({ text: `\n\n${extra}`, totalChars: extra.length + 2 });
-    const totalChars = parts.reduce((sum, part) => sum + part.totalChars, 0);
-    const offset = Math.min(requestedOffset, totalChars);
-    const rangeEnd = offset + limit;
-    let text = "", position = 0;
-    // Advance by full lengths, not clipped prefixes, to keep paging across frames exact.
-    for (const part of parts) {
-      if (position >= rangeEnd) break;
-      text += part.text.slice(Math.max(0, offset - position), Math.max(0, rangeEnd - position));
-      position += part.totalChars;
-    }
-    // Never end inside a surrogate pair: half a character is invalid text to the AI's API. The next chunk starts with all of it.
-    if (offset + text.length < totalChars && text.length > 1 && /[\ud800-\udbff]$/.test(text)) text = text.slice(0, -1);
-    const end = offset + text.length;
-
-    return {
-      title: data?.title || tab.title || "",
-      url: data?.url || tab.url || "",
-      text,
-      truncated: end < totalChars,
-      totalChars,
-      ...(end < totalChars ? { nextOffset: end } : {}),
-    };
+    return { title: data?.title || tab.title || "", url: data?.url || tab.url || "", ...pageRange(parts, requestedOffset, limit) };
   } catch (err) {
     if (err.message.includes("doc_outline")) {
       throw err;
@@ -2055,6 +2102,16 @@ export async function screenshot(args = {}) {
   }
   const shot = await (await fetch(dataUrl)).blob();
   const bmp = await createImageBitmap(shot);
+  const s = bmp.width / page?.vw; // CSS px -> image px: one uniform factor, as panel.js cropRects
+  const image = await encodeForModel(bmp, masks.length ? null : shot, (g, k) => {
+    g.fillStyle = "#000";
+    for (const r of masks) g.fillRect(Math.floor(r.x * s * k), Math.floor(r.y * s * k), Math.ceil(r.w * s * k) + 1, Math.ceil(r.h * s * k) + 1);
+  });
+  return { tabId: tab.id, url: tab.url || "", width: tab.width, height: tab.height, ...image };
+}
+
+/** Scales a picture down to what a model reads well, and gives { mimeType, data } in the smaller of two formats. Closes the bitmap. `png` is used as it is when nothing has to change. */
+async function encodeForModel(bmp, png, paint) {
   try {
     const k = Math.min(1, SCREENSHOT_MAX_EDGE / Math.max(bmp.width, bmp.height));
     // In the panel, OffscreenCanvas.convertToBlob waits for idle time: seconds while the panel is hidden. A service worker doesn't wait, and has no document.
@@ -2063,24 +2120,224 @@ export async function screenshot(args = {}) {
     canvas.height = Math.max(1, Math.round(bmp.height * k));
     const encode = async (type, quality) => canvas.toDataURL ? (await fetch(canvas.toDataURL(type, quality))).blob() : canvas.convertToBlob({ type, quality });
     const g = canvas.getContext("2d");
+    g.fillStyle = "#fff"; // JPEG has no transparency and would show black
+    g.fillRect(0, 0, canvas.width, canvas.height);
     g.drawImage(bmp, 0, 0, canvas.width, canvas.height);
-    const s = (bmp.width / page?.vw) * k; // CSS px -> image px: one uniform factor, as panel.js cropRects
-    g.fillStyle = "#000";
-    for (const r of masks) g.fillRect(Math.floor(r.x * s), Math.floor(r.y * s), Math.ceil(r.w * s) + 1, Math.ceil(r.h * s) + 1);
-    const png = k === 1 && !masks.length ? shot : await encode("image/png");
+    paint?.(g, k);
+    if (k < 1 || !png) png = await encode("image/png");
     const jpg = await encode("image/jpeg", 0.85);
     const best = png.size <= jpg.size ? png : jpg; // PNG keeps text and line art crisp; JPEG wins on photos
-    return {
-      tabId: tab.id,
-      url: tab.url || "",
-      width: tab.width,
-      height: tab.height,
-      mimeType: best === png ? "image/png" : "image/jpeg",
-      data: uint8ArrayToBase64(new Uint8Array(await best.arrayBuffer())),
-    };
+    return { mimeType: best === png ? "image/png" : "image/jpeg", data: uint8ArrayToBase64(new Uint8Array(await best.arrayBuffer())) };
   } finally {
     bmp.close();
   }
+}
+
+/** Runs in the page: where each numbered picture (extractPageTextInContent) comes from. A canvas has no address, so it gives its pixels. */
+function pictureSourcesInContent(numbers) {
+  const list = globalThis.__aispPictures?.list ?? [];
+  return numbers.map((number) => {
+    const el = list[number - 1]?.deref();
+    if (!el?.isConnected) return { number, error: "no picture with this number is on the page now; read the page text again for current numbers" };
+    try {
+      if (el.nodeName === "CANVAS") {
+        const blank = document.createElement("canvas");
+        blank.width = el.width; blank.height = el.height;
+        const src = el.toDataURL();
+        return src === blank.toDataURL() ? { number, error: "this drawing can't be read from the page; take a screenshot while it is in view" } : { number, src };
+      }
+    } catch {
+      return { number, error: "the page protects this drawing; take a screenshot while it is in view" };
+    }
+    // A site that loads pictures late keeps a tiny stand-in in src until the picture scrolls into view.
+    const late = el.naturalWidth > 2 ? "" : el.dataset.src || el.dataset.original || "";
+    const raw = el.nodeName === "IMG" ? late || el.currentSrc || el.src : /url\("?(.*?)"?\)/.exec(el.style.backgroundImage)?.[1];
+    if (!raw) return { number, error: "it has no address" };
+    return { number, alt: (el.getAttribute("alt") || el.getAttribute("aria-label") || "").replace(/\s+/g, " ").trim().slice(0, 200), src: new URL(raw, el.baseURI).href };
+  });
+}
+
+/** Runs in the page, where an SVG picture can be drawn; a service worker can't decode one. */
+function drawSvgInContent(src) {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onerror = () => resolve(null);
+    img.onload = () => {
+      const w = img.naturalWidth || 1000, h = img.naturalHeight || 1000, k = 1600 / Math.max(w, h);
+      const canvas = document.createElement("canvas");
+      canvas.width = w * k; canvas.height = h * k;
+      canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
+      resolve(canvas.toDataURL());
+    };
+    img.src = src;
+  });
+}
+
+/**
+ * The pictures Chrome already holds for a tab, address -> Blob, out of a saved copy of the page (MHTML). This is the only way
+ * to a picture that its site serves once. The saved HTML is dropped here: it can hold passwords and hidden codes.
+ */
+export async function savedPictures(tabId, wanted) {
+  const found = new Map();
+  try {
+    // Chrome's first save after it starts often can't be read back (NotFoundError, seen in Chrome 159); saving again works.
+    const save = async () => (await chrome.pageCapture.saveAsMHTML({ tabId })).arrayBuffer();
+    const text = new TextDecoder("latin1").decode(await save().catch(save).catch(save));
+    const boundary = /boundary="([^"]+)"/.exec(text.slice(0, 5000))?.[1];
+    if (!boundary) return found;
+    for (const part of text.split(`--${boundary}`)) {
+      const split = part.indexOf("\r\n\r\n");
+      const head = part.slice(0, split).replace(/\r\n[ \t]+/g, "");
+      const type = /^content-type: *(image\/[\w.+-]+)/im.exec(head)?.[1], at = /^content-location: *(\S+)/im.exec(head)?.[1];
+      if (!type || !wanted.has(at)) continue;
+      const body = part.slice(split + 4);
+      const bytes = /^content-transfer-encoding: *base64/im.test(head) ? atob(body.replace(/\s+/g, ""))
+        : /^content-transfer-encoding: *quoted-printable/im.test(head) ? body.replace(/=\r\n/g, "").replace(/=([0-9A-F]{2})/gi, (_, hex) => String.fromCharCode(parseInt(hex, 16))) : body; // SVG comes as text
+      found.set(at, new Blob([Uint8Array.from(bytes, (c) => c.charCodeAt(0))], { type }));
+    }
+  } catch {} // Chrome can't save this page: its pictures are fetched instead
+  return found;
+}
+
+const PAGE_IMAGES_MAX = 4; // per call
+// shortcut: a public name that points at a local address isn't caught; only the network stack knows that.
+const LOCAL_HOST = /^(localhost|.*\.(localhost|local|internal|lan)|0\.0\.0\.0|(127|10|192\.168|169\.254|172\.(1[6-9]|2\d|3[01]))\.[\d.]+|\[(::1?|f[cd].*|fe80.*|::ffff:.*)\])$/;
+
+/**
+ * Tool: get_page_images { images: [number], tabId? }
+ * Returns: { tabId, url, images: [{ number, alt, mimeType, data } | { number, error }] }
+ */
+export async function getPageImages(args = {}) {
+  const numbers = [...new Set(Array.isArray(args?.images) ? args.images : [])];
+  if (!numbers.length || !numbers.every((n) => Number.isSafeInteger(n) && n > 0)) throw new Error("Invalid argument: images must list picture numbers from the page text, such as [3]");
+  if (numbers.length > PAGE_IMAGES_MAX) throw new Error(`Invalid argument: at most ${PAGE_IMAGES_MAX} pictures per call`);
+  const tab = await resolveTargetTab(args.tabId);
+  const sources = await executeScriptOnTab(tab, pictureSourcesInContent, [numbers]);
+  const wanted = new Set(sources.map((s) => s.src).filter((src) => /^(https?|file|blob):/.test(src ?? "")));
+  const saved = wanted.size ? await savedPictures(tab.id, wanted) : new Map();
+  const images = await Promise.all(sources.map(async ({ number, alt = "", src, error }) => {
+    if (error) return { number, error };
+    try {
+      let blob = saved.get(src);
+      if (!blob) {
+        if (!/^(https?|data):/.test(src)) throw new Error("Chrome doesn't hold a copy of it");
+        // Not loaded yet: further down the page. Cookies go only to the page's own site, so a page can't show the AI a picture from the user's account elsewhere.
+        const { origin, hostname } = new URL(src), own = origin === new URL(tab.url).origin;
+        if (!own && LOCAL_HOST.test(hostname)) throw new Error("its address is on the user's own network");
+        const response = await fetch(src, { credentials: own ? "include" : "omit", signal: AbortSignal.timeout(15_000) });
+        if (!response.ok) throw new Error(`its site answered ${response.status}`);
+        blob = await response.blob();
+      }
+      if (/svg/.test(blob.type)) {
+        const drawn = await executeScriptOnTab(tab, drawSvgInContent, [`data:image/svg+xml;base64,${uint8ArrayToBase64(new Uint8Array(await blob.arrayBuffer()))}`]);
+        if (!drawn) throw new Error("it can't be drawn");
+        blob = await (await fetch(drawn)).blob();
+      }
+      return { number, alt, ...(await encodeForModel(await createImageBitmap(blob))) };
+    } catch (err) {
+      return { number, error: `it could not be opened: ${err?.message || err}` };
+    }
+  }));
+  if (images.every((i) => i.error)) throw new Error(images.map((i) => `Picture ${i.number}: ${i.error}.`).join(" "));
+  return { tabId: tab.id, url: tab.url || "", images };
+}
+
+/**
+ * Content script function for get_page_html, run in every frame: the live document as HTML, with closed shadow roots and
+ * same-origin frames in place. Scripts, styles and the insides of drawings are left out; so is what the page keeps from the user's
+ * eyes: secret and hidden fields' values, and tokens in attributes and addresses.
+ */
+function extractPageHtmlInContent(maxChars, selector, containing) {
+  if (window !== top && window.frameElement) return { skip: true };
+  const SKIP = /^(SCRIPT|STYLE|LINK|NOSCRIPT|TEMPLATE)$/, VOID = /^(AREA|BASE|BR|COL|EMBED|HR|IMG|INPUT|META|SOURCE|TRACK|WBR)$/;
+  const HOST = /-|^(ARTICLE|ASIDE|BLOCKQUOTE|DIV|FOOTER|H[1-6]|HEADER|MAIN|NAV|P|SECTION|SPAN)$/;
+  // The rule of isSecretField in extractAccessibilityTreeInContent; keep them in step.
+  const secret = (el) => el.type === "password" || /password|one-time-code|cc-number|cc-csc|cc-exp/i.test(el.getAttribute("autocomplete") || "") ||
+    /passw|pwd|cvv|cvc|card.?num|cc.?num|security.?code|one.?time.?code|social.?security|(^|[^a-z])(csc|ssn|otp|pin)([^a-z]|$)/i.test(
+      [el.name, el.id, el.getAttribute("aria-label"), el.placeholder].filter(Boolean).join(" "));
+  const KEY = /csrf|xsrf|token|nonce|secret|passw|credential|signature|api[-_]?key|access[-_]?key|session[-_]?(id|key)|(^|[-_])(auth|sig|sid|jwt|otp|session)$/i;
+  const escape = (t) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;");
+  const attributes = (el) => {
+    let text = "";
+    const field = /^(INPUT|SELECT|TEXTAREA)$/.test(el.nodeName);
+    const hide = field ? el.type === "hidden" || secret(el) || (getComputedStyle(el).webkitTextSecurity || "none") !== "none" : el.nodeName === "META" && KEY.test(`${el.name} ${el.getAttribute("property")}`);
+    for (const { name, value } of el.attributes) {
+      if (/^(on|style$|nonce$|integrity$|srcdoc$)/.test(name)) continue;
+      let v = value;
+      if (KEY.test(name) || (hide && /^(value|content)$/.test(name)) || /eyJ[\w-]{10,}\.[\w-]{10,}/.test(v)) v = v && "[hidden]";
+      else if (/^(href|src|action|poster|data-src)$/.test(name) && v && !v.startsWith("#")) try {
+        const url = new URL(v, el.baseURI);
+        if (/^(data|javascript|blob):/.test(url.protocol)) v = url.protocol;
+        else {
+          if (url.password) url.password = "";
+          for (const part of ["search", "hash"]) url[part] = url[part].replace(/([?&#;])([^=&;]+)=([^&;]+)/g, (all, sep, k) => KEY.test(k) || /^(code|key|state)$/i.test(k) ? `${sep}${k}=[hidden]` : all);
+          v = url.href;
+        }
+      } catch {}
+      text += v ? ` ${name}="${escape(v).replace(/"/g, "&quot;")}"` : ` ${name}`;
+    }
+    return text;
+  };
+  const rootOf = (el) => el.shadowRoot || (HOST.test(el.nodeName) && el.namespaceURI?.endsWith("xhtml") ? chrome.dom.openOrClosedShadowRoot(el) : null);
+  const out = [];
+  const write = (node, keep) => {
+    if (node.nodeType === Node.TEXT_NODE) { out.push(escape(keep ? node.data : node.data.replace(/\s+/g, " "))); return; }
+    if (node.nodeType !== Node.ELEMENT_NODE || SKIP.test(node.nodeName.toUpperCase())) return;
+    const tag = node.localName, name = tag.toUpperCase();
+    out.push(`<${tag}${attributes(node)}>`);
+    if (VOID.test(name)) return;
+    if (name === "SVG") { out.push("</svg>"); return; } // its labels are in the page text
+    if (name === "TEXTAREA" || name === "SELECT") {
+      if (!secret(node) && (getComputedStyle(node).webkitTextSecurity || "none") === "none") for (const child of node.childNodes) write(child, true);
+    } else {
+      const root = rootOf(node);
+      if (root) { out.push(`<template shadowrootmode="${root.mode}">`); for (const child of root.childNodes) write(child, keep); out.push("</template>"); }
+      let inner = null;
+      if (name === "IFRAME") try { inner = node.contentDocument?.documentElement; } catch {} // another site's frame is read by its own injection
+      for (const child of name === "IFRAME" ? (inner ? [inner] : []) : node.childNodes) write(child, keep || name === "PRE");
+    }
+    out.push(`</${tag}>`);
+  };
+  if (selector) {
+    // Matches inside components too; one inside another match is already written.
+    const done = new Set(), words = (t) => t.replace(/\s+/g, " ").trim().toLowerCase(), wanted = words(containing);
+    const search = (root) => {
+      for (const el of root.querySelectorAll(selector)) {
+        if (wanted && !words(`${el.textContent} ${el.getAttribute("aria-label") || ""} ${el.getAttribute("title") || ""}`).includes(wanted)) continue;
+        for (let up = el.parentElement; up; up = up.parentElement) if (done.has(up)) { done.add(el); break; }
+        if (!done.has(el)) { done.add(el); write(el, false); out.push("\n"); }
+      }
+      for (const el of root.querySelectorAll("*")) {
+        const inner = rootOf(el);
+        if (inner) search(inner);
+        if (el.nodeName === "IFRAME") try { if (el.contentDocument) search(el.contentDocument); } catch {}
+      }
+    };
+    try { search(document); } catch (err) { return { error: String(err?.message || err) }; }
+  } else if (document.documentElement) write(document.documentElement, false);
+  const html = out.join("").replace(/(\s)\s+(?=<)/g, "$1");
+  return { title: document.title || "", url: window.location.href || "", text: html.slice(0, maxChars), totalChars: html.length };
+}
+
+/**
+ * Tool: get_page_html { tabId?, selector?, containing?, offset? }
+ * Returns: { title, url, html, truncated, totalChars, nextOffset? }
+ */
+export async function getPageHtml(args = {}) {
+  const tab = await resolveTargetTab(args?.tabId);
+  if (await isPdfTab(tab)) throw pdfTabError(tab);
+  const offset = Math.max(0, args?.offset ?? 0);
+  const frames = await executeScriptOnTab(tab, extractPageHtmlInContent, [offset + PAGE_TEXT_CHUNK, args?.selector || (args?.containing ? "a[href]" : ""), args?.containing ?? ""], { allFrames: true });
+  const main = frames.find((f) => f.frameId === 0)?.result;
+  if (main?.error) throw new Error(`Invalid argument: selector: ${main.error}`);
+  const parts = [{ text: main?.text || "", totalChars: main?.totalChars || 0 }];
+  for (const { frameId, result } of frames) {
+    if (frameId === 0 || !result?.totalChars) continue;
+    const header = `\n<!-- Frame: ${result.url} -->\n`;
+    parts.push({ text: header + result.text, totalChars: header.length + result.totalChars });
+  }
+  const { text: html, ...range } = pageRange(parts, offset, PAGE_TEXT_CHUNK);
+  return { title: main?.title || tab.title || "", url: tab.url || "", html, ...range };
 }
 
 /**
@@ -2112,6 +2369,10 @@ export async function executeTool(tool, args = {}) {
       return await fetchDocument(args);
     case "screenshot":
       return await screenshot(args);
+    case "get_page_images":
+      return await getPageImages(args);
+    case "get_page_html":
+      return await getPageHtml(args);
     case "highlight_elements":
       return await highlightElements(args);
     default:

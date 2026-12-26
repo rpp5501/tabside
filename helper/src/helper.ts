@@ -63,7 +63,7 @@ interface Session {
   saved?: boolean; // a turn finished, so the agent has stored the chat (Codex keeps nothing before that)
   prompted?: boolean; // the agent session may hold history: a prompt was sent to it, or it came from saved history
   messageId?: string; // of the last reply text in this turn
-  heldImages?: ContentBlock[]; // screenshots Gemini asked for in this turn, which its adapter would only save to a file
+  heldImages?: ContentBlock[]; // pictures Gemini asked for in this turn, which its adapter would only save to a file
 }
 
 const LEAN_DISALLOWED_TOOLS = [
@@ -167,6 +167,8 @@ export const READ_ONLY_AISP_TOOLS = [
   "doc_search",
   "doc_read",
   "screenshot",
+  "get_page_images",
+  "get_page_html",
   "highlight_elements", // draws on the page only; never clicks or types
 ] as const;
 
@@ -1426,8 +1428,9 @@ export class Helper {
       let result = await session.adapter.connection.agent.request("session/prompt", { sessionId: session.remoteId, prompt });
       while (session.heldImages.length && result.stopReason === "end_turn" && !session.cancelled && !session.closing) {
         this.send({ type: "text_delta", sessionId: msg.sessionId, text: "\n\n" });
+        const pictures = session.heldImages.splice(0);
         result = await session.adapter.connection.agent.request("session/prompt", { sessionId: session.remoteId,
-          prompt: [...session.heldImages.splice(0), { type: "text", text: "This is the screenshot you just took. Go on with the user's last request." }] });
+          prompt: [...pictures, { type: "text", text: `${pictures.length > 1 ? "These are the pictures" : "This is the picture"} you just asked for${pictures.length > 1 ? ", in that order" : ""}. Go on with the user's last request.` }] });
       }
       if (this.states.get(session.adapter.provider) === "signed_out") { this.states.set(session.adapter.provider, "signed_in"); await this.providers(); }
       const confirmed = result.stopReason === "end_turn" && !session.closing;

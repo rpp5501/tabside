@@ -5,7 +5,7 @@ import type { AddressInfo } from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import type { Server } from "@modelcontextprotocol/sdk/server/index.js";
-import { BROWSER_TOOLS, DOC_TOOLS, browserToolsForMode, type AgentMode, type BrowserToolName, type ExternalToolName, type HelperToPanel } from "../../shared/protocol.js";
+import { BROWSER_TOOLS, DOC_TOOLS, IMAGE_TOOLS, browserToolsForMode, type AgentMode, type BrowserToolName, type ExternalToolName, type HelperToPanel } from "../../shared/protocol.js";
 import { DocumentEngine } from "./docs/engine.js";
 import { EXTERNAL_UNAVAILABLE_ERROR, ExternalDiscovery, formatMcpToolResult, validateExternalTool, validateToolArgs } from "./external-mcp.js";
 import { LoopGuard } from "./loop-guard.js";
@@ -169,7 +169,7 @@ export class BrowserBridge {
   private asking = new Map<string, Promise<void>>(); // session and action -> the Allow card on screen for it
   // Shows an Allow card and says what the user answered; the helper sets it.
   askToAct?: (sessionId: string, tool: string, args: Record<string, unknown>) => Promise<boolean>;
-  // Takes a screenshot the agent's program would not show to its model; the helper sets it and sends the picture itself.
+  // Takes a picture the agent's program would not show to its model; the helper sets it and sends the picture itself.
   holdImage?: (sessionId: string, image: ImageBlock) => boolean;
   askWaitMs = 45_000; // agents give up on a tool call after about a minute
   mode: AgentMode = "guide"; // the user's setting (Options); the helper sets it from the panel's settings message
@@ -663,7 +663,7 @@ export class BrowserBridge {
     if (this.externalEnabled) await this.discovery.set(true, this.startedPort, this.externalToken);
   }
 
-  // images: the adapter's model takes images, so the server offers screenshot.
+  // images: the adapter's model takes images, so the server offers the tools that give pictures.
   env(sessionId: string, images = false): { name: string; value: string }[] {
     return [
       { name: "AI_SIDE_PANEL_MODE", value: this.mode },
@@ -756,7 +756,7 @@ async function browserServer(
   const { Server, types: { CallToolRequestSchema, ListToolsRequestSchema } } = await mcpSdk();
   const server = new Server({ name: "aisp_browser", version: "1.0.0" }, { capabilities: { tools: {} } });
   server.setRequestHandler(ListToolsRequestSchema, async () => ({
-    tools: agentTools(mode()).filter(t => images || t.name !== "screenshot").map(({ name, description, inputSchema }) => ({ name, description, inputSchema })),
+    tools: agentTools(mode()).filter(t => images || !IMAGE_TOOLS.includes(t.name)).map(({ name, description, inputSchema }) => ({ name, description, inputSchema })),
   }));
   server.setRequestHandler(CallToolRequestSchema, async (req, extra) => {
     let hint: string | undefined;
@@ -765,7 +765,7 @@ async function browserServer(
       const args = req.params.arguments ?? {};
       assertToolAllowed(mode(), req.params.name);
       validateTool(req.params.name, args);
-      if (req.params.name === "screenshot" && !images) throw new Error("screenshot is not available: this model does not take images.");
+      if (IMAGE_TOOLS.includes(req.params.name) && !images) throw new Error(`${req.params.name} is not available: this model does not take images.`);
       enteredCall = true;
       const result = await call(req.params.name, args, extra.signal, h => { hint = h; });
       const formatted = formatMcpToolResult(req.params.name, result);

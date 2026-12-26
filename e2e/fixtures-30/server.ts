@@ -26,14 +26,20 @@ function links() {
 const SJIS_BODY = Buffer.concat([Buffer.from("<!doctype html><html><head><title>Sjis Page</title></head><body><main><p>SJIS-FACT "), Buffer.from([0x93, 0x8c, 0x8b, 0x9e, 0x83, 0x5e, 0x83, 0x8f, 0x81, 0x5b]), Buffer.from("</p></main></body></html>")]);
 const LATIN1_BODY = Buffer.concat([Buffer.from("<!doctype html><html><head><title>Latin1 Page</title></head><body><main><p>LATIN1-FACT caf"), Buffer.from([0xe9, 0x20, 0x6e, 0x61, 0xef, 0x76, 0x65, 0x20, 0x6a, 0x61, 0x6c, 0x61, 0x70, 0x65, 0xf1, 0x6f, 0x20, 0x80]), Buffer.from("</p></main></body></html>")]);
 
+const BLUE_PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEElEQVR4nGNgYPiPAw0pCQCpcD/BFMrqcwAAAABJRU5ErkJggg==", "base64"); // 8 x 8
+
 export interface Sites30 { a: string; b: string; hits: string[]; close(): Promise<void> }
 export async function startSites30(): Promise<Sites30> {
   const origins = { a: "", b: "" };
   const hits: string[] = [];
+  let once = 0; // a picture its site gives out only once
   const handler = (req: any, res: any) => {
     const u = new URL(req.url ?? "/", "http://x"); const path = u.pathname; hits.push(`${req.method} ${req.url}`);
     const send = (body: string | Buffer, type = "text/html; charset=utf-8", extra: Record<string, string> = {}) => res.writeHead(200, { "Content-Type": type, ...extra }).end(body);
     if (path === "/long.html") return send(longArticle());
+    if (path === "/red.svg") return send('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 20"><rect width="40" height="20" fill="#f00"/></svg>', "image/svg+xml");
+    if (path === "/once.png") return once++ ? res.writeHead(410).end() : send(BLUE_PNG, "image/png", { "Cache-Control": "no-store" });
+    if (path === "/late.png") return /sid=ok/.test(req.headers.cookie ?? "") ? send(BLUE_PNG, "image/png") : res.writeHead(403).end();
     if (path === "/links.html") return send(links());
     if (path === "/sjis.html") return send(SJIS_BODY, "text/html; charset=Shift_JIS");
     if (path === "/latin1.html") return send(LATIN1_BODY, "text/html; charset=windows-1252");
@@ -42,7 +48,7 @@ export async function startSites30(): Promise<Sites30> {
     const full = join(DIR, file);
     if (!/^[\w-]+\.html$/.test(file) || !existsSync(full)) return res.writeHead(404).end("nf");
     const html = readFileSync(full, "utf8").replaceAll("{{A}}", origins.a).replaceAll("{{B}}", origins.b).replaceAll("{{ID}}", u.searchParams.get("id") ?? "");
-    send(html, "text/html; charset=utf-8", csp ? { "Content-Security-Policy": csp } : {});
+    send(html, "text/html; charset=utf-8", csp ? { "Content-Security-Policy": csp } : path === "/pictures.html" ? { "Set-Cookie": "sid=ok; HttpOnly; SameSite=Lax" } : {});
   };
   const servers = [createServer(handler), createServer(handler)];
   await Promise.all(servers.map(s => new Promise<void>(r => s.listen(0, "127.0.0.1", r))));

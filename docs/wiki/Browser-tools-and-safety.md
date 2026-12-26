@@ -27,6 +27,8 @@ The mode decides which tools the model is offered, and calls to other tools are 
 | `get_selection` | Selected text |
 | `get_accessibility_tree` | Up to 500 visible elements with a reference number each, filtered by role or name on request. Items in closed menus are left out ([tools.js:1070-1081](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/extension/tools.js#L1070-L1081)). Says when there are more ([tools.js:1363-1383](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/extension/tools.js#L1363-L1383)) |
 | `screenshot` | The visible part of the tab in front. Discarded if another tab or page is showing by then ([tools.js:1740-1750](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/extension/tools.js#L1740-L1750)) ([tools.js:1752-1765](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/extension/tools.js#L1752-L1765)) |
+| `get_page_images` | Up to four pictures by the number they have in the page text, such as `[Image 3: Red shoe]`: photos, SVG pictures, CSS backgrounds and canvases, also far down the page or with the tab in the background (`getPageImages` in `extension/tools.js`) |
+| `get_page_html` | The page as HTML, closed components included, without scripts and styles. A CSS selector or the words of a link narrow it down (`getPageHtml` in `extension/tools.js`) |
 | `search_history` | Browser history ([tools.js:1478-1514](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/extension/tools.js#L1478-L1514)) |
 | `highlight_elements` | Draws boxes; never clicks ([tools.js:1385-1391](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/extension/tools.js#L1385-L1391)) |
 | `navigate`, `click`, `type`, `scroll` | Actions ([act.js:551-626](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/extension/act.js#L551-L626)). `scroll` to the bottom goes on until an endless list stops growing, for at most 20 seconds |
@@ -62,11 +64,17 @@ A real click or key press in a tab the AI acted in pauses acting there. Pressing
 
 ## Secrets
 
-Gemini's adapter saves pictures from tools to a file its model can't open. So the helper keeps each screenshot Gemini takes and sends it as a second message in the same turn ([helper.ts:1357-1362](https://github.com/rpp5501/ai-side-panel/blob/9cbc06359102d35d9cdf26034710be1c27587938/helper/src/helper.ts#L1357-L1362)).
+Gemini's adapter saves pictures from tools to a file its model can't open. So the helper keeps each screenshot or page picture Gemini asks for and sends it as a second message in the same turn ([helper.ts:1357-1362](https://github.com/rpp5501/ai-side-panel/blob/9cbc06359102d35d9cdf26034710be1c27587938/helper/src/helper.ts#L1357-L1362)).
 
 Password, card and code fields are painted black in screenshots ([tools.js:1713-1738](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/extension/tools.js#L1713-L1738)), and selections in them are not read ([selection.js:11-16](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/extension/selection.js#L11-L16)). An embedded frame that shows such a field, such as a payment provider's card form, is painted over whole. If its place on the page can't be found, no screenshot is taken ([tools.js:1779-1784](https://github.com/rpp5501/ai-side-panel/blob/804d2906fe1bbfada5cb2c8b3ee95b721790f564/extension/tools.js#L1779-L1784)).
 
+`get_page_images` takes a picture from Chrome's saved copy of the page (`chrome.pageCapture`), which holds what the user sees, also behind a sign-in or at an address that works only once. A picture that hasn't loaded yet is downloaded instead, with the user's cookies only when it is on the page's own site, and never from a local network address of another site. The saved copy also holds the page's HTML, passwords included, so everything but the chosen pictures is dropped in the extension (`savedPictures` in `extension/tools.js`). Pictures are scaled to 2,000 pixels and re-encoded, which removes the place and time a camera writes into a photo.
+
+`get_page_html` writes `[hidden]` for the values of secret and hidden fields, for attributes and address parts named like a key or token, and for signed tokens (`extractPageHtmlInContent` in `extension/tools.js`). A secret that a site puts in an attribute with an ordinary name is not recognised.
+
 ## Known limits
+
+- Pictures inside frames of other sites have no number, so the AI can't open them. A canvas drawn with WebGL usually can't be read either; both need a screenshot.
 
 - Clicks and typing are synthetic events. Sites that insist on real input ignore them ([act.js:4-5](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/extension/act.js#L4-L5)).
 

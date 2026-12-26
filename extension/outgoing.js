@@ -53,6 +53,8 @@ const READS = [
   ["get_accessibility_tree", "the page structure"],
   ["get_selection", "the selection"],
   ["screenshot", "a screenshot"],
+  ["get_page_images", "pictures on the page"],
+  ["get_page_html", "the page's HTML"],
   ["fetch_document", "a document"],
   ["list_tabs", "the tab list"],
   ["search_history", "history results"],

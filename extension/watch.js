@@ -16,6 +16,7 @@ const NOISE = [
   [/\b\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?/g, "<time>"], // ISO timestamps
   [/\b\d{1,2}:\d{2}(?::\d{2})?(?:\s?[ap]\.?m\.?)?/gi, "<time>"], // 10:15, 10:15:03, 10:15 PM
   [/\b(?:just now|(?:about |over )?(?:\d+|an?)\s*(?:s|secs?|seconds?|m|mins?|minutes?|h|hrs?|hours?)\s+ago|in\s+(?:\d+|an?)\s*(?:seconds?|minutes?|hours?))\b/gi, "<ago>"],
+  [/\[Image \d+\]/g, ""], [/\[Image \d+:/g, "[Image:"], // a reload with another picture higher up numbers them all anew
 ];
 export const normalize = (text) => NOISE.reduce((t, [re, to]) => t.replace(re, to), String(text ?? "")).replace(/\s+/g, " ").trim();
 
