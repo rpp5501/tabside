@@ -47,6 +47,7 @@ The sites and answers in these pictures are made up. The panel is real.
 
 - Watch a tab for a change, or run a prompt on a schedule
 - Saved prompts, notes for a site, optional memory, voice
+- Color themes: VS Code, Neon, Nord and Cyberpunk, or your computer's light or dark mode
 - Chat history you can search, export and back up. Fork a chat, or ask another AI when an answer fails
 
 ## How it did in tests

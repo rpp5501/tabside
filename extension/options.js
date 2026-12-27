@@ -11,6 +11,7 @@ export const DEFAULT_SETTINGS = {
   pcAccess: false,
   autoAllowReadTools: true,
   keepReady: "1m",
+  theme: "default", // color theme, applied by theme.js
   watchInterval: 60, // seconds between checks of a watched tab (watch.js clamps it to 30 s - 30 min)
   ...VOICE_DEFAULTS,
   memoryEnabled: false,

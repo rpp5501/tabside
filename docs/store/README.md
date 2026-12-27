@@ -49,6 +49,7 @@ For each later version, raise `version` in `extension/manifest.json`, and publis
 > • Keep working in other tabs while it answers or carries out a task in its own tab. Leave the panel open, and press Allow when it asks
 > • Save prompts, run them on a schedule, or watch a page for a change
 > • Search, export and back up your chats
+> • Pick a color theme: VS Code, Neon, Nord or Cyberpunk
 >
 > What you need
 > • Windows 10 or 11
