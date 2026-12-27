@@ -116,6 +116,20 @@ test("picture descriptions, chart data, long lists, code editors, filled-in fiel
     "CM6-FACT-39", "ACE-FACT-39", "[Editor 3, all 40 lines]\nMONACO-FACT-0", "MONACO-FACT-39", "[Editor 4: only the 2 lines on screen could be read; the rest can be read after scrolling]"], ["SECRET-", "ICON-NOISE", "[Image: SAME-TEXT]", "Basic-OPTION", "old note"], tabId);
 });
 
+test("a long ChatGPT chat is read past the messages on screen, without the chats opened before it", async ({ ext }) => {
+  await ext.context.route("https://chatgpt.com/**", route => route.fulfill({ contentType: "text/html", path: join(DIR, "chat.html") }));
+  const { panel } = await setup(ext, "https://chatgpt.com/c/1");
+  const tabId = await ext.tabId("chatgpt.com");
+  const t = await ask(ext, panel, "chat", "What does this chat say?");
+  await facts(ext, panel, "chat", t, ["CHAT-LAST-ANSWER", "[Chat, the 6 messages loaded so far", "User: CHAT-QUESTION-1\n\nChatGPT: CHAT-ANSWER-1\n\nUser: CHAT-QUESTION-2", "[This site loads a long chat in parts"], ["SECRET-", "turn0search1"]);
+  const page = t.pages[0] ?? "";
+  // A closed menu keeps its place; a long hidden part goes last, under its own heading.
+  expect(page).toMatch(/NAV-FACT\s+CLOSED-MENU-FACT\s+NAV-END[\s\S]*\[Hidden on the page now[^\]]*\]\s+EARLIER-LIST-FACT/);
+  const html = await panel.askTimed(`read #mcp:get_page_html:{"tabId":${tabId}}`, 30_000);
+  expect(html.text).toContain("CHAT-LAST-ANSWER");
+  expect(html.text).not.toContain("SECRET-OLD-CHAT");
+});
+
 test("a page that shows a PDF as pictures: the file behind it is read; without a file, the page says that most of it isn't loaded", async ({ ext, s }) => {
   const { page, panel } = await setup(ext, `${s.a}/viewer.html?file=book.pdf`);
   const t = await ask(ext, panel, "viewer", "What does this file say?");

@@ -463,6 +463,10 @@ function extractPageTextInContent(maxChars, search) {
     if (/^(true|false|mixed)$/.test(is("aria-checked"))) return { true: "[x]", false: "[ ]", mixed: "[-]" }[is("aria-checked")];
     return is("aria-selected") === "true" || is("aria-pressed") === "true" || /^(true|page|step|date|time|location)$/.test(is("aria-current")) ? "[selected]" : "";
   };
+  const hiddenParts = [];
+  const shown = (selector) => [...document.querySelectorAll(selector)].find((el) => el.checkVisibility());
+  const mainShown = shown("main, [role=main]");
+  let inHidden = false;
   const walk = (node, pre) => {
     if (node.nodeType === Node.TEXT_NODE) {
       const data = pre ? node.data : node.data.replace(/\s+/g, " ");
@@ -473,6 +477,20 @@ function extractPageTextInContent(maxChars, search) {
     const tag = node.nodeName.toUpperCase();
     if (tag === "SCRIPT" && /^math\/tex/i.test(node.type)) { math(node.textContent.trim(), /mode\s*=\s*display/i.test(node.type)); return; }
     if (SKIP.has(tag) || (node === lead && out.length) || renderedCopy(node)) return;
+    const hides = !inHidden && node.nodeType === Node.ELEMENT_NODE && getComputedStyle(node).display === "none";
+    if (hides && mainShown && (/^main$/i.test(node.getAttribute("role") || tag) || node.querySelector("main, [role=main]"))) return; // another view: ChatGPT keeps the chats opened before
+    if (hides) {
+      const start = out.length;
+      inHidden = true;
+      walkElement(node, tag, pre);
+      inHidden = false;
+      // A closed menu or answer stays in its place. A long one, such as Gmail's inbox behind an open mail, goes last.
+      if (out.slice(start).join("").length > 2000) hiddenParts.push(...out.splice(start), BREAK);
+      return;
+    }
+    walkElement(node, tag, pre);
+  };
+  const walkElement = (node, tag, pre) => {
     if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA") { const field = fieldText(node, tag); if (field) out.push(` ${field} `); return; }
     if (tag === "SVG") { const labels = drawingText(node); if (labels) out.push(`${BREAK}[Drawing: ${labels}]${BREAK}`); return; }
     if (tag === "IMG") {
@@ -546,9 +564,10 @@ function extractPageTextInContent(maxChars, search) {
 
   const body = document.body;
   if (body) {
-    lead = document.querySelector("article") || document.querySelector("main");
+    lead = shown("article") || shown("main") || null;
     if (lead) walk(lead, false);
     walk(body, false);
+    if (hiddenParts.length) out.push(BREAK, "[Hidden on the page now, such as a closed section or an earlier view]", BREAK, ...hiddenParts);
   }
   // The lookbehind keeps a long run of spaces without a break linear: only its first space starts a match.
   let text = out.join("").replace(new RegExp(`(?<! ) *${BREAK}[ ${BREAK}]*`, "g"), "\n").trim();
@@ -909,6 +928,9 @@ function readEditorsInPage() {
  */
 function readGapsInPage() {
   if (window !== top) return "";
+  // Both open a long chat with its last messages and leave no trace of the others.
+  const chat = [...document.querySelectorAll("[data-chat-scrollport], .thread-scroll-container")].some((el) => /(^|\.)(gemini\.google|chatgpt)\.com$/.test(location.hostname) && el.clientHeight && el.scrollHeight > el.clientHeight * 3);
+  if (chat) return "[This site loads a long chat in parts: its earliest messages may be missing here until someone scrolls up to them.]";
   const root = document.scrollingElement;
   let box = root;
   for (const el of document.querySelectorAll("div, main, section, article, ul, ol")) {
@@ -930,6 +952,25 @@ function readGapsInPage() {
   return blank > 1 ? `[Not loaded yet: ${blank} of this page's ${screens} screens are blank until someone scrolls to them, so the text here is incomplete.]` : "";
 }
 
+/**
+ * Runs in the page. ChatGPT keeps only the messages near the screen in the page and the whole chat in its React components.
+ * "" when the page itself holds all of it, or when ChatGPT has changed how it keeps a chat.
+ */
+function readChatInPage() {
+  const turns = [...document.querySelectorAll("[data-virtualized-turn]")].filter((el) => (el.firstElementChild ?? el).checkVisibility() && el.textContent.trim());
+  if (!turns.length) return "";
+  let rows;
+  let fiber = turns[0][Object.keys(turns[0]).find((k) => k.startsWith("__reactFiber$"))];
+  for (let i = 0; fiber && i < 15 && !Array.isArray(rows); i++, fiber = fiber.return) rows = fiber.memoizedProps?.list?.rows;
+  if (!Array.isArray(rows) || rows.length <= turns.length) return "";
+  const lines = [];
+  for (const item of rows.flatMap((r) => r?.turn?.items ?? [])) {
+    const [who, text] = item?.type === "user-message" ? ["User", item.message] : item?.type === "assistant-message" ? ["ChatGPT", item.content] : [];
+    if (typeof text === "string" && text.trim()) lines.push(`${who}: ${text.replace(/\ue200[^\ue201]*\ue201/g, "").trim()}`); // marks where a source link goes
+  }
+  return lines.length ? `[Chat, the ${lines.length} messages loaded so far, with those off the screen]\n${lines.join("\n\n")}` : "";
+}
+
 /** The numbers behind the page's charts, the rows of its long lists and the text of its code editors, or "" when there are none or the page can't be read. */
 async function pageData(tab) {
   const read = async (func) => {
@@ -940,8 +981,8 @@ async function pageData(tab) {
       return "";
     }
   };
-  const [charts, lists, editors, gaps] = await Promise.all([read(readChartsInPage), read(readListsInPage), read(readEditorsInPage), read(readGapsInPage)]);
-  return [charts.slice(0, 50_000), lists.slice(0, 400_000), editors.slice(0, 400_000), /^\[(List|Editor) \d+, all /m.test(`${lists}\n${editors}`) ? "" : gaps].filter(Boolean).join("\n");
+  const [charts, lists, editors, chat, gaps] = await Promise.all([read(readChartsInPage), read(readListsInPage), read(readEditorsInPage), read(readChatInPage), read(readGapsInPage)]);
+  return [charts.slice(0, 50_000), lists.slice(0, 400_000), editors.slice(0, 400_000), chat.slice(0, 1_000_000), /^\[(List|Editor) \d+, all /m.test(`${lists}\n${editors}`) ? "" : gaps].filter(Boolean).join("\n");
 }
 
 /** Joins the page's text (or HTML) with that of its other-site frames, each given as a clipped prefix with its full length, and cuts out one page of it. */
@@ -2357,11 +2398,13 @@ function extractPageHtmlInContent(maxChars, selector, containing) {
     return text;
   };
   const rootOf = (el) => el.shadowRoot || (HOST.test(el.nodeName) && el.namespaceURI?.endsWith("xhtml") ? chrome.dom.openOrClosedShadowRoot(el) : null);
+  const mainShown = [...document.querySelectorAll("main, [role=main]")].some((el) => el.checkVisibility());
   const out = [];
   const write = (node, keep) => {
     if (node.nodeType === Node.TEXT_NODE) { out.push(escape(keep ? node.data : node.data.replace(/\s+/g, " "))); return; }
     if (node.nodeType !== Node.ELEMENT_NODE || SKIP.test(node.nodeName.toUpperCase())) return;
     const tag = node.localName, name = tag.toUpperCase();
+    if (mainShown && getComputedStyle(node).display === "none" && node.querySelector("main, [role=main]")) return; // an earlier view, as in extractPageTextInContent
     out.push(`<${tag}${attributes(node)}>`);
     if (VOID.test(name)) return;
     if (name === "SVG") { out.push("</svg>"); return; } // its labels are in the page text
