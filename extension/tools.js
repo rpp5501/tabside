@@ -428,7 +428,7 @@ function extractPageTextInContent(maxChars, search) {
   const renderedCopy = (n) => n.nodeType === Node.ELEMENT_NODE && (/^MathJax-Element-\d+-Frame$/.test(n.id) || n.classList?.contains("MathJax_Preview") ||
     (n.classList?.contains("katex-html") && n.getAttribute("aria-hidden") === "true")); // MathJax 2 output (its TeX is in a script) and KaTeX glyphs
   // The rule of isSecretField in extractAccessibilityTreeInContent; keep them in step.
-  const secret = (el) => el.type === "password" || /password|one-time-code|cc-number|cc-csc|cc-exp/i.test(el.getAttribute("autocomplete") || "") ||
+  const secret = (el) => el.type === "password" || (/password|one-time-code|cc-number|cc-csc|cc-exp/i.test(el.getAttribute("autocomplete") || "") && !(el.getAttribute("autocomplete") === "new-password" && /\b(search|address|city|zip)\b/i.test(el.placeholder))) ||
     /passw|pwd|cvv|cvc|card.?num|cc.?num|security.?code|one.?time.?code|social.?security|(^|[^a-z])(csc|ssn|otp|pin)([^a-z]|$)/i.test(
       [el.name, el.id, el.getAttribute("aria-label"), el.placeholder].filter(Boolean).join(" "));
   // What the user filled in or chose: it is on the screen but not in the document's text.
@@ -505,6 +505,7 @@ function extractPageTextInContent(maxChars, search) {
     const tag = node.nodeName.toUpperCase();
     if (tag === "SCRIPT" && /^math\/tex/i.test(node.type)) { math(node.textContent.trim(), /mode\s*=\s*display/i.test(node.type)); return; }
     if (SKIP.has(tag) || (node === lead && out.length) || renderedCopy(node)) return;
+    if (node.hasAttribute?.("inert") && node.getRootNode().host?.localName.startsWith("number-flow")) return; // a rolling digit (Yahoo Finance's prices) holds 0 to 9 and shows one
     const hides = !inHidden && node.nodeType === Node.ELEMENT_NODE && getComputedStyle(node).display === "none";
     if (hides && mainShown && (/^main$/i.test(node.getAttribute("role") || tag) || node.querySelector("main, [role=main]"))) return; // another view: ChatGPT keeps the chats opened before
     if (hides) {
@@ -598,7 +599,8 @@ function extractPageTextInContent(maxChars, search) {
     if (hiddenParts.length) out.push(BREAK, "[Hidden on the page now, such as a closed section or an earlier view]", BREAK, ...hiddenParts);
   }
   // The lookbehind keeps a long run of spaces without a break linear: only its first space starts a match.
-  let text = out.join("").replace(new RegExp(`(?<! ) *${BREAK}[ ${BREAK}]*`, "g"), "\n").trim();
+  // Soft hyphens and zero-width spaces only mark where a line may break.
+  let text = out.join("").replace(/[\u00AD\u200B\u2060\uFEFF]/g, "").replace(new RegExp(`(?<! ) *${BREAK}[ ${BREAK}]*`, "g"), "\n").trim();
   if (window === top) text += unshownFacts(text);
   if (searchOpts) {
     const query = typeof searchOpts.query === "string" ? searchOpts.query : "";
@@ -1095,7 +1097,7 @@ function readChatInPage() {
  * Returns { text, done, why? }. shortcut: only the page's largest scrolling part, for at most 25 seconds.
  */
 async function readWholeInPage(limitMs) {
-  if (document.hidden) return { text: "", done: false, why: "the tab is in the background, where sites load nothing more; it has to be the tab on screen" };
+  if (document.hidden) return { text: "", done: false, why: "the tab is in the background or another window covers it, so the site loads nothing more; it has to be visible on the screen" };
   const end = performance.now() + limitMs, CHARS = 600_000;
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   const scrolls = (el) => el.scrollHeight > el.clientHeight * 1.2 && /auto|scroll/.test(getComputedStyle(el).overflowY);
@@ -1651,7 +1653,7 @@ export async function findInPage(args = {}) {
 function extractSelectionInContent() {
   const activeEl = document.activeElement;
   // Secret fields are never read; keep in step with isSecretField in extractAccessibilityTreeInContent and selection.js.
-  const secret = el => el?.type === "password" || /password|one-time-code|cc-number|cc-csc|cc-exp/i.test(el?.getAttribute?.("autocomplete") || "") ||
+  const secret = el => el?.type === "password" || (/password|one-time-code|cc-number|cc-csc|cc-exp/i.test(el?.getAttribute?.("autocomplete") || "") && !(el?.getAttribute?.("autocomplete") === "new-password" && /\b(search|address|city|zip)\b/i.test(el?.placeholder))) ||
     /passw|pwd|cvv|cvc|card.?num|cc.?num|security.?code|one.?time.?code|social.?security|(^|[^a-z])(csc|ssn|otp|pin)([^a-z]|$)/i.test(
       [el?.name, el?.id, el?.getAttribute?.("aria-label"), el?.placeholder].filter(Boolean).join(" "));
   if (secret(activeEl)) return "";
@@ -1872,8 +1874,9 @@ function extractAccessibilityTreeInContent(maxElements = 500, filter = null) {
 
   // Passwords, card numbers and codes, one-time codes, PINs and SSNs: the value is never sent, only whether it is filled.
   // Keep in step with extractSelectionInContent, screenshotPrepInContent and selection.js (each runs in the page, so none can share code).
+  // "new-password" on a search or address box only turns autofill off (Zillow).
   function isSecretField(el) {
-    return el.type === "password" || /password|one-time-code|cc-number|cc-csc|cc-exp/i.test(el.getAttribute("autocomplete") || "") ||
+    return el.type === "password" || (/password|one-time-code|cc-number|cc-csc|cc-exp/i.test(el.getAttribute("autocomplete") || "") && !(el.getAttribute("autocomplete") === "new-password" && /\b(search|address|city|zip)\b/i.test(el.placeholder))) ||
       /passw|pwd|cvv|cvc|card.?num|cc.?num|security.?code|one.?time.?code|social.?security|(^|[^a-z])(csc|ssn|otp|pin)([^a-z]|$)/i.test(
         [el.name, el.id, el.getAttribute("aria-label"), el.placeholder].filter(Boolean).join(" "));
   }
@@ -2403,7 +2406,7 @@ function screenshotPrepInContent() {
   const hide = globalThis.__aispGuideHide;
   hide?.(true);
   // The rule of isSecretField in extractAccessibilityTreeInContent; keep them in step.
-  const secret = (el) => el.type === "password" || /password|one-time-code|cc-number|cc-csc|cc-exp/i.test(el.getAttribute("autocomplete") || "") ||
+  const secret = (el) => el.type === "password" || (/password|one-time-code|cc-number|cc-csc|cc-exp/i.test(el.getAttribute("autocomplete") || "") && !(el.getAttribute("autocomplete") === "new-password" && /\b(search|address|city|zip)\b/i.test(el.placeholder))) ||
     /passw|pwd|cvv|cvc|card.?num|cc.?num|security.?code|one.?time.?code|social.?security|(^|[^a-z])(csc|ssn|otp|pin)([^a-z]|$)/i.test(
       [el.name, el.id, el.getAttribute("aria-label"), el.placeholder].filter(Boolean).join(" "));
   const rects = [];
@@ -2627,7 +2630,7 @@ function extractPageHtmlInContent(maxChars, selector, containing) {
   const SKIP = /^(SCRIPT|STYLE|LINK|NOSCRIPT|TEMPLATE)$/, VOID = /^(AREA|BASE|BR|COL|EMBED|HR|IMG|INPUT|META|SOURCE|TRACK|WBR)$/;
   const HOST = /-|^(ARTICLE|ASIDE|BLOCKQUOTE|DIV|FOOTER|H[1-6]|HEADER|MAIN|NAV|P|SECTION|SPAN)$/;
   // The rule of isSecretField in extractAccessibilityTreeInContent; keep them in step.
-  const secret = (el) => el.type === "password" || /password|one-time-code|cc-number|cc-csc|cc-exp/i.test(el.getAttribute("autocomplete") || "") ||
+  const secret = (el) => el.type === "password" || (/password|one-time-code|cc-number|cc-csc|cc-exp/i.test(el.getAttribute("autocomplete") || "") && !(el.getAttribute("autocomplete") === "new-password" && /\b(search|address|city|zip)\b/i.test(el.placeholder))) ||
     /passw|pwd|cvv|cvc|card.?num|cc.?num|security.?code|one.?time.?code|social.?security|(^|[^a-z])(csc|ssn|otp|pin)([^a-z]|$)/i.test(
       [el.name, el.id, el.getAttribute("aria-label"), el.placeholder].filter(Boolean).join(" "));
   const KEY = /csrf|xsrf|token|nonce|secret|passw|credential|signature|api[-_]?key|access[-_]?key|session[-_]?(id|key)|(^|[-_])(auth|sig|sid|jwt|otp|session)$/i;
@@ -2725,7 +2728,7 @@ async function pageInsidesInContent(open) {
   if (window !== top && (innerWidth < 80 || innerHeight < 25)) return null; // a frame that nobody sees
   const all = performance.getEntriesByType("resource"), data = (e) => /xmlhttprequest|fetch|beacon/.test(e.initiatorType);
   const secrets = [...document.querySelectorAll("input")].filter((i) => i.type === "password" || (i.type === "hidden" && /^(?=.*\d)\S{16,}$/.test(i.value)) || (getComputedStyle(i).webkitTextSecurity || "none") !== "none" ||
-    /passw|pwd|cvv|cvc|csc|otp|ssn|one-time-code|cc-|card.?num|security.?code/i.test(`${i.autocomplete} ${i.name} ${i.id}`)).map((i) => i.value).filter((v) => v.length > 3);
+    /passw|pwd|cvv|cvc|csc|otp|ssn|one-time-code|cc-|card.?num|security.?code/i.test(`${/\b(search|address|city|zip)\b/i.test(i.placeholder) ? i.autocomplete.replace("new-password", "") : i.autocomplete} ${i.name} ${i.id}`)).map((i) => i.value).filter((v) => v.length > 3);
   for (const m of document.querySelectorAll("meta")) if (/csrf|xsrf|token|nonce/i.test(m.name) && m.content.length > 3) secrets.push(m.content);
   // Sites keep copies of their cookies in script data (seen on a real shop).
   try { for (const c of document.cookie.split("; ")) { const v = c.slice(c.indexOf("=") + 1); if (/^(?=.*\d).{12,}$/.test(v)) secrets.push(v, decodeURIComponent(v)); } } catch {}

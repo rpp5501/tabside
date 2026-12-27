@@ -8,6 +8,8 @@
 <input type="password" value="SECRET-PASS"><input type="text" name="user_password" value="SECRET-SHOWN-PASS"><input type="text" autocomplete="cc-number" value="SECRET-CARD">
 <input type="text" style="-webkit-text-security:disc" value="SECRET-MASKED"><select name="card_pin"><option selected>SECRET-PIN</option></select>
 <div id="sealed"></div>
+<input type="text" autocomplete="new-password" placeholder="Address, city, ZIP" value="SEARCHBOX-FACT-74"><input type="text" autocomplete="new-password" placeholder="Repeat it" value="SECRET-SHOWN-NEW">
+<p>SYL&#8203;LABLE-&shy;FACT-75 <number-flow-test id="price"></number-flow-test></p>
 <p>Was <span style="text-decoration:line-through">$80.67</span> now $60</p>
 <nav><a href="/a" aria-current="page">CURRENT-FACT-68</a> <button aria-label="ICON-FACT-69"><svg width="16" height="16"></svg></button> <a href="#top" aria-label="SECRET-ANCHOR"></a></nav>
 <div role="switch" aria-checked="true">SWITCH-FACT-70</div><progress value="71" max="100"></progress><input placeholder="HINT-FACT-72">
@@ -15,7 +17,11 @@
 <section><h2>Sales chart</h2><svg id="bars" width="200" height="100"><rect width="10" height="10"/><rect width="10" height="20"/></svg></section>
 <section><h2>Traffic chart</h2><canvas id="traffic" width="200" height="100"></canvas></section>
 <h2>Order list</h2><div id="orders" style="height:80px;overflow:auto"><div style="height:1000px"></div></div>
-</main><script>city.value = "INPUT-FACT-65"; note.value = "NOTE-FACT-66\nsecond line";
+</main><script>
+// What the NumberFlow library draws: every digit from 0 to 9, all but one inert, and a digit on its way out.
+const digit = (d) => `<span class="digit">${[...Array(10).keys()].map((n) => `<span class="digit__num"${n === d ? "" : " inert"}>${n}</span>`).join("")}</span>`;
+price.attachShadow({ mode: "open" }).innerHTML = `<span>$</span>${digit(3)}${digit(4)}${digit(5)}<span>.</span>${digit(7)}<span inert>${digit(9)}</span>`;
+city.value = "INPUT-FACT-65"; note.value = "NOTE-FACT-66\nsecond line";
 sealed.attachShadow({ mode: "closed" }).innerHTML = '<p>CLOSED-FACT-67</p><input type="password" value="SECRET-CLOSED">';
 clip.addTextTrack("captions").addCue(new VTTCue(0, 5, "CAPTION-FACT-73"));
 // What D3 and Chart.js leave behind: the drawn values on each element, and a lookup from canvas to chart.
