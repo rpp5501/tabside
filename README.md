@@ -1,28 +1,71 @@
+<img src="extension/icons/128.png" width="72" alt="Tabside logo: a speech bubble beside a page">
+
 # Tabside
 
-A Chrome extension that lets you ask Claude, ChatGPT or Gemini about the page or PDF in front of you, using your own sign-in or an API key.
+**Your AI, beside the page.** Ask Claude, ChatGPT or Gemini about the page, PDF or tabs you have open, in Chrome's side panel, using your own sign-in or an API key.
 
-The extension talks to a small helper program on your computer, and the helper runs each vendor's own adapter. Chat history is saved in the extension, and the adapters keep their own copy on your computer. Your questions and the pages you share go to the provider you pick.
+![Claude, ChatGPT and Gemini in one panel, with a list of what it does](store/images/5-one-panel-your-ai.png)
 
-![Side panel, service worker, helper and AI adapter, with the optional parts dashed](docs/diagrams/what-runs-today/what-runs-today.svg)
+## Why use it
 
-Dashed parts are optional: two providers that work only with an API key, and read-only access for terminal agents.
+- **One panel for three AIs.** Switch in the middle of a chat, and the next AI carries on from there.
+- **The accounts you already have.** It uses your Claude Code, ChatGPT or Google sign-in, or an API key. Each company's own terms and limits apply.
+- **Answers you can check.** A page number in an answer opens the PDF there, and a comparison table names the source of each cell.
+- **You approve each action.** Clicking and typing are off at first. When you turn them on, each action waits for your Allow.
+- **Your chats stay on your computer.** There is no Tabside server. Your questions and the pages you share go to the AI you pick.
+- **Open source**, under the [MIT license](LICENSE).
 
-![A nine-step order form filled in by Claude, with the panel beside it](store/images/7-fill-in-a-form.png)
+## What it does
 
-More pictures are in [store/images](store/images). How it did on ten web tasks, next to other browser assistants, is in the [test report](docs/validation/real-accounts-2026-12-24.md).
+| | |
+| --- | --- |
+| ![Asking about a news article](store/images/1-ask-about-a-page.png) | ![An answer with PDF page numbers](store/images/2-pdf-page-numbers.png) |
+| ![Three campsites compared in a table](store/images/3-compare-tabs.png) | ![The Allow card before a booking is confirmed](store/images/4-you-approve-actions.png) |
+| ![A nine-step order form filled in](store/images/7-fill-in-a-form.png) | ![Books collected across pages and added up](store/images/8-work-across-pages.png) |
+| ![A selected line explained with formulas](store/images/11-explain-selected-text.png) | ![Watching a grades page for a change](store/images/10-watch-a-page.png) |
+| ![Signing in with the accounts you have](store/images/6-your-own-account.png) | ![Prompts that run on a schedule](store/images/12-scheduled-prompts.png) |
 
-## What works today
+The sites and answers in these pictures are made up. The panel is real.
 
-- Questions about web pages, PDFs, selected text, images and a shared screen
-- Page citations for PDFs, and page images for scans and formulas
-- Comparing tabs and PDFs in a table, with a source for each cell
-- Resuming a task that was interrupted, from a record you can edit
-- Switching provider in the middle of a chat, asking another one when an answer fails, forking, saved history with a backup file
-- Pointing at things on the page. Clicking and typing are off by default, and each action needs your approval
+**Read and ask**
+
+- Web pages, PDFs, selected text, images and a shared screen
+- PDF scans and formulas, read from pictures of the pages
+- Several tabs and PDFs compared in one table, which you can save as a CSV file
+
+**Get things done**
+
+- Click, type and fill in forms, one Allow at a time
 - Several tasks in one message
 - Answers and tasks go on while you use other tabs, as long as the panel stays open
-- Watching a tab for a condition, prompts that run on a schedule, saved prompts, replayable steps, notes per site, optional memory, voice
+- Pick up a task that was interrupted, from a record you can edit
+- Steps you can save and replay
+
+**Keep it going**
+
+- Watch a tab for a change, or run a prompt on a schedule
+- Saved prompts, notes for a site, optional memory, voice
+- Chat history you can search, export and back up. Fork a chat, or ask another AI when an answer fails
+
+## How it did in tests
+
+![Ten web tasks, all right with Claude, ChatGPT and Gemini](store/images/9-ten-tasks.png)
+
+| Test | Result |
+| --- | --- |
+| Ten web tasks with real accounts | 10 of 10 right with each of Claude, ChatGPT and Gemini |
+| Ten reading tasks with Gemini, three rounds | 30 of 30 right |
+| Finding what is on the first screen of 41 public sites | 318 of 328 items (97%) |
+| Speed against Claude in Chrome, ten tasks | 1.9x as fast in total, slower on one task |
+| Speed against the ChatGPT extension, eight tasks | 9.2x as fast in total |
+| Speed against Gemini in Chrome, four reading tasks | Up to 1.37x as fast in total; about 1.13x in a later session |
+
+| | |
+| --- | --- |
+| ![Speed against Claude in Chrome, task by task](store/images/speed-claude-in-chrome.png) | ![Speed against Gemini in Chrome on four reading tasks](store/images/speed-gemini-in-chrome.png) |
+| ![Speed against the ChatGPT extension, task by task](store/images/speed-chatgpt-extension.png) | |
+
+These are small tests on one PC, and the speeds compare the same AI model on both sides. Tabside started with the page open and a script pressed Allow, while Claude in Chrome and the ChatGPT extension also had to open the page. Every time, and what went wrong, is in the [test report](docs/validation/real-accounts-2026-12-24.md).
 
 ## Start
 
@@ -42,6 +85,14 @@ powershell -ExecutionPolicy Bypass -File scripts\install-native-host.ps1
 ```
 
 Open the panel with Alt+G. Sign-in and fixes for common problems are in [Running and troubleshooting](docs/wiki/Running-and-troubleshooting.md).
+
+## How it works
+
+The extension talks to a small helper program on your computer, and the helper runs each AI company's own program. Chat history is saved in the extension, and those programs keep their own copy on your computer.
+
+![Side panel, service worker, helper and AI adapter, with the optional parts dashed](docs/diagrams/what-runs-today/what-runs-today.svg)
+
+Dashed parts are optional: two providers that work only with an API key, and read-only access for terminal agents.
 
 ## Where things are
 

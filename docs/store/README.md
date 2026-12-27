@@ -4,10 +4,10 @@ What to paste into the [developer dashboard](https://chrome.google.com/webstore/
 
 ## Before the first upload
 
-1. Publish the source. The setup file, the privacy policy and the source link are read from `rpp5501/ai-side-panel`, so that has to be public. Making this repository public would also show its old commits and pull requests. To publish only the clean copy:
-   1. Run `node scripts/public-release.mjs "Tabside <version>"`. It adds the committed files to the branch `public-release` as one commit.
+1. Publish the source. The setup file, the privacy policy and the source link are read from `rpp5501/ai-side-panel`, so that has to be public. Making this repository public would also show the old commits kept with its pull requests, so a cleaned copy goes to a new one:
+   1. Install [git-filter-repo](https://github.com/newren/git-filter-repo) and run `node scripts/public-history.mjs <new folder> <your GitHub noreply address> [words file]` on the merged `main`. It writes a copy of the whole history with that address on your commits and without Windows user names or the owner's section of `AGENTS.md`. The words file, kept outside the repository, lists more text to replace, one `old==>new` a line.
    2. Rename this repository, for example to `ai-side-panel-private`, and keep it private.
-   3. Create a new public repository named `ai-side-panel`, and push the branch to it: `git push https://github.com/rpp5501/ai-side-panel.git public-release:main`.
+   3. Create a new public repository named `ai-side-panel`, and push the copy to it: `git push https://github.com/rpp5501/ai-side-panel.git main`, in the new folder.
 2. Register as a developer (a one-time fee) and turn on 2-step verification for that Google account.
 3. Run `npm ci`, `npm run build` and `npm run package`. This writes to `work/`:
    - `tabside-store-<version>.zip`, for the store. It leaves out the manifest `key`, which the store refuses in a first upload.
@@ -77,7 +77,7 @@ For each later version, raise `version` in `extension/manifest.json`, and publis
 
 If Anthropic says Claude plans may not be used here, replace `6-your-own-account.png` with `9-ten-tasks.png`.
 
-The two `speed-` charts name other products, so keep them out of the store listing. They belong with the [test report](../validation/real-accounts-2026-12-24.md), which has the times behind them.
+The three `speed-` charts name other products, so keep them out of the store listing. They belong with the [test report](../validation/real-accounts-2026-12-24.md), which has the times behind them.
 
 Draw them again with `STORE_PICTURES=1 node e2e/run.mjs 93-store --trace off`.
 

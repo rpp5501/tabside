@@ -12,7 +12,7 @@ What an agent would otherwise get wrong here. How the program works is in the [w
 
 ## Branches
 
-- `public-release` is the public copy: one commit per release, with none of the history of `main`. Do not merge it with `main` or commit to it by hand. `node scripts/public-release.mjs "<message>"` adds the committed files to it and points the wiki's code links at the same branch.
+- The public copy is the whole history, cleaned by `scripts/public-history.mjs` into a new folder and pushed to a separate repository ([steps](docs/store/README.md)). Its commits have other hashes, so do not merge the two. The branch `public-release` is an older copy without history.
 
 ## Docs
 
