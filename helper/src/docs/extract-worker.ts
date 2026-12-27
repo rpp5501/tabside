@@ -3,6 +3,10 @@
 // page labels, the outline and the metadata title. Release pdfjs before posting the result and exiting.
 import Module from "node:module";
 import { parentPort, workerData } from "node:worker_threads";
+import { createRequire } from "node:module";
+import { dirname, join, sep } from "node:path";
+import { pageLines } from "./page-layout.js";
+import { pageNotes } from "./page-notes.js";
 import { isMathDense } from "./page-quality.js";
 import type { DocumentOutlineItem } from "./types.js";
 
@@ -13,12 +17,8 @@ export interface RawTextItem {
   width: number;
   height: number;
   fontSize: number;
-}
-
-export interface RawLine {
-  y: number;
-  items: RawTextItem[];
-  fontSize: number;
+  turn?: number; // quarter turns of sideways text, whose x and y are then along and across the text; 0.5 for any other angle
+  rtl?: boolean;
 }
 
 export interface ExtractedPage {
@@ -62,7 +62,9 @@ console.log = console.error;
 async function extract(): Promise<ExtractResult> {
 const pdfjsLib = await import("pdfjs-dist/legacy/build/pdf.mjs");
 // verbosity 0: pdfjs warnings go to console.log, which would end up on the helper's native-messaging stdout.
-const task = pdfjsLib.getDocument({ data: bytes, useSystemFonts: true, verbosity: 0 });
+// Many Chinese, Japanese and Korean PDFs name a character table instead of carrying it; without pdfjs's copies their text is empty.
+const cMapUrl = join(dirname(createRequire(import.meta.url).resolve("pdfjs-dist/package.json")), "cmaps") + sep;
+const task = pdfjsLib.getDocument({ data: bytes, useSystemFonts: true, cMapUrl, cMapPacked: true, verbosity: 0 });
 try {
 const doc = await task.promise;
 const numPages = doc.numPages;
@@ -154,12 +156,14 @@ for (let p = Math.floor((k * numPages) / count) + 1; p <= Math.floor(((k + 1) * 
 
   for (const item of content.items) {
     if (!("str" in item) || typeof item.str !== "string" || item.str.length === 0) continue;
-    const x = item.transform[4];
-    const y = item.transform[5];
+    const [a, b, , , px, py] = item.transform;
+    const quarter = Math.atan2(b, a) / (Math.PI / 2), nearest = Math.round(quarter);
+    const turn = Math.abs(quarter - nearest) > 0.1 ? 0.5 : (nearest + 4) % 4;
+    const [x, y] = turn === 1 ? [py, -px] : turn === 2 ? [-px, -py] : turn === 3 ? [-py, px] : [px, py];
     const width = item.width || 0;
     const height = item.height || 0;
     const fontSize = Math.hypot(item.transform[0], item.transform[1]) || height || 10;
-    const raw = { str: item.str, x, y, width, height, fontSize };
+    const raw: RawTextItem = { str: item.str, x, y, width, height, fontSize, ...(turn ? { turn } : {}), ...(item.dir === "rtl" ? { rtl: true } : {}) };
     rawItems.push(raw);
     // Code listings are full of one-letter tokens and operators; pdfjs reports monospace fonts by their fallback family.
     if (content.styles[item.fontName]?.fontFamily !== "monospace") mathItems.push(raw);
@@ -167,48 +171,19 @@ for (let p = Math.floor((k * numPages) / count) + 1; p <= Math.floor(((k + 1) * 
     chars += item.str.trim().length;
   }
 
-  // Group items into lines by y coordinate (threshold: 2-3 points)
-  const lineBuckets: RawLine[] = [];
-  for (const item of rawItems) {
-    let bucket = lineBuckets.find(b => Math.abs(b.y - item.y) <= Math.max(2, item.height * 0.3));
-    if (!bucket) {
-      bucket = { y: item.y, items: [], fontSize: item.fontSize };
-      lineBuckets.push(bucket);
-    }
-    bucket.items.push(item);
-    if (item.fontSize > bucket.fontSize) bucket.fontSize = item.fontSize;
-  }
-
-  // Sort lines descending by y (top of page to bottom)
-  lineBuckets.sort((a, b) => b.y - a.y);
-
-  // Sort items within each line ascending by x (left to right) and assemble both existing whitespace joins.
-  const lines: string[] = [];
-  const lineFontSizes: number[] = [];
+  const math = isMathDense(mathItems), notes = pageNotes(await page.getAnnotations().catch(() => []), rawItems);
+  const lines: string[] = [], lineFontSizes: number[] = [];
   let outlineLines: [number, string][] | undefined;
-  for (const line of lineBuckets) {
-    line.items.sort((a, b) => a.x - b.x);
-    let lineText = "";
-    let maybeDiffers = false;
-    for (const { str: s } of line.items) {
-      if (lineText.length === 0) lineText = s;
-      else if (lineText.endsWith(" ") || s.startsWith(" ")) { lineText += s; maybeDiffers = true; }
-      else lineText += " " + s;
-    }
-    const text = lineText.trim();
-    if (text.length === 0) continue;
-    const idx = lines.length;
+  for (const { text, outline, fontSize } of pageLines([...rawItems, ...notes.fields], !math)) {
+    if (outline !== text) (outlineLines ??= []).push([lines.length, outline]);
     lines.push(text);
-    lineFontSizes.push(line.fontSize);
-    if (maybeDiffers) {
-      const outlineText = line.items.map(item => item.str).join(" ").trim();
-      if (outlineText !== text) (outlineLines ??= []).push([idx, outlineText]);
-    }
+    lineFontSizes.push(fontSize);
   }
+  for (const note of notes.lines) { lines.push(note); lineFontSizes.push(0); }
 
   pages.push(outlineLines ? { lines, fontSizes: lineFontSizes, outlineLines } : { lines, fontSizes: lineFontSizes });
   pageChars.push(chars);
-  pageMath.push(isMathDense(mathItems));
+  pageMath.push(math);
   page.cleanup();
 }
 

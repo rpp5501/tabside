@@ -1,0 +1,7 @@
+<!doctype html><title>Order form</title><meta name="csrf-token" content="SECRET-META-1">
+<main><h1>Order form</h1><button id="place">Place order</button><input id="zip"><p id="members"></p>
+<form><input type="password" value="SECRET-PASS"><input type="hidden" name="state" value="SECRET-HIDDEN-0123456789"></form></main>
+<script>window.shop = { variants: [{ size: 12, price: "WIDE-FACT-90" }], accessToken: "SECRET-GLOBAL", typed: "SECRET-PASS", get trap() { document.title = "GETTER-RAN"; return 1; } };
+document.cookie = "sid2=SECRET" + "-COOKIE-0123"; shop.place = { place: "seen " + document.cookie, siteCookie: "place SECRET" + "-NAMED" }; localStorage.setItem("place", "SECRET" + "-STORED");
+fetch("/api/members"); fetch("/api/usage").then((r) => r.json()); fetch("{{B}}/api/usage").catch(() => {});</script>
+<script src="/order.js"></script><script src="{{B}}/order.js?other"></script>

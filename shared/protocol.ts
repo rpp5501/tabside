@@ -118,6 +118,9 @@ export type BrowserToolName =
   | "type"
   | "scroll"
   | "screenshot"
+  | "get_page_images"
+  | "get_page_html"
+  | "inspect_page"
   | "fetch_document"
   | "highlight_elements"
   | "describe_action";
@@ -129,8 +132,9 @@ const expectSchema = { type: "object", description: "Optional: the role and name
 export const BROWSER_TOOLS: ToolSpec[] = [
   { name: "list_tabs", phase: 1, mutating: false, description: "List open tabs (id, title, url).",
     inputSchema: { type: "object", properties: {} } },
-  { name: "get_page_text", phase: 1, mutating: false, description: "Readable text of a tab, including frames and collapsed sections; up to 200,000 characters per call. When the result has nextOffset, call again with offset: nextOffset for the rest.",
-    inputSchema: { type: "object", properties: { tabId, offset: { type: "integer", description: "Character offset to start from; default 0" } } } },
+  { name: "get_page_text", phase: 1, mutating: false, description: "Readable text of a tab, including frames and collapsed sections; up to 200,000 characters per call. When the result has nextOffset, call again with offset: nextOffset for the rest. When the text says that a part isn't loaded or may be missing (the start of a long chat, more rows of a list) and the answer may need it, call with whole: true.",
+    inputSchema: { type: "object", properties: { tabId, offset: { type: "integer", description: "Character offset to start from; default 0" },
+      whole: { type: "boolean", description: "Scroll the page to load all of it first, then put it back; takes up to 25 seconds and the tab must be on screen" } } } },
   // Internal aisp_browser MCP only (excluded from EXTERNAL_TOOLS): bounded literal search in an explicitly attached HTML tab.
   { name: "find_in_page", phase: 1, mutating: false, description: "Find literal text matches inside an explicitly attached HTML tab (read-only, bounded snippets and coverage metadata). Requires an explicit tabId; use doc_search for PDFs.",
     inputSchema: { type: "object", properties: {
@@ -163,6 +167,13 @@ export const BROWSER_TOOLS: ToolSpec[] = [
   // Offered only to models that take images (the helper's MCP server returns it as an image block).
   { name: "screenshot", phase: 1, mutating: false, description: "Image of the visible part of a tab, as the user sees it. Use it for what the page text leaves out: charts, diagrams, canvas drawings, equations shown as images. Only the tab showing in its window can be captured.",
     inputSchema: { type: "object", properties: { tabId } } },
+  // Offered only to models that take images, as screenshot.
+  { name: "get_page_images", phase: 1, mutating: false, description: "Open pictures of a tab: photos, scans, infographics, drawings, also far down the page or with the tab in the background. The page text marks each one as [Image 3] or [Image 3: description]; pass those numbers. Use it when the answer depends on what a picture shows and its description or the text doesn't say. Open only the pictures you need.",
+    inputSchema: { type: "object", properties: { tabId, images: { type: "array", items: { type: "integer" }, description: "Picture numbers from the page text, at most 4, e.g. [3, 5]" } }, required: ["images"] } },
+  { name: "get_page_html", phase: 1, mutating: false, description: "HTML of a tab, including closed components, without scripts and styles; passwords, hidden fields and tokens are removed. Far longer than the page text, which is enough for reading, so use it only for link addresses or how the page is built, and narrow it: selector \"a[href]\" with containing \"Contact sales\" gives the link with those words, \"main a[href]\" all links in the main part. Up to 200,000 characters per call; when the result has nextOffset, call again with offset: nextOffset for the rest.",
+    inputSchema: { type: "object", properties: { tabId, selector: { type: "string", description: "CSS selector; only the elements that match are returned. Omit for the whole page" }, containing: { type: "string", description: "Only matches whose text has these words, e.g. a link's label" }, offset: { type: "integer", description: "Character offset to start from; default 0" } } } },
+  { name: "inspect_page", phase: 1, mutating: false, description: "What is behind a page, as a short summary instead of code: what each button checks and does, what happens when the page loads, tables of prices, options and rules held in its scripts, data the page keeps, and requests that failed or fetched data. Keys and tokens are removed. Use it when the page text lacks the answer: why a button or part of the page doesn't work, what clicking something does, rules and prices of options not on screen, exact deadlines, or data behind a chart. Pass find with the words the question is about. With open, returns the data a request brought.",
+    inputSchema: { type: "object", properties: { tabId, find: { type: "string", description: "Words the question is about, separated by |: a button's label, an element's id, a product option. With open, only rows with these words are returned" }, open: { type: "string", description: "Part of the address of a request that an earlier call listed" } } } },
   // Guide mode: points, never acts, so it needs no Phase 2 permission (the helper auto-allows it with the reading tools).
   { name: "highlight_elements", phase: 1, mutating: false, description: "Show the user where something is on the page: draws a box around each element, numbered in order when there are several, with an optional short label, and scrolls the first into view. Use it when the user asks where something is or how to do something on the page, together with your answer in words. Take refs from get_accessibility_tree. It only draws: it never clicks or types. The user can press Esc to clear it; an empty refs list clears it too.",
     inputSchema: { type: "object", properties: { tabId,
@@ -181,6 +192,8 @@ BROWSER_TOOLS.push({ name: "describe_action", phase: 1, mutating: false, descrip
   inputSchema: { type: "object", properties: { tool: { type: "string" }, ref: { type: "string" }, text: { type: "string" }, submit: { type: "boolean" },
     direction: { type: "string" }, url: { type: "string" }, tabId, expect: { type: "object" } }, required: ["tool"] } });
 
+// Give pictures, so they are offered only to models that take them.
+export const IMAGE_TOOLS: readonly string[] = ["screenshot", "get_page_images"];
 export const ACTION_TOOLS = ["navigate", "click", "type", "scroll"] as const;
 const INTERNAL_TOOLS = ["fetch_document", "describe_action"];
 

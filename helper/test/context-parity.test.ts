@@ -365,6 +365,41 @@ test("Helper reads the whole page and does not claim that a sent beginning cover
   assert.doesNotMatch(prompts[1], /The text of tab 7 .* has not changed\./);
 });
 
+test("a page that hasn't loaded all of its text is scrolled for a model without tools; one with tools decides itself", async t => {
+  for (const [provider, reads] of [["nvidia", [false, true]], ["claude", [false]]] as const) {
+    const cwd = await mkdtemp(join(tmpdir(), "context-parity-whole-"));
+    const helper = new Helper(() => {});
+    t.after(async () => { await helper.close(); await rm(cwd, { recursive: true, force: true }); });
+    const wholes: boolean[] = [], prompts: string[] = [];
+    const bridge = {
+      attachTabs: () => {}, beginTurn: () => {}, cancelSession: () => {}, close: async () => {},
+      getDocEngine: () => ({ get: async () => { throw new Error("not a PDF"); } }),
+      tabDocId: async () => { throw new Error("This tab is not a PDF"); },
+      pageText: async (_s: string, _t: number, _signal?: AbortSignal, _max?: number, whole = false) => {
+        wholes.push(whole);
+        return { title: "Playlist", url: "https://fixture.invalid/list", text: whole ? "ALL-SONGS" : "FIRST-SONGS", truncated: false, ...(!whole && { incomplete: true }) };
+      },
+    };
+    const internals = helper as unknown as { bridge: typeof bridge; bridgeReady: Promise<typeof bridge>; sessions: Map<string, unknown> };
+    internals.bridge = bridge;
+    internals.bridgeReady = Promise.resolve(bridge);
+    internals.sessions.set("s1", {
+      adapter: {
+        provider, capabilities: { sessionCapabilities: { systemPrompt: true } }, promptCapabilities: { image: false, embeddedContext: false },
+        connection: { signal: new AbortController().signal, agent: { request: async (_m: string, params: { prompt: { text?: string }[] }) => {
+          prompts.push(params.prompt.map(block => block.text ?? "").join("\n"));
+          return { stopReason: "end_turn" as const };
+        } } },
+        close: () => {}, stopped: Promise.resolve(),
+      },
+      remoteId: "r1", cwd, busy: false, cancelled: false, suspended: false, titles: new Map<string, string>(), options: [], pcAccess: false, guide: "append",
+    });
+    await helper.handle({ type: "prompt", sessionId: "s1", text: "Which songs?", contextTabIds: [7] });
+    assert.deepEqual(wholes, reads, provider);
+    assert.match(prompts[0], provider === "nvidia" ? /ALL-SONGS/ : /FIRST-SONGS/);
+  }
+});
+
 function postInternalCall(
   port: number,
   token: string,

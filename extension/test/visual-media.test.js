@@ -10,6 +10,7 @@ function shows(t, frames, url = "https://example.test/video") {
   const originalChrome = globalThis.chrome;
   t.after(() => { globalThis.chrome = originalChrome; });
   globalThis.chrome = { scripting: { executeScript: async ({ target, func }) => {
+    if (!target.allFrames) return [{ frameId: 0 }]; // it first waits for the page itself
     assert.deepEqual(target, { tabId: 7, allFrames: true });
     return frames.map((context, frameId) => ({ frameId, result: vm.runInNewContext(`(${func.toString()})()`, context) }));
   } } };

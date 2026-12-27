@@ -11,8 +11,9 @@ const { bytes, pages, longEdge, quality } = workerData as RenderJob;
 const pdfjsLib = await import("pdfjs-dist/legacy/build/pdf.mjs");
 // Fonts a PDF names without embedding (Times, Helvetica, Symbol...) come from pdfjs' own data: Node's canvas has no system
 // fonts, so with useSystemFonts their text would render blank.
-const standardFontDataUrl = join(dirname(createRequire(import.meta.url).resolve("pdfjs-dist/package.json")), "standard_fonts") + sep;
-const task = pdfjsLib.getDocument({ data: bytes, useSystemFonts: false, standardFontDataUrl, verbosity: 0 });
+const data = dirname(createRequire(import.meta.url).resolve("pdfjs-dist/package.json"));
+const standardFontDataUrl = join(data, "standard_fonts") + sep;
+const task = pdfjsLib.getDocument({ data: bytes, useSystemFonts: false, standardFontDataUrl, cMapUrl: join(data, "cmaps") + sep, cMapPacked: true, verbosity: 0 });
 const out: RenderedPage[] = [];
 try {
   const doc = await task.promise;
