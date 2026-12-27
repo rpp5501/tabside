@@ -110,6 +110,7 @@ test("Stop mid-stream then send again immediately: new answer is clean, only one
   await expect(panel.send).toBeVisible();
   await panel.input.fill("second question");
   await panel.input.press("Enter"); // immediately, without waiting
+  await expect(panel.assistant).toHaveCount(2); // the stopped answer must not pass for the new one
   await panel.answer();
   const texts = await panel.assistant.allInnerTexts();
   expect(texts.at(-1)).toContain("second question");
