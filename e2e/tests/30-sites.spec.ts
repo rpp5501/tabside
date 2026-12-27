@@ -110,7 +110,7 @@ test("picture descriptions, chart data, long lists, code editors, filled-in fiel
   const t = await ask(ext, panel, "visible", "What does this page show?");
   await facts(ext, panel, "visible", t, ["[Image: Cover of ALT-FACT-61 by A. Writer]", "[Drawing: Revenue; SVG-FACT-62 41M; NODE-FACT-63]", "[selected: SELECT-FACT-64]",
     "[value: INPUT-FACT-65]", "NOTE-FACT-66\nsecond line", "[x]", "[ ]", "[value hidden]",
-    "CLOSED-FACT-67", "~~$80.67~~", "CURRENT-FACT-68 [selected]", "[ICON-FACT-69]", "SWITCH-FACT-70 [x]", "[71 of 100]", "[empty: HINT-FACT-72]", "[Captions: CAPTION-FACT-73]",
+    "CLOSED-FACT-67", "[value: SEARCHBOX-FACT-74]", "SYLLABLE-FACT-75 $345.7\n", "~~$80.67~~", "CURRENT-FACT-68 [selected]", "[ICON-FACT-69]", "SWITCH-FACT-70 [x]", "[71 of 100]", "[empty: HINT-FACT-72]", "[Captions: CAPTION-FACT-73]",
     "[Chart 1 data under \"Sales chart\"]\nmonth May, sales 41.74; month June, sales 27.75", "[Chart 2 data under \"Traffic chart\"]\nVisits: Mon: 1276; Tue: 1377",
     "[List 1, all 50 rows under \"Order list\"]\nname | total\nROW-FACT-0 | 1200.5\n", "ROW-FACT-49 | 1249.5",
     "CM6-FACT-39", "ACE-FACT-39", "[Editor 3, all 40 lines]\nMONACO-FACT-0", "MONACO-FACT-39", "[Editor 4: only the 2 lines on screen could be read; the rest can be read after scrolling]"], ["SECRET-", "ICON-NOISE", "[Image: SAME-TEXT]", "Basic-OPTION", "old note"], tabId);
