@@ -1,10 +1,10 @@
 // Preloaded into the helper (node --import) so the suite can see every native-messaging frame, in both directions.
-// Writes {t, dir: "in" (browser -> helper) | "out" (helper -> browser), msg} lines to $AISP_TRACE. Long strings are shortened.
+// Writes {t, dir: "in" (browser -> helper) | "out" (helper -> browser), msg} lines to $AISP_TRACE. Long strings are shortened and API keys left out: with real accounts these are the person's own. A test value (with "test" in it) stays.
 import { appendFileSync } from "node:fs";
 
 const file = process.env.AISP_TRACE;
 if (file) {
-  const shorten = (k, v) => (typeof v === "string" && v.length > 1500 ? `<${v.length} chars: ${v.slice(0, 200)}>` : v);
+  const shorten = (k, v) => /^(claude|codex|gemini|nvidia|openrouter)Key$/.test(k) && v && !/test/.test(v) ? "<key>" : (typeof v === "string" && v.length > 1500 ? `<${v.length} chars: ${v.slice(0, 200)}>` : v);
   const decoder = dir => {
     let buf = Buffer.alloc(0);
     return chunk => {

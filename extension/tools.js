@@ -2167,7 +2167,7 @@ export async function searchHistory(args = {}) {
 // Length alone cannot detect same-size replacements. Scope that fallback to the current load;
 // a restarted service worker also gets a fresh token rather than trusting an old helper entry.
 const pdfLoads = new Map();
-const PDF_CHECK_MS = 3_000, PDF_ANSWER_MS = 20_000; // how long the site may take to say whether its PDF changed, and to begin sending it
+const PDF_CHECK_MS = 3_000, PDF_ANSWER_MS = 20_000, PDF_STALL_MS = 10_000, PDF_LOAD_MS = 40_000; // how long the site may take to say whether its PDF changed, to begin sending it, to send nothing in between, and in all (the helper stops waiting after 60 s)
 const loadingTabs = new Set();
 globalThis.chrome?.tabs?.onUpdated?.addListener((tabId, change, tab) => {
   if (change?.status === "loading") {
@@ -2284,19 +2284,24 @@ export async function fetchDocument(args = {}) {
     }
 
     let response;
-    const slow = new AbortController(), timer = setTimeout(() => slow.abort(), PDF_ANSWER_MS);
+    const slow = new AbortController();
+    let timer;
+    const allow = ms => { clearTimeout(timer); timer = setTimeout(() => slow.abort(), ms); };
+    allow(PDF_ANSWER_MS);
+    const total = setTimeout(() => slow.abort(), PDF_LOAD_MS), stop = () => { clearTimeout(timer); clearTimeout(total); };
     try {
       response = await fetch(source, { credentials: file?.credentials ?? "include", cache: "no-store", signal: slow.signal });
     } catch (err) {
-      // Seen with arxiv.org: a download inside Chrome hung for a minute while one outside it took 0.1 s. The helper tries it itself.
-      if (slow.signal.aborted && (isPdfExtension || isViewer)) return { url, title, contentType: "application/pdf", tooLarge: true };
+      stop();
+      // Seen with arxiv.org: one download hung for minutes while another at the same time took 0.3 s. The helper tries once more.
+      if (slow.signal.aborted && (isPdfExtension || isViewer)) return { url, title, contentType: "application/pdf", tooLarge: true, slow: true };
       // An unreachable ordinary page (error page, offline server) is just "not a PDF"; only real PDFs report fetch failures.
       if (!isPdfExtension && !isViewer) throw new Error("This tab is not a PDF");
       throw new Error(`Failed to fetch document: ${err?.message || err}`);
     }
 
-    clearTimeout(timer); // the answer began; a large file may take longer
     if (!response.ok) {
+      stop();
       if (!isPdfExtension && !isViewer) throw new Error("This tab is not a PDF");
       throw new Error(`Failed to fetch document (HTTP ${response.status} ${response.statusText})`);
     }
@@ -2305,6 +2310,7 @@ export async function fetchDocument(args = {}) {
     const isPdfContentType = rawCt.toLowerCase().includes("application/pdf");
 
     if (!file && !isPdfExtension && !isViewer && !isPdfContentType) {
+      stop();
       throw new Error("This tab is not a PDF");
     }
 
@@ -2319,6 +2325,7 @@ export async function fetchDocument(args = {}) {
     if (contentLength) {
       const len = parseInt(contentLength, 10);
       if (!Number.isNaN(len) && len > MAX_BYTES) {
+        stop();
         if (file && !isPdfContentType) throw new Error("This tab is not a PDF");
         await response.body?.cancel();
         return tooLarge;
@@ -2326,37 +2333,45 @@ export async function fetchDocument(args = {}) {
     }
 
     let uint8Array;
-    if (response.body && typeof response.body.getReader === "function") {
-      const reader = response.body.getReader();
-      const chunks = [];
-      let totalBytes = 0;
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        if (!totalBytes && value.byteLength && wrongKind(value)) {
-          await reader.cancel();
-          throw new Error("This tab is not a PDF");
+    try {
+      if (response.body && typeof response.body.getReader === "function") {
+        const reader = response.body.getReader();
+        const chunks = [];
+        let totalBytes = 0;
+        while (true) {
+          allow(PDF_STALL_MS); // a large file may take long, as long as it keeps coming
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (!totalBytes && value.byteLength && wrongKind(value)) {
+            await reader.cancel();
+            throw new Error("This tab is not a PDF");
+          }
+          totalBytes += value.byteLength;
+          if (totalBytes > MAX_BYTES) {
+            await reader.cancel();
+            return tooLarge;
+          }
+          chunks.push(value);
         }
-        totalBytes += value.byteLength;
-        if (totalBytes > MAX_BYTES) {
-          await reader.cancel();
+        uint8Array = new Uint8Array(totalBytes);
+        let offset = 0;
+        for (const chunk of chunks) {
+          uint8Array.set(chunk, offset);
+          offset += chunk.byteLength;
+        }
+      } else {
+        const buffer = await response.arrayBuffer();
+        if (buffer.byteLength > MAX_BYTES) {
           return tooLarge;
         }
-        chunks.push(value);
+        uint8Array = new Uint8Array(buffer);
+        if (wrongKind(uint8Array)) throw new Error("This tab is not a PDF");
       }
-      uint8Array = new Uint8Array(totalBytes);
-      let offset = 0;
-      for (const chunk of chunks) {
-        uint8Array.set(chunk, offset);
-        offset += chunk.byteLength;
-      }
-    } else {
-      const buffer = await response.arrayBuffer();
-      if (buffer.byteLength > MAX_BYTES) {
-        return tooLarge;
-      }
-      uint8Array = new Uint8Array(buffer);
-      if (wrongKind(uint8Array)) throw new Error("This tab is not a PDF");
+    } catch (err) {
+      if (slow.signal.aborted) return { ...tooLarge, slow: true };
+      throw err;
+    } finally {
+      stop();
     }
 
     const base64Data = uint8ArrayToBase64(uint8Array);

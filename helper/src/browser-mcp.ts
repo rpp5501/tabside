@@ -121,12 +121,16 @@ function readJsonBody(req: IncomingMessage, response: ServerResponse): Promise<s
   });
 }
 
-// A PDF too large for Chrome's 64 MiB native-message limit, downloaded by the helper (without the browser's cookies).
-async function downloadPdf(url: string, signal?: AbortSignal): Promise<Uint8Array> {
+const SLOW_PDF_MS = 15_000; // with the extension's own limit this stays under a minute
+// A PDF too large for Chrome's 64 MiB native-message limit, or one the site sent the browser too slowly, downloaded by the helper (without the browser's cookies).
+async function downloadPdf(url: string, signal?: AbortSignal, slow = false): Promise<Uint8Array> {
+  const limit = slow ? AbortSignal.timeout(SLOW_PDF_MS) : undefined;
+  if (limit) signal = signal ? AbortSignal.any([signal, limit]) : limit;
   const failed = (why: string) => new Error(`Couldn't download this ${why}; save the PDF and open it from disk, or attach it.`);
-  const response = await fetch(url, { signal }).catch(() => { throw failed("large PDF"); });
+  const tooSlow = () => new Error("The website is sending this PDF too slowly to read it now. Try again later, or save the PDF and attach it.");
+  const response = await fetch(url, { signal }).catch(() => { throw limit?.aborted ? tooSlow() : failed("large PDF"); });
   if (!response.ok) throw failed(`large PDF (HTTP ${response.status}; it may need your browser sign-in)`);
-  const bytes = new Uint8Array(await response.arrayBuffer());
+  const bytes = new Uint8Array(await response.arrayBuffer().catch(err => { throw limit?.aborted ? tooSlow() : err; }));
   if (bytes.length > 300 * 1024 * 1024) throw failed("PDF: it is over 300 MB");
   if (Buffer.from(bytes.subarray(0, 1024)).indexOf("%PDF") < 0) throw failed("large PDF: the server did not return a PDF (sign-in page?)");
   return bytes;
@@ -328,7 +332,7 @@ export class BrowserBridge {
         const result = (await this.callBrowserTool(sessionId, "fetch_document", {
           ...(tabId !== undefined ? { tabId } : {}), ...(cachedUrls.length ? { cachedUrls } : {}),
           ...(Object.keys(cachedValidators).length ? { cachedValidators } : {}),
-        }, signal) ?? {}) as { url?: string; title?: string; filePath?: string; data?: string; cached?: boolean; tooLarge?: boolean; downloadUrl?: string; validator?: string };
+        }, signal) ?? {}) as { url?: string; title?: string; filePath?: string; data?: string; cached?: boolean; tooLarge?: boolean; slow?: boolean; downloadUrl?: string; validator?: string };
         let key = result.url, docId = result.cached && key ? this.docsByUrl.get(key)?.docId : undefined;
         if (!docId) {
           let bytes: Uint8Array;
@@ -339,7 +343,7 @@ export class BrowserBridge {
             docId = this.docsByUrl.get(key)?.docId;
             bytes = docId ? new Uint8Array() : await readFile(path);
           } else if (typeof result.data === "string") bytes = Buffer.from(result.data, "base64");
-          else if (result.tooLarge && /^https?:/.test(result.downloadUrl ?? result.url ?? "")) bytes = await downloadPdf((result.downloadUrl ?? result.url)!, signal);
+          else if (result.tooLarge && /^https?:/.test(result.downloadUrl ?? result.url ?? "")) bytes = await downloadPdf((result.downloadUrl ?? result.url)!, signal, result.slow);
           else throw new Error("fetch_document did not return filePath or data");
           if (!docId) {
             const title = result.title || (result.url ? result.url.split("/").pop() : undefined);
