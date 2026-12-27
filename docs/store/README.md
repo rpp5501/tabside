@@ -34,7 +34,9 @@ For each later version, raise `version` in `extension/manifest.json`, and publis
 
 **Description:**
 
-> Tabside puts Claude, ChatGPT and Gemini in Chrome's side panel, next to what you're reading. Ask about the page, a PDF or several tabs at once, and check the answer against its source.
+> Use the $20 subscription you already own, and supercharge your productivity. Tabside works with Claude Pro, ChatGPT Plus and Google AI Pro, or with an API key.
+>
+> It puts Claude, ChatGPT and Gemini in Chrome's side panel, next to what you're reading. Ask about the page, a PDF or several tabs at once, and check the answer against its source.
 >
 > What you can do
 > • Ask about a web page, a PDF, selected text, an image or your shared screen
@@ -55,7 +57,7 @@ For each later version, raise `version` in `extension/manifest.json`, and publis
 > • For ChatGPT: a ChatGPT account or an API key
 > • For Gemini: Google's Antigravity ACP program, with a Google account or an API key
 >
-> The AI companies set their own limits and prices.
+> The AI companies set their own terms, limits and prices. $20 a month is the US price of Claude Pro and ChatGPT Plus; Google AI Pro is $19.99.
 >
 > Your data
 > Your questions and the pages you ask about go to the AI you pick. The developer receives nothing. Chats and keys stay on your computer.
@@ -122,6 +124,7 @@ Create a low-limit API key for the review, paste it into the reviewer notes only
 ## Open points
 
 - Anthropic's [terms for building on Claude Code](https://code.claude.com/docs/en/legal-and-compliance) allow a product that runs the unmodified program and lets each person sign in with their own plan or key. Another paragraph tells developers to use API keys. Ask Anthropic before relying on plan sign-ins.
+- The $20 message needs its prices checked before each release: [Claude](https://claude.com/pricing), [ChatGPT](https://learn.chatgpt.com/docs/pricing), [Google](https://antigravity.google/pricing). Last checked December 27, 2026. If Anthropic says no to plans, take Claude Pro out of it.
 - OpenAI allows Codex sign-in in local or open-source apps, and [not in commercial or hosted ones](https://developers.openai.com/codex/app-server). Charging for Tabside would change this.
 - The name was searched in the store only. Trademarks were not checked.
 - The setup file is not signed, so Windows may warn about it.

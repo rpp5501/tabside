@@ -21,7 +21,7 @@ const png = async (page: import("@playwright/test").Page, width: number, height:
 };
 const base64 = (path: string) => readFileSync(join(STORE, path)).toString("base64");
 const BASE = `<style>@font-face{font-family:B;src:url(data:font/woff2;base64,${base64("fonts/bricolage-grotesque-latin-wght-normal.woff2")});font-weight:200 800}
-*{box-sizing:border-box;margin:0}body{overflow:hidden;background:#3b5bdb;color:#fff;font-family:B}h1{font-weight:700;letter-spacing:-.02em;line-height:1.05}img{display:block}</style>`;
+*{box-sizing:border-box;margin:0}body{overflow:hidden;background:#0d1333;color:#fff;font-family:B}h1{font-weight:700;letter-spacing:-.02em;line-height:1.05}img{display:block}</style>`;
 
 async function draw(ext: Ext, name: string, width: number, height: number, html: string) {
   const page = await ext.context.newPage();
@@ -44,7 +44,7 @@ async function picture(ext: Ext, name: string, title: string, url: string, page:
   await panelAt(panel);
   const side = await png(panel.page, PANEL_W, Math.ceil(H / ZOOM), 2);
   await draw(ext, name, 1280, 800, `<style>h1{font-size:58px;padding:${note ? 30 : 44}px 40px 0}p{font-size:20px;font-weight:500;padding:10px 42px 0}
-.w{position:absolute;left:40px;top:150px;width:1200px;height:660px;border-radius:14px 14px 0 0;overflow:hidden;background:#fff;box-shadow:0 18px 60px #14235c80}
+.w{position:absolute;left:40px;top:150px;width:1200px;height:660px;border-radius:14px 14px 0 0;overflow:hidden;background:#fff;box-shadow:0 18px 60px #00000080}
 .bar{height:50px;background:#e6eaf4;display:flex;align-items:center;padding:0 18px;gap:9px}.bar i{width:12px;height:12px;border-radius:50%;background:#a9b4d0}.bar b{margin-left:16px;flex:1;height:30px;border-radius:15px;background:#fff;color:#3c465e;font:15px/30px Carlito,Arial,sans-serif;padding:0 16px}
 .v{display:flex}.v img:first-child{width:${PAGE_W}px;height:610px}.v img:last-child{width:${Math.round(PANEL_W * ZOOM)}px;border-left:1px solid #cfd6e6}</style>
 <h1>${title}</h1>${note && `<p>${note}</p>`}<div class="w"><div class="bar"><i></i><i></i><i></i><b>${url}</b></div><div class="v"><img src="${page}"><img src="${side}"></div></div>`);
@@ -58,7 +58,7 @@ async function site(ext: Ext, host: string, file: string) {
 async function settingsPicture(ext: Ext, name: string, title: string, note: string, options: import("@playwright/test").Page, inside: string) {
   await options.setViewportSize({ width: 800, height: 700 });
   await options.locator(inside).evaluate(e => { const card = e.closest<HTMLElement>("section.card") ?? e.closest("section")!; document.body.replaceChildren(card); document.body.style.cssText = "display:block;padding:0;margin:0"; card.style.cssText = "margin:0;border:0;box-shadow:none;border-radius:0;max-width:none"; scrollTo(0, 0); });
-  await draw(ext, name, 1280, 800, `<style>h1{font-size:58px;padding:30px 40px 0}p{font-size:20px;font-weight:500;padding:10px 42px 0}img{position:absolute;left:40px;top:150px;width:1200px;border-radius:14px 14px 0 0;box-shadow:0 18px 60px #14235c80}</style>
+  await draw(ext, name, 1280, 800, `<style>h1{font-size:58px;padding:30px 40px 0}p{font-size:20px;font-weight:500;padding:10px 42px 0}img{position:absolute;left:40px;top:150px;width:1200px;border-radius:14px 14px 0 0;box-shadow:0 18px 60px #00000080}</style>
 <h1>${title}</h1><p>${note}</p><img src="${await png(options, 800, 700, 3)}">`);
 }
 /** The refs the panel gave the page's fields and buttons, by name. */
@@ -163,7 +163,7 @@ test("7 form", async ({ ext }) => {
   const side = await png(panel.page, PANEL_W, 650, 2);
   const list = ["Name", "Telephone", "Email", "Delivery time", "Medium size", "Bacon", "Mushroom", "Delivery note", "Place the order"];
   await draw(ext, "7-fill-in-a-form", 1280, 800, `<style>h1{font-size:58px;padding:36px 40px 0}ol{position:absolute;left:40px;top:150px;width:280px;list-style:none;padding:0;font-size:27px;font-weight:600}li{height:62px;display:flex;align-items:center;gap:14px;border-top:1px solid #ffffff55}li b{font-weight:500;width:26px;opacity:.8}
-.w{position:absolute;left:346px;top:150px;width:894px;height:700px;border-radius:14px 14px 0 0;overflow:hidden;background:#fff;box-shadow:0 18px 60px #14235c80}.v{display:flex}.v img:first-child{width:494px;height:650px}.v img:last-child{width:400px;border-left:1px solid #cfd6e6}
+.w{position:absolute;left:346px;top:150px;width:894px;height:700px;border-radius:14px 14px 0 0;overflow:hidden;background:#fff;box-shadow:0 18px 60px #00000080}.v{display:flex}.v img:first-child{width:494px;height:650px}.v img:last-child{width:400px;border-left:1px solid #cfd6e6}
 p{position:absolute;left:40px;top:724px;width:290px;font-size:15px;line-height:1.3;font-weight:500}</style>
 <h1>Nine steps in a form, done in seconds</h1><ol>${list.map((t, i) => `<li><b>${i + 1}</b>${t}</li>`).join("")}</ol><p>A form like this took ${MEASURED}</p>
 <div class="w"><div class="v"><img src="${await shot(page, 600, 789)}"><img src="${side}"></div></div>`);
@@ -183,7 +183,7 @@ test("9 ten tasks, and the speed charts for the test report", async ({ ext }) =>
   const runs = readFileSync(join(ROOT, "bench/results/official-2026-12-24.jsonl"), "utf8").trim().split("\n").map(l => JSON.parse(l));
   const names: Record<string, string> = { "long-page": "Find a rule in a very long standard", "two-tabs": "Compare documents in two tabs", "pdf-table": "Compare two scores in a PDF table", "book-cover": "Read an author off a book cover", "find-release": "Find a software release and its date",
     cheapest: "Find a shop's cheapest travel book", "filter-pages": "Filter books across pages and add up", "endless-scroll": "Count 100 quotes on an endless page", "fill-form": "Fill in and send an order form", "fill-cart": "Put two products in a cart" };
-  const CARD = `.c{position:absolute;left:40px;right:40px;top:150px;bottom:0;border-radius:14px 14px 0 0;background:#fff;color:#1b2440;box-shadow:0 18px 60px #14235c80;padding:16px 36px}.r{display:grid;align-items:center;height:54px;font-size:24px;font-weight:500}p{font-size:17px;line-height:1.35;font-weight:500;color:#4a5470;margin-top:10px}`;
+  const CARD = `.c{position:absolute;left:40px;right:40px;top:150px;bottom:0;border-radius:14px 14px 0 0;background:#fff;color:#1b2440;box-shadow:0 18px 60px #00000080;padding:16px 36px}.r{display:grid;align-items:center;height:54px;font-size:24px;font-weight:500}p{font-size:17px;line-height:1.35;font-weight:500;color:#4a5470;margin-top:10px}`;
   const ais = ["claude", "chatgpt", "gemini"];
   for (const ai of ais) for (const task in names) expect(runs.findLast(r => r.product === "ai-side-panel" && r.ai === ai && r.task === task && !r.note?.startsWith("before")).pass).toBe(true);
   await draw(ext, "9-ten-tasks", 1280, 800, `<style>h1{font-size:58px;padding:44px 40px 0}${CARD}.r{height:51px;grid-template-columns:1fr 150px 150px 150px;border-top:1px solid #dfe4f2}.r:first-child{border:0;font-weight:700;font-size:22px}.r span+span{text-align:center}svg{vertical-align:middle}</style><h1>Ten web tasks, all right with each AI</h1>
@@ -218,7 +218,12 @@ test("6 your own account", async ({ ext }) => {
   const options = await ext.context.newPage();
   await options.goto(ext.url("options.html"));
   await expect(options.locator(".provider-status").nth(2)).toHaveText("Ready");
-  await settingsPicture(ext, "6-your-own-account", "Use the AI accounts you already have", "Sign in with Claude Code, ChatGPT or Google, or save an API key. Each company's own terms and limits apply.", options, "#provider-claude");
+  await options.setViewportSize({ width: 800, height: 700 });
+  await options.locator("#provider-claude").evaluate(e => { const card = e.closest<HTMLElement>("section.card") ?? e.closest("section")!; document.body.replaceChildren(card); document.body.style.cssText = "display:block;padding:0;margin:0"; card.style.cssText = "margin:0;border:0;box-shadow:none;border-radius:0;max-width:none"; scrollTo(0, 0); });
+  // US prices by the month, from each company's page: docs/store/README.md says where to check them.
+  const plans = [["Claude Pro", "$20"], ["ChatGPT Plus", "$20"], ["Google AI Pro", "$19.99"]];
+  await draw(ext, "6-your-own-account", 1280, 800, `<style>h1{font-size:58px;padding:34px 40px 0}p{font-size:26px;font-weight:500;padding:12px 42px 0}.g{display:grid;grid-template-columns:repeat(3,1fr);gap:20px;margin:28px 40px 0}.g div{background:#fff;color:#0d1333;border-radius:14px;padding:20px 26px;font-size:27px;font-weight:600}.g b{display:block;font-size:52px;line-height:1.1;letter-spacing:-.02em}.g span{font-size:22px;font-weight:500;letter-spacing:0}small{display:block;font-size:18px;font-weight:500;padding:14px 42px 0}.i{position:absolute;left:40px;top:366px;width:1200px;height:450px;border-radius:14px 14px 0 0;overflow:hidden;background:#fff}</style>
+<h1>Use the $20 subscription you already own</h1><p>Supercharge your productivity. No new AI plan to buy.</p><div class="g">${plans.map(([n, c]) => `<div>${n}<b>${c}<span> a month</span></b></div>`).join("")}</div><small>Or use an API key. US prices, December 2026. Each company's own terms and limits apply.</small><div class="i"><img src="${await png(options, 800, 700, 3)}" style="width:1200px"></div>`);
 });
 
 test("12 schedules", async ({ ext }) => {
@@ -279,13 +284,13 @@ test("5 features and the promo images", async ({ ext }) => {
   await panel.answer();
   await panelAt(panel, 560);
   const side = await png(panel.page, PANEL_W, 560, 2);
-  const features = ["Ask about pages, PDFs and tabs", "Use your own sign-in or an API key", "Switch AI in the middle of a chat", "See the source behind an answer", "Approve each click before it happens", "Use other tabs while it works", "Run saved prompts on a schedule"];
+  const features = ["Ask about pages, PDFs and tabs", "Use the $20 plan you already own", "Switch AI in the middle of a chat", "See the source behind an answer", "Approve each click before it happens", "Use other tabs while it works", "Run saved prompts on a schedule"];
   await draw(ext, "5-one-panel-your-ai", 1280, 800, `<style>h1{font-size:62px}.l{position:absolute;left:56px;top:74px;width:600px}ul{list-style:none;padding:0;margin-top:36px;font-size:28px;font-weight:500;line-height:1.2}li{padding:13px 0;border-top:1px solid #ffffff55}
-.p{position:absolute;left:706px;top:74px;width:520px;height:728px;border-radius:16px 16px 0 0;box-shadow:0 18px 60px #14235c80;background:#fff}</style>
+.p{position:absolute;left:706px;top:74px;width:520px;height:728px;border-radius:16px 16px 0 0;box-shadow:0 18px 60px #00000080;background:#fff}</style>
 <div class="l"><h1>Claude, ChatGPT and Gemini in one panel</h1><ul>${features.map(f => `<li>${f}</li>`).join("")}</ul></div><img class="p" src="${side}">`);
 
   // Promo images: the mark alone, since the store shows the name beside them.
   const mark = (x: number, y: number, size: number) => `<svg style="position:absolute;left:${x}px;top:${y}px;width:${size}px;height:${size}px;overflow:visible" viewBox="0 0 96 96">${/<svg[^>]*>([\s\S]*)<\/svg>/.exec(readFileSync(join(STORE, "icon.svg"), "utf8"))![1]}</svg>`;
-  await draw(ext, "promo-small", 440, 280, `<style>body{background:#3b5bdb}</style>${mark(100, 20, 240)}`);
-  await draw(ext, "promo-marquee", 1400, 560, `<img src="${side}" style="position:absolute;left:800px;top:56px;width:520px;border-radius:16px 16px 0 0;box-shadow:0 18px 60px #14235c80"><h1 style="position:absolute;left:96px;top:310px;font-size:68px;width:640px">Your AI,<br>beside the page</h1>${mark(74, 74, 210)}`);
+  await draw(ext, "promo-small", 440, 280, `${mark(100, 20, 240)}`);
+  await draw(ext, "promo-marquee", 1400, 560, `<img src="${side}" style="position:absolute;left:800px;top:56px;width:520px;border-radius:16px 16px 0 0;box-shadow:0 18px 60px #00000080"><h1 style="position:absolute;left:96px;top:310px;font-size:68px;width:640px">Your AI,<br>beside the page</h1>${mark(74, 74, 210)}`);
 });

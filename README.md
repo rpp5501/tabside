@@ -1,15 +1,17 @@
-<img src="extension/icons/128.png" width="72" alt="Tabside logo: a speech bubble beside a page">
+<img src="extension/icons/128.png" width="72" alt="Tabside logo: a browser window with a side panel, and a star at its open corner">
 
 # Tabside
 
-**Your AI, beside the page.** Ask Claude, ChatGPT or Gemini about the page, PDF or tabs you have open, in Chrome's side panel, using your own sign-in or an API key.
+**Your AI, beside the page.** Ask Claude, ChatGPT or Gemini about the page, PDF or tabs you have open, in Chrome's side panel.
+
+**Use the $20 subscription you already own, and supercharge your productivity.** Tabside works with Claude Pro, ChatGPT Plus and Google AI Pro, or with an API key.
 
 ![Claude, ChatGPT and Gemini in one panel, with a list of what it does](store/images/5-one-panel-your-ai.png)
 
 ## Why use it
 
 - **One panel for three AIs.** Switch in the middle of a chat, and the next AI carries on from there.
-- **The accounts you already have.** It uses your Claude Code, ChatGPT or Google sign-in, or an API key. Each company's own terms and limits apply.
+- **No new AI subscription.** Tabside is free and signs in with the Claude, ChatGPT or Google plan you have. Claude Pro and ChatGPT Plus cost $20 a month and Google AI Pro $19.99 (US prices, December 2026). Each company's own terms and limits apply.
 - **Answers you can check.** A page number in an answer opens the PDF there, and a comparison table names the source of each cell.
 - **You approve each action.** Clicking and typing are off at first. When you turn them on, each action waits for your Allow.
 - **Your chats stay on your computer.** There is no Tabside server. Your questions and the pages you share go to the AI you pick.
@@ -23,7 +25,7 @@
 | ![Three campsites compared in a table](store/images/3-compare-tabs.png) | ![The Allow card before a booking is confirmed](store/images/4-you-approve-actions.png) |
 | ![A nine-step order form filled in](store/images/7-fill-in-a-form.png) | ![Books collected across pages and added up](store/images/8-work-across-pages.png) |
 | ![A selected line explained with formulas](store/images/11-explain-selected-text.png) | ![Watching a grades page for a change](store/images/10-watch-a-page.png) |
-| ![Signing in with the accounts you have](store/images/6-your-own-account.png) | ![Prompts that run on a schedule](store/images/12-scheduled-prompts.png) |
+| ![Signing in with the $20 subscription you already own](store/images/6-your-own-account.png) | ![Prompts that run on a schedule](store/images/12-scheduled-prompts.png) |
 
 The sites and answers in these pictures are made up. The panel is real.
 
