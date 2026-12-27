@@ -2354,6 +2354,7 @@ export async function getPageHtml(args = {}) {
  * take them out of what the tool returns. With `open`, the answer to one request, only from Chrome's own store: nothing is sent.
  */
 async function pageInsidesInContent(open) {
+  if (window !== top && (innerWidth < 80 || innerHeight < 25)) return null; // a frame that nobody sees
   const all = performance.getEntriesByType("resource"), data = (e) => /xmlhttprequest|fetch|beacon/.test(e.initiatorType);
   const secrets = [...document.querySelectorAll("input")].filter((i) => i.type === "password" || (i.type === "hidden" && /^(?=.*\d)\S{16,}$/.test(i.value)) || (getComputedStyle(i).webkitTextSecurity || "none") !== "none" ||
     /passw|pwd|cvv|cvc|csc|otp|ssn|one-time-code|cc-|card.?num|security.?code/i.test(`${i.autocomplete} ${i.name} ${i.id}`)).map((i) => i.value).filter((v) => v.length > 3);
@@ -2372,7 +2373,7 @@ async function pageInsidesInContent(open) {
   }
   const code = [...document.scripts].filter((s) => !s.type || /javascript|module/.test(s.type));
   return {
-    secrets, listed: all.length,
+    secrets, listed: all.length, url: location.href,
     // What the user sees on the elements that scripts know by id
     labels: Object.fromEntries([...document.querySelectorAll("[id]")].slice(0, 3000).filter((e) => /^(BUTTON|A|INPUT|SELECT|TEXTAREA|FORM)$/.test(e.nodeName)).map((e) =>
       [e.id, `${{ A: "link", INPUT: "field", TEXTAREA: "field", SELECT: "menu" }[e.nodeName] ?? e.nodeName.toLowerCase()}${((t) => t ? ` "${t}"` : "")((e.labels?.[0]?.textContent || e.getAttribute("aria-label") || (/^(BUTTON|A)$/.test(e.nodeName) ? e.textContent : e.placeholder) || "").replace(/\s+/g, " ").trim().slice(0, 60))}`])),
@@ -2464,7 +2465,9 @@ export function buttonsInPage(words) {
     return vue;
   };
   const handlers = (el) => {
-    const out = [], told = new Set();
+    const out = [], told = new Set(), drawnBy = [], given = [];
+    // Functions that the components around the button hand down: where its handler calls onSave(…), this is what onSave does.
+    const pass = (p) => { if (p && typeof p === "object" && !Array.isArray(p) && !(p instanceof Node)) for (const k of Object.keys(p).slice(0, 60)) { const v = Object.getOwnPropertyDescriptor(p, k)?.value; if (typeof v === "function" && /^(on|handle|set|toggle|open|close)[A-Z]/.test(k) && given.length < 24 && !given.some((g) => g.name === k)) { const src = source(v); if (src.length > 8 && src.length < 20_000 && !/\[native code\]/.test(src)) given.push({ name: k, src }); } } };
     const add = (f, type) => { if (typeof f !== "function" || out.length > 11) return; const src = source(f); if (src.length > 8 && !/\[native code\]|\{\s*\}$|_sentryCaptured|__ngNextListenerFn__/.test(src) && !told.has(src)) { told.add(src); out.push({ type, src }); } };
     const dig = (v, type, left = 3) => {
       if (typeof v === "function") return left && Array.isArray(v.value) ? dig(v.value, type, left - 1) : add(v, type);
@@ -2478,8 +2481,14 @@ export function buttonsInPage(words) {
         const name = String(key.description ?? key), v = e[key];
         if (!v) continue;
         if (/^__react(Props|EventHandlers)/.test(name)) props(v);
-        else if (/^__react(Fiber|InternalInstance)/.test(name) && !depth) { // what the components around the button were given
-          for (let f = v.return, n = 0; f && n < 12 && typeof f.type !== "string"; f = f.return, n++) props(f.memoizedProps);
+        else if (/^__react(Fiber|InternalInstance)/.test(name) && !depth) { // what the components around the button were given, and what they are
+          for (let f = v.return, n = 0, own = true; f && n < 40; f = f.return, n++) {
+            if (typeof f.type === "string") { own = false; continue; }
+            if (own && n < 12) props(f.memoizedProps);
+            const draws = own && [f.type, f.type?.render, f.type?.type, f.type?.type?.render].find((x) => typeof x === "function"), src = draws ? source(draws) : "";
+            if (src.length > 40 && src.length < 60_000 && drawnBy.length < 8 && !drawnBy.includes(src)) drawnBy.push(src);
+            pass(f.memoizedProps); pass(f.memoizedProps?.value); // a context's value
+          }
         }
         else if (name === "__vue__") { for (let c = v, n = 0; c && n < 4 && c.$el === e; c = c.$parent, n++) for (const k in c.$listeners) if (EVENT.test(k)) dig(c.$listeners[k], k); }
         else if (/^jQuery\d+/.test(name) && v.events) { for (const t in v.events) if (EVENT.test(t)) for (const h of v.events[t]) if (h.selector ? el.closest(h.selector) : !depth || t === "submit") add(h.handler, t); }
@@ -2488,10 +2497,10 @@ export function buttonsInPage(words) {
       }
       for (const t of ["click", "submit", "change", "input", "mousedown"]) if ((!depth || t === "submit") && typeof e[`on${t}`] === "function") add(e[`on${t}`], t);
     }
-    for (const p of parts().get(el) ?? []) props(p);
+    for (const p of parts().get(el) ?? []) { props(p); pass(p); }
     const page = window.jQuery?._data?.(document, "events") ?? {}; // jQuery handlers kept on the document for buttons added later
     for (const t of ["click", "change", "submit"]) for (const h of page[t] ?? []) if (h.selector) try { if (el.closest(h.selector)) add(h.handler, t); } catch {}
-    return out.sort((a, b) => /^key/.test(a.type) - /^key/.test(b.type));
+    return { list: out.sort((a, b) => /^key/.test(a.type) - /^key/.test(b.type)), parts: drawnBy, given };
   };
 
   const buttons = [], told = new Set();
@@ -2521,33 +2530,45 @@ export function buttonsInPage(words) {
     for (let e = el; e && path.length < 10; e = e.parentElement ?? e.getRootNode().host) path.push({ tag: e.localName, id: e.id, classes: [...e.classList], attributes: Object.fromEntries([...e.attributes].slice(0, 30).map((a) => [a.name, a.value.slice(0, 80)])) });
 
     // What the HTML alone makes it do
-    const own = attributes.filter(({ name, value }) => value && (/^(on|hx-|x-|@|:|v-|wire:|ng-|data-(bind$|bs-|toggle|target|confirm|method|remote|turbo|dismiss)|popovertarget|command|formaction|required|pattern|min|max|step|maxlength|accept|download)/.test(name))).map(({ name, value }) => `${name}="${value.slice(0, 160)}"`);
+    const own = attributes.filter(({ name, value }) => value && (/^(on|hx-|x-|@|:|v-|wire:|ng-|data-(bind$|bs-|toggle|target|confirm|method|remote|turbo|dismiss|clipboard)|popovertarget|command|formaction|required|pattern|min|max|step|maxlength|accept|download)/.test(name))).map(({ name, value }) => `${name}="${value.slice(0, 160)}"`);
     const html = [el.disabled && "greyed out now", el.required && "must be filled in", ...own.slice(0, 8)].filter(Boolean);
     if (el.nodeName === "A" && el.getAttribute("href") && !/^(#|javascript:)/.test(el.getAttribute("href"))) html.push(`opens ${el.href.slice(0, 200)}`);
+    else if (el.nodeName === "A" && el.hash.length > 1) { const to = document.getElementById(decodeURIComponent(el.hash.slice(1))); if (to) html.push(`jumps to the part of this page with the id "${to.id}"${/^H\d$/.test(to.nodeName) ? ` (${label(to).slice(0, 60)})` : ""}`); }
+    // Pop-ups say so themselves, whatever they are made with
+    const pops = { true: "menu", menu: "menu", listbox: "list", dialog: "dialog", tree: "tree", grid: "grid" }[el.getAttribute("aria-haspopup")], open = el.getAttribute("aria-expanded"), part = el.getRootNode().getElementById?.(el.getAttribute("aria-controls") ?? "");
+    if (pops || open) html.push(`opens or closes ${pops ? `a ${pops}` : part?.getAttribute("aria-label") ? `"${part.getAttribute("aria-label").slice(0, 60)}"` : "a part of the page"}${open ? ` (now ${open === "true" ? "open" : "closed"})` : ""}`);
+    // Gradio keeps on the page which Python function each part runs, and with what
+    const gradio = window.gradio_config;
+    if (gradio?.dependencies) {
+      const all = gradio.components ?? [], mark = +/^component-(\d+)$/.exec(el.closest("[id^=component-]")?.id)?.[1], same = all.filter((c) => c.type === "button" && c.props?.value === label(el)), component = mark || (same.length === 1 ? same[0].id : -1);
+      const named = (ids) => ids.map((id) => { const c = all.find((c) => c.id === id); return c?.props?.label ? `"${c.props.label}"` : c?.type; }).filter(Boolean).slice(0, 8).join(", ") || "nothing";
+      for (const d of gradio.dependencies.filter((d) => d.targets?.some(([id]) => id === component)).slice(0, 4)) html.push(`on ${d.targets.find(([id]) => id === component)[1]} ${d.backend_fn === false || d.js ? `runs a script on the page${d.js?.length < 100 ? ` (${d.js.replace(/\s+/g, " ").trim()})` : ""}` : `runs the server's function "${d.api_name || "unnamed"}"`} with ${named(d.inputs ?? [])} and puts the answer in ${named(d.outputs ?? [])}`);
+    }
     if (el.form && /^(submit|image)$/.test(el.type)) {
       const must = [...el.form.elements].filter((f) => f.willValidate && (f.required || f.pattern || f.min || f.max || f.minLength > 0)).slice(0, 12).map((f) => `${label(f).slice(0, 40) || f.name}${[f.required && " must be filled in", f.pattern && ` must match ${f.pattern}`, f.min && ` at least ${f.min}`, f.max && ` at most ${f.max}`, f.minLength > 0 && ` at least ${f.minLength} characters`].filter(Boolean).join(",")}`);
       html.push(`sends its form by ${el.form.method.toUpperCase()} to ${(el.form.getAttribute("action") || "this address").slice(0, 200)}${must.length && !el.form.noValidate ? ` (checked first: ${must.join("; ")})` : ""}`);
     }
-    const list = handlers(el), name = `${kind} "${label(el).slice(0, 60)}"`, sign = JSON.stringify([name, list, html]);
+    const { list, parts, given } = handlers(el), name = `${kind} "${label(el).slice(0, 60)}"`, sign = JSON.stringify([name, list, html]);
     if (told.has(sign)) continue;
     told.add(sign);
-    buttons.push({ name, handlers: list, keys: keys.slice(0, 14), actions, html, path });
+    buttons.push({ name, handlers: list, parts, given, keys: keys.slice(0, 14), actions, html, path });
     if (buttons.length > 5) break;
   }
   return buttons;
 }
 
 /**
- * Tool: inspect_page { tabId?, find?, open? }: what Chrome's Inspect shows behind the main page.
+ * Tool: inspect_page { tabId?, find?, open? }: what Chrome's Inspect shows behind the page and the pages embedded in it.
  * Returns: text, facts instead of code (script-facts.js). Cookies and stored site data are never read; console messages can't be, once the page has loaded.
  */
 export async function inspectPage(args = {}) {
   const words = String(args?.find ?? "").toLowerCase().split("|").map((w) => w.trim()).filter(Boolean);
   const tab = await resolveTargetTab(args?.tabId);
   if (await isPdfTab(tab)) throw pdfTabError(tab);
-  const page = await executeScriptOnTab(tab, pageInsidesInContent, [args?.open || ""]);
+  const parts = (await executeScriptOnTab(tab, pageInsidesInContent, [args?.open || ""], { allFrames: true })).filter((f) => f.result).sort((a, b) => a.frameId - b.frameId);
+  const [main, ...frames] = parts.map((f) => f.result), page = (main.error && frames.find((f) => f.answer !== undefined)) || main; // the page itself, then what is embedded in it
   if (page.error) throw new Error(`Invalid argument: open: ${page.error}.`);
-  const clean = (text) => hideSecrets(text, page.secrets);
+  const clean = (text) => hideSecrets(text, parts.flatMap((f) => f.result.secrets ?? []));
   if (page.answer !== undefined) {
     let text = page.answer;
     try { text = tableText(JSON.parse(text), "", 1000); } catch {}
@@ -2556,8 +2577,8 @@ export async function inspectPage(args = {}) {
     return clean(text.slice(0, 20_000)) + (text.length > 20_000 ? `\n[cut at 20,000 of ${text.length} characters; pass find to get only the rows with those words]` : "");
   }
 
-  const scripts = page.inline.map((text) => ({ src: "", text }));
-  await Promise.all(page.files.slice(0, 200).map(async (src) => {
+  const all = (what) => [main, ...frames].flatMap((f) => f[what]), scripts = all("inline").map((text) => ({ src: "", text }));
+  await Promise.all([...new Set(all("files"))].slice(0, 200).map(async (src) => {
     let text = "";
     try {
       // As for pictures: cookies only to the page's own site, and never a local address of another one.
@@ -2569,8 +2590,8 @@ export async function inspectPage(args = {}) {
     } catch {}
     scripts.push({ src, text });
   }));
-  const out = [`Behind the page ${tab.url || ""}`], site = new URL(tab.url).origin;
-  const failed = page.requests.filter((r) => r.status >= 400), others = page.requests.filter((r) => !(r.status >= 400));
+  const out = [`Behind the page ${tab.url || ""}${frames.length ? `\nand what is embedded in it: ${[...new Set(frames.map((f) => clean(f.url.split("?")[0].slice(0, 120))))].slice(0, 8).join(", ")}` : ""}`], site = new URL(tab.url).origin;
+  const requests = all("requests"), failed = requests.filter((r) => r.status >= 400), others = requests.filter((r) => !(r.status >= 400));
   const lines = (list) => [...new Set(list)].slice(0, 25).join("\n");
   if (!page.listed) out.push("This site cleared Chrome's list of its requests, so it isn't known whether any failed.");
   else out.push(failed.length ? `Requests that failed:\n${lines(failed.map((r) => `${r.status} ${clean(r.url.slice(0, 220))}`))}` : "No listed request failed.");
@@ -2585,22 +2606,34 @@ export async function inspectPage(args = {}) {
 
   // The page's own code is usually in the small files, libraries in the large ones. A large file is read only when it has one of the words,
   // or leads to a button asked about: first the files with a function that the page keeps on it, then those with a name the button has.
-  const buttons = words.length ? await executeScriptOnTab(tab, buttonsInPage, [words], { world: "MAIN" }).catch(() => []) ?? [] : [];
+  const seen = new Map(parts.map((f) => [f.frameId, f.result.url])), inFrames = async (func, given) => (await executeScriptOnTab(tab, func, given, { allFrames: true, world: "MAIN" }).catch(() => [])).filter((f) => seen.has(f.frameId)).flatMap((f) => (f.result ?? []).map((x) => ({ ...x, frame: f.frameId ? new URL(seen.get(f.frameId)).host || "this site" : "" })));
+  const buttons = words.length ? (await inFrames(buttonsInPage, [words])).slice(0, 8).map((b) => b.frame ? { ...b, name: `${b.name} (embedded, ${b.frame})` } : b) : [];
   const sources = buttons.flatMap((b) => b.handlers.map((h) => h.src)), keys = [...new Set(buttons.flatMap((b) => [...b.keys, ...b.actions.map((a) => a.method), ...b.path.slice(0, 4).flatMap((e) => [e.id, ...e.classes.filter((c) => /^[\w-]{6,}$/.test(c))]).filter(Boolean)]))];
   const rank = (text) => sources.some((src) => text.includes(src)) ? 0 : keys.some((k) => text.includes(k)) ? 1 : 2;
-  const facts = [], stop = Date.now() + 2000;
+  const facts = [], stop = Date.now() + 3000;
+  const read = (text, options) => { try { return scriptFacts(text, options); } catch { return null; } }; // a file that trips it up must not cost the others
   let unread = 0, big = 0, lost = 0, dropped = 0;
   for (const { text, src, order } of scripts.map((s) => ({ ...s, order: rank(s.text) })).sort((a, b) => a.order - b.order || a.text.length - b.text.length)) {
     if (!text) { lost++; continue; }
     const low = text.toLowerCase();
     if (text.length >= 40_000 && order === 2 && !words.some((w) => low.includes(w))) { big++; continue; }
-    const found = Date.now() < stop && text.length < 5_000_000 ? scriptFacts(text, { words, labels: page.labels, buttons, src, stop }) : null;
+    const found = Date.now() < stop && text.length < 5_000_000 ? read(text, { words, labels: page.labels, buttons, src, stop }) : null;
     if (found) facts.push(...found); else unread++;
+    await new Promise((resolve) => setTimeout(resolve)); // the panel's other work goes on between files
   }
   // A handler written in the HTML, or made while the page runs, is in no file: the page's own copy is read.
-  buttons.forEach((b, i) => { if (!facts.some((f) => f.button === i)) for (const h of b.handlers.slice(0, 3)) facts.push(...(scriptFacts(`(${h.src})`, { buttons: [{ ...b, handlers: [h], keys: [], actions: [] }] }) ?? scriptFacts(`({${h.src}})`, { buttons: [{ ...b, handlers: [h], keys: [], actions: [] }] }) ?? []).filter((f) => f.button === 0).map((f) => ({ ...f, button: i }))); });
+  buttons.forEach((b, i) => { if (!facts.some((f) => f.button === i)) for (const h of b.handlers.slice(0, 3)) facts.push(...(read(`(${h.src})`, { buttons: [{ ...b, handlers: [h], keys: [], actions: [] }] }) ?? read(`({${h.src}})`, { buttons: [{ ...b, handlers: [h], keys: [], actions: [] }] }) ?? []).filter((f) => f.button === 0).map((f) => ({ ...f, button: i }))); });
+  // Where a handler calls onSave(…) or tells the parts around it "save", what the part around it does then.
+  const given = new Map(facts.filter((f) => f.kind === "given").map((f) => [`${f.button} ${f.name}`, f.text]));
+  for (let n = facts.length; n--;) if (facts[n].kind === "given") facts.splice(n, 1);
   // Of the handlers found by name, only those with the closest match: the button's own id before a class that many have.
   buttons.forEach((_, i) => { const best = Math.min(...facts.filter((f) => f.button === i).map((f) => f.rank)); for (let n = facts.length; n--;) if (facts[n].button === i && facts[n].rank > best) facts.splice(n, 1); });
+  for (const f of facts) if (f.button !== undefined) for (const [, call, event] of f.text.matchAll(/\b((?:on|handle|set|toggle|open|close)[A-Z]\w*)\(|tells the parts around it "([\w:-]+)"/g)) {
+    const name = call ?? `on${event[0].toUpperCase()}${event.slice(1).replace(/-(\w)/g, (_, c) => c.toUpperCase())}`, key = `${f.button} ${name}`, src = buttons[f.button].given?.find((g) => g.name === name)?.src;
+    if (!src) continue;
+    if (!given.has(key) && Date.now() < stop) for (const { text } of scripts) if (text.includes(src) && text.length < 5_000_000) { given.set(key, (read(text, { buttons: [{ name: "", handlers: [], keys: [], actions: [], given: [{ name, src }] }], stop }) ?? []).find((g) => g.kind === "given")?.text ?? ""); break; }
+    if (given.get(key) && !f.text.includes(`\n${name}, `) && !f.text.includes(given.get(key))) f.text += `\n${name}, in the part of the page around it:\n${given.get(key)}`;
+  }
   const told = buttons.filter((b) => b.html.length);
   if (told.length) out.push(clean(`In the page's HTML:\n${told.map((b) => `- ${b.name}: ${b.html.join(", ")}`).join("\n")}`));
   // Nothing found for a button: the nearest code itself, so that a miss is never silent.
@@ -2625,7 +2658,7 @@ export async function inspectPage(args = {}) {
   if (words.length) {
     // Records from one list become one table.
     const lists = new Map();
-    for (const { path, record } of await executeScriptOnTab(tab, findPageDataInPage, [words, INSPECT_SECRET], { world: "MAIN" })) {
+    for (const { path, record } of await inFrames(findPageDataInPage, [words, INSPECT_SECRET])) {
       const list = Array.isArray(record) ? path : path.replace(/\.\d+$/, "");
       lists.set(list, [...(lists.get(list) ?? []), record]);
     }

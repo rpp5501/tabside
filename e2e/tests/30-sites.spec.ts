@@ -188,6 +188,10 @@ test("inspect_page starts from the button: its own function, its form, or the ne
   for (const f of ['On click of button "Save order"', "SAVE-FACT-93", "sends POST /api/save"]) expect.soft(save, f).toContain(f);
   for (const f of ['button "Join team"', "sends its form by POST to /join", "Team code"]) expect.soft(join, f).toContain(f);
   for (const f of ['What button "Archive order" does couldn\'t be worked out. The nearest code:', "ODD-FACT-94"]) expect.soft(odd, f).toContain(f);
+  const remove = await inspect("remove order|order options|read the terms"), pay = await inspect("pay now"); // handed down by the part around it; from the HTML alone; in an embedded page
+  for (const f of ['calls onRemove("r2")', "onRemove, in the part of the page around it:", "GIVEN-FACT-95", "sends DELETE /api/remove", "opens or closes a menu (now closed)", 'jumps to the part of this page with the id "terms" (Terms)']) expect.soft(remove, f).toContain(f);
+  for (const f of [`embedded in it: ${s.b}/buttons-frame.html`, 'On click of button "Pay now" (embedded, 127.0.0.1', "FRAME-FACT-96", 'goes to "/done"', "FRAME-DATA-97"]) expect.soft(pay, f).toContain(f);
+  expect(pay).not.toContain("SECRET-"); expect(pay.match(/On click of button "Pay now"/g)).toHaveLength(1); // the unseen frame is left out
 });
 
 test("content hidden behind tabs and accordions", async ({ ext, s }) => {
