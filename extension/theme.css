@@ -1,0 +1,87 @@
+/* Color themes chosen in Settings. theme.js sets data-theme on <html>; without it each page keeps its own light/dark colors. */
+:root[data-theme="vscode"] { /* VS Code "Dark Modern" */
+  --bg: #1f1f1f;
+  --fg: #cccccc;
+  --muted: #9d9d9d;
+  --surface: #2b2b2b;
+  --border: #3c3c3c;
+  --accent: #0078d4;
+  --accent-fg: #ffffff;
+  --link: #4daafc;
+  --user: #264778;
+  --ok: #89d185;
+  --warn: #cca700;
+  --bad: #f48771;
+  --bad-bg: #3a2322;
+}
+:root[data-theme="neon"] {
+  --bg: #0d0716;
+  --fg: #f3eaff;
+  --muted: #ac9bc9;
+  --surface: #190f29;
+  --border: #46307a;
+  --accent: #ff3dbb;
+  --accent-fg: #1a0014;
+  --link: #2ee6ff;
+  --user: #37175c;
+  --ok: #39ff88;
+  --warn: #ffc94d;
+  --bad: #ff7088;
+  --bad-bg: #3a0f22;
+}
+:root[data-theme="nord"] { /* nordtheme.com; muted and red are lightened to stay readable as text */
+  --bg: #2e3440;
+  --fg: #eceff4;
+  --muted: #b4bdcc;
+  --surface: #3b4252;
+  --border: #56617a;
+  --accent: #88c0d0;
+  --accent-fg: #2e3440;
+  --link: #88c0d0;
+  --user: #434c5e;
+  --ok: #a3be8c;
+  --warn: #ebcb8b;
+  --bad: #eba5ab;
+  --bad-bg: #4a3640;
+}
+:root[data-theme="cyberpunk"] {
+  --bg: #0a0b10;
+  --fg: #e9f6f7;
+  --muted: #8fa6ad;
+  --surface: #14171f;
+  --border: #2f5560;
+  --accent: #fcee0a;
+  --accent-fg: #0a0b10;
+  --link: #02d7f2;
+  --user: #3a1120;
+  --ok: #2de2a0;
+  --warn: #ff9f1c;
+  --bad: #ff6675;
+  --bad-bg: #350d16;
+}
+
+/* The Settings page has its own color names. */
+:root[data-theme] {
+  color-scheme: dark;
+  --bg-color: var(--bg);
+  --card-bg: var(--surface);
+  --text-color: var(--fg);
+  --text-muted: var(--muted);
+  --border-color: var(--border);
+  --section-border: var(--border);
+  --focus-ring: var(--link);
+  --accent-color: var(--accent);
+  --saved-color: var(--ok);
+  --saved-bg: var(--surface);
+  --saved-border: var(--ok);
+  --warn-color: var(--warn);
+  --error-color: var(--bad);
+  --error-bg: var(--bad-bg);
+}
+[data-theme] :is(.md a, .msg.assistant a, .citation.link, #styles li, .msg-read-aloud[aria-pressed="true"]) { color: var(--link); }
+[data-theme] .code-header { background: rgb(255 255 255 / 0.04); }
+[data-theme] :is(.sharing-stop-btn, #stop-btn) { color: var(--bg); }
+[data-theme] .checkbox-input:checked::before { border-color: var(--accent-fg); }
+
+[data-theme="neon"] :is(#send:not(:disabled), #providers button[aria-pressed="true"], #composer:has(#input:focus), button.primary) { box-shadow: 0 0 12px rgb(255 61 187 / 0.45); }
+[data-theme="cyberpunk"] :is(button, .msg.user, #composer, .perm, .settings-section, .select-input) { border-radius: 2px; }

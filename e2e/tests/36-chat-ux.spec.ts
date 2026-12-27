@@ -359,10 +359,14 @@ test("screen-reader names: every button/select/input has an accessible name; liv
   await gap("messages-not-labelled-by-speaker", async () => { expect(tags.msgRoles).toBe(true); });
 });
 
-for (const scheme of ["light", "dark"] as const) {
+for (const scheme of ["light", "dark", "vscode", "neon", "nord", "cyberpunk"]) {
   test(`${scheme} theme: text/control contrast >= 4.5:1 (3:1 for borders of inputs)`, async ({ ext }) => {
     const panel = await ext.openPanel();
-    await panel.page.emulateMedia({ colorScheme: scheme });
+    if (scheme === "light" || scheme === "dark") await panel.page.emulateMedia({ colorScheme: scheme });
+    else {
+      await ext.sw.evaluate((theme) => chrome.storage.sync.set({ theme }), scheme);
+      await expect(panel.page.locator("html")).toHaveAttribute("data-theme", scheme);
+    }
     await panel.ready();
     await panel.askTimed("x #md");
     await panel.page.evaluate(() => { document.getElementById("banner-text")!.textContent = "err"; document.getElementById("banner")!.hidden = false; });
