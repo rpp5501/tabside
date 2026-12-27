@@ -25,4 +25,16 @@ window.Chart = { getChart: (c) => c === traffic && { data: { labels: ["Mon", "Tu
 const rows = Array.from({ length: 50 }, (_, i) => ({ id: i, name: `ROW-FACT-${i}`, total: 1200.5 + i, card: `SECRET-ROW-${i}` }));
 orders.firstChild.innerHTML = rows.slice(0, 3).map((r) => `<p>${r.name} $${r.total.toLocaleString("en-US", { minimumFractionDigits: 2 })}</p>`).join("");
 orders.__reactFiber$test = { memoizedProps: {}, return: { memoizedProps: { itemData: rows } } };
+// Code editors draw a few lines and keep the whole text on their element; one keeps it to itself.
+const code = (name) => Array.from({ length: 40 }, (_, i) => `${name}-FACT-${i}`);
+const editor = (cls, name, line, height) => {
+  const el = document.querySelector("main").appendChild(Object.assign(document.createElement("div"), { className: cls }));
+  el.innerHTML = `<div class="view-lines"${height ? ` style="height:${height}px"` : ""}>${code(name).slice(0, 2).map((l) => `<div class="${line}">${l}</div>`).join("")}</div>`;
+  return el;
+};
+editor("cm-content", "CM6", "cm-line").cmTile = { view: { state: { doc: code("CM6").join("\n") } } };
+editor("ace_editor", "ACE", "ace_line").env = { editor: { getValue: () => code("ACE").join("\n") } };
+editor("monaco-editor", "MONACO", "view-line");
+editor("monaco-editor", "KEPT", "view-line", 900).style.cssText = "height:60px;overflow:hidden";
+window.monaco = { editor: { getModels: () => [{ getValue: () => "SECRET-MODEL" }, { getValue: () => code("MONACO").join("\n") }] } };
 </script>

@@ -855,7 +855,58 @@ function resolvePageTextLimit(maxChars) {
   return Math.min(maxChars, PAGE_TEXT_MAX_CHARS);
 }
 
-/** The numbers behind the page's charts and the rows of its long lists, or "" when there are none or the page can't be read. */
+/** Runs in the page. The whole text of code editors, which draw only the lines on screen. */
+function readEditorsInPage() {
+  const out = [], seen = new Set();
+  let size = 0;
+  const lines = (s) => s.split("\n").length;
+  const flat = (s) => s.replace(/[\s\u200b]+/g, "");
+  // Only an editor that shows some of its text, and not all of it, adds anything to the page's text.
+  const add = (text, drawn) => {
+    if (typeof text !== "string" || size > 400_000 || seen.has(text) || lines(text) <= drawn) return;
+    seen.add(text);
+    const cut = text.slice(0, 300_000);
+    out.push(`[Editor ${out.length + 1}, all ${lines(text)} lines${cut.length < text.length ? `, cut after ${lines(cut)}` : ""}]\n${cut}`);
+    size += cut.length;
+  };
+  const each = (selector, read) => { for (const el of [...document.querySelectorAll(selector)].slice(0, 200)) try { if (el.checkVisibility()) read(el); } catch {} };
+  each(".cm-content", (el) => { // CodeMirror 6
+    const view = el.cmView?.view ?? el.cmView?.rootView?.view ?? el.cmTile?.view ?? el.cmTile?.root?.view;
+    add(view.state.doc.toString(), el.querySelectorAll(".cm-line").length);
+  });
+  each(".CodeMirror", (el) => add(el.CodeMirror.getValue(), el.querySelectorAll(".CodeMirror-line").length));
+  each(".ace_editor", (el) => add(el.env.editor.getValue(), el.querySelectorAll(".ace_line").length));
+  each(".monaco-editor", (el) => {
+    const drawn = [...el.querySelectorAll(".view-line")], shown = drawn.map((l) => flat(l.textContent)).filter((l) => l.length > 3).slice(0, 5);
+    const holds = (s) => typeof s === "string" && shown.length > 0 && shown.every((l) => flat(s).includes(l));
+    const models = globalThis.monaco?.editor?.getModels?.() ?? [];
+    let text = models.map((m) => m.getValue()).find(holds);
+    // A page that keeps Monaco to itself may still hold the text in the React component around the editor.
+    for (let node = el, up = 0; !text && node && up < 6; node = node.parentElement, up++) {
+      const key = Object.keys(node).find((k) => k.startsWith("__reactFiber$"));
+      for (let f = key && node[key], i = 0; f && i < 25 && !text; f = f.return, i++) text = Object.values(f.memoizedProps ?? {}).find(holds);
+      if (key) break;
+    }
+    if (text) add(text, drawn.length);
+    // The element behind the lines is as high as the whole text, plus up to a screenful.
+    else if (shown.length && el.querySelector(".view-lines").offsetHeight > el.clientHeight * 2) out.push(`[Editor ${out.length + 1}: only the ${drawn.length} lines on screen could be read; the rest can be read after scrolling]`);
+  });
+  // GitHub's file page keeps the file in a hidden field for the cursor, or in the data it was built from.
+  const file = document.querySelector("#read-only-cursor-text-area"), rows = document.querySelectorAll(".react-file-line").length;
+  if (file) add(file.value, rows);
+  else each(".react-code-lines", () => {
+    const data = JSON.parse(document.querySelector('script[data-target="react-app.embeddedData"]').text), find = (o, d) => {
+      if (!o || typeof o !== "object" || d > 6) return;
+      if (Array.isArray(o.rawLines)) return o;
+      for (const v of Object.values(o)) { const hit = find(v, d + 1); if (hit) return hit; }
+    };
+    const blob = find(data, 0);
+    if (location.pathname.endsWith(encodeURI(data.payload?.path ?? blob?.path ?? "")) && flat(blob.rawLines.join("")).includes(flat(document.querySelector(".react-file-line").textContent))) add(blob.rawLines.join("\n"), rows);
+  });
+  return out.join("\n");
+}
+
+/** The numbers behind the page's charts, the rows of its long lists and the text of its code editors, or "" when there are none or the page can't be read. */
 async function pageData(tab) {
   const read = async (func) => {
     try {
@@ -865,8 +916,8 @@ async function pageData(tab) {
       return "";
     }
   };
-  const [charts, lists] = await Promise.all([read(readChartsInPage), read(readListsInPage)]);
-  return [charts.slice(0, 50_000), lists.slice(0, 400_000)].filter(Boolean).join("\n");
+  const [charts, lists, editors] = await Promise.all([read(readChartsInPage), read(readListsInPage), read(readEditorsInPage)]);
+  return [charts.slice(0, 50_000), lists.slice(0, 400_000), editors.slice(0, 400_000)].filter(Boolean).join("\n");
 }
 
 /** Joins the page's text (or HTML) with that of its other-site frames, each given as a clipped prefix with its full length, and cuts out one page of it. */
