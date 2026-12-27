@@ -18,7 +18,7 @@ export function isGarbled(text: string): boolean {
     if (w.length >= 3 && w.length <= 20 && VOWEL.test(w)) plausible++;
   }
   if ((letters + (s.match(DIGIT)?.length ?? 0)) / s.length < 0.3) return true; // almost no letters or digits
-  return total >= 8 && plausible / total <= 0.5;
+  return total >= 20 && plausible / total <= 0.5; // fewer words say too little: "H_2O is 10 kg" has none
 }
 
 // Greek, operators, math alphanumerics (Word/PowerPoint "Cambria Math", unicode-math), primes, ±, ×, ÷, ‖.

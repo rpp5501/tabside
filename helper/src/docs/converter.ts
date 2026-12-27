@@ -11,6 +11,7 @@ import type { DocumentMetadata, DocumentOutlineItem } from "./types.js";
 const WORKER_COUNT = Math.min(4, availableParallelism());
 export const SCANNED_PAGE_NOTE = "[Scanned page: image only, no text layer. Its image is attached to the user's message when their question refers to this page and the provider accepts images.]";
 export const GARBLED_PAGE_NOTE = "[Unreadable text layer on this page (garbled fonts or poor embedded OCR); text omitted. Its image is attached to the user's message when their question refers to this page and the provider accepts images.]";
+export const LAYOUT = 2; // raise when the same PDF would give a different text
 export const SCANNED_PAGE_CHARS = 20;
 const PAGE_SEPARATOR = "\n";
 const WORKER_URL = new URL("./extract-worker.js", import.meta.url);
@@ -281,6 +282,7 @@ export function assemblePdfMarkdown(
       pageOffsets,
       ...(imagePages.length ? { scannedPages: imagePages } : {}),
       mathPages, // always present: cache.ts converts entries made before math detection again
+      layout: LAYOUT,
       quality,
       ...(pageLabels ? { pageLabels } : {}),
     },
