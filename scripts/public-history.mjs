@@ -46,7 +46,7 @@ function main(folder, address, words) {
   }
   run(out, "branch", "-M", "main");
   run(out, "add", "-A");
-  run(out, "-c", `user.email=${address}`, "commit", "-m", "Point links at the commits of the public copy");
+  run(out, "-c", `user.name=${address.split("@")[0].split("+").pop()}`, "-c", `user.email=${address}`, "commit", "-m", "Point links at the commits of the public copy");
   console.log(`${out} is ready. Look it over before you push it.`);
 }
 
