@@ -34,9 +34,31 @@ export const TASKS = [
     prompt: "This is a practice shop. Add one Nokia lumia 1520 and one Sony vaio i5 to the cart, then open the cart and tell me the total. Do not place the order.",
     need: [/1[,. ]?610\b/] },
 ];
+// Reading tasks on texts too long to send whole (240,000 to 1,360,000 characters together, except long-summary). Read from the pages on 2026-12-26.
+const GPT3 = "https://arxiv.org/pdf/2005.14165v4", PYTHON = "https://docs.python.org/3/whatsnew/";
+export const LONG_TASKS = [
+  { id: "long-book", kind: "read", urls: ["https://www.gutenberg.org/files/2701/2701-h/2701-h.htm"],
+    prompt: "In this book, what was the lost life-buoy replaced with, whose idea was it, and in which chapter does that happen? Give the chapter number.",
+    need: [/coffin/i, /Queequeg/i, /\b126\b/] },
+  { id: "long-pdf", kind: "read", urls: [GPT3],
+    prompt: "According to the appendix of this paper, how many total flops did training the 175B GPT-3 model take? Give the PDF page number.",
+    need: [/3[.,]14/, /23|²³/, /\b46\b/] },
+  { id: "long-pdfs", kind: "read", urls: [GPT3, "https://arxiv.org/pdf/2307.09288v2"],
+    prompt: "Compare the two papers open in my tabs: for the largest model in each, how many parameters does it have and how many tokens was it trained on?",
+    need: [/175/, /300 ?(billion|B)/i, /\b70/, /\b2(\.0)? ?(trillion|T)/i] },
+  { id: "long-tabs", kind: "read", urls: ["3.11", "3.12", "3.13"].map((v) => `${PYTHON}${v}.html`),
+    prompt: "These three tabs are Python release notes. Which release added tomllib, which added the type statement, and which added the experimental free-threaded mode? Give the PEP number of each and the date each release came out.",
+    need: [/\b680\b/, /\b695\b/, /\b703\b/, /24[^\n]{0,5}2022|2022-10-24/, /Oct\w*\.? 2\b|\b2 Oct|2023-10-02/i, /Oct\w*\.? 7\b|\b7 Oct|2024-10-07/i] },
+  { id: "long-summary", kind: "read", urls: [`${PYTHON}3.13.html`],
+    prompt: "Summarize the most important changes in this release in five short bullets.",
+    need: [/free.?thread|GIL|global interpreter lock/i, /JIT|just.in.time/i, /REPL|interactive (interpreter|shell)/i] },
+  { id: "long-pdf-summary", kind: "read", urls: [GPT3],
+    prompt: "What limitations of GPT-3 does this paper admit? Answer in at most six short bullets.",
+    need: [/repe(at|ti)|coheren|contradict/i, /sample.efficien|pre-?training/i, /bias/i] },
+];
 export const PRODUCTS = ["gemini-in-chrome", "claude-in-chrome", "chatgpt-extension"];
 export function score(id, answer, endUrls) {
-  const t = TASKS.find((x) => x.id === id);
+  const t = [...TASKS, ...LONG_TASKS].find((x) => x.id === id);
   const missing = t.need.filter((r) => !r.test(answer)).map(String), wrong = (t.never ?? []).filter((r) => r.test(answer)).map(String);
   if (t.end && endUrls && !endUrls.some((u) => u.includes(t.end))) missing.push(`finished at ${t.end}`);
   return { pass: !missing.length && !wrong.length, missing, wrong };

@@ -1,6 +1,6 @@
 # Tabside privacy policy
 
-Last changed: December 25, 2026
+Last changed: December 27, 2026
 
 Tabside is a Chrome extension with a helper program on your computer. It answers questions about your pages with the AI you pick. The developer receives none of your data. There is no developer server, account, advertising or tracking.
 
@@ -9,9 +9,13 @@ Tabside is a Chrome extension with a helper program on your computer. It answers
 When you ask a question, the AI company you picked receives:
 
 - your message, earlier messages in that chat, and the files and pictures you attach
-- text, PDFs, selected text and screenshots from the tab you ask about and the tabs you add
+- text, PDFs, pictures, selected text and screenshots from the tab you ask about and the tabs you add
+- the file behind a page that shows a document, such as Google Docs, Google Drive or Office. Tabside downloads it with your own sign-in on that site, as the site's Download button would
+- the page's HTML, and a summary of its scripts and of the requests it made, when the AI needs them to answer. Tabside replaces passwords and values it recognizes as keys or tokens before this is sent
 - titles and addresses from your browser history, only when the AI searches it to find a page you visited
 - your memory notes and site notes, when you use them
+
+The AI can scroll a page to load the rest of a long list or chat before it reads it.
 
 Watching a tab and scheduled prompts send the same kinds of data at the times you set.
 

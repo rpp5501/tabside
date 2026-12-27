@@ -44,9 +44,79 @@ Before [pull request 17](https://github.com/rpp5501/ai-side-panel/pull/17), Gemi
 
 ### Gemini in Chrome, all ten tasks
 
-The person ran all ten tasks in Gemini in Chrome on December 24 and timed them by hand. They later found errors in those times, so the times are left out here and no speed is compared until the tasks are timed again. Its answers: eight right, `book-cover` wrong (it said the page names no author), and `fill-form` empty, so not checked.
+The person ran all ten tasks in Gemini in Chrome on December 24 and timed them by hand. They later found errors in those times, so the times are left out. Four of the tasks were timed again on December 26, below. Its answers: eight right, `book-cover` wrong (it said the page names no author), and `fill-form` empty, so not checked.
 
 On December 25 the panel ran the ten tasks with Gemini Helium on Low, the level the person reports for Chrome. All ten were right, in 357 s: `long-page` 12, `pdf-table` 11, `two-tabs` 16, `book-cover` 7, `filter-pages` 81, `cheapest` 21, `endless-scroll` 73, `find-release` 61, `fill-form` 37, `fill-cart` 38. The runs are in [official-2026-12-25.jsonl](../../bench/results/official-2026-12-25.jsonl).
+
+### Read-only answers with Gemini on Low, 2026-12-26
+
+The four reading tasks with the real helper and the same account, Gemini Helium on Low, timed by [read-only.mjs](../../bench/official/read-only.mjs) on the same PC. Middle of 3 runs before and 5 after, in seconds; every answer was right:
+
+| Task | Before | After | Range after | What changed |
+| --- | --- | --- | --- | --- |
+| `long-page` | 13.4 | 3.7 | 3.1 to 4.7 | The passages the question is about go with the page, so Gemini no longer searches for them |
+| `pdf-table` | 8.4 | 8.0 | 4.4 to 10.1 | Gemini is ready before the question |
+| `two-tabs` | 22.0 | 11.0 | 9.9 to 23.8 | No request for exact quotes in every cell |
+| `book-cover` | 6.1 | 3.8 | 2.9 to 6.0 | Gemini is ready before the question |
+| **Together** | **50.0** | **26.5** | | |
+
+- "After" waits 3 s between opening the chat and asking, as a person who types does; "before" asked at once. Asked at once, the first question still waits about 2.3 s for Gemini, and in one of 8 such runs it waited 15 s. The cause of that one is unknown.
+- What is left is Gemini's own thinking, which varies from run to run.
+- The times leave out the panel's own drawing.
+
+### The same tasks in the real panel, against Gemini in Chrome, 2026-12-26
+
+Seconds, with Gemini Helium on both sides. The panel was on Low, in a separate test browser without a window, asked 3 s after the chat opened. Gemini in Chrome had extended thinking off and was timed from Enter until its stop button went away. Middle of 3 runs each; all 24 answers were right.
+
+| Task | Panel, `21224ce` | Gemini in Chrome |
+| --- | --- | --- |
+| `long-page` | 2.9 | 8.7 |
+| `pdf-table` | 6.8 | 8.9 |
+| `two-tabs` | 6.9 | 7.3 |
+| `book-cover` | 3.8 | 3.1 |
+| **Together** | **20.4** | **28.0** |
+
+That is about 1.37 times as fast together, but not on each task: `two-tabs` is about even and `book-cover` is slower. The panel's times still include about 1 s for encoding a screenshot in a hidden page, which was fixed afterwards. The two products were timed hours apart.
+
+What changed: Gemini gets a note under a question that looks like a lookup ([Documents and context](../wiki/Documents-and-context.md)). Its word list was chosen with these tasks in mind, so other questions may gain less.
+
+### Long texts with Gemini on Low, 2026-12-26
+
+Six more tasks (`LONG_TASKS` in [tasks.mjs](../../bench/official/tasks.mjs)), timed without the panel page by [read-only.mjs](../../bench/official/read-only.mjs). Middle of 2 runs before and 3 after, in seconds; every answer was right:
+
+| Task | Text | Before | After |
+| --- | --- | --- | --- |
+| `long-book` | A whole novel, over a million characters | 36.0 | 4.3 |
+| `long-pdf` | A fact in the appendix of a 75-page paper | 23.7 | 5.8 |
+| `long-pdfs` | Two long papers compared | 8.1 | 8.6 |
+| `long-tabs` | Three release notes compared | 4.3 | 3.7 |
+| `long-summary` | A release summed up | 6.9 | 8.0 |
+| `long-pdf-summary` | A paper's admitted limits | 53.2 | 8.9 |
+
+- The gain is in the three tasks where Gemini had to search for text that was left out. The other three did not change beyond the usual variation.
+- Gemini in Chrome was not timed on these six.
+- Explanation questions about a long page still take 7 to 26 s, because Gemini searches the page several times first. Three wordings telling it that the matching parts were already there did not stop that.
+
+### All ten reading tasks in the real panel, 2026-12-26
+
+A later run on `676fba8`, with Gemini Helium on Low, in a separate test browser without a window, asked 3 s after the chat opened. Three rounds, in seconds from Enter to the finished answer; all 30 answers were right:
+
+| Task | Round 1 | Round 2 | Round 3 | Middle |
+| --- | --- | --- | --- | --- |
+| `long-page` | 3.4 | 3.9 | 4.4 | 3.9 |
+| `pdf-table` | 9.4 | 416.5 | 6.6 | 9.4 |
+| `two-tabs` | 10.2 | 8.3 | 7.4 | 8.3 |
+| `book-cover` | 3.2 | 2.6 | 3.7 | 3.2 |
+| `long-book` | 4.8 | 4.4 | 4.2 | 4.4 |
+| `long-pdf` | 10.3 | 9.6 | 6.5 | 9.6 |
+| `long-pdfs` | 15.9 | 13.2 | 14.2 | 14.2 |
+| `long-tabs` | 6.0 | 5.3 | 5.1 | 5.3 |
+| `long-summary` | 7.9 | 6.9 | 8.6 | 7.9 |
+| `long-pdf-summary` | 13.8 | 10.5 | 11.1 | 11.1 |
+
+- The first four take 24.8 s together here, against 20.4 s in the earlier run. Against Gemini in Chrome's 28.0 s, timed earlier and not repeated, that is about 1.13 times as fast instead of 1.37.
+- The writing rules added in between may cost up to about 1 s. The same code with and without them, in turns, 4 runs each without the panel page: 14.4 s against 13.4 s on average for `long-page`, `two-tabs` and `book-cover` together. All of it is in `two-tabs` (7.9 against 6.7 s), where the two ranges overlap (6.6 to 8.9 and 5.9 to 7.4), so chance is not ruled out. The rest of the difference is Gemini's variation between runs and slow downloads of the paper in `pdf-table`; how much each adds was not measured.
+- The 416.5 s was a slow download. arXiv sent that PDF at a trickle, and the panel had no limit on it. Downloads outside Chrome from the same computer were slow too, so the cause is not in Chrome. The panel now gives up within a minute and says that the website is too slow. The pages and PDFs had been downloaded many times that day, which may be why arXiv slowed down.
 
 ## Every feature, with signed-in accounts
 
@@ -84,7 +154,7 @@ On the code merged as `99afb5b`: 689 unit tests passed, 0 failed, 3 skipped (Win
 ## Not tested
 
 - DeepSeek, because the OpenRouter key had expired.
-- How fast Gemini in Chrome is, until its tasks are timed again.
+- How fast Gemini in Chrome is on the other six tasks.
 - Step 5, because NVIDIA's service did not answer.
 - What the panel shows when ChatGPT reaches its usage limit.
 - The installed panel in the person's own Chrome. The runs used a separate test browser.

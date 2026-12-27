@@ -583,6 +583,17 @@ test("fetch_document flow via fake extension: filePath and base64 variants in Br
   const ready2 = messages.find(m => m.type === "document_ready");
   assert.ok(ready2 && ready2.type === "document_ready");
   assert.equal(ready2.title, "Base64 Book");
+
+  // 3. The site sent it too slowly in the browser, and does so to the helper too: it gives up and says so.
+  messages.length = 0;
+  const late = AbortSignal.timeout.bind(AbortSignal);
+  t.mock.method(AbortSignal, "timeout", () => late(50));
+  t.mock.method(globalThis, "fetch", async (_url: string, { signal }: { signal: AbortSignal }) =>
+    new Response(new ReadableStream({ start(c) { c.enqueue(new Uint8Array(9)); signal.addEventListener("abort", () => c.error(signal.reason)); } })));
+  const slow = (bridge as any).handleDocTool("session-1", "doc_outline", { tabId: 30 });
+  const toolCall3 = messages.find(m => m.type === "tool_call") as any;
+  bridge.result(toolCall3.callId, true, { url: "https://example.com/slow.pdf", tooLarge: true, slow: true });
+  await assert.rejects(slow, /sending this PDF too slowly/);
 });
 
 test("resume_session via session/load ignores replayed history notifications", { timeout: 20_000 }, async (t) => {
@@ -998,6 +1009,45 @@ test("a 300k-char page is sent whole to Claude, question last; Codex cuts it at 
   assert.match(cut[1].text, /\[Included the first 100000 of 300000 characters; get_page_text has the rest\.\]/);
 });
 
+test("a page bigger than the budget goes out as its beginning plus the passages the question is about", { timeout: 30_000 }, async t => {
+  const h = await docHarness(t, "normal", { contextChars: { claude: 20_000 } });
+  const filler = Array.from({ length: 4_000 }, (_, i) => `Line ${i} about messages, fields and servers.`);
+  filler[3_000] = "10.2.3. Retry-After: a server sends a date or a number of seconds.";
+  const text = filler.join("\n");
+  const { sessionId } = await h.session("claude");
+  const found = (await ask(h, sessionId, 42, pageOf(text), "inspect-content: which section defines Retry-After?"))[1].text;
+  assert.match(found, /\[Included the first \d+ of \d+ characters; get_page_text has the rest\.\]\n\[Characters \d+ to \d+ of the page, found for this question:\]/);
+  assert.ok(found.includes(filler[3_000]) && found.length < 20_500);
+  const [, from, to] = found.match(/\[Characters (\d+) to (\d+)/)!;
+  assert.ok(found.includes(text.slice(Number(from), Number(to))), "the offsets are where get_page_text can go on reading");
+  // Its beginning is in the chat now: a second question brings only what it is about, not the beginning again.
+  const next = await ask(h, sessionId, 42, pageOf(text), "inspect-content: and what is on Line 3500 about messages?");
+  const passage = next.find(b => b.text?.startsWith("<page"))!.text;
+  assert.ok(passage.includes(filler[3_500]) && !passage.includes("Line 10 ") && passage.length < 5_500, passage.slice(0, 300));
+  const other = await h.session("claude"); // words that are on every screen of the page point nowhere: the plain cut
+  assert.match((await ask(h, other.sessionId, 42, pageOf(text), "inspect-content: summarize the messages and servers"))[1].text, /has the rest\.\]\n<\/page>$/);
+});
+
+test("a PDF bigger than the budget comes with the passages the question is about, for Gemini after its beginning", { timeout: 30_000 }, async t => {
+  const h = await docHarness(t, "normal", { contextChars: { claude: 20_000, gemini: 20_000 } });
+  const doc = await PDFDocument.create();
+  for (let p = 0; p < 40; p++) {
+    const page = doc.addPage([612, 792]);
+    for (let l = 0; l < 40; l++) page.drawText(p === 30 && l === 5 ? "Training took 3.14E23 flops in total." : `Page ${p} line ${l} about models and data.`, { x: 20, y: 755 - l * 12, size: 8 });
+  }
+  const attachments = [{ kind: "file" as const, name: "paper.pdf", mimeType: "application/pdf", data: Buffer.from(await doc.save()).toString("base64") }];
+  for (const provider of ["claude", "gemini"] as const) {
+    const { sessionId } = await h.session(provider);
+    const texts = async (text: string) => { h.send({ type: "prompt", sessionId, text, attachments }); const blocks = JSON.parse((await h.next("text_delta")).text); await h.next("turn_done"); return blocks.filter((b: any) => b.type === "resource").map((b: any) => b.resource.text).join("\n") as string; };
+    const first = await texts("inspect-content: how many flops did training take?");
+    assert.match(first, /\[From page 3[01], found for this question:\][\s\S]*3\.14E23 flops/);
+    assert.equal(first.includes("Page 0 line 0 "), provider === "gemini");
+    assert.ok(first.length <= 20_000, `${first.length}`);
+    const second = await texts("inspect-content: what else is said about flops?");
+    assert.ok(second.includes("3.14E23") && !second.includes("Page 0 line 0 ") && second.length < 6_000, "a second question doesn't bring the beginning again");
+  }
+});
+
 test("a book bigger than the budget falls back to question-relevant sections plus outline", { timeout: 120_000 }, async t => {
   const h = await docHarness(t);
   const started = await h.session("claude");
@@ -1113,14 +1163,25 @@ test("config contextChars overrides the default and is validated", { timeout: 30
   await assert.rejects(loadConfig(), /contextChars\.codex must be a nonnegative integer/);
 });
 
+test("only a question that asks for facts counts as a lookup", async () => {
+  const { isLookup } = await import("../src/helper.js");
+  for (const yes of ["Who wrote this book, and how many copies are in stock?", "Which section defines the Retry-After field?", "Compare PEP 484 and PEP 604. For each, give the date it was created.",
+    "How much higher is the score with 32 heads? Give both scores and the difference.", "what is the price"]) assert.ok(isLookup(yes), yes);
+  for (const no of ["Why does the paper divide by the square root of d_k?", "How does the number of heads change the score?", "What are the key differences, and when would I use each?", "Which plan is best for me?",
+    "Summarize this page", "Explain which version to pick", "List every date in this document", "Solve number 3", "What is attention?", "who ".repeat(200)]) assert.ok(!isLookup(no), no);
+});
+
 test("Gemini's page stops before its message limit, and the question comes first when the message is still too long", { timeout: 30_000 }, async t => {
   const h = await docHarness(t);
   const latin = await ask(h, (await h.session("gemini")).sessionId, 42, pageOf("y".repeat(400_000)));
   assert.ok(Buffer.byteLength(latin.map(b => b.text ?? "").join("")) < 175_000);
   assert.ok(!latin[0].text?.startsWith("The user's question"));
-  const wide = await ask(h, (await h.session("gemini")).sessionId, 42, pageOf("語".repeat(400_000)));
+  const wide = await ask(h, (await h.session("gemini")).sessionId, 42, pageOf("語".repeat(400_000)), "inspect-content: who wrote this?");
   assert.ok(wide[0].text?.startsWith("The user's question"));
-  assert.ok(wide[0].text?.includes(wide.at(-1)!.text!));
+  assert.doesNotMatch(latin.at(-1)!.text!, /shown above/);
+  const [question, note] = wide.at(-1)!.text!.split("\n\n(");
+  assert.ok(wide[0].text?.includes(question));
+  assert.match(note, /^If this only asks for facts shown above/); // Gemini alone gets it, with a lookup about a page or document
 });
 
 test("stopping turn 1 keeps PDF, citation, style and web page for retry; after success turn 2 sends short notes; different chat resends", { timeout: 30_000 }, async t => {

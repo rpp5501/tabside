@@ -12,8 +12,10 @@ function page(body, { url = "https://example.test/page", title = "Page", lead = 
     window, top: parentReadable ? {} : window,
     document: {
       body, title, contentType: isPdf ? "application/pdf" : "text/html",
-      querySelector: selector => selector === "article" ? lead : null,
+      querySelector: () => null,
+      querySelectorAll: selector => selector === "article" && lead ? [Object.assign(lead, { checkVisibility: () => true })] : [],
     },
+    getComputedStyle: () => ({ content: "none" }),
     Node: { TEXT_NODE: 3, ELEMENT_NODE: 1, DOCUMENT_FRAGMENT_NODE: 11 },
   };
 }
@@ -155,8 +157,8 @@ test("internal maxChars performs one bounded extraction for a 1,050,000-char pag
   assert.equal((baselineTransport - boundedTransport) / baselineTransport, 2_600_000 / 3_000_000);
 });
 
-test("internal maxChars supports 100k, custom caps, zero budget, 1M clamping, and rejects invalid limits", async t => {
-  const source = "abcdefghij".repeat(105_000);
+test("internal maxChars supports 100k, custom caps, zero budget, 3M clamping, and rejects invalid limits", async t => {
+  const source = "abcdefghij".repeat(305_000);
   const h = harness(t, [{ frameId: 0, context: page(element("BODY", text(source))) }]);
   for (const cap of [100_000, 37_500, 0]) {
     const before = h.transfers.length;
@@ -164,13 +166,13 @@ test("internal maxChars supports 100k, custom caps, zero budget, 1M clamping, an
     assert.equal(h.transfers.length - before, 1);
     assert.equal(h.transfers.at(-1)[0].result.text.length, cap);
     assert.deepEqual(result, { title: "Page", url: "https://example.test/page", text: source.slice(0, cap),
-      truncated: true, totalChars: 1_050_000, nextOffset: cap });
+      truncated: true, totalChars: 3_050_000, nextOffset: cap });
   }
-  const clamped = await h.read(0, 1_500_000);
-  assert.equal(clamped.text.length, 1_000_000);
-  assert.equal(clamped.totalChars, 1_050_000);
+  const clamped = await h.read(0, 3_500_000);
+  assert.equal(clamped.text.length, 3_000_000);
+  assert.equal(clamped.totalChars, 3_050_000);
   assert.equal(clamped.truncated, true);
-  assert.equal(clamped.nextOffset, 1_000_000);
+  assert.equal(clamped.nextOffset, 3_000_000);
   for (const bad of [-1, 1.5, NaN, Infinity, "100"]) {
     await assert.rejects(() => h.read(0, bad), /maxChars/);
   }

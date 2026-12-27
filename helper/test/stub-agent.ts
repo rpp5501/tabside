@@ -94,7 +94,7 @@ async function handle(m: any): Promise<void> {
       assert.ok(sessions.delete(m.params.sessionId)); cancelled.get(m.params.sessionId)?.(); break;
     case "session/resume": case "session/load": {
       assert.equal(m.method, mode === "load" ? "session/load" : "session/resume");
-      assert.deepEqual(Object.keys(m.params).filter(k => k !== "systemPrompt").sort(), ["cwd", "mcpServers", "sessionId"]);
+      assert.deepEqual(Object.keys(m.params).filter(k => k !== "systemPrompt" && k !== "_meta").sort(), ["cwd", "mcpServers", "sessionId"]);
       assertSystemPrompt(m.params);
       if (mode === "resume-fail" || mode === "codex-mode") {
         send({ jsonrpc: "2.0", id: m.id, error: { code: -32603, message: "Session unavailable" } }); return;
@@ -243,9 +243,9 @@ async function handle(m: any): Promise<void> {
           else throw new Error("Unexpected SSE transport");
           const listing = await client.listTools();
           assert.deepEqual(listing.tools.map(t => t.name), ["list_tabs", "get_page_text", "find_in_page", "get_selection", "get_accessibility_tree", "search_history",
-            ...(mode === "no-image" ? [] : ["screenshot"]), "highlight_elements", "doc_outline", "doc_search", "doc_read"]);
-          const name = text === "mcp-invalid" ? "navigate" : text === "mcp-screenshot" ? "screenshot" : "get_page_text";
-          const reply = await client.callTool({ name, arguments: { tabId: 42 } });
+            ...(mode === "no-image" ? [] : ["screenshot", "get_page_images"]), "get_page_html", "inspect_page", "highlight_elements", "doc_outline", "doc_search", "doc_read"]);
+          const name = text === "mcp-invalid" ? "navigate" : text === "mcp-screenshot" ? "screenshot" : text === "mcp-pictures" ? "get_page_images" : "get_page_text";
+          const reply = await client.callTool({ name, arguments: { tabId: 42, ...(name === "get_page_images" ? { images: [3, 5, 9] } : {}) } });
           update(sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: JSON.stringify(reply) } });
         } finally { await client.close(); clients.delete(client); }
       } else {

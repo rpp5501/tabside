@@ -10,6 +10,7 @@ type TestDoc = { markdown: string; metadata: { docId: string; title: string; pag
 type TestPage = { text: string; title?: string; url?: string; truncated?: boolean; totalChars?: number };
 
 async function runScenario(opts: {
+  provider?: "claude" | "gemini";
   budget?: number;
   docs?: Record<string, TestDoc>;
   tabDocs?: Record<number, string>;
@@ -22,11 +23,12 @@ async function runScenario(opts: {
     replyText?: string;
   }[];
 }) {
+  const provider = opts.provider ?? "claude";
   const dir = await mkdtemp(join(tmpdir(), "aisp-compare-"));
   const previous = process.env.LOCALAPPDATA;
   process.env.LOCALAPPDATA = dir;
   await mkdir(join(dir, "ai-side-panel"), { recursive: true });
-  await writeFile(join(dir, "ai-side-panel", "config.json"), JSON.stringify({ contextChars: { claude: opts.budget ?? 100_000 } }));
+  await writeFile(join(dir, "ai-side-panel", "config.json"), JSON.stringify({ contextChars: { [provider]: opts.budget ?? 100_000 } }));
   const events: ({ kind: "send"; msg: HelperToPanel } | { kind: "prompt"; text: string })[] = [];
   const helper = new Helper(msg => events.push({ kind: "send", msg }));
   const internal = helper as any;
@@ -34,7 +36,7 @@ async function runScenario(opts: {
   let cancelOnNextRead = false;
   const abort = new AbortController();
   const adapter = {
-    provider: "claude" as const,
+    provider,
     capabilities: { sessionCapabilities: {} },
     promptCapabilities: { image: false, audio: false, embeddedContext: true },
     idleMs: 0,
@@ -50,7 +52,7 @@ async function runScenario(opts: {
             const text = params.prompt.map((b: any) => b.type === "resource" ? b.resource.text : b.text ?? "").join("\n");
             events.push({ kind: "prompt", text });
             if (currentReplyText) {
-              internal.update("claude", {
+              internal.update(provider, {
                 sessionId: "r",
                 update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: currentReplyText } },
               });
@@ -83,7 +85,7 @@ async function runScenario(opts: {
   };
   internal.bridge = bridge;
   internal.bridgeReady = Promise.resolve(bridge);
-  internal.adapters.set("claude", Promise.resolve(adapter));
+  internal.adapters.set(provider, Promise.resolve(adapter));
   internal.sessions.set("s", { adapter, remoteId: "r", cwd: dir, busy: false, cancelled: false, suspended: false, titles: new Map(), options: [], pcAccess: false, guide: "off" });
   try {
     const perTurn: typeof events[] = [];
@@ -134,6 +136,20 @@ test("trustedComparisonUrl accepts credential-free http(s) URLs and rejects unsa
   ]) {
     assert.equal(trustedComparisonUrl(bad), undefined, `expected reject for ${String(bad)}`);
   }
+});
+
+test("Gemini is asked for a table but not for quotes, which make it think for seconds longer", async () => {
+  const [turn] = await runScenario({
+    provider: "gemini",
+    pages: { 2: { text: "Plan A costs 5." }, 3: { text: "Plan B costs 6." } },
+    turns: [{ text: "Compare the prices", contextTabIds: [2, 3], tabs: [{ id: 2, title: "A", url: "https://a.example/" }, { id: 3, title: "B", url: "https://b.example/" }] }],
+  });
+  const text = turn.find(e => e.kind === "prompt")!.text;
+  assert.match(text, /Compare in a table\. Name tabs by title/);
+  assert.match(text, /do not guess\./);
+  assert.doesNotMatch(text, /[Cc]ite/);
+  assert.doesNotMatch(text, /give just those, briefly/, "no note when the guide is off"); // this harness has it off
+  assert.ok(turn.some(e => e.kind === "send" && e.msg.type === "comparison_sources"), "a quote it gives anyway still becomes a link");
 });
 
 test("isComparisonPrompt detects comparison requests and skips non-comparisons", () => {

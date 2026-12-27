@@ -5,7 +5,7 @@ import type { AddressInfo } from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import type { Server } from "@modelcontextprotocol/sdk/server/index.js";
-import { BROWSER_TOOLS, DOC_TOOLS, browserToolsForMode, type AgentMode, type BrowserToolName, type ExternalToolName, type HelperToPanel } from "../../shared/protocol.js";
+import { BROWSER_TOOLS, DOC_TOOLS, IMAGE_TOOLS, browserToolsForMode, type AgentMode, type BrowserToolName, type ExternalToolName, type HelperToPanel } from "../../shared/protocol.js";
 import { DocumentEngine } from "./docs/engine.js";
 import { EXTERNAL_UNAVAILABLE_ERROR, ExternalDiscovery, formatMcpToolResult, validateExternalTool, validateToolArgs } from "./external-mcp.js";
 import { LoopGuard } from "./loop-guard.js";
@@ -121,12 +121,16 @@ function readJsonBody(req: IncomingMessage, response: ServerResponse): Promise<s
   });
 }
 
-// A PDF too large for Chrome's 64 MiB native-message limit, downloaded by the helper (without the browser's cookies).
-async function downloadPdf(url: string, signal?: AbortSignal): Promise<Uint8Array> {
+const SLOW_PDF_MS = 15_000; // with the extension's own limit this stays under a minute
+// A PDF too large for Chrome's 64 MiB native-message limit, or one the site sent the browser too slowly, downloaded by the helper (without the browser's cookies).
+async function downloadPdf(url: string, signal?: AbortSignal, slow = false): Promise<Uint8Array> {
+  const limit = slow ? AbortSignal.timeout(SLOW_PDF_MS) : undefined;
+  if (limit) signal = signal ? AbortSignal.any([signal, limit]) : limit;
   const failed = (why: string) => new Error(`Couldn't download this ${why}; save the PDF and open it from disk, or attach it.`);
-  const response = await fetch(url, { signal }).catch(() => { throw failed("large PDF"); });
+  const tooSlow = () => new Error("The website is sending this PDF too slowly to read it now. Try again later, or save the PDF and attach it.");
+  const response = await fetch(url, { signal }).catch(() => { throw limit?.aborted ? tooSlow() : failed("large PDF"); });
   if (!response.ok) throw failed(`large PDF (HTTP ${response.status}; it may need your browser sign-in)`);
-  const bytes = new Uint8Array(await response.arrayBuffer());
+  const bytes = new Uint8Array(await response.arrayBuffer().catch(err => { throw limit?.aborted ? tooSlow() : err; }));
   if (bytes.length > 300 * 1024 * 1024) throw failed("PDF: it is over 300 MB");
   if (Buffer.from(bytes.subarray(0, 1024)).indexOf("%PDF") < 0) throw failed("large PDF: the server did not return a PDF (sign-in page?)");
   return bytes;
@@ -169,7 +173,7 @@ export class BrowserBridge {
   private asking = new Map<string, Promise<void>>(); // session and action -> the Allow card on screen for it
   // Shows an Allow card and says what the user answered; the helper sets it.
   askToAct?: (sessionId: string, tool: string, args: Record<string, unknown>) => Promise<boolean>;
-  // Takes a screenshot the agent's program would not show to its model; the helper sets it and sends the picture itself.
+  // Takes a picture the agent's program would not show to its model; the helper sets it and sends the picture itself.
   holdImage?: (sessionId: string, image: ImageBlock) => boolean;
   askWaitMs = 45_000; // agents give up on a tool call after about a minute
   mode: AgentMode = "guide"; // the user's setting (Options); the helper sets it from the panel's settings message
@@ -328,7 +332,7 @@ export class BrowserBridge {
         const result = (await this.callBrowserTool(sessionId, "fetch_document", {
           ...(tabId !== undefined ? { tabId } : {}), ...(cachedUrls.length ? { cachedUrls } : {}),
           ...(Object.keys(cachedValidators).length ? { cachedValidators } : {}),
-        }, signal) ?? {}) as { url?: string; title?: string; filePath?: string; data?: string; cached?: boolean; tooLarge?: boolean; validator?: string };
+        }, signal) ?? {}) as { url?: string; title?: string; filePath?: string; data?: string; cached?: boolean; tooLarge?: boolean; slow?: boolean; downloadUrl?: string; validator?: string };
         let key = result.url, docId = result.cached && key ? this.docsByUrl.get(key)?.docId : undefined;
         if (!docId) {
           let bytes: Uint8Array;
@@ -339,7 +343,7 @@ export class BrowserBridge {
             docId = this.docsByUrl.get(key)?.docId;
             bytes = docId ? new Uint8Array() : await readFile(path);
           } else if (typeof result.data === "string") bytes = Buffer.from(result.data, "base64");
-          else if (result.tooLarge && result.url && /^https?:/.test(result.url)) bytes = await downloadPdf(result.url, signal);
+          else if (result.tooLarge && /^https?:/.test(result.downloadUrl ?? result.url ?? "")) bytes = await downloadPdf((result.downloadUrl ?? result.url)!, signal, result.slow);
           else throw new Error("fetch_document did not return filePath or data");
           if (!docId) {
             const title = result.title || (result.url ? result.url.split("/").pop() : undefined);
@@ -363,14 +367,15 @@ export class BrowserBridge {
 
   // Text of an ordinary web page tab, read up front so the agent needs no get_page_text round trip.
   // Sends an internal maxChars limit so current extensions return one bounded extraction across frames;
-  // older extensions that ignore maxChars still page via nextOffset only up to the budget (capped at 1M).
+  // older extensions that ignore maxChars still page via nextOffset only up to the budget (capped at 3M).
   async pageText(
     sessionId: string,
     tabId: number,
     signal?: AbortSignal,
     maxChars?: number,
-  ): Promise<{ title?: string; url?: string; text?: string; truncated?: boolean; totalChars?: number; nextOffset?: number }> {
-    const MAX_PAGE_TEXT = 1_000_000;
+    whole = false,
+  ): Promise<{ title?: string; url?: string; text?: string; truncated?: boolean; totalChars?: number; nextOffset?: number; incomplete?: boolean }> {
+    const MAX_PAGE_TEXT = 3_000_000;
     const budget = maxChars === undefined
       ? MAX_PAGE_TEXT
       : typeof maxChars !== "number" || Number.isNaN(maxChars) || maxChars <= 0
@@ -382,8 +387,8 @@ export class BrowserBridge {
       signal?.throwIfAborted();
       return { text: "", truncated: false };
     }
-    type Page = { title?: string; url?: string; text?: string; truncated?: boolean; totalChars?: number; nextOffset?: number };
-    const first = await this.callBrowserTool(sessionId, "get_page_text", { tabId }, signal, { maxChars: budget }) as Page;
+    type Page = { title?: string; url?: string; text?: string; truncated?: boolean; totalChars?: number; nextOffset?: number; incomplete?: boolean };
+    const first = await this.callBrowserTool(sessionId, "get_page_text", { tabId, ...(whole && { whole }) }, signal, { maxChars: budget }) as Page;
     const firstText = first.text ?? "";
     let text = firstText.slice(0, budget);
     let next = first.nextOffset;
@@ -449,6 +454,7 @@ export class BrowserBridge {
       truncated,
       ...(totalChars !== undefined ? { totalChars } : {}),
       ...(next !== undefined ? { nextOffset: next } : {}),
+      ...(first.incomplete ? { incomplete: true } : {}),
     };
   }
 
@@ -664,7 +670,7 @@ export class BrowserBridge {
     if (this.externalEnabled) await this.discovery.set(true, this.startedPort, this.externalToken);
   }
 
-  // images: the adapter's model takes images, so the server offers screenshot.
+  // images: the adapter's model takes images, so the server offers the tools that give pictures.
   env(sessionId: string, images = false): { name: string; value: string }[] {
     return [
       { name: "AI_SIDE_PANEL_MODE", value: this.mode },
@@ -757,7 +763,7 @@ async function browserServer(
   const { Server, types: { CallToolRequestSchema, ListToolsRequestSchema } } = await mcpSdk();
   const server = new Server({ name: "aisp_browser", version: "1.0.0" }, { capabilities: { tools: {} } });
   server.setRequestHandler(ListToolsRequestSchema, async () => ({
-    tools: agentTools(mode()).filter(t => images || t.name !== "screenshot").map(({ name, description, inputSchema }) => ({ name, description, inputSchema })),
+    tools: agentTools(mode()).filter(t => images || !IMAGE_TOOLS.includes(t.name)).map(({ name, description, inputSchema }) => ({ name, description, inputSchema })),
   }));
   server.setRequestHandler(CallToolRequestSchema, async (req, extra) => {
     let hint: string | undefined;
@@ -766,7 +772,7 @@ async function browserServer(
       const args = req.params.arguments ?? {};
       assertToolAllowed(mode(), req.params.name);
       validateTool(req.params.name, args);
-      if (req.params.name === "screenshot" && !images) throw new Error("screenshot is not available: this model does not take images.");
+      if (IMAGE_TOOLS.includes(req.params.name) && !images) throw new Error(`${req.params.name} is not available: this model does not take images.`);
       enteredCall = true;
       const result = await call(req.params.name, args, extra.signal, h => { hint = h; });
       const formatted = formatMcpToolResult(req.params.name, result);

@@ -1,0 +1,15 @@
+<!doctype html><title>A chat</title>
+<style>body{margin:0}.off{display:none}.thread-scroll-container{height:400px;overflow:auto}</style>
+<textarea class="off" id="store"></textarea>
+<table aria-rowcount="50"><tr><td>ROW-1</td></tr><tr><td>ROW-2</td></tr></table>
+<nav>NAV-FACT <div class="off">CLOSED-MENU-FACT</div> <b>NAV-END</b></nav>
+<div class="off"><main><article>SECRET-OLD-CHAT</article></main></div>
+<div class="off" id="list"></div>
+<div><main><div class="thread-scroll-container"><div style="height:2000px"><div data-virtualized-turn style="display:contents"><p>CHAT-LAST-ANSWER</p></div></div></div></main></div>
+<script>
+store.value = "SECRET-SITE-STORE ".repeat(50);
+list.textContent = "EARLIER-LIST-FACT " + "row ".repeat(600);
+// ChatGPT draws the turns near the screen and keeps them all in its React components.
+const items = (n) => [{ type: "user-message", message: `CHAT-QUESTION-${n}` }, { type: "chatgpt-reasoning-group", items: [] }, { type: "assistant-message", content: `CHAT-ANSWER-${n}\ue200cite\ue202turn0search1\ue201` }];
+document.querySelector("[data-virtualized-turn]").__reactFiber$test = { memoizedProps: {}, return: { memoizedProps: { list: { rows: [1, 2, 3].map((n) => ({ turn: { items: items(n) } })) } } } };
+</script>

@@ -45,7 +45,7 @@ The benchmark has 210 cases. It had 180 when the table below was saved. Saved an
 | ChatGPT | 48 |
 | Gemini in Chrome | 0 |
 
-These saved results cannot show how this extension compares with Gemini in Chrome. The ten tasks below compare the answers, but not the speed: the times taken for Gemini in Chrome had errors.
+These saved results cannot show how this extension compares with Gemini in Chrome. The ten tasks below compare the answers. Speed is compared on four of them only, in the [dated report](../validation/real-accounts-2026-12-24.md).
 
 ## Real accounts and official assistants
 

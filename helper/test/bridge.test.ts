@@ -39,6 +39,10 @@ test("agent tab reads are limited to tabs attached to the chat", async () => {
   await assert.rejects(call("get_selection", { tabId: 3 }), /Tab 3 is not attached/);
   await assert.rejects(call("doc_outline", { tabId: 3 }), /Tab 3 is not attached/);
   await assert.rejects(call("screenshot", { tabId: 3 }), /Tab 3 is not attached/);
+  await assert.rejects(call("get_page_images", { tabId: 3, images: [1] }), /Tab 3 is not attached/);
+  await assert.rejects(call("get_page_html", { tabId: 3 }), /Tab 3 is not attached/);
+  await assert.rejects(call("inspect_page", { tabId: 3 }), /Tab 3 is not attached/);
+  await assert.rejects(call("get_page_images", { tabId: 3, images: ["1"] }), /Invalid tool argument: images/);
   await assert.rejects(call("highlight_elements", { tabId: 3, refs: ["1"] }), /Tab 3 is not attached/); // drawing is gated like reading
   assert.deepEqual(await call("list_tabs", {}), [{ id: 1, focused: true }, { id: 2 }]);
   await assert.rejects(call("get_page_text", { tabId: 2 }, "other"), /not attached/); // attachments are per chat
@@ -64,7 +68,7 @@ test("bridge tool timeout is 60 seconds", async t => {
 test("the mode decides which browser tools are listed and callable", async () => {
   const { browserToolsForMode } = await import("../../shared/protocol.js");
   const names = (mode: "read" | "guide" | "dryrun" | "act") => browserToolsForMode(mode).map(t => t.name as string);
-  const reads = ["list_tabs", "get_page_text", "find_in_page", "get_selection", "get_accessibility_tree", "search_history", "screenshot"];
+  const reads = ["list_tabs", "get_page_text", "find_in_page", "get_selection", "get_accessibility_tree", "search_history", "screenshot", "get_page_images", "get_page_html", "inspect_page"];
   const actions = ["navigate", "click", "type", "scroll"];
   assert.deepEqual(names("read"), reads);
   assert.deepEqual(names("guide"), [...reads, "highlight_elements"]);

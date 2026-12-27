@@ -96,6 +96,7 @@ Draw them again with `STORE_PICTURES=1 node e2e/run.mjs 93-store --trace off`.
 | tabs | Shows the titles and addresses of open tabs, so the user can pick which ones to ask about, and keeps the panel on the active tab. |
 | activeTab | Takes a picture of the current tab when the user asks about it. |
 | scripting | Reads the text of the tabs the user asks about, points at elements in them, and carries out clicks and typing the user allowed. |
+| pageCapture | Gets the pictures of a page when the AI opens one to answer a question, also pictures that can't be downloaded a second time. Only the chosen pictures are used. The rest of the saved page is dropped at once and never sent. |
 | history | Finds a page the user visited when they ask for it. History is searched only during such a question. |
 | storage | Saves settings, chats and keys on the computer. |
 | unlimitedStorage | Chats with pictures and files can be larger than the normal limit. |
@@ -103,7 +104,7 @@ Draw them again with `STORE_PICTURES=1 node e2e/run.mjs 93-store --trace off`.
 | contextMenus | Adds "Ask AI about" to the menu for selected text. |
 | Host access to all sites | The user can ask about any page, so the sites are not known in advance. Pages are read for a question, a scheduled prompt or a watch the user set up. A small script on each page reports only the text the user selects, to offer it in the panel. |
 
-**Remote code:** No. All code is in the package. The helper returns text and requests for the extension's fixed set of tools.
+**Remote code:** No. All code is in the package. The helper returns text and requests for the extension's fixed set of tools. When the AI asks what a page's scripts do, the extension reads them as text and never runs them.
 
 **Data use.** Tick: personally identifiable information, health information, financial and payment information, authentication information, personal communications, location, web history, user activity, website content. A page the user asks about can hold any of these, and the API keys are authentication information. Then certify all three statements: no sale, no unrelated use, no use for credit decisions.
 

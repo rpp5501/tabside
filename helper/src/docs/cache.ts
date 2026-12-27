@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { convertPdfToMarkdown, hasValidPageOffsets } from "./converter.js";
+import { convertPdfToMarkdown, hasValidPageOffsets, LAYOUT } from "./converter.js";
 import type { DocumentMetadata } from "./types.js";
 
 export function getDocsCacheDir(): string {
@@ -90,8 +90,8 @@ export function getOrConvertDocument(
         readFile(mdPath, "utf8"),
       ]);
       const metadata = JSON.parse(jsonStr) as DocumentMetadata;
-      // Reconvert entries missing math detection or carrying bad page offsets (e.g. literal marker collisions).
-      if (!isCacheMetadata(metadata) || !metadata.mathPages || !hasValidPageOffsets(markdown, metadata)) {
+      // Reconvert entries made by an older reading order or carrying bad page offsets (e.g. literal marker collisions).
+      if (!isCacheMetadata(metadata) || metadata.layout !== LAYOUT || !hasValidPageOffsets(markdown, metadata)) {
         throw new Error("stale cache entry");
       }
       return { metadata, markdown, cacheHit: true };

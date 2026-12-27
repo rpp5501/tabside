@@ -141,7 +141,7 @@ test("after Stop the provider can be switched; the partial answer stays and is h
 });
 
 test.describe("Stop before the new provider saw anything", () => {
-  test.use(setup({ codex: "delay-new=600" }));
+  test.use(setup({ codex: "delay-new=3000" }));
   test("a prompt stopped while still queued takes nothing with it: the next one carries the conversation", async ({ ext }) => {
     const panel = await ext.openPanel();
     await panel.ready();

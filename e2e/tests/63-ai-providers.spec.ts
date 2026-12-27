@@ -103,15 +103,15 @@ test.describe("an own API key", () => {
     await options.goto(ext.url("options.html"));
     const row = options.locator(".provider", { hasText: "ChatGPT" }).first();
     await expect(row).toContainText("Signed out");
-    await row.locator("input").fill("sk-own-1");
+    await row.locator("input").fill("sk-test-1");
     await row.locator("input").press("Enter");
     // The stub still refuses, as OpenAI does for a wrong key: the bar now talks about the key.
     await expect(bar).toHaveText("ChatGPT did not accept your API key.");
     await expect(button).toHaveText("Open Settings");
-    expect(ext.nm("settings", "in").at(-1)!.msg.codexKey).toBe("sk-own-1");
+    expect(ext.nm("settings", "in").at(-1)!.msg.codexKey).toBe("sk-test-1");
     await options.reload();
     await expect(row).toContainText("Key not accepted");
-    expect(await options.content()).not.toContain("sk-own-1");
+    expect(await options.content()).not.toContain("sk-test-1");
     await row.getByRole("button", { name: "Remove key" }).click();
     await row.getByRole("button", { name: "Confirm" }).click();
     await expect(bar).toHaveText("Sign in required.");

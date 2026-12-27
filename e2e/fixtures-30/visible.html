@@ -1,0 +1,40 @@
+<!doctype html><title>Visible page</title><main><h1>Order</h1>
+<p><img alt="Cover of ALT-FACT-61 by A. Writer" width="120" height="160"> <img alt="ICON-NOISE" src="data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==" width="16" height="16"> <a href="#x"><img alt="SAME-TEXT" width="90" height="90">SAME-TEXT</a></p>
+<svg width="400" height="200" viewBox="0 0 400 200"><title>Revenue</title><text x="10" y="50">SVG-FACT-62 41M</text><foreignObject x="10" y="90" width="200" height="40"><div xmlns="http://www.w3.org/1999/xhtml">NODE-FACT-63</div></foreignObject></svg>
+<svg width="16" height="16"><title>SVG-ICON-NOISE</title></svg>
+<label>Plan <select><option>Basic-OPTION</option><option selected>SELECT-FACT-64</option></select></label>
+<label>City <input value="old" id="city"></label><label><input type="checkbox" checked> Express</label><label><input type="checkbox"> Gift wrap</label>
+<textarea id="note">old note</textarea><input type="hidden" value="SECRET-HIDDEN">
+<input type="password" value="SECRET-PASS"><input type="text" name="user_password" value="SECRET-SHOWN-PASS"><input type="text" autocomplete="cc-number" value="SECRET-CARD">
+<input type="text" style="-webkit-text-security:disc" value="SECRET-MASKED"><select name="card_pin"><option selected>SECRET-PIN</option></select>
+<div id="sealed"></div>
+<p>Was <span style="text-decoration:line-through">$80.67</span> now $60</p>
+<nav><a href="/a" aria-current="page">CURRENT-FACT-68</a> <button aria-label="ICON-FACT-69"><svg width="16" height="16"></svg></button> <a href="#top" aria-label="SECRET-ANCHOR"></a></nav>
+<div role="switch" aria-checked="true">SWITCH-FACT-70</div><progress value="71" max="100"></progress><input placeholder="HINT-FACT-72">
+<video id="clip" width="100" height="60"></video>
+<section><h2>Sales chart</h2><svg id="bars" width="200" height="100"><rect width="10" height="10"/><rect width="10" height="20"/></svg></section>
+<section><h2>Traffic chart</h2><canvas id="traffic" width="200" height="100"></canvas></section>
+<h2>Order list</h2><div id="orders" style="height:80px;overflow:auto"><div style="height:1000px"></div></div>
+</main><script>city.value = "INPUT-FACT-65"; note.value = "NOTE-FACT-66\nsecond line";
+sealed.attachShadow({ mode: "closed" }).innerHTML = '<p>CLOSED-FACT-67</p><input type="password" value="SECRET-CLOSED">';
+clip.addTextTrack("captions").addCue(new VTTCue(0, 5, "CAPTION-FACT-73"));
+// What D3 and Chart.js leave behind: the drawn values on each element, and a lookup from canvas to chart.
+[...bars.children].forEach((r, i) => { r.__data__ = [{ month: "May", sales: 41.74 }, { month: "June", sales: 27.75 }][i]; });
+window.Chart = { getChart: (c) => c === traffic && { data: { labels: ["Mon", "Tue"], datasets: [{ label: "Visits", data: [1276, 1377] }] } } };
+// What React leaves behind a long list that draws three of its rows. The card is in the data and never on the page.
+const rows = Array.from({ length: 50 }, (_, i) => ({ id: i, name: `ROW-FACT-${i}`, total: 1200.5 + i, card: `SECRET-ROW-${i}` }));
+orders.firstChild.innerHTML = rows.slice(0, 3).map((r) => `<p>${r.name} $${r.total.toLocaleString("en-US", { minimumFractionDigits: 2 })}</p>`).join("");
+orders.__reactFiber$test = { memoizedProps: {}, return: { memoizedProps: { itemData: rows } } };
+// Code editors draw a few lines and keep the whole text on their element; one keeps it to itself.
+const code = (name) => Array.from({ length: 40 }, (_, i) => `${name}-FACT-${i}`);
+const editor = (cls, name, line, height) => {
+  const el = document.querySelector("main").appendChild(Object.assign(document.createElement("div"), { className: cls }));
+  el.innerHTML = `<div class="view-lines"${height ? ` style="height:${height}px"` : ""}>${code(name).slice(0, 2).map((l) => `<div class="${line}">${l}</div>`).join("")}</div>`;
+  return el;
+};
+editor("cm-content", "CM6", "cm-line").cmTile = { view: { state: { doc: code("CM6").join("\n") } } };
+editor("ace_editor", "ACE", "ace_line").env = { editor: { getValue: () => code("ACE").join("\n") } };
+editor("monaco-editor", "MONACO", "view-line");
+editor("monaco-editor", "KEPT", "view-line", 900).style.cssText = "height:60px;overflow:hidden";
+window.monaco = { editor: { getModels: () => [{ getValue: () => "SECRET-MODEL" }, { getValue: () => code("MONACO").join("\n") }] } };
+</script>

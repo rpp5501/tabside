@@ -84,6 +84,8 @@ test("a question about the page's interface gets the UI-help note and one look a
   const page = await ext.openTab("/site/alpha.html");
   const panel = await ext.openPanel({ over: page });
   await panel.ready();
+  // convertToBlob waits for idle time in a page, seconds while the panel is hidden: the question must not wait for it.
+  await panel.page.evaluate(() => { OffscreenCanvas.prototype.convertToBlob = () => new Promise(() => {}); });
   await panel.askTimed("where is the settings button on this page?");
   expect(ext.prompts().at(-1)!.text).toContain("Answer docs-first");
   expect(images(ext)).toHaveLength(1);

@@ -25,11 +25,11 @@ export function validateToolArgs(inputSchema: ToolSpec["inputSchema"], args: unk
   for (const key of inputSchema.required ?? []) if (!(key in values)) throw new Error(`Missing tool argument: ${key}`);
   for (const [key, value] of Object.entries(values)) {
     if (key === "dryRun" && value === true) continue; // added by the helper in dry-run mode; a caller can only make a call safer with it
-    const spec = inputSchema.properties[key] as { type: string } | undefined;
+    const spec = inputSchema.properties[key] as { type: string; items?: { type?: string } } | undefined;
     const valid = spec?.type === "integer"
       ? Number.isSafeInteger(value)
       : spec?.type === "array"
-        ? Array.isArray(value) && value.every(v => typeof v === "string")
+        ? Array.isArray(value) && value.every(v => spec.items?.type === "integer" ? Number.isSafeInteger(v) : typeof v === "string")
         : spec?.type === "object"
           ? !!value && typeof value === "object" && !Array.isArray(value)
           : spec !== undefined && typeof value === spec.type;
@@ -74,6 +74,15 @@ export function formatMcpToolResult(name: string, result: unknown) {
         { type: "text" as const, text: `Screenshot of tab ${shot.tabId} (${shot.url}), viewport ${shot.width}x${shot.height}.` },
         { type: "image" as const, data: shot.data, mimeType: shot.mimeType! },
       ],
+    };
+  }
+  if (name === "get_page_images") {
+    const { url, images } = result as { url?: string; images?: { number: number; alt?: string; mimeType?: string; data?: unknown; error?: string }[] };
+    if (!Array.isArray(images)) throw new Error("The browser returned no pictures.");
+    return {
+      content: [{ type: "text" as const, text: `Pictures on ${url}` }, ...images.flatMap(i => typeof i.data === "string" && /^image\/(png|jpeg)$/.test(i.mimeType ?? "")
+        ? [{ type: "text" as const, text: `Image ${i.number}${i.alt ? `: ${i.alt}` : ""}` }, { type: "image" as const, data: i.data, mimeType: i.mimeType! }]
+        : [{ type: "text" as const, text: `Image ${i.number}: ${i.error ?? "not available"}` }])],
     };
   }
   return {

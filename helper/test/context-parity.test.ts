@@ -201,15 +201,15 @@ test("pageText requests one bounded extraction with metadata, ceiling clamping, 
   assert.deepEqual(c1.args, { tabId: 11, maxChars: 100_000 });
   assert.equal((await custom).nextOffset, 100_000);
 
-  const clamped = h.bridge.pageText("chat", 11, undefined, 2_000_000);
-  const c2 = await replyNext(2, true, { title: "Large", url: "https://fixture.invalid/large", text: "z".repeat(1_000_000),
-    truncated: true, totalChars: 1_050_000, nextOffset: 1_000_000 });
-  assert.deepEqual(c2.args, { tabId: 11, maxChars: 1_000_000 });
-  assert.equal((await clamped).text?.length, 1_000_000);
+  const clamped = h.bridge.pageText("chat", 11, undefined, 4_000_000);
+  const c2 = await replyNext(2, true, { title: "Large", url: "https://fixture.invalid/large", text: "z".repeat(3_000_000),
+    truncated: true, totalChars: 3_050_000, nextOffset: 3_000_000 });
+  assert.deepEqual(c2.args, { tabId: 11, maxChars: 3_000_000 });
+  assert.equal((await clamped).text?.length, 3_000_000);
 
   const defaultRead = h.bridge.pageText("chat", 11);
   const c3 = await replyNext(3, true, { title: "Small", url: "https://fixture.invalid/small", text: "ok", truncated: false, totalChars: 2 });
-  assert.deepEqual(c3.args, { tabId: 11, maxChars: 1_000_000 });
+  assert.deepEqual(c3.args, { tabId: 11, maxChars: 3_000_000 });
   assert.deepEqual(await defaultRead, { title: "Small", url: "https://fixture.invalid/small", text: "ok", truncated: false, totalChars: 2 });
 });
 
@@ -279,7 +279,7 @@ test("agent-facing get_page_text validation rejects internal maxChars arguments"
   assert.throws(() => validateExternalTool("get_page_text", { tabId: 1, maxChars: 500 }), /Invalid tool argument: maxChars/);
 });
 
-test("Helper passes context budget to pageText and does not claim truncated prefixes cover the full tab", async t => {
+test("Helper reads the whole page and does not claim that a sent beginning covers the full tab", async t => {
   const dir = await mkdtemp(join(tmpdir(), "context-parity-helper-"));
   const cwd = join(dir, "cwd");
   const configDir = join(dir, "ai-side-panel");
@@ -356,13 +356,48 @@ test("Helper passes context budget to pageText and does not claim truncated pref
   await helper.handle({ type: "prompt", sessionId: "s1", text: "Follow up", contextTabIds: [7] });
 
   assert.deepEqual(pageTextCalls, [
-    { sessionId: "s1", tabId: 7, hasSignal: true, maxChars: 600 },
-    { sessionId: "s1", tabId: 7, hasSignal: true, maxChars: 600 },
+    { sessionId: "s1", tabId: 7, hasSignal: true, maxChars: undefined }, // the whole page: its end may hold what the question is about
+    { sessionId: "s1", tabId: 7, hasSignal: true, maxChars: undefined },
   ]);
   assert.match(prompts[0], /Included the first 600 of 1200 characters; get_page_text has the rest\./);
   assert.ok(messages.some(m => m.type === "context_trimmed" && m.sessionId === "s1" && m.cut.includes("Long page")));
   assert.match(prompts[1], /Only the beginning of tab 7 \("Long page", https:\/\/fixture\.invalid\/long\) was sent earlier in this chat; that beginning has not changed, and the rest was not included \(get_page_text has the rest\)\./);
   assert.doesNotMatch(prompts[1], /The text of tab 7 .* has not changed\./);
+});
+
+test("a page that hasn't loaded all of its text is scrolled for a model without tools; one with tools decides itself", async t => {
+  for (const [provider, reads] of [["nvidia", [false, true]], ["claude", [false]]] as const) {
+    const cwd = await mkdtemp(join(tmpdir(), "context-parity-whole-"));
+    const helper = new Helper(() => {});
+    t.after(async () => { await helper.close(); await rm(cwd, { recursive: true, force: true }); });
+    const wholes: boolean[] = [], prompts: string[] = [];
+    const bridge = {
+      attachTabs: () => {}, beginTurn: () => {}, cancelSession: () => {}, close: async () => {},
+      getDocEngine: () => ({ get: async () => { throw new Error("not a PDF"); } }),
+      tabDocId: async () => { throw new Error("This tab is not a PDF"); },
+      pageText: async (_s: string, _t: number, _signal?: AbortSignal, _max?: number, whole = false) => {
+        wholes.push(whole);
+        return { title: "Playlist", url: "https://fixture.invalid/list", text: whole ? "ALL-SONGS" : "FIRST-SONGS", truncated: false, ...(!whole && { incomplete: true }) };
+      },
+    };
+    const internals = helper as unknown as { bridge: typeof bridge; bridgeReady: Promise<typeof bridge>; sessions: Map<string, unknown> };
+    internals.bridge = bridge;
+    internals.bridgeReady = Promise.resolve(bridge);
+    internals.sessions.set("s1", {
+      adapter: {
+        provider, capabilities: { sessionCapabilities: { systemPrompt: true } }, promptCapabilities: { image: false, embeddedContext: false },
+        connection: { signal: new AbortController().signal, agent: { request: async (_m: string, params: { prompt: { text?: string }[] }) => {
+          prompts.push(params.prompt.map(block => block.text ?? "").join("\n"));
+          return { stopReason: "end_turn" as const };
+        } } },
+        close: () => {}, stopped: Promise.resolve(),
+      },
+      remoteId: "r1", cwd, busy: false, cancelled: false, suspended: false, titles: new Map<string, string>(), options: [], pcAccess: false, guide: "append",
+    });
+    await helper.handle({ type: "prompt", sessionId: "s1", text: "Which songs?", contextTabIds: [7] });
+    assert.deepEqual(wholes, reads, provider);
+    assert.match(prompts[0], provider === "nvidia" ? /ALL-SONGS/ : /FIRST-SONGS/);
+  }
 });
 
 function postInternalCall(

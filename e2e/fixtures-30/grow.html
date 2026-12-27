@@ -1,0 +1,29 @@
+<!doctype html><title>Grow</title><style>#box{display:block;height:600px;overflow-y:auto;position:relative}.r{position:absolute;height:50px}</style>
+<h1>GROW-HEAD-FACT</h1><my-pane id="box"></my-pane>
+<script>
+// ?list: a playlist that draws only the rows near the screen, each a moment late. ?chat: earlier messages come in above at the top. ?feed: more comes in below.
+const box = document.getElementById("box"), kind = location.search.slice(1), later = (ms) => new Promise((r) => setTimeout(r, ms));
+if (kind === "list") {
+  const grid = document.createElement("div"); grid.setAttribute("role", "grid"); grid.setAttribute("aria-rowcount", 81); grid.style.cssText = "height:4050px;position:relative"; box.append(grid);
+  const draw = () => {
+    const first = Math.max(0, Math.floor(box.scrollTop / 50) - 3), last = Math.min(80, first + 18);
+    for (const r of [...grid.children]) if (r.dataset.i < first || r.dataset.i > last) r.remove();
+    for (let i = first; i <= last; i++) if (!grid.querySelector(`[data-i="${i}"]`)) {
+      const r = document.createElement("div"); r.className = "r"; r.setAttribute("role", "row"); r.dataset.i = i; r.style.top = `${i * 50}px`;
+      grid.insertBefore(r, [...grid.children].find((c) => c.dataset.i > i) ?? null);
+      setTimeout(() => { r.innerHTML = i ? `<div>SONG-${i}.</div><div>Same Artist</div>` : "<div>Title</div>"; }, 300);
+    }
+  };
+  box.onscroll = draw; draw();
+} else if (kind === "chat") {
+  box.className = "thread-scroll-container";
+  let n = 40, busy = false;
+  const add = (from, to) => box.prepend(...Array.from({ length: to - from + 1 }, (_, i) => Object.assign(document.createElement("p"), { textContent: `MESSAGE-${from + i}.`, style: "height:180px;margin:0" })));
+  add(31, 40); box.scrollTop = box.scrollHeight; n = 30;
+  box.onscroll = async () => { if (box.scrollTop > 50 || busy || !n) return; busy = true; await later(400); const h = box.scrollHeight; add(n - 9, n); n -= 10; box.scrollTop += box.scrollHeight - h; busy = false; };
+} else if (kind === "feed") {
+  let n = 0;
+  const add = () => { for (let i = 0; i < 10; i++) box.append(Object.assign(document.createElement("p"), { textContent: `POST-${++n}.`, style: "height:180px;margin:0" })); };
+  add(); box.onscroll = async () => { if (box.scrollTop + 700 > box.scrollHeight && n < 40 && !box.busy) { box.busy = 1; await later(400); add(); box.busy = 0; } };
+}
+</script>

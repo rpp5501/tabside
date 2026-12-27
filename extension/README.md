@@ -10,7 +10,8 @@ The Chrome extension: plain JavaScript modules, no build step. How it works is i
 | `tools.js` | Reading tools: page text, elements, screenshot, history, PDF download |
 | `act.js`, `act-gate.js`, `act-ui.js` | Clicking and typing, the rules that allow it, and its status chip |
 | `selection.js` | Content script that reports selected text |
-| `markdown.js`, `vendor/` | Rendering answers and math |
+| `markdown.js`, `vendor/temml*` | Rendering answers and math |
+| `script-facts.js`, `vendor/acorn.mjs` | Turning a page's scripts into short facts for `inspect_page` |
 | `voice.js`, `mic.*` | Dictation and reading aloud |
 | `share.*`, `frame-gate.js` | Screen sharing |
 | `watch.js`, `watch-panel.js` | Watch this tab |

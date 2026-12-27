@@ -8,9 +8,10 @@ import { ACTION_TOOLS, AGENT_MODES, PROTOCOL_VERSION, type AgentMode, type Compa
 import { Adapter } from "./acp.js";
 import type { BrowserBridge } from "./browser-mcp.js";
 import { contextBudget, GEMINI_MESSAGE_BYTES, loadConfig, ownKey, PROVIDER_IDS, PROVIDER_LABELS, providerStatuses, setProviderSetup, type Config } from "./providers.js";
-import { buildDocumentContext, buildFocusedDocument, buildPageImageBlocks, buildWholeDocument, focusCoverageKey, MAX_PAGE_IMAGES, selectFocusedRange, type FocusedRange } from "./docs/context.js";
+import { buildDocumentContext, buildFocusedDocument, buildPageImageBlocks, buildWholeDocument, focusCoverageKey, MAX_PAGE_IMAGES, pageAt, selectFocusedRange, type FocusedRange } from "./docs/context.js";
 import { allocateSourceBudget } from "./docs/source-budget.js";
 import { isValidTraceId, since, timing, traceTiming } from "./timing.js";
+import { relevantPassages } from "./page-passages.js";
 import { GeminiPreparation } from "./prepare-gemini.js";
 import { GUIDE } from "./guide.js";
 
@@ -45,6 +46,8 @@ interface Session {
   cancelled: boolean;
   suspended: boolean;
   closing?: boolean; // closed by the panel mid-turn: takes no new prompts, but drains its turn before it is removed
+  rebuildTimer?: NodeJS.Timeout;
+  rebuilding?: Promise<void>; // Gemini taking over a changed setting; the next question or change waits for it
   restoring?: Promise<void>;
   titles: Map<string, string>;
   options: ConfigOption[];
@@ -60,7 +63,7 @@ interface Session {
   saved?: boolean; // a turn finished, so the agent has stored the chat (Codex keeps nothing before that)
   prompted?: boolean; // the agent session may hold history: a prompt was sent to it, or it came from saved history
   messageId?: string; // of the last reply text in this turn
-  heldImages?: ContentBlock[]; // screenshots Gemini asked for in this turn, which its adapter would only save to a file
+  heldImages?: ContentBlock[]; // pictures Gemini asked for in this turn, which its adapter would only save to a file
 }
 
 const LEAN_DISALLOWED_TOOLS = [
@@ -164,6 +167,9 @@ export const READ_ONLY_AISP_TOOLS = [
   "doc_search",
   "doc_read",
   "screenshot",
+  "get_page_images",
+  "get_page_html",
+  "inspect_page",
   "highlight_elements", // draws on the page only; never clicks or types
 ] as const;
 
@@ -273,9 +279,10 @@ export function trustedComparisonUrl(raw: unknown): string | undefined {
   return parsed.href;
 }
 
-function buildComparisonInstruction(webKeys: string[], pdfCount: number, multiPdfRulesHere: boolean): string {
+// cite: whether to ask for quotes from web pages. On Low, Gemini then thinks for 5 to 10 s more, so it is not asked; the "Compare open tabs" skill still asks.
+function buildComparisonInstruction(webKeys: string[], pdfCount: number, multiPdfRulesHere: boolean, cite: boolean): string {
   const parts = ["Compare in a table. Name tabs by title, not id."];
-  if (webKeys.length) {
+  if (webKeys.length && cite) {
     parts.push(`Cite web cells as [w-<tabId>: short verbatim phrase] (exact substring, no ellipsis/paraphrase) for ${webKeys.join(", ")}.`);
   }
   if (pdfCount > 0) {
@@ -283,11 +290,18 @@ function buildComparisonInstruction(webKeys: string[], pdfCount: number, multiPd
     parts.push(`Keep PDF citations (${pdfHint}).`);
   }
   parts.push("Mark unreadable/omitted sources unavailable, missing facts unstated; do not guess.");
-  parts.push(`For partial/unchanged ${webKeys.length ? "tabs" : "sources"}, cite only text already shown.`);
+  if (cite || pdfCount > 0) parts.push(`For partial/unchanged ${webKeys.length ? "tabs" : "sources"}, cite only text already shown.`);
   return `${parts.join(" ")}\n\n`;
 }
+// Right under the question, because the same words in the guide did not help: on Low, Gemini rechecks and pads a simple lookup, which doubles its time.
+const GEMINI_LOOKUP_NOTE = "\n\n(If this only asks for facts shown above, or a simple sum from them: give just those, briefly, without rechecking. Otherwise ignore this note and answer in full.)";
+// The note alone shortened explanations too (1,200 characters instead of 4,700), so it goes only with a question that looks like a lookup.
+// shortcut: English only; a lookup in another language just takes as long as before. Add words when that matters.
+const LOOKUP = /\b(?:who|whose|when (?:is|was|does|do|did|will)|where|which|how (?:many|much|long|old|far|large|big|tall|high|often)|dates?|prices?|costs?|names?|titles?|versions?|numbers?|totals?|amounts?|scores?|address|authors?|years?|percentages?)\b/i;
+const OPEN_ENDED = /\b(?:why|how (?:do|does|did|is|are|was|were|can|could|should|would|to|come)|explain|describe|summar\w*|differences|differ|similar\w*|pros|cons|means?|meaning|review|critique|write|draft|rewrite|translate|teach|quiz|study|derive|prove|solve|code|debug|fix|best|better|should|recommend\w*|understand|overview|main|key (?:points|ideas|takeaways)|details?|every|all)\b/i;
+export const isLookup = (question: string): boolean => question.length <= 500 && LOOKUP.test(question) && !OPEN_ENDED.test(question);
 // more: what the agent can do about text that was left out ("get_page_text has the rest", or nothing without tools).
-type PageText = { more: string; text: string; title?: string | null; url?: string | null; truncated?: boolean; totalChars?: number };
+type PageText = { more: string; text: string; passages?: string; title?: string | null; url?: string | null; truncated?: boolean; totalChars?: number };
 const safeSlice = (text: string, n: number) => {
   if (n <= 0) return "";
   if (n < text.length) {
@@ -296,13 +310,19 @@ const safeSlice = (text: string, n: number) => {
   }
   return text.slice(0, n);
 };
+/** What replaces the end of a text that does not fit in `cap`: the passages after `head`, its beginning, that the question is about. */
+const passagesFor = (text: string, question: string, cap: number, place: (from: number, to: number) => string, head = cap - Math.floor(cap / 4)) => {
+  if (text.length <= cap) return "";
+  const limit = Math.floor(cap / 4);
+  return relevantPassages(text, question, head, limit * 0.9).map(p => `\n[${place(p.from, p.to)}, found for this question:]\n${text.slice(p.from, p.to)}`).join("").slice(0, limit);
+};
 const formatTab = (tabId: number, page: PageText, text: string) => {
   const isPartial = text.length < page.text.length || Boolean(page.truncated);
   const knownTotal = typeof page.totalChars === "number" && page.totalChars >= page.text.length ? page.totalChars : (!page.truncated ? page.text.length : undefined);
   const more = knownTotal !== undefined && text.length < knownTotal
     ? `\n[Included the first ${text.length} of ${knownTotal} characters; ${page.more}.]`
     : isPartial ? `\n[Truncated; ${page.more}.]` : "";
-  return { text: `<page tabId="${tabId}" title=${JSON.stringify(page.title ?? "")} url=${JSON.stringify(page.url ?? "")}>\n${text}${more}\n</page>`, isPartial };
+  return { text: `<page tabId="${tabId}" title=${JSON.stringify(page.title ?? "")} url=${JSON.stringify(page.url ?? "")}>\n${text}${more}${isPartial ? page.passages ?? "" : ""}\n</page>`, isPartial };
 };
 const fitTabText = (tabId: number, page: PageText, cap: number) => {
   if (formatTab(tabId, page, page.text).text.length <= cap) return page.text;
@@ -847,6 +867,7 @@ export class Helper {
   private async setConfig(msg: Extract<PanelToHelper, { type: "set_config" }>): Promise<void> {
     const session = this.session(msg.sessionId);
     try {
+      await session.rebuilding;
       await this.resume(msg.sessionId, session);
       const option = session.options.find(o => o.id === msg.optionId);
       if (!option) throw new Error("Setting not found; choose an available setting.");
@@ -857,10 +878,26 @@ export class Helper {
       });
       session.options = configOptions(session, reply.configOptions);
       timing(`${session.adapter.provider} set ${msg.optionId}=${msg.value} ${since(started)}`);
+      if (session.adapter.provider === "gemini") this.rebuild(msg.sessionId, session);
     } catch (error) {
       this.send({ type: "error", sessionId: msg.sessionId, message: `Could not change ${msg.optionId} for ${session.adapter.provider}: ${(error as Error).message}. Choose an available value and try again.` });
     }
     this.send({ type: "session_config", sessionId: msg.sessionId, options: session.options });
+  }
+
+  /** Gemini's adapter starts its agent again at the first question after a changed setting, about 2 s. Resuming the chat does that now. */
+  private rebuild(id: string, session: Session): void {
+    clearTimeout(session.rebuildTimer); // the panel sets the model and the reasoning level one after the other
+    session.rebuildTimer = setTimeout(() => {
+      const { adapter } = session, started = performance.now();
+      if (session.busy || session.suspended || session.closing || this.closing || this.sessions.get(id) !== session || adapter.capabilities.sessionCapabilities?.resume == null) return;
+      session.rebuilding = adapter.connection.agent.request<ResumeSessionResponse>("session/resume", {
+        sessionId: session.remoteId, cwd: session.cwd, mcpServers: this.mcpServers(id, adapter), ...systemPrompt(adapter, session.guide), ...lockdown(session),
+      }).then(reply => resetGeminiMode(session, reply.configOptions))
+        .then(() => timing(`gemini ready with the new setting ${since(started)}`), () => { session.suspended = true; }) // the next question opens the chat again, and reports it if that fails too
+        .finally(() => { session.rebuilding = undefined; });
+    }, 100);
+    session.rebuildTimer.unref();
   }
 
   private async prewarm(msg: Extract<PanelToHelper, { type: "prewarm" }>): Promise<void> {
@@ -1043,7 +1080,10 @@ export class Helper {
       };
       const unreadablePdfs = new Set<number>();
       const pendingTabs = [...new Set(msg.contextTabIds ?? [])].map(async tabId => {
-        const page = this.bridge!.pageText(msg.sessionId, tabId, turnAbort.signal, budget).catch(() => undefined);
+        const page = this.bridge!.pageText(msg.sessionId, tabId, turnAbort.signal)
+          // These models can't ask for what the page hasn't loaded, so the panel scrolls to it for them.
+          .then(first => first.incomplete && usesApiAdapter(session.adapter) ? this.bridge!.pageText(msg.sessionId, tabId, turnAbort.signal, undefined, true).catch(() => first) : first)
+          .catch(() => undefined);
         try {
           return { tabId, doc: await this.bridge!.getDocEngine().get(await this.bridge!.tabDocId(msg.sessionId, tabId, turnAbort.signal)) };
         } catch (error) {
@@ -1057,7 +1097,7 @@ export class Helper {
         }
       });
       const prepared = await this.awaitOrCancel(
-        Promise.all([Promise.all(pendingDocuments), Promise.all(pendingTabs), this.resume(msg.sessionId, session)]),
+        Promise.all([Promise.all(pendingDocuments), Promise.all(pendingTabs), Promise.resolve(session.rebuilding).then(() => this.resume(msg.sessionId, session))]),
         turnAbort.signal,
       );
       if (!prepared || session.cancelled) { finishCancelled(); return; }
@@ -1173,7 +1213,7 @@ export class Helper {
         const label = `tab ${tabId} (${JSON.stringify(page.title ?? "")}, ${page.url ?? ""})`, key = `tab:${tabId}:${page.url ?? ""}`, digest = hash(page.text);
         const prior = sent.get(key), prefix = `${digest}:part:`;
         const priorPart = prior?.startsWith(prefix) ? Number(prior.slice(prefix.length)) : undefined;
-        const canExpand = priorPart !== undefined && Number.isFinite(priorPart) && remaining >= 500 && Math.min(page.text.length, remaining) > priorPart;
+        const canExpand = priorPart !== undefined && Number.isFinite(priorPart) && remaining >= 500 && Math.min(page.text.length, remaining) > priorPart * 1.5; // passages took up to a quarter of it: that alone is no reason to send it again
         const send = !((prior === digest || prior === `${digest}:part` || priorPart !== undefined) && !canExpand);
         tabStatus.set(tabId, { key, digest, prior, send });
         if (send) eligible.push({ id: `tab:${tabId}`, need: formatTab(tabId, { ...page, text: page.text, more: pageMore }, page.text).text.length });
@@ -1218,7 +1258,7 @@ export class Helper {
           const st = tabStatus.get(t.tabId);
           return meta?.key && st ? [meta.key] : [];
         });
-        comparisonInstruction = buildComparisonInstruction(candidateWebKeys, activeDocs.length, pendingCitation.length > 0);
+        comparisonInstruction = buildComparisonInstruction(candidateWebKeys, activeDocs.length, pendingCitation.length > 0, session.adapter.provider !== "gemini");
       }
       let shares = new Map<string, number>();
       if (eligible.length > 1) {
@@ -1232,6 +1272,7 @@ export class Helper {
         remaining = Math.max(0, remaining - overhead);
         shares = allocateSourceBudget(eligible, remaining);
       }
+      const question = ((msg as { typed?: string }).typed || msg.text).replace(/\n\n\(Attached: [^\n]*\)$/, ""); // without the panel's note about its screenshot
       let slack = 0;
       const recordOmitted = (label: string) => {
         if (!isComparison) return;
@@ -1255,23 +1296,30 @@ export class Helper {
         else if (whole) blocks = [whole];
         else {
           blocks = buildDocumentContext(doc, msg.text, cap, !toolless);
-          const startKey = `docstart:${docId}`, startSent = toolless && sent.get(startKey) === docId; // its first part is already in this chat
+          const startKey = `docstart:${docId}`, startSent = sent.get(startKey) === docId; // its first part is already in this chat
+          const place = (from: number) => `From page ${pageAt(doc.metadata, from)}`, hasText = () => blocks.some(b => b.type === "resource");
           if (startSent) blocks.push({ type: "text", text: `The first part of ${JSON.stringify(title)} was sent earlier in this chat.` });
-          if (shares.size || toolless) { // without tools, an outline alone would leave the model with no text at all
+          // Without tools, an outline alone would leave the model with no text at all; Gemini has them, but each search costs it seconds.
+          if (shares.size || toolless || session.adapter.provider === "gemini") {
             // Shared budget: the block must stay inside its cap even with the outline/notes buildDocumentContext appends.
             for (let m = cap, tries = 0; blockChars(blocks) > cap && m > 0 && tries++ < 3;) {
               m = Math.max(0, m - (blockChars(blocks) - cap));
               blocks = buildDocumentContext(doc, msg.text, m, !toolless);
             }
             // No section excerpt (or none that fits): a compact header plus a bounded excerpt of the real text beats an outline alone.
-            if (!startSent && (blockChars(blocks) > cap || !blocks.some(b => b.type === "resource"))) {
+            if (!startSent && (blockChars(blocks) > cap || !hasText())) {
               const note = `\n[Excerpt limit: only the first part of this document is included; ${toolless ? "the user can ask about a page or section by number to include it" : "use doc_read for the rest"}.]`;
               const head = `Document ${JSON.stringify(title)} (docId=${docId}, ${doc.metadata.pages} pages). Cite [p. N].\n`;
-              const excerpt = safeSlice(doc.markdown, cap - head.length - note.length);
+              const passages = passagesFor(doc.markdown, question, cap, place);
+              const excerpt = safeSlice(doc.markdown, cap - head.length - note.length - passages.length);
               if (!excerpt) { omitted.push(title); omittedDocIds.add(docId); slack += cap; recordOmitted(JSON.stringify(title)); continue; }
-              blocks = [{ type: "resource", resource: { uri: `file:///documents/${docId}/${encodeURIComponent(title)}-excerpt.md`, mimeType: "text/markdown", text: head + excerpt + note } }];
-              if (toolless) newlySent.push([startKey, docId]);
+              blocks = [{ type: "resource", resource: { uri: `file:///documents/${docId}/${encodeURIComponent(title)}-excerpt.md`, mimeType: "text/markdown", text: head + excerpt + note + passages } }];
+              newlySent.push([startKey, docId]);
             }
+          }
+          if (!hasText()) { // an outline, or a note that the first part was sent: add what this question is about
+            const passages = passagesFor(doc.markdown, question, Math.min(cap - blockChars(blocks), 160_000), place, 0);
+            if (passages) blocks.push({ type: "resource", resource: { uri: `file:///documents/${docId}/${encodeURIComponent(title)}-passages.md`, mimeType: "text/markdown", text: passages.trimStart() } });
           }
         }
         if (focused) newlySent.push([docFocus!.key, docId]);
@@ -1305,11 +1353,18 @@ export class Helper {
       for (const { tabId, page } of tabDocuments) {
         const status = tabStatus.get(tabId);
         if (!page?.text || !status) continue;
-        if (!status.send) { handled.add(tabId); continue; }
-        const cap = capOf(`tab:${tabId}`);
+        const place = (from: number, to: number) => `Characters ${from} to ${to} of the page`;
+        if (!status.send) {
+          handled.add(tabId);
+          const part = Number(status.prior?.split(":part:")[1]); // only its beginning is in the chat: add what this question is about
+          const passages = part ? passagesFor(page.text, question, Math.min(remaining, 160_000), place, part) : "";
+          if (passages) { remaining -= passages.length; pageBlocks.push({ type: "text", text: `<page tabId="${tabId}">${passages}\n</page>` }); }
+          continue;
+        }
+        const cap = capOf(`tab:${tabId}`), passages = passagesFor(page.text, question, cap, place);
         const text = !shares.size
-          ? safeSlice(page.text, cap)
-          : fitTabText(tabId, { ...page, text: page.text, more: pageMore }, cap);
+          ? safeSlice(page.text, cap - passages.length)
+          : fitTabText(tabId, { ...page, text: page.text, more: pageMore, passages }, cap);
         if ((!shares.size && cap < 500 && page.text.length > cap) || !text) {
           omitted.push(page.title || page.url || `Tab ${tabId}`);
           slack += cap;
@@ -1320,12 +1375,12 @@ export class Helper {
           }
           continue;
         }
-        const { text: rendered, isPartial } = formatTab(tabId, { ...page, text: page.text, more: pageMore }, text);
+        const { text: rendered, isPartial } = formatTab(tabId, { ...page, text: page.text, more: pageMore, passages }, text);
         if (isPartial) cut.push(page.title || page.url || `Tab ${tabId}`);
         if (isComparison && comparisonMeta.get(tabId)?.key) comparisonStatus.set(tabId, isPartial ? "partial" : "included");
         included.push(tabId); handled.add(tabId); newlySent.push([status.key, isPartial ? `${status.digest}:part:${text.length}` : status.digest]);
         const block: ContentBlock = { type: "text", text: rendered };
-        const spent = shares.size ? rendered.length : text.length;
+        const spent = shares.size ? rendered.length : text.length + passages.length;
         remaining -= spent; slack = Math.max(0, cap - spent);
         pageBlocks.push(block);
       }
@@ -1336,7 +1391,7 @@ export class Helper {
           return meta?.key && (status === "included" || status === "partial") ? [meta.key] : [];
         });
         const remainingPdfCount = activeDocs.filter(d => !omittedDocIds.has(d.metadata.docId)).length;
-        comparisonInstruction = buildComparisonInstruction(citableWebKeys, remainingPdfCount > 0 ? activeDocs.length : 0, pendingCitation.length > 0);
+        comparisonInstruction = buildComparisonInstruction(citableWebKeys, remainingPdfCount > 0 ? activeDocs.length : 0, pendingCitation.length > 0, session.adapter.provider !== "gemini");
       }
       let comparisonSources: Record<string, ComparisonSource> | undefined;
       if (isComparison) {
@@ -1356,8 +1411,9 @@ export class Helper {
         notes.map(n => n + "\n\n").join("") + (msg.uiHelp === true ? UI_HELP_NOTE : "");
       // Large context goes first and the question last, so the provider can cache the prefix.
       const large = pageBlocks.length > 0 || pdfBlocks.length > 0;
-      prompt = large ? [...guide, { type: "text", text: citationInstruction + context }, ...pageBlocks, ...pdfBlocks, ...otherBlocks, { type: "text", text: msg.text }]
-        : [...guide, { type: "text", text: citationInstruction + context + msg.text }, ...otherBlocks];
+      const ask = msg.text + (session.adapter.provider === "gemini" && session.guide !== "off" && !style && (documents.length || tabDocuments.length) && isLookup(question) ? GEMINI_LOOKUP_NOTE : "");
+      prompt = large ? [...guide, { type: "text", text: citationInstruction + context }, ...pageBlocks, ...pdfBlocks, ...otherBlocks, { type: "text", text: ask }]
+        : [...guide, { type: "text", text: citationInstruction + context + ask }, ...otherBlocks];
       // shortcut: the budget counts characters, so text in other scripts (2 or 3 bytes each) can still pass Gemini's limit and lose
       // its end; the question goes first too, so it is never what is lost. Count bytes in the budget if that end is missed.
       if (session.adapter.provider === "gemini" && prompt.reduce((n, b) => n + Buffer.byteLength(b.type === "text" ? b.text : b.type === "resource" && "text" in b.resource ? b.resource.text : ""), 0) > GEMINI_MESSAGE_BYTES)
@@ -1377,8 +1433,9 @@ export class Helper {
       let result = await session.adapter.connection.agent.request("session/prompt", { sessionId: session.remoteId, prompt });
       while (session.heldImages.length && result.stopReason === "end_turn" && !session.cancelled && !session.closing) {
         this.send({ type: "text_delta", sessionId: msg.sessionId, text: "\n\n" });
+        const pictures = session.heldImages.splice(0);
         result = await session.adapter.connection.agent.request("session/prompt", { sessionId: session.remoteId,
-          prompt: [...session.heldImages.splice(0), { type: "text", text: "This is the screenshot you just took. Go on with the user's last request." }] });
+          prompt: [...pictures, { type: "text", text: `${pictures.length > 1 ? "These are the pictures" : "This is the picture"} you just asked for${pictures.length > 1 ? ", in that order" : ""}. Go on with the user's last request.` }] });
       }
       if (this.states.get(session.adapter.provider) === "signed_out") { this.states.set(session.adapter.provider, "signed_in"); await this.providers(); }
       const confirmed = result.stopReason === "end_turn" && !session.closing;

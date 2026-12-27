@@ -105,6 +105,171 @@ test("open shadow DOM: light, open shadow root, custom element + slot", async ({
   await facts(ext, panel, "shadow", t, ["SHADOW-LIGHT-FACT-1", "SHADOW-OPEN-FACT-2", "SHADOW-SLOTTED-FACT-3", "SHADOW-CE-FACT-4"], [], tabId);
 });
 
+test("picture descriptions, chart data, long lists, code editors, filled-in fields, states and closed components are read, secret fields never are", async ({ ext, s }) => {
+  const { panel, tabId } = await setup(ext, `${s.a}/visible.html`);
+  const t = await ask(ext, panel, "visible", "What does this page show?");
+  await facts(ext, panel, "visible", t, ["[Image: Cover of ALT-FACT-61 by A. Writer]", "[Drawing: Revenue; SVG-FACT-62 41M; NODE-FACT-63]", "[selected: SELECT-FACT-64]",
+    "[value: INPUT-FACT-65]", "NOTE-FACT-66\nsecond line", "[x]", "[ ]", "[value hidden]",
+    "CLOSED-FACT-67", "~~$80.67~~", "CURRENT-FACT-68 [selected]", "[ICON-FACT-69]", "SWITCH-FACT-70 [x]", "[71 of 100]", "[empty: HINT-FACT-72]", "[Captions: CAPTION-FACT-73]",
+    "[Chart 1 data under \"Sales chart\"]\nmonth May, sales 41.74; month June, sales 27.75", "[Chart 2 data under \"Traffic chart\"]\nVisits: Mon: 1276; Tue: 1377",
+    "[List 1, all 50 rows under \"Order list\"]\nname | total\nROW-FACT-0 | 1200.5\n", "ROW-FACT-49 | 1249.5",
+    "CM6-FACT-39", "ACE-FACT-39", "[Editor 3, all 40 lines]\nMONACO-FACT-0", "MONACO-FACT-39", "[Editor 4: only the 2 lines on screen could be read; the rest can be read after scrolling]"], ["SECRET-", "ICON-NOISE", "[Image: SAME-TEXT]", "Basic-OPTION", "old note"], tabId);
+});
+
+test("frames that never finish loading, or are too busy to answer, don't hold the page up", async ({ ext, s }) => {
+  await ext.context.route("https://busy.test/**", route => route.fulfill({ contentType: "text/html", body: "<p>BUSY</p><script>const end=Date.now()+20_000;while(Date.now()<end);</script>" }));
+  const page = await ext.openTab("about:blank");
+  for (const kind of ["", "?busy"]) {
+    await page.goto(`${s.a}/adverts.html${kind}`, { waitUntil: "commit" });
+    await page.waitForTimeout(1500);
+    await page.bringToFront();
+    const panel = await ext.openPanel({ over: page });
+    await panel.ready();
+    const t = await ask(ext, panel, `adverts${kind}`, "What does this page say?");
+    await facts(ext, panel, `adverts${kind}`, t, kind ? ["ADVERTS-MAIN-FACT"] : ["ADVERTS-MAIN-FACT", "DRIP-FACT-97", "WAITS-FACT-98"]);
+    expect(t.ms).toBeLessThan(5_000);
+    await panel.page.close();
+  }
+});
+
+test("a long ChatGPT chat is read past the messages on screen, without the chats opened before it", async ({ ext }) => {
+  await ext.context.route("https://chatgpt.com/**", route => route.fulfill({ contentType: "text/html", path: join(DIR, "chat.html") }));
+  await ext.context.route("https://music.test/**", route => route.fulfill({ contentType: "text/html", path: join(DIR, "chat.html") }));
+  const { panel } = await setup(ext, "https://chatgpt.com/c/1");
+  const tabId = await ext.tabId("chatgpt.com");
+  const t = await ask(ext, panel, "chat", "What does this chat say?");
+  await facts(ext, panel, "chat", t, ["CHAT-LAST-ANSWER", "[Chat, the 6 messages loaded so far", "User: CHAT-QUESTION-1\n\nChatGPT: CHAT-ANSWER-1\n\nUser: CHAT-QUESTION-2", "[This site loads a long chat in parts"], ["SECRET-", "turn0search1"]);
+  const page = t.pages[0] ?? "";
+  // A closed menu keeps its place; a long hidden part goes last, under its own heading.
+  expect(page).toMatch(/NAV-FACT\s+CLOSED-MENU-FACT\s+NAV-END[\s\S]*\[Hidden on the page now[^\]]*\]\s+EARLIER-LIST-FACT/);
+  const html = await panel.askTimed(`read #mcp:get_page_html:{"tabId":${tabId}}`, 30_000);
+  expect(html.text).toContain("CHAT-LAST-ANSWER");
+  expect(html.text).not.toContain("SECRET-OLD-CHAT");
+  await ext.context.pages().find(p => p.url().startsWith("https://chatgpt.com/"))!.goto("https://music.test/chat.html");
+  await panel.ready();
+  const other = await ask(ext, panel, "table", "How many rows does it have?");
+  await facts(ext, panel, "table", other, ["[Not loaded yet: a table on this page has 50 rows, and the text here holds 2 of them"], ["SECRET-"]);
+});
+
+test("whole: true scrolls to load the start of a chat, all of a playlist and the rest of a feed, and puts the page back", async ({ ext, s }) => {
+  await ext.context.route("https://chatgpt.com/**", route => route.fulfill({ contentType: "text/html", path: join(DIR, "grow.html") }));
+  for (const [url, item, total] of [["https://chatgpt.com/grow.html?chat", "MESSAGE", 40], [`${s.a}/grow.html?list`, "SONG", 80], [`${s.a}/grow.html?feed`, "POST", 40]] as const) {
+    const { page, panel } = await setup(ext, url);
+    const tabId = await ext.tabId("grow.html");
+    await page.waitForTimeout(500);
+    const at = () => page.evaluate(end => { const b = document.getElementById("box")!; return end ? b.scrollHeight - b.scrollTop : b.scrollTop; }, item === "MESSAGE");
+    const before = await at();
+    const plain = (await panel.askTimed(`read #mcp:get_page_text:{"tabId":${tabId}}`, 30_000)).text;
+    expect(plain, item).not.toContain(item === "MESSAGE" ? `${item}-1.` : `${item}-${total}.`);
+    const t0 = Date.now();
+    const text = (await panel.askTimed(`read #mcp:get_page_text:{"tabId":${tabId},"whole":true}`, 40_000)).text;
+    console.log(`[sites30] whole ${item}: ${Date.now() - t0} ms`);
+    for (let i = 1; i <= total; i++) expect.soft(text.includes(`${item}-${i}.`), `${item}-${i}`).toBe(true);
+    expect(text).not.toMatch(/Not loaded yet|may be missing|Not read to the end/);
+    if (item === "SONG") expect(text.split("collected by scrolling")[1].match(/Same Artist/g)).toHaveLength(80);
+    expect(Math.abs(await at() - before), `${item}: the page is back where it was`).toBeLessThan(3);
+    await panel.page.close();
+    await page.close();
+  }
+});
+
+test("charts and maps painted as one picture are read from the site's own objects, without running anything of the page's", async ({ ext, s }) => {
+  const { page, panel, tabId } = await setup(ext, `${s.a}/painted.html`);
+  const t = await ask(ext, panel, "painted", "What do the charts show?");
+  await facts(ext, panel, "painted", t, ["YAHOO-1, interval 5 minute, the part on screen, all 1 bars", "1970-01-01 00:00, 1, 2.5, 0.5, 2, 300", "TV-1, interval D, the last 200 of 250 bars", "1970-09-07 00:00, 249, 250, 248, 249.5, 10",
+    "[Graph data: Desmos, x from -10 to 10, y from -5 to 5 on screen]\ny=ax^2\nx_1: 1, 2", "function f(x) = x²", "[Map data: centre 40.70000, -74.00000, zoom 13; the places and markers on it]\n40.71000, -74.01000: Shop; SHOP-1 open", "9.00, 1.00: 5kt"], [], tabId);
+  expect(await page.evaluate(() => (window as any).ran)).toBeUndefined();
+});
+
+test("a page that shows a PDF as pictures: the file behind it is read; without a file, the page says that most of it isn't loaded", async ({ ext, s }) => {
+  const { page, panel } = await setup(ext, `${s.a}/viewer.html?file=book.pdf`);
+  const t = await ask(ext, panel, "viewer", "What does this file say?");
+  await facts(ext, panel, "viewer", t, ["<!-- p. 1", "<!-- p. 2"], ["VIEWER-MENU-FACT-96"]);
+  await page.goto(`${s.a}/viewer.html?file=gone.pdf`);
+  await panel.ready();
+  const gone = await ask(ext, panel, "viewer without its file", "What does this file say?");
+  await facts(ext, panel, "viewer without its file", gone, ["VIEWER-MENU-FACT-96", "[This page shows a file, and only the part it has loaded is below.", "[Not loaded yet: "], []);
+});
+
+test("a page's description, product data and CSS text are read; its pictures and links can be opened without what it hides", async ({ ext, s }) => {
+  const { page, panel, tabId } = await setup(ext, `${s.a}/pictures.html`);
+  const t = await ask(ext, panel, "pictures", "What does this page show?");
+  await facts(ext, panel, "pictures", t, ["description: DESCRIPTION-FACT-80", "Product.sku: SKU-FACT-81", "Product.offers.availability: InStock", "CSS-FACT-82 59.90", "[Image 1: Side view]", "[Image: Badge]"],
+    ["SECRET-", "HIDDEN-TIP", "Product.offers.price"], tabId);
+  const numbers = [...t.pages[0].matchAll(/\[Image (\d+)/g)].map(m => Number(m[1]));
+  expect(numbers).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]); // the grey stand-in gets none
+
+  // once.png can't be downloaded again; late.png is far down the page, not loaded yet, and needs the site's cookie.
+  const colour = async (images: number[]) => {
+    const before = ext.agent("mcp/image").length;
+    const text = (await panel.askTimed(`look #mcp:get_page_images:{"tabId":${tabId},"images":[${images}]}`)).text;
+    const rgb = await page.evaluate(async list => Promise.all(list.map(async ({ mimeType, data }) => {
+      const bmp = await createImageBitmap(new Blob([Uint8Array.from(atob(data), c => c.charCodeAt(0))], { type: mimeType }));
+      const g = new OffscreenCanvas(bmp.width, bmp.height).getContext("2d")!; g.drawImage(bmp, 0, 0);
+      return [...g.getImageData(bmp.width >> 1, bmp.height >> 1, 1, 1).data].slice(0, 3).map(v => Math.round(v / 85)).join(""); // 0 to 3 per channel
+    })), ext.agent("mcp/image").slice(before) as any);
+    return { text, rgb };
+  };
+  const first = await colour([1, 2, 3, 4]);
+  expect(first.rgb, first.text).toEqual(["003", "300", "300", "020"]); // served once, SVG, CSS background, canvas
+  expect(first.text).toContain("Image 1: Side view");
+  const rest = await colour([5, 6, 7]);
+  expect(rest.rgb, rest.text).toEqual(["003"]);
+  expect(rest.text).toContain("Image 5: this drawing can't be read from the page; take a screenshot");
+  expect(rest.text).toContain("Image 7: it could not be opened: its address is on the user's own network"); // another origin, on 127.0.0.1
+  const waiting = await colour([8, 9]); // a 1 x 1 pixel holds the place of a picture that loads late; the second one says which
+  expect(waiting.rgb, waiting.text).toEqual(["300"]);
+  expect(waiting.text).toContain("Image 8: it hasn't loaded yet");
+  for (const n of [10, 11]) expect((await panel.askTimed(`look #mcp:get_page_images:{"tabId":${tabId},"images":[${n}]}`)).text).toContain(`Picture ${n}: it hasn't loaded yet`); // a blank CSS background; no address
+  await page.locator("#seen").scrollIntoViewIfNeeded();
+  await expect.poll(() => page.locator("#seen").evaluate((i: HTMLImageElement) => i.naturalWidth)).toBeGreaterThan(0);
+  expect((await colour([11])).rgb).toEqual(["300"]); // scrolling to it is enough
+  expect((await panel.askTimed(`look #mcp:get_page_images:{"tabId":${tabId},"images":[99]}`)).text).toContain("mcp-error: Picture 99: no picture with this number");
+
+  const html = (await panel.askTimed(`look #mcp:get_page_html:{"tabId":${tabId}}`)).text;
+  for (const f of ["CLOSED-FACT-85", "CITY-FACT-84", "DESCRIPTION-FACT-80", "token=[hidden]"]) expect.soft(html, f).toContain(f);
+  expect(html).not.toContain("SECRET-");
+  const link = (await panel.askTimed(`look #mcp:get_page_html:{"tabId":${tabId},"containing":"buy link-fact-83"}`)).text;
+  expect(link).toContain("/buy?item=7"); expect(link).not.toContain("/help"); expect(link).not.toContain("SECRET-");
+});
+
+test("inspect_page gives failed requests, what the scripts do and page data, without code or secrets and without asking the site again", async ({ ext, s }) => {
+  await ext.context.unrouteAll(); // a routed browser keeps no answers
+  const { page, panel, tabId } = await setup(ext, `${s.a}/inspect.html`);
+  await expect.poll(() => page.evaluate(() => performance.getEntriesByType("resource").filter(e => e.name.includes("/api/")).length)).toBe(3);
+  const inspect = async (args: object) => (await panel.askTimed(`look #mcp:inspect_page:${JSON.stringify({ tabId, ...args })}`)).text;
+  const all = await inspect({});
+  for (const f of [`503 ${s.a}/api/members`, "from its own site:\n/api/usage", "sent data to:\n127.0.0.1", 'On click of #place (button "Place order")', 'only if zip.value starts with "995"', "ORDER-FACT-91"]) expect.soft(all, f).toContain(f); // the other origin is on 127.0.0.1 too
+  expect(all).not.toMatch(/=>|onclick|function/);
+  const found = await inspect({ find: "place|wide-fact|typed|secret" });
+  for (const f of ["ORDER-FACT-91", "shop.variants: price WIDE-FACT-90, size 12"]) expect.soft(found, f).toContain(f);
+  expect(await inspect({ find: "zebra" })).toContain("None of these words");
+  const before = s.hits.length, answer = await inspect({ open: `${s.b}/api/usage` });
+  expect(answer).toContain("came from another site");
+  const own = await inspect({ open: `${s.a}/api/usage` });
+  expect(own).toContain("used USAGE-FACT-92");
+  expect(s.hits.slice(before).filter(h => h.includes("/api/"))).toEqual([]);
+  for (const text of [all, found, own]) expect(text).not.toContain("SECRET-");
+  expect(found).toContain("place seen sid2=[hidden]"); // a copy of the cookie in the page's data
+  expect(await page.title()).toBe("Order form"); // no getter of the page ran
+  await page.evaluate(() => performance.clearResourceTimings());
+  expect(await inspect({})).toContain("cleared Chrome's list"); // as YouTube does
+});
+
+test("inspect_page starts from the button: its own function, its form, or the nearest code when neither says", async ({ ext, s }) => {
+  const { panel, tabId } = await setup(ext, `${s.a}/buttons.html`);
+  const inspect = async (find: string) => (await panel.askTimed(`look #mcp:inspect_page:${JSON.stringify({ tabId, find })}`)).text;
+  const save = await inspect("save order"), join = await inspect("join team"), odd = await inspect("archive order");
+  for (const text of [save, join, odd]) expect.soft(text).not.toContain("SECRET-");
+  for (const f of ['On click of button "Save order"', "SAVE-FACT-93", "sends POST /api/save"]) expect.soft(save, f).toContain(f);
+  for (const f of ['button "Join team"', "sends its form by POST to /join", "Team code"]) expect.soft(join, f).toContain(f);
+  for (const f of ['What button "Archive order" does couldn\'t be worked out. The nearest code:', "ODD-FACT-94"]) expect.soft(odd, f).toContain(f);
+  const remove = await inspect("remove order|order options|read the terms"), pay = await inspect("pay now"); // handed down by the part around it; from the HTML alone; in an embedded page
+  for (const f of ['calls onRemove("r2")', "onRemove, in the part of the page around it:", "GIVEN-FACT-95", "sends DELETE /api/remove", "opens or closes a menu (now closed)", 'jumps to the part of this page with the id "terms" (Terms)']) expect.soft(remove, f).toContain(f);
+  for (const f of [`embedded in it: ${s.b}/buttons-frame.html`, 'On click of button "Pay now" (embedded, 127.0.0.1', "FRAME-FACT-96", 'goes to "/done"', "FRAME-DATA-97"]) expect.soft(pay, f).toContain(f);
+  expect(pay).not.toContain("SECRET-"); expect(pay.match(/On click of button "Pay now"/g)).toHaveLength(1); // the unseen frame is left out
+});
+
 test("content hidden behind tabs and accordions", async ({ ext, s }) => {
   const { panel, tabId } = await setup(ext, `${s.a}/hidden.html`);
   const t = await ask(ext, panel, "hidden", "What does every tab and FAQ say?");

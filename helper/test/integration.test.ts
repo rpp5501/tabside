@@ -135,6 +135,16 @@ test("set_config uses remote session id and publishes the agent's full response"
   assert.deepEqual((await h.next("session_config")).options.map(o => o.currentValue), ["large", "low"]);
 });
 
+test("Gemini takes over changed settings before the next question, once for several changes", { timeout: 20_000 }, async t => {
+  const h = await harness(t), sessionId = await h.session("gemini"); await h.next("session_config");
+  h.send({ type: "set_config", sessionId, optionId: "model", value: "large" }); await h.next("session_config");
+  h.send({ type: "set_config", sessionId, optionId: "effort", value: "low" });
+  const methods = async () => (await h.records()).map(r => r.method).filter(m => /^session\/(new|set|resume|prompt)/.test(m));
+  await until(async () => (await methods()).includes("session/resume"));
+  h.send({ type: "prompt", sessionId, text: "hi" }); await h.next("turn_done");
+  assert.deepEqual(await methods(), ["session/new", "session/set_config_option", "session/set_config_option", "session/resume", "session/prompt"]);
+});
+
 for (const [optionId, value, error] of [
   ["model", "invented", /invalid|choose|available/i],
   ["unknown", "small", /unknown|available|found/i],
@@ -359,11 +369,36 @@ test("MCP: Gemini gets its screenshot as a picture in a second message of the sa
   const call = await h.next("tool_call");
   h.send({ type: "tool_result", callId: call.callId, ok: true, result: SHOT });
   assert.equal((await h.next("text_delta")).text, "\n\n"); // what it says while the picture is on its way is not shown
-  assert.match((await h.next("text_delta")).text, /This is the screenshot you just took/);
+  assert.match((await h.next("text_delta")).text, /This is the picture you just asked for/);
   await h.next("turn_done");
   const prompts = (await h.records()).filter(m => m.method === "session/prompt");
   assert.deepEqual(prompts.at(-1).params.prompt[0], { type: "image", data: SHOT.data, mimeType: "image/png" });
   assert.equal(h.messages.filter(m => m.type === "turn_done").length, 0);
+});
+
+test("MCP: page pictures reach the agent each with its number, and Gemini gets them together in one second message", { timeout: 20_000 }, async t => {
+  const result = { tabId: 42, url: "https://example.test/shop", images: [{ number: 3, alt: "Red shoe", mimeType: "image/png", data: SHOT.data }, { number: 5, alt: "", mimeType: "image/jpeg", data: "/9j/" }, { number: 9, error: "it has no address" }] };
+  const ask = async (provider?: "gemini") => {
+    const h = await harness(t); const sessionId = await h.session(provider);
+    h.send({ type: "prompt", sessionId, text: "hello", contextTabIds: [42] });
+    for (let i = 0; i < 2; i++) { const pre = await h.next("tool_call"); h.send({ type: "tool_result", callId: pre.callId, ok: false, error: "skip" }); }
+    await h.next("text_delta"); await h.next("text_delta"); await h.next("turn_done");
+    h.send({ type: "prompt", sessionId, text: "mcp-pictures" });
+    const call = await h.next("tool_call");
+    assert.equal(call.tool, "get_page_images"); assert.deepEqual(call.args, { tabId: 42, images: [3, 5, 9] });
+    h.send({ type: "tool_result", callId: call.callId, ok: true, result });
+    return h;
+  };
+  const pictures = [{ type: "image", data: SHOT.data, mimeType: "image/png" }, { type: "image", data: "/9j/", mimeType: "image/jpeg" }];
+  const h = await ask();
+  assert.deepEqual(JSON.parse((await h.next("text_delta")).text).content, [
+    { type: "text", text: "Pictures on https://example.test/shop" }, { type: "text", text: "Image 3: Red shoe" }, pictures[0],
+    { type: "text", text: "Image 5" }, pictures[1], { type: "text", text: "Image 9: it has no address" }]);
+  const g = await ask("gemini");
+  assert.equal((await g.next("text_delta")).text, "\n\n");
+  assert.match((await g.next("text_delta")).text, /These are the pictures you just asked for, in that order/);
+  await g.next("turn_done");
+  assert.deepEqual((await g.records()).filter(m => m.method === "session/prompt").at(-1).params.prompt.slice(0, 2), pictures);
 });
 
 test("MCP: a model without image input is not offered screenshot and cannot call it", { timeout: 20_000 }, async t => {

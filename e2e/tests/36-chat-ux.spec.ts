@@ -148,8 +148,8 @@ test("Enter sends, Shift+Enter inserts newline, empty/whitespace input sends not
   // Ctrl/Alt/Meta+Enter should not be swallowed into odd states
   await panel.input.fill("mod");
   await panel.input.press("Control+Enter");
+  await expect.poll(() => ext.agent("session/prompt").length).toBeGreaterThanOrEqual(2);
   await panel.answer();
-  expect(ext.agent("session/prompt").length).toBeGreaterThanOrEqual(2);
 });
 
 test("IME composition: Enter that confirms a composition does not send; next Enter does", async ({ ext }) => {
