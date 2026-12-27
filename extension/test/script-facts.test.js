@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { scriptFacts, tableText } from "../script-facts.js";
+import { narrow, scriptFacts, tableText } from "../script-facts.js";
 
 const facts = (code, options) => scriptFacts(code, options).map((f) => f.text).join("\n");
 const has = (text, ...parts) => { for (const p of parts) assert.ok(text.includes(p), `${p} in:\n${text}`); };
@@ -57,9 +57,9 @@ test("values under secret names never come out, in tables or where a handler use
 });
 
 /** What the script says of one button, given what buttonsInPage found of it. */
-const button = (code, { name = 'button "Save"', handlers = [], keys = [], actions = [], path = [] }) => {
+const button = (code, { name = 'button "Save"', handlers = [], keys = [], actions = [], path = [], parts = [] }) => {
   const el = ({ tag = "button", id = "", attributes = {}, ...e }) => ({ tag, id, classes: (e.class ?? "").split(" ").filter(Boolean), attributes });
-  return (scriptFacts(code, { words: ["save"], buttons: [{ name, handlers: handlers.map((src) => ({ type: "click", src })), keys, actions, html: [], path: path.map(el) }], src: "/app.js" }) ?? []).filter((f) => f.button === 0).map((f) => f.text).join("\n");
+  return (scriptFacts(code, { words: ["save"], buttons: [{ name, handlers: handlers.map((src) => ({ type: "click", src })), keys, actions, parts, html: [], path: path.map(el) }], src: "/app.js" }) ?? []).filter((f) => f.button === 0).map((f) => f.text).join("\n");
 };
 
 test("a button's code is found by the function the page keeps on it, whatever library put it there", () => {
@@ -96,3 +96,45 @@ test("async code made for older browsers is followed, with its error branch", ()
 test("a wrapper that only hands the click on says nothing", () => assert.equal(button(`const f=(...e)=>{r.current?.(...e)};h("button",{onClick:f})`, { handlers: ["(...e)=>{r.current?.(...e)}"] }), ""));
 
 test("a sign-in header is hidden", () => assert.ok(!/abc123/.test(tableText({ headers: { authorization: "Bearer abc123def456", accept: "json" } }) + facts(`const h={authorization:"Bearer abc123def456",accept:"json",method:"POST"};fetch("/x",{headers:h})`))));
+
+test("what a hook gives back is followed: an array, an object, a function kept with useCallback", () => {
+  const code = `const useBox=()=>{const[open,setOpen]=useState(false);return[()=>{setOpen(true)},open]},useFind=()=>{const f=useCallback(()=>{fetch("/api/find")},[]);return{find:f}};
+function Bar(){const[show]=useBox(),{find:e}=useFind();return h("div",{children:[h("button",{onClick:()=>show()},"New"),h("button",{onClick:()=>e()},"Find")]})}`;
+  has(button(code, { name: 'button "New"', handlers: ["()=>show()"] }), "open becomes true");
+  has(button(code, { name: 'button "Find"', handlers: ["()=>e()"] }), "sends GET /api/find");
+});
+
+test("a handler that is in the file more than once is found through the component that drew it, then by its event and label", () => {
+  const bar = `()=>{const[p,s]=useState(1),[q,t]=useState(2);return h("div",{children:[h(K,{onShortcut:()=>{s(!0)}}),h("button",{onClick:()=>{s(!0)},children:"One"})]})}`;
+  const text = button(`const A=()=>{const[z,s]=useState(9);return h("b",{onClick:()=>{s(!0)}})},B=${bar};`, { name: 'button "One"', handlers: ["()=>{s(!0)}"], parts: [bar] });
+  has(text, "p becomes true"); assert.ok(!/\bz\b/.test(text), text);
+});
+
+test("Angular: the element that fits the page's button, by its fixed attributes or by the title it gets later", () => {
+  const code = `function V(t,n){if(1&t){let e=S();h(0,"button",2),I("click",function(){return r(e),o(M().closed.emit())}),x()}}
+let C=d({type:C,selectors:[["my-bar"]],consts:[["icon","",3,"click"],["icon","",1,"pin",3,"click"],["aria-label","Close",3,"click"]],template:function(e,i){1&e&&(h(0,"button",0),I("click",function(){return i.reset()}),x(),h(1,"button",0),I("click",function(){return i.pinned.emit(!i.on)}),x(),F(2,V,1,0,"button",2)),2&e&&(L("title","Reset all"),b(),L("title",i.on?"Unpin":"Pin"))}});`;
+  has(button(code, { name: 'button "Pin"', path: [{ attributes: { icon: "" } }, { tag: "div" }, { tag: "my-bar" }] }), 'tells the parts around it "pinned": not i.on');
+  has(button(code, { name: 'button "Close"', path: [{ attributes: { "aria-label": "Close" } }, { tag: "my-bar" }] }), 'tells the parts around it "closed"');
+  assert.equal(button(code, { name: 'button "Other"', path: [{ attributes: { icon: "" } }, { tag: "my-bar" }] }), ""); // two fit, so neither is said
+});
+
+test("a handler that reads what this button doesn't have is for another", () => {
+  const code = `document.querySelectorAll(".side a").forEach((a)=>a.addEventListener("click",(e)=>{document.getElementById(e.currentTarget.getAttribute("aria-controls")).hidden=!1}));`;
+  const link = (attributes) => button(code, { name: 'link "Security"', path: [{ tag: "a", attributes }, { tag: "nav", class: "side" }] });
+  has(link({ "aria-controls": "x" }), "is not hidden"); assert.equal(link({}), "");
+});
+
+test("conditions are said once, with their opposite as otherwise, and values that hold each other don't hang it", () => {
+  const text = facts(`document.querySelector("#go").onclick=()=>{if(cart.total>50){fetch("/free");note.textContent="Free"}else{fetch("/paid")}}`, { labels: { go: 'button "Go"' } });
+  assert.equal(text.match(/cart\.total > 50/g)?.length, 1, text); has(text, "otherwise:");
+  facts(`var a=x?b.one("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",b):a,b=y?a.two("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",a):b;document.querySelector("#go").onclick=()=>{fetch("/x",{method:"POST",body:a+b+a+b})}`, { labels: { go: 'button "Go"' } });
+  assert.ok(!/[\uE000-\uF7FF]/.test(facts(`document.querySelector("#go").onclick=()=>{note.textContent="\uE123 done \uE000"}`, { labels: { go: 'button "Go"' } })));
+});
+
+test("narrow cuts out the functions that count, with their parameters and what they call", () => {
+  const filler = "var z0=[" + "1,".repeat(50) + "1];", code = `${filler}function save(a){fetch("/save/"+a)}${filler}const T=({id:e,onDone:t})=>{const x=async q=>{await save(e)};return h("button",{onClick:()=>{x()}})};${filler}class K{run(n){return go(n)}}`;
+  const cut = narrow(code, ["()=>{x()}", "go(n)"]);
+  has(cut, "({id:e,onDone:t})=>", 'function save(a){fetch("/save/"+a)}', "class K{run(n)"); assert.ok(!cut.includes("z0"), cut);
+  has(button(cut, { name: 'button "Save"', handlers: ["()=>{x()}"] }), `sends GET "/save/" + id`);
+  assert.equal(narrow(code, ["nowhere"]), "");
+});

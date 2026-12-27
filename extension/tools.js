@@ -1,7 +1,7 @@
 // Browser tools executed by the extension on behalf of the helper MCP server.
 
 import { actionTool, describeActionTool } from "./act.js";
-import { INSPECT_SECRET, scriptFacts, tableText } from "./script-facts.js";
+import { INSPECT_SECRET, narrow, scriptFacts, tableText } from "./script-facts.js";
 
 // act.js knows this error by its first words, and the readers below by "doc_outline".
 const pdfTabError = (tab) => new Error(`This tab is a PDF document. Use doc_outline, doc_search, or doc_read with tabId ${tab.id} instead.`);
@@ -2445,7 +2445,7 @@ export function buttonsInPage(words) {
   const source = (f) => {
     for (let i = 0; i < 4; i++) { const inner = f.__sentry_original__ ?? f.__original ?? (typeof f.value === "function" ? f.value : undefined); if (typeof inner !== "function" || inner === f) break; f = inner; }
     try {
-      for (let i = 0; i < 3 && /===?\s*("__ngUnwrap__"|Function)\)\s*\{?\s*return\b/.test(Function.prototype.toString.call(f)); i++) { const inner = f(/__ngUnwrap__/.test(Function.prototype.toString.call(f)) ? "__ngUnwrap__" : Function); if (typeof inner !== "function") break; f = inner; } // Angular's wrappers give back what they wrap when asked like this
+      for (let i = 0; i < 3 && /("__ngUnwrap__"\s*===?\s*[\w$]+|===?\s*("__ngUnwrap__"|Function))\)\s*\{?\s*return\b/.test(Function.prototype.toString.call(f)); i++) { const inner = f(/__ngUnwrap__/.test(Function.prototype.toString.call(f)) ? "__ngUnwrap__" : Function); if (typeof inner !== "function") break; f = inner; } // Angular's wrappers give back what they wrap when asked like this
       return Function.prototype.toString.call(f);
     } catch { return ""; }
   };
@@ -2465,10 +2465,10 @@ export function buttonsInPage(words) {
     return vue;
   };
   const handlers = (el) => {
-    const out = [], told = new Set(), drawnBy = [], given = [];
+    const out = [], told = new Set(), drawnBy = [], given = [], around = [];
     // Functions that the components around the button hand down: where its handler calls onSave(…), this is what onSave does.
     const pass = (p) => { if (p && typeof p === "object" && !Array.isArray(p) && !(p instanceof Node)) for (const k of Object.keys(p).slice(0, 60)) { const v = Object.getOwnPropertyDescriptor(p, k)?.value; if (typeof v === "function" && /^(on|handle|set|toggle|open|close)[A-Z]/.test(k) && given.length < 24 && !given.some((g) => g.name === k)) { const src = source(v); if (src.length > 8 && src.length < 20_000 && !/\[native code\]/.test(src)) given.push({ name: k, src }); } } };
-    const add = (f, type) => { if (typeof f !== "function" || out.length > 11) return; const src = source(f); if (src.length > 8 && !/\[native code\]|\{\s*\}$|_sentryCaptured|__ngNextListenerFn__/.test(src) && !told.has(src)) { told.add(src); out.push({ type, src }); } };
+    const add = (f, type) => { if (typeof f !== "function" || out.length > 11) return; const src = source(f); if (src.length > 6 && !/\[native code\]|\{\s*\}$|_sentryCaptured|__ngNextListenerFn__/.test(src) && !told.has(src)) { told.add(src); out.push({ type, src }); } };
     const dig = (v, type, left = 3) => {
       if (typeof v === "function") return left && Array.isArray(v.value) ? dig(v.value, type, left - 1) : add(v, type);
       if (!v || typeof v !== "object" || !left || v instanceof Node) return;
@@ -2482,12 +2482,13 @@ export function buttonsInPage(words) {
         if (!v) continue;
         if (/^__react(Props|EventHandlers)/.test(name)) props(v);
         else if (/^__react(Fiber|InternalInstance)/.test(name) && !depth) { // what the components around the button were given, and what they are
-          for (let f = v.return, n = 0, own = true; f && n < 40; f = f.return, n++) {
+          for (let f = v.return, n = 0, own = true; f && n < 120; f = f.return, n++) {
             if (typeof f.type === "string") { own = false; continue; }
             if (own && n < 12) props(f.memoizedProps);
-            const draws = own && [f.type, f.type?.render, f.type?.type, f.type?.type?.render].find((x) => typeof x === "function"), src = draws ? source(draws) : "";
-            if (src.length > 40 && src.length < 60_000 && drawnBy.length < 8 && !drawnBy.includes(src)) drawnBy.push(src);
-            pass(f.memoizedProps); pass(f.memoizedProps?.value); // a context's value
+            const draws = [f.type, f.type?.render, f.type?.type, f.type?.type?.render].find((x) => typeof x === "function"), src = draws ? source(draws) : "";
+            if (src) around.push(src);
+            if (own && src.length > 40 && src.length < 60_000 && drawnBy.length < 8 && !drawnBy.includes(src)) drawnBy.push(src);
+            if (n < 40) { pass(f.memoizedProps); pass(f.memoizedProps?.value); } // a context's value
           }
         }
         else if (name === "__vue__") { for (let c = v, n = 0; c && n < 4 && c.$el === e; c = c.$parent, n++) for (const k in c.$listeners) if (EVENT.test(k)) dig(c.$listeners[k], k); }
@@ -2500,6 +2501,7 @@ export function buttonsInPage(words) {
     for (const p of parts().get(el) ?? []) { props(p); pass(p); }
     const page = window.jQuery?._data?.(document, "events") ?? {}; // jQuery handlers kept on the document for buttons added later
     for (const t of ["click", "change", "submit"]) for (const h of page[t] ?? []) if (h.selector) try { if (el.closest(h.selector)) add(h.handler, t); } catch {}
+    for (const { src } of out) if (src.length < 100) { const from = around.find((t) => t.includes(src) && t.length < 60_000); if (from && !drawnBy.includes(from)) drawnBy.push(from); } // ()=>{open(true)} may be in a file often: the component says which one
     return { list: out.sort((a, b) => /^key/.test(a.type) - /^key/.test(b.type)), parts: drawnBy, given };
   };
 
@@ -2537,6 +2539,7 @@ export function buttonsInPage(words) {
     // Pop-ups say so themselves, whatever they are made with
     const pops = { true: "menu", menu: "menu", listbox: "list", dialog: "dialog", tree: "tree", grid: "grid" }[el.getAttribute("aria-haspopup")], open = el.getAttribute("aria-expanded"), part = el.getRootNode().getElementById?.(el.getAttribute("aria-controls") ?? "");
     if (pops || open) html.push(`opens or closes ${pops ? `a ${pops}` : part?.getAttribute("aria-label") ? `"${part.getAttribute("aria-label").slice(0, 60)}"` : "a part of the page"}${open ? ` (now ${open === "true" ? "open" : "closed"})` : ""}`);
+    else if (el.getAttribute("role") === "tab") html.push(`brings its tab to the front${el.getAttribute("aria-selected") === "true" ? " (it is in front now)" : ""}`);
     // Gradio keeps on the page which Python function each part runs, and with what
     const gradio = window.gradio_config;
     if (gradio?.dependencies) {
@@ -2608,16 +2611,17 @@ export async function inspectPage(args = {}) {
   // or leads to a button asked about: first the files with a function that the page keeps on it, then those with a name the button has.
   const seen = new Map(parts.map((f) => [f.frameId, f.result.url])), inFrames = async (func, given) => (await executeScriptOnTab(tab, func, given, { allFrames: true, world: "MAIN" }).catch(() => [])).filter((f) => seen.has(f.frameId)).flatMap((f) => (f.result ?? []).map((x) => ({ ...x, frame: f.frameId ? new URL(seen.get(f.frameId)).host || "this site" : "" })));
   const buttons = words.length ? (await inFrames(buttonsInPage, [words])).slice(0, 8).map((b) => b.frame ? { ...b, name: `${b.name} (embedded, ${b.frame})` } : b) : [];
-  const sources = buttons.flatMap((b) => b.handlers.map((h) => h.src)), keys = [...new Set(buttons.flatMap((b) => [...b.keys, ...b.actions.map((a) => a.method), ...b.path.slice(0, 4).flatMap((e) => [e.id, ...e.classes.filter((c) => /^[\w-]{6,}$/.test(c))]).filter(Boolean)]))];
+  const sources = buttons.flatMap((b) => b.handlers.map((h) => h.src)), keys = [...new Set([...buttons.flatMap((b) => b.path.filter((e) => e.tag.includes("-")).map((e) => `["${e.tag}"`)), ...buttons.flatMap((b) => [...b.keys, ...b.actions.map((a) => a.method), ...b.path.slice(0, 4).flatMap((e) => [e.id, ...e.classes.filter((c) => /^[\w-]{6,}$/.test(c))]).filter(Boolean)])])];
   const rank = (text) => sources.some((src) => text.includes(src)) ? 0 : keys.some((k) => text.includes(k)) ? 1 : 2;
   const facts = [], stop = Date.now() + 3000;
-  const read = (text, options) => { try { return scriptFacts(text, options); } catch { return null; } }; // a file that trips it up must not cost the others
+  // Of a very large file only the parts with the button's code are read. One that trips it up must not cost the others.
+  const read = (text, options) => { try { return scriptFacts(text.length < 5_000_000 ? text : narrow(text, [...sources, ...(options.buttons ?? []).flatMap((b) => [...(b.given ?? []).map((g) => g.src), ...(b.parts ?? []).flatMap((p) => b.handlers.filter((h) => p.includes(h.src)).map((h) => [p, h.src]))]), ...keys.filter((k) => k.length > 5)], stop), options); } catch { return null; } };
   let unread = 0, big = 0, lost = 0, dropped = 0;
   for (const { text, src, order } of scripts.map((s) => ({ ...s, order: rank(s.text) })).sort((a, b) => a.order - b.order || a.text.length - b.text.length)) {
     if (!text) { lost++; continue; }
     const low = text.toLowerCase();
     if (text.length >= 40_000 && order === 2 && !words.some((w) => low.includes(w))) { big++; continue; }
-    const found = Date.now() < stop && text.length < 5_000_000 ? read(text, { words, labels: page.labels, buttons, src, stop }) : null;
+    const found = Date.now() < stop ? read(text, { words, labels: page.labels, buttons, src, stop }) : null;
     if (found) facts.push(...found); else unread++;
     await new Promise((resolve) => setTimeout(resolve)); // the panel's other work goes on between files
   }
@@ -2631,7 +2635,7 @@ export async function inspectPage(args = {}) {
   for (const f of facts) if (f.button !== undefined) for (const [, call, event] of f.text.matchAll(/\b((?:on|handle|set|toggle|open|close)[A-Z]\w*)\(|tells the parts around it "([\w:-]+)"/g)) {
     const name = call ?? `on${event[0].toUpperCase()}${event.slice(1).replace(/-(\w)/g, (_, c) => c.toUpperCase())}`, key = `${f.button} ${name}`, src = buttons[f.button].given?.find((g) => g.name === name)?.src;
     if (!src) continue;
-    if (!given.has(key) && Date.now() < stop) for (const { text } of scripts) if (text.includes(src) && text.length < 5_000_000) { given.set(key, (read(text, { buttons: [{ name: "", handlers: [], keys: [], actions: [], given: [{ name, src }] }], stop }) ?? []).find((g) => g.kind === "given")?.text ?? ""); break; }
+    if (!given.has(key) && Date.now() < stop) for (const { text } of scripts) if (text.includes(src)) { given.set(key, (read(text, { buttons: [{ name: "", handlers: [], keys: [], actions: [], given: [{ name, src }] }], stop }) ?? []).find((g) => g.kind === "given")?.text ?? ""); break; }
     if (given.get(key) && !f.text.includes(`\n${name}, `) && !f.text.includes(given.get(key))) f.text += `\n${name}, in the part of the page around it:\n${given.get(key)}`;
   }
   const told = buttons.filter((b) => b.html.length);
