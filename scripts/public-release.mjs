@@ -1,5 +1,6 @@
 // Puts the committed files on the local branch public-release as one new commit, with none of the earlier history.
 // Links to code at an old commit become links to the same files in that branch, moved to where those lines are now.
+// Links to pull requests, runs and commits keep only their words: a new repository doesn't have them. The owner's preferences in AGENTS.md stay out.
 //   node scripts/public-release.mjs "Tabside 0.1.0"
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -22,6 +23,12 @@ export function moveLine(line, hunks) {
   return line + shift;
 }
 
+/** The text without the owner's own section and without links to what only the old repository has. */
+export function forPublic(text) {
+  return text.replace(/\n## Working with the project owner\n[\s\S]*?(?=\n## |$)/, "")
+    .replace(/\[([^\]]+)\]\(https:\/\/github\.com\/rpp5501\/ai-side-panel\/(?:pull|actions\/runs|commit)\/[^)]*\)/g, "$1");
+}
+
 function main(message) {
   const root = join(fileURLToPath(import.meta.url), "../..");
   const dir = mkdtempSync(join(tmpdir(), "public-release-"));
@@ -37,8 +44,8 @@ function main(message) {
       return seen.get(id);
     };
     git(["read-tree", "HEAD"]);
-    for (const file of git(["grep", "-lE", "ai-side-panel/blob/[0-9a-f]{40}/", "HEAD"]).trim().split("\n").map((f) => f.slice("HEAD:".length))) {
-      const text = git(["show", `HEAD:${file}`]).replace(new RegExp(String.raw`(?::(\d+)(?:-(\d+))?\]\()?${LINK.source}`, "g"), (_, shownFrom, shownTo, commit, path, from, to) => {
+    for (const file of git(["grep", "-lE", "ai-side-panel/(blob/[0-9a-f]{40}|pull|actions/runs|commit)/|^## Working with the project owner", "HEAD", "--", "*.md"]).trim().split("\n").map((f) => f.slice("HEAD:".length))) {
+      const text = forPublic(git(["show", `HEAD:${file}`])).replace(new RegExp(String.raw`(?::(\d+)(?:-(\d+))?\]\()?${LINK.source}`, "g"), (_, shownFrom, shownTo, commit, path, from, to) => {
         if (!files.has(path)) throw new Error(`${file} links to ${path}, which is gone`);
         const [a, b] = [from, to].map((n) => n && moveLine(Number(n), hunks(commit, path)));
         const label = shownFrom ? `:${a}${shownTo ? `-${b}` : ""}](` : "";
