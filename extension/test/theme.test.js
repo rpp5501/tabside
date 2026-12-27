@@ -22,7 +22,7 @@ test("Settings, theme.js and theme.css name the same themes", () => {
 
 test("every theme sets every panel color, and its text is readable (4.5:1)", () => {
   const needed = [...read("panel.css").match(/:root \{([^}]*)\}/)[1].matchAll(/--([\w-]+):/g)].map((m) => m[1]);
-  const pairs = [["accent-fg", "accent"], ["fg", "user"], ["bad", "bad-bg"], ["fg", "bad-bg"], ["bg", "bad"],
+  const pairs = [["accent-fg", "accent"], ["fg", "user"], ["muted", "user"], ["fg", "border"], ["bad", "bad-bg"], ["fg", "bad-bg"], ["bg", "bad"],
     ...["fg", "muted", "link", "ok", "warn", "bad"].flatMap((c) => [[c, "bg"], [c, "surface"]])];
   for (const [name, colors] of Object.entries(themes)) {
     assert.deepEqual(needed.filter((k) => !colors[k]), [], `${name} misses colors`);

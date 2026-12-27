@@ -8,34 +8,34 @@
   --accent: #0078d4;
   --accent-fg: #ffffff;
   --link: #4daafc;
-  --user: #264778;
+  --user: #1c3352;
   --ok: #89d185;
   --warn: #cca700;
   --bad: #f48771;
   --bad-bg: #3a2322;
 }
-:root[data-theme="neon"] {
-  --bg: #0d0716;
-  --fg: #f3eaff;
-  --muted: #ac9bc9;
-  --surface: #190f29;
-  --border: #46307a;
-  --accent: #ff3dbb;
+:root[data-theme="neon"] { /* near-black greys and one bright color */
+  --bg: #0c0c11;
+  --fg: #ececf1;
+  --muted: #9a9aa8;
+  --surface: #16161d;
+  --border: #2c2c37;
+  --accent: #ff5cc8;
   --accent-fg: #1a0014;
-  --link: #2ee6ff;
-  --user: #37175c;
-  --ok: #39ff88;
-  --warn: #ffc94d;
-  --bad: #ff7088;
-  --bad-bg: #3a0f22;
+  --link: #ff5cc8;
+  --user: #23232d;
+  --ok: #3ddc84;
+  --warn: #ffc14d;
+  --bad: #ff7a85;
+  --bad-bg: #2e1218;
 }
-:root[data-theme="nord"] { /* nordtheme.com; muted and red are lightened to stay readable as text */
+:root[data-theme="nord"] { /* nordtheme.com greys, with its blue kept for links; muted and red are lightened to stay readable as text */
   --bg: #2e3440;
   --fg: #eceff4;
   --muted: #b4bdcc;
   --surface: #3b4252;
-  --border: #56617a;
-  --accent: #88c0d0;
+  --border: #4c566a;
+  --accent: #d8dee9;
   --accent-fg: #2e3440;
   --link: #88c0d0;
   --user: #434c5e;
@@ -83,5 +83,7 @@
 [data-theme] :is(.sharing-stop-btn, #stop-btn) { color: var(--bg); }
 [data-theme] .checkbox-input:checked::before { border-color: var(--accent-fg); }
 
-[data-theme="neon"] :is(#send:not(:disabled), #providers button[aria-pressed="true"], #composer:has(#input:focus), button.primary) { box-shadow: 0 0 12px rgb(255 61 187 / 0.45); }
+/* The chosen AI is marked quietly, so the send button is the one filled control. */
+[data-theme="neon"] #providers button[aria-pressed="true"] { background: transparent; color: var(--accent); }
+[data-theme="nord"] #providers button[aria-pressed="true"] { background: var(--border); border-color: var(--border); color: var(--fg); }
 [data-theme="cyberpunk"] :is(button, .msg.user, #composer, .perm, .settings-section, .select-input) { border-radius: 2px; }
