@@ -11,7 +11,7 @@ const onChange = () => {
     // Secret fields are never read; keep in step with isSecretField in tools.js.
     const el = document.activeElement;
     const secret = el?.type === "password" || /password|one-time-code|cc-number|cc-csc|cc-exp/i.test(el?.getAttribute?.("autocomplete") || "") ||
-      /cvv|cvc|card.?num|cc.?num|security.?code|one.?time.?code|social.?security|(^|[^a-z])(csc|ssn|otp|pin)([^a-z]|$)/i.test(
+      /passw|pwd|cvv|cvc|card.?num|cc.?num|security.?code|one.?time.?code|social.?security|(^|[^a-z])(csc|ssn|otp|pin)([^a-z]|$)/i.test(
         [el?.name, el?.id, el?.getAttribute?.("aria-label"), el?.placeholder].filter(Boolean).join(" "));
     const text = secret ? "" : String(getSelection() ?? "").trim().slice(0, 20_000);
     if (text === last) return;

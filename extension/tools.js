@@ -344,7 +344,9 @@ export async function listTabs(args = {}) {
 /**
  * Content script function for get_page_text, run in every frame.
  * Extracts the whole document: <article>/<main> first, then the rest of the body,
- * including collapsed content (hidden tabs, closed <details>), open shadow roots and same-origin iframes.
+ * including collapsed content (hidden tabs, closed <details>), shadow roots (closed ones too) and same-origin iframes.
+ * Pictures give their alt text, SVG drawings their labels, videos their loaded captions,
+ * wordless icons their names, and form fields their values (never those of secret fields).
  * Block elements become line breaks, table cells are joined with " | ", <pre> keeps its whitespace.
  * A frame whose parent can read it (same origin) returns { skip: true }: the parent already walked it.
  * Returns only the prefix needed for this page, plus the full length for frame offsets.
@@ -366,8 +368,9 @@ function extractPageTextInContent(maxChars, search) {
     }
   }
 
-  const SKIP = new Set(["SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE", "SVG", "CANVAS", "OBJECT", "EMBED", "INPUT", "SELECT"]);
+  const SKIP = new Set(["SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE", "CANVAS", "OBJECT", "EMBED"]);
   const BLOCK = /^(ADDRESS|ARTICLE|ASIDE|BLOCKQUOTE|BR|CAPTION|DD|DETAILS|DIALOG|DIV|DL|DT|FIELDSET|FIGCAPTION|FIGURE|FOOTER|FORM|H[1-6]|HEADER|HR|IFRAME|LI|MAIN|NAV|OL|P|PRE|SECTION|SUMMARY|TABLE|TR|UL)$/;
+  const HOST = /-|^(ARTICLE|ASIDE|BLOCKQUOTE|DIV|FOOTER|H[1-6]|HEADER|MAIN|NAV|P|SECTION|SPAN)$/; // the only tags that can hold a shadow root
   const BREAK = "\u0001"; // structural line break, merged with surrounding spaces at the end; real newlines in <pre> stay
   const out = [];
   let lead = null; // walked first, then skipped in the body pass
@@ -397,15 +400,67 @@ function extractPageTextInContent(maxChars, search) {
     .trim().replace(/^\{\\(?:display|text)style\s*([\s\S]*)\}$/, "$1").trim(); // Wikipedia wraps its TeX in {\displaystyle ...}
   const renderedCopy = (n) => n.nodeType === Node.ELEMENT_NODE && (/^MathJax-Element-\d+-Frame$/.test(n.id) || n.classList?.contains("MathJax_Preview") ||
     (n.classList?.contains("katex-html") && n.getAttribute("aria-hidden") === "true")); // MathJax 2 output (its TeX is in a script) and KaTeX glyphs
+  // The rule of isSecretField in extractAccessibilityTreeInContent; keep them in step.
+  const secret = (el) => el.type === "password" || /password|one-time-code|cc-number|cc-csc|cc-exp/i.test(el.getAttribute("autocomplete") || "") ||
+    /passw|pwd|cvv|cvc|card.?num|cc.?num|security.?code|one.?time.?code|social.?security|(^|[^a-z])(csc|ssn|otp|pin)([^a-z]|$)/i.test(
+      [el.name, el.id, el.getAttribute("aria-label"), el.placeholder].filter(Boolean).join(" "));
+  // What the user filled in or chose: it is on the screen but not in the document's text.
+  const fieldText = (el, tag) => {
+    const type = tag === "INPUT" ? el.type : "";
+    if (/^(hidden|file|image)$/.test(type)) return "";
+    if (/^(submit|button|reset)$/.test(type)) return el.value;
+    if (type === "checkbox" || type === "radio") return el.checked ? "[x]" : "[ ]";
+    const value = tag === "SELECT" ? [...el.selectedOptions].map(o => o.textContent.trim()).filter(Boolean).join(", ") : el.value;
+    if (!value) return el.placeholder ? `[empty: ${el.placeholder}]` : "";
+    return secret(el) || (getComputedStyle(el).webkitTextSecurity || "none") !== "none" ? "[value hidden]" : `[${tag === "SELECT" ? "selected" : "value"}: ${value}]`;
+  };
+  // Labels of a drawn chart or diagram. Icons are left out by size.
+  const drawingText = (svg) => {
+    const { width, height } = svg.getBoundingClientRect();
+    if (width < 64 || height < 40) return "";
+    const labels = [svg.getAttribute("aria-label"), ...[...svg.querySelectorAll("title, text, foreignObject > :not(style)")].map(n => n.innerText ?? n.textContent)];
+    return [...new Set(labels.map(t => (t || "").replace(/\s+/g, " ").trim()).filter(Boolean))].join("; ");
+  };
+  const hasMath = Boolean(document.querySelector("math"));
+  const imageText = (img) => {
+    const alt = (img.getAttribute("alt") || "").replace(/\s+/g, " ").trim(), { width } = img.getBoundingClientRect();
+    if (!alt || (width > 0 && width < 32) || /^(image|photo|picture|logo|icon|img)$/i.test(alt)) return "";
+    if (hasMath && img.parentElement?.querySelector("math")) return ""; // Wikipedia's picture of a formula already read as TeX
+    return img.closest("a, figure")?.textContent.includes(alt) ? "" : alt; // its link or caption says the same
+  };
+  // An old price is only told from the new one by the line through it. The style is checked first: a parent can hold the whole page.
+  const crossedOut = (text) => {
+    if (text.length > 40 || !/\d/.test(text.data)) return false;
+    let line = false;
+    for (let el = text.parentElement, i = 0; el && i < 3 && !line; el = el.parentElement, i++) line = getComputedStyle(el).textDecorationLine.includes("line-through");
+    return line && /\p{Sc}|\b(USD|EUR|GBP|kr|zł)\b/u.test(text.parentElement.parentElement?.textContent.slice(0, 200) || "");
+  };
+  // Which tab, page or option is active, and how far a bar is: drawn by CSS, written only in the ARIA attributes.
+  const stateText = (el, tag) => {
+    const is = (name) => el.getAttribute?.(name);
+    if (tag === "PROGRESS" || tag === "METER") return el.hasAttribute("value") ? `[${el.value} of ${el.max}]` : "";
+    if (/^(progressbar|meter|slider)$/.test(is("role"))) return is("aria-valuetext") || is("aria-valuenow") ? `[${is("aria-valuetext") || is("aria-valuenow")}]` : "";
+    if (/^(true|false|mixed)$/.test(is("aria-checked"))) return { true: "[x]", false: "[ ]", mixed: "[-]" }[is("aria-checked")];
+    return is("aria-selected") === "true" || is("aria-pressed") === "true" || /^(true|page|step|date|time|location)$/.test(is("aria-current")) ? "[selected]" : "";
+  };
   const walk = (node, pre) => {
     if (node.nodeType === Node.TEXT_NODE) {
-      out.push(pre ? node.data : node.data.replace(/\s+/g, " "));
+      const data = pre ? node.data : node.data.replace(/\s+/g, " ");
+      out.push(crossedOut(node) ? ` ~~${data.trim()}~~ ` : data);
       return;
     }
     if (node.nodeType !== Node.ELEMENT_NODE && node.nodeType !== Node.DOCUMENT_FRAGMENT_NODE) return;
     const tag = node.nodeName.toUpperCase();
     if (tag === "SCRIPT" && /^math\/tex/i.test(node.type)) { math(node.textContent.trim(), /mode\s*=\s*display/i.test(node.type)); return; }
     if (SKIP.has(tag) || (node === lead && out.length) || renderedCopy(node)) return;
+    if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA") { const field = fieldText(node, tag); if (field) out.push(` ${field} `); return; }
+    if (tag === "SVG") { const labels = drawingText(node); if (labels) out.push(`${BREAK}[Drawing: ${labels}]${BREAK}`); return; }
+    if (tag === "IMG") { const alt = imageText(node); if (alt) out.push(` [Image: ${alt}] `); return; }
+    if (tag === "VIDEO" || tag === "AUDIO") { // captions the player has loaded, usually once they are turned on
+      const cues = [...node.textTracks].flatMap(t => [...(t.cues || [])]).map(c => (c.text || "").replace(/<[^>]*>/g, "").replace(/\s+/g, " ").trim()).filter(Boolean);
+      if (cues.length) out.push(`${BREAK}[Captions: ${[...new Set(cues)].join(" ")}]${BREAK}`);
+      return;
+    }
     const formula = tag === "MATH" ? node : tag === "MJX-CONTAINER" ? node.querySelector("math") : null;
     if (formula) { math(texOf(formula), formula.getAttribute("display") === "block"); return; }
     const block = BLOCK.test(tag);
@@ -418,8 +473,10 @@ function extractPageTextInContent(maxChars, search) {
       if (stars) { out.push(` [${stars.trim().slice(0, 60)}] `); if (block) out.push(BREAK); return; }
     }
     if ((tag === "TD" || tag === "TH") && node.cellIndex > 0) out.push(" | ");
-    pre = pre || tag === "PRE" || tag === "TEXTAREA";
-    let children = node.shadowRoot ? node.shadowRoot.childNodes : node.childNodes;
+    pre = pre || tag === "PRE";
+    // chrome.dom also opens closed shadow roots, which many web components use.
+    const root = node.shadowRoot || (HOST.test(tag) && node.namespaceURI?.endsWith("xhtml") ? chrome.dom.openOrClosedShadowRoot(node) : null);
+    let children = root ? root.childNodes : node.childNodes;
     if (tag === "SLOT") {
       const assigned = node.assignedNodes({ flatten: true });
       if (assigned.length) children = assigned;
@@ -428,7 +485,12 @@ function extractPageTextInContent(maxChars, search) {
       try { body = node.contentDocument?.body; } catch {} // cross-origin: read by its own injection
       children = body ? [body] : [];
     }
+    const before = out.length;
     for (const child of children) walk(child, pre);
+    // An icon with no words of its own: the label says what it is.
+    if (label && !node.getAttribute("href")?.startsWith("#") && /^(BUTTON|A)$|^(button|link|img|tab)$/.test(tag === "BUTTON" || tag === "A" ? tag : node.getAttribute?.("role")) && !out.slice(before).join("").trim()) out.push(` [${label.trim().slice(0, 80)}] `);
+    const state = node.nodeType === Node.ELEMENT_NODE ? stateText(node, tag) : "";
+    if (state) out.push(` ${state} `);
     if (block) out.push(BREAK);
   };
 
@@ -534,6 +596,200 @@ function extractPageTextInContent(maxChars, search) {
   return { title: document.title || "", url: window.location.href || "", text: text.slice(0, maxChars), totalChars: text.length };
 }
 
+/**
+ * Runs in the page's own world, where chart libraries leave the numbers they drew: on their global, on the chart's
+ * elements, or in the props of the React component around it. Reads only; returns one line per series.
+ * shortcut: Chart.js, ECharts and uPlot bundled without a global and without React aren't found; the screenshot covers those.
+ */
+function readChartsInPage() {
+  const POINTS = 200, CHARTS = 30, DEPTH = 15;
+  const charts = [], seen = new Set();
+  const show = (v) => typeof v === "number" ? String(+v.toPrecision(8)) : v instanceof Date ? v.toISOString() : String(v ?? "").slice(0, 80);
+  const flat = (o) => Object.entries(o).filter(([k, v]) => /^(string|number)$/.test(typeof v) && !/colou?r|fill|stroke|^_/i.test(k)).slice(0, 8).map(([k, v]) => `${k} ${show(v)}`).join(", ");
+  const point = (p, label) => {
+    const v = p?.value ?? p;
+    const text = Array.isArray(v) ? v.map(show).join(", ") : v && typeof v === "object" && !(v instanceof Date) ? flat(v) : show(v);
+    const name = label ?? p?.name;
+    return name === undefined || name === "" ? text : `${show(name)}: ${text}`;
+  };
+  const line = (name, data, labels) => {
+    const all = Array.from(data || []);
+    const points = all.slice(0, POINTS).map((p, i) => point(p, labels?.[i])).filter(Boolean);
+    return points.length ? `${name ? `${show(name)}: ` : ""}${points.join("; ")}${all.length > POINTS ? `; and ${all.length - POINTS} more points` : ""}` : "";
+  };
+  const chartjs = (d) => d.datasets.map((s) => line(s.label, s.data, d.labels));
+  const echart = (o) => {
+    const axis = [o.xAxis, o.yAxis].flat().find((a) => a?.data?.length);
+    return [o.series].flat().filter(Boolean).map((s) => line(s.name, s.data, axis?.data?.map((l) => l?.value ?? l)));
+  };
+  const props = (p) => {
+    if (p?.data?.datasets) return chartjs(p.data);
+    if (p?.option?.series) return echart(p.option);
+    if (Array.isArray(p?.data) && p.data.length && p.data.every((d) => d && typeof d === "object") && /\d/.test(flat(p.data[0]))) return [line("", p.data)];
+  };
+  const react = (el) => {
+    let key;
+    for (let i = 0; el && i < 5 && !(key = Object.keys(el).find((k) => k.startsWith("__reactFiber$"))); i++) el = el.parentElement;
+    for (let f = key && el[key], i = 0; f && i < DEPTH; f = f.return, i++) {
+      const found = props(f.memoizedProps);
+      if (found) return found;
+    }
+  };
+  const read = (el, root) => {
+    if (el.nodeName === "CANVAS") {
+      const chart = window.Chart?.getChart?.(el);
+      if (chart) return chartjs(chart.data);
+    }
+    const ec = window.echarts?.getInstanceByDom?.(root);
+    if (ec) return echart(ec.getOption());
+    if (root.classList.contains("js-plotly-plot") && root.data) return root.data.map((t) => line(t.name, t.y ?? t.values ?? t.z, t.x ?? t.labels));
+    const inner = [...root.querySelectorAll("*")].slice(0, 3000);
+    const high = inner.find((n) => n.point?.series?.chart)?.point.series.chart;
+    if (high) return high.series.map((s) => line(s.name, s.points.map((p) => p.y), s.points.map((p) => p.category ?? p.name ?? p.x)));
+    if (root.classList.contains("apexcharts-canvas")) return [...root.querySelectorAll(".apexcharts-series")].map((g) => line(g.getAttribute("seriesName"), [...g.querySelectorAll("[val]")].map((n) => n.getAttribute("val"))));
+    const found = react(el) || inner.slice(0, 5).map(react).find(Boolean);
+    if (found) return found;
+    const data = new Set(inner.map((n) => n.__data__?.datum ?? n.__data__?.data ?? n.__data__).filter((d) => d !== undefined && d !== null));
+    return [line("", [...data].map((d) => typeof d === "object" ? flat(d) : show(d)).filter((d) => /\d/.test(d)))];
+  };
+  for (const el of document.querySelectorAll("canvas, svg")) {
+    const { width, height } = el.getBoundingClientRect();
+    if (width < 100 || height < 60 || charts.length >= CHARTS) continue;
+    const root = el.closest("[_echarts_instance_], .highcharts-container, .apexcharts-canvas, .js-plotly-plot") || el;
+    if (seen.has(root)) continue;
+    seen.add(root);
+    try {
+      const lines = read(el, root).filter(Boolean);
+      if (!lines.length) continue;
+      let title = "";
+      for (let a = root.parentElement, i = 0; a && !title && i < 5; a = a.parentElement, i++) title = a.querySelector("h1, h2, h3, h4, h5, h6, figcaption")?.textContent.replace(/\s+/g, " ").trim().slice(0, 100) || "";
+      charts.push(`${title ? ` under "${title}"` : ""}]\n${lines.join("\n")}`);
+    } catch {} // a page can put anything on its elements; its text is still read
+  }
+  return [...new Set(charts)].map((c, i) => `[Chart ${i + 1} data${c}`).join("\n");
+}
+
+/**
+ * Runs in the page's own world. A long list draws only the rows on screen and keeps the rest in the page's code: in React
+ * or Vue components, or on AG Grid's elements. Reads only. A column is given only when the rows on screen show its values,
+ * because the data can hold fields the site never shows.
+ * shortcut: a list whose rows sit in a private variable isn't found, and a column shown in another format (a date) is left out; both need scrolling.
+ */
+function readListsInPage() {
+  const ROWS = 5000, LISTS = 10, CHARS = 300_000, end = performance.now() + 300;
+  const lists = [], used = new Set();
+  let size = 0;
+  const plain = (v) => String(v).replace(/\s+/g, " ").trim();
+  const leaves = (row) => {
+    if (typeof row === "string" || typeof row === "number") return [["", row]];
+    const found = [];
+    const walk = (o, path, depth) => {
+      for (const k of Object.keys(o).slice(0, 40)) {
+        const v = o[k];
+        if (typeof v === "string" || typeof v === "number") found.push([path + k, v]);
+        else if (depth < 2 && v && typeof v === "object" && !(v instanceof Node)) walk(v, `${path}${k}.`, depth + 1);
+      }
+    };
+    if (row && typeof row === "object" && !(row instanceof Node)) walk(row, "", 0);
+    return found;
+  };
+  // As a value of its own (the 5 in "item-5" or "1.5" isn't the number 5), a number also as 4,182 or 12.50.
+  const forms = (v) => typeof v === "number" ? [String(v), v.toLocaleString("en-US"), v.toFixed(2), v.toLocaleString("en-US", { minimumFractionDigits: 2 })] : [plain(v)];
+  const shows = (text, v, as = forms(v)) => as.some((s) => {
+    for (let i = s ? text.indexOf(s) : -1; i >= 0; i = text.indexOf(s, i + 1)) {
+      if (!/[\p{L}\p{N}_@\/-]$|\p{N}[.,:]$/u.test(text.slice(Math.max(0, i - 2), i)) && !/^[\p{L}\p{N}_@\/-]|^[.,:]\p{N}/u.test(text.slice(i + s.length, i + s.length + 2))) return true;
+    }
+    return false;
+  });
+  // The list's own array has a run of rows on screen and more rows than that; gives back the columns those rows show.
+  const columns = (rows, text) => {
+    if (!Array.isArray(rows) || rows.length < 5) return;
+    let first = -1, last = -1;
+    for (let i = 0; i < Math.min(rows.length, ROWS); i++) {
+      const on = leaves(rows[i]).some(([, v]) => plain(v).length > 2 && shows(text, v, [plain(v)])); // formatting numbers is slow, and this runs over every row
+      if (on) { if (first < 0) first = i; last = i; } else if (last - first >= 2) break; else first = last = -1;
+    }
+    if (last - first < 2 || last - first + 1 >= rows.length) return;
+    const count = new Map();
+    for (const row of rows.slice(first, last + 1)) for (const [k, v] of leaves(row)) {
+      const c = count.get(k) || [0, 0];
+      count.set(k, [c[0] + (plain(v) === "" || shows(text, v) ? 1 : 0), c[1] + 1]);
+    }
+    // The rows at the edges can be drawn in part, so one in five may be missing.
+    return [...count].filter(([, [on, all]]) => on >= all * 0.8).map(([k]) => k);
+  };
+  const SKIP = /^(return|child|sibling|alternate|stateNode|_owner|_debug.*)$/;
+  const hunt = (start, text) => {
+    const queue = [[start, 0]], seen = new Set();
+    for (let n = 0; n < queue.length && n < 4000 && performance.now() < end; n++) {
+      const [o, depth] = queue[n];
+      if (!o || typeof o !== "object" || o instanceof Node || o === window || seen.has(o)) continue;
+      seen.add(o);
+      const cols = columns(o, text);
+      if (cols?.length) return { rows: o, cols };
+      if (depth > 6 || (Array.isArray(o) && o.length > 30)) continue;
+      for (const k of Object.keys(o).slice(0, 100)) if (!SKIP.test(k)) try { if (typeof o[k] === "object") queue.push([o[k], depth + 1]); } catch {}
+    }
+  };
+  const grid = (el, text) => {
+    for (const n of el.querySelectorAll(".ag-cell, .ag-row")) for (const k of Object.getOwnPropertyNames(n)) {
+      if (!k.startsWith("__AG_")) continue;
+      for (const c of Object.values(n[k] || {})) {
+        const model = c?.beans?.rowModel;
+        const each = model?.forEachNodeAfterFilterAndSort ?? model?.forEachNode;
+        if (!each) continue;
+        const rows = [];
+        each.call(model, (r) => r.data && rows.push(r.data));
+        const cols = columns(rows, text);
+        return cols?.length ? { rows, cols } : undefined;
+      }
+    }
+  };
+  const react = (el, text) => {
+    const key = Object.keys(el).find((k) => k.startsWith("__reactFiber$"));
+    for (let f = key && el[key], i = 0; f && i < 25; f = f.return, i++) {
+      const found = hunt(f.memoizedProps, text) || hunt(f.memoizedState, text);
+      if (found) return found;
+    }
+  };
+  const vue = (el, text) => {
+    while (el && !el._vnode) el = el.parentElement;
+    const queue = [el?._vnode];
+    for (let n = 0; n < queue.length && n < 5000; n++) {
+      const v = queue[n], c = v?.component;
+      const found = c && (hunt(c.props, text) || hunt(c.setupState, text) || hunt(c.data, text));
+      if (found) return found;
+      if (c) queue.push(c.subTree);
+      if (Array.isArray(v?.children)) queue.push(...v.children);
+    }
+  };
+  for (const el of document.querySelectorAll("div, ul, ol, table, tbody, section, main")) {
+    if (lists.length >= LISTS || performance.now() > end) break;
+    // Either a box that scrolls, or the tall empty holder that a list scrolling with the page needs.
+    const box = el.clientHeight > 60 && el.scrollHeight > el.clientHeight * 1.5 && /auto|scroll/.test(getComputedStyle(el).overflowY);
+    if (!(el.classList.contains("ag-root-wrapper") || box || parseFloat(el.style.height) > innerHeight * 2) || el.closest("[aria-hidden=true]")) continue;
+    try {
+      const text = plain(el.innerText).slice(0, 20_000);
+      const found = text && (el.classList.contains("ag-root-wrapper") ? grid(el, text) : react(el, text) || vue(el, text));
+      if (!found || used.has(found.rows)) continue;
+      used.add(found.rows);
+      let title = "";
+      for (let a = el, i = 0; a && !title && i < 5; a = a.parentElement, i++) title = a.previousElementSibling?.matches("h1, h2, h3, h4, h5, h6") ? plain(a.previousElementSibling.textContent).slice(0, 100) : "";
+      const lines = [found.cols.join(" | ")];
+      let n = 0;
+      for (const row of found.rows.slice(0, ROWS)) {
+        const values = new Map(leaves(row));
+        const line = found.cols.map((c) => plain(values.get(c) ?? "").slice(0, 300)).join(" | ");
+        if ((size += line.length + 1) > CHARS) break;
+        lines.push(line);
+        n++;
+      }
+      lists.push(`${n < found.rows.length ? `first ${n}` : "all"} ${n < found.rows.length ? "of " : ""}${found.rows.length} rows${title ? ` under "${title}"` : ""}]\n${lines.filter(Boolean).join("\n")}`);
+    } catch {} // a page can put anything on its elements; its text is still read
+  }
+  return lists.map((l, i) => `[List ${i + 1}, ${l}`).join("\n");
+}
+
 const PAGE_TEXT_CHUNK = 200_000; // per call, keeps one tool result a sane size for the model; the rest pages via offset
 const PAGE_TEXT_MAX_CHARS = 3_000_000; // ceiling for internal helper page reads
 
@@ -543,6 +799,20 @@ function resolvePageTextLimit(maxChars) {
     throw new Error("Invalid argument: maxChars must be a non-negative integer");
   }
   return Math.min(maxChars, PAGE_TEXT_MAX_CHARS);
+}
+
+/** The numbers behind the page's charts and the rows of its long lists, or "" when there are none or the page can't be read. */
+async function pageData(tab) {
+  const read = async (func) => {
+    try {
+      const frames = await chrome.scripting.executeScript({ target: { tabId: tab.id, allFrames: true }, func, world: "MAIN" });
+      return frames.map((f) => f.result).filter((t) => typeof t === "string" && t).join("\n");
+    } catch {
+      return "";
+    }
+  };
+  const [charts, lists] = await Promise.all([read(readChartsInPage), read(readListsInPage)]);
+  return [charts.slice(0, 50_000), lists.slice(0, 400_000)].filter(Boolean).join("\n");
 }
 
 /**
@@ -583,6 +853,8 @@ export async function getPageText(args = {}) {
       const header = `\n\n[Frame: ${frame.result.url}]\n`;
       parts.push({ text: header + frame.result.text, totalChars: header.length + frame.result.totalChars });
     }
+    const extra = await pageData(tab);
+    if (extra) parts.push({ text: `\n\n${extra}`, totalChars: extra.length + 2 });
     const totalChars = parts.reduce((sum, part) => sum + part.totalChars, 0);
     const offset = Math.min(requestedOffset, totalChars);
     const rangeEnd = offset + limit;
@@ -989,7 +1261,7 @@ function extractSelectionInContent() {
   const activeEl = document.activeElement;
   // Secret fields are never read; keep in step with isSecretField in extractAccessibilityTreeInContent and selection.js.
   const secret = el => el?.type === "password" || /password|one-time-code|cc-number|cc-csc|cc-exp/i.test(el?.getAttribute?.("autocomplete") || "") ||
-    /cvv|cvc|card.?num|cc.?num|security.?code|one.?time.?code|social.?security|(^|[^a-z])(csc|ssn|otp|pin)([^a-z]|$)/i.test(
+    /passw|pwd|cvv|cvc|card.?num|cc.?num|security.?code|one.?time.?code|social.?security|(^|[^a-z])(csc|ssn|otp|pin)([^a-z]|$)/i.test(
       [el?.name, el?.id, el?.getAttribute?.("aria-label"), el?.placeholder].filter(Boolean).join(" "));
   if (secret(activeEl)) return "";
   if (
@@ -1211,7 +1483,7 @@ function extractAccessibilityTreeInContent(maxElements = 500, filter = null) {
   // Keep in step with extractSelectionInContent, screenshotPrepInContent and selection.js (each runs in the page, so none can share code).
   function isSecretField(el) {
     return el.type === "password" || /password|one-time-code|cc-number|cc-csc|cc-exp/i.test(el.getAttribute("autocomplete") || "") ||
-      /cvv|cvc|card.?num|cc.?num|security.?code|one.?time.?code|social.?security|(^|[^a-z])(csc|ssn|otp|pin)([^a-z]|$)/i.test(
+      /passw|pwd|cvv|cvc|card.?num|cc.?num|security.?code|one.?time.?code|social.?security|(^|[^a-z])(csc|ssn|otp|pin)([^a-z]|$)/i.test(
         [el.name, el.id, el.getAttribute("aria-label"), el.placeholder].filter(Boolean).join(" "));
   }
 
@@ -1730,7 +2002,7 @@ function screenshotPrepInContent() {
   hide?.(true);
   // The rule of isSecretField in extractAccessibilityTreeInContent; keep them in step.
   const secret = (el) => el.type === "password" || /password|one-time-code|cc-number|cc-csc|cc-exp/i.test(el.getAttribute("autocomplete") || "") ||
-    /cvv|cvc|card.?num|cc.?num|security.?code|one.?time.?code|social.?security|(^|[^a-z])(csc|ssn|otp|pin)([^a-z]|$)/i.test(
+    /passw|pwd|cvv|cvc|card.?num|cc.?num|security.?code|one.?time.?code|social.?security|(^|[^a-z])(csc|ssn|otp|pin)([^a-z]|$)/i.test(
       [el.name, el.id, el.getAttribute("aria-label"), el.placeholder].filter(Boolean).join(" "));
   const rects = [];
   for (const el of document.querySelectorAll("input, select, textarea")) {
