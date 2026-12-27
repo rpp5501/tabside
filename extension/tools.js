@@ -280,26 +280,53 @@ function showsVisualMediaInContent() {
 /** True when the tab's visible area shows a video, canvas or large image in any frame; false if it can't be scripted. */
 export async function tabShowsVisualMedia(tab) {
   try {
-    const frames = await executeScriptOnTab(tab, showsVisualMediaInContent, [], { allFrames: true });
+    const frames = await executeScriptOnTab(tab, showsVisualMediaInContent, [], { allFrames: true, patient: false });
     return frames.some((f) => f.result === true);
   } catch {
     return false;
   }
 }
 
+const slowTabs = new Map(); // tab id -> { url, until, busy }: what inEveryFrame just found out, so that the next read doesn't wait again
+/**
+ * chrome.scripting.executeScript in every frame of a tab. Chrome waits until each frame has loaded, and an advert may never do so.
+ * So after a second this takes what the frames hold by then, and later only the page itself, in case a frame is too busy to answer.
+ * In those cases `func` can run twice in a frame. With `patient` false only the page itself has to be loaded.
+ */
+async function inEveryFrame(tab, injection, patient = true) {
+  const run = (more, allFrames = true) => chrome.scripting.executeScript({ target: { tabId: tab.id, allFrames }, ...injection, ...more });
+  const within = (ms, work) => {
+    let timer;
+    return Promise.race([...work, new Promise((r) => { timer = setTimeout(r, ms); })]).finally(() => clearTimeout(timer));
+  };
+  const known = slowTabs.get(tab.id), slow = known?.url === tab.url && known.until > Date.now() ? known : undefined;
+  if (slow?.busy) return run({ injectImmediately: true }, false);
+  const runs = [];
+  if (!slow) {
+    if (patient) {
+      runs.push(run());
+      const quick = await within(1000, runs);
+      if (quick) return quick;
+    }
+    await within(5000, [...runs, chrome.scripting.executeScript({ target: { tabId: tab.id }, func: () => {} })]); // the page itself gets longer to load
+    if (patient) slowTabs.set(tab.id, { url: tab.url, until: Date.now() + 20_000 });
+  }
+  runs.push(run({ injectImmediately: true }));
+  const partly = await within(1500, runs);
+  if (partly) return partly;
+  slowTabs.set(tab.id, { url: tab.url, until: Date.now() + 20_000, busy: true });
+  return Promise.race([...runs, run({ injectImmediately: true }, false)]);
+}
+
 /**
  * Injects and executes a function in the context of the given tab.
  */
-export async function executeScriptOnTab(tab, func, args = [], { allFrames = false, world = "ISOLATED" } = {}) {
+export async function executeScriptOnTab(tab, func, args = [], { allFrames = false, patient = true, world = "ISOLATED" } = {}) {
   assertScriptableTab(tab);
   if (await showsPdfPath(tab)) throw pdfTabError(tab);
   try {
-    const results = await chrome.scripting.executeScript({
-      target: { tabId: tab.id, allFrames },
-      func,
-      args,
-      ...(world === "MAIN" && { world }),
-    });
+    const injection = { func, args, ...(world === "MAIN" && { world }) };
+    const results = allFrames ? await inEveryFrame(tab, injection, patient) : await chrome.scripting.executeScript({ target: { tabId: tab.id, allFrames }, ...injection });
     if (!results || results.length === 0) {
       throw new Error("Script execution returned no results.");
     }
@@ -411,6 +438,7 @@ function extractPageTextInContent(maxChars, search) {
     if (/^(submit|button|reset)$/.test(type)) return el.value;
     if (type === "checkbox" || type === "radio") return el.checked ? "[x]" : "[ ]";
     const value = tag === "SELECT" ? [...el.selectedOptions].map(o => o.textContent.trim()).filter(Boolean).join(", ") : el.value;
+    if (value.length > 500 && !el.checkVisibility()) return ""; // a site's own store: Baidu keeps 200,000 characters of CSS in one
     if (!value) return el.placeholder ? `[empty: ${el.placeholder}]` : "";
     return secret(el) || (getComputedStyle(el).webkitTextSecurity || "none") !== "none" ? "[value hidden]" : `[${tag === "SELECT" ? "selected" : "value"}: ${value}]`;
   };
@@ -931,6 +959,11 @@ function readGapsInPage() {
   // Both open a long chat with its last messages and leave no trace of the others.
   const chat = [...document.querySelectorAll("[data-chat-scrollport], .thread-scroll-container")].some((el) => /(^|\.)(gemini\.google|chatgpt)\.com$/.test(location.hostname) && el.clientHeight && el.scrollHeight > el.clientHeight * 3);
   if (chat) return "[This site loads a long chat in parts: its earliest messages may be missing here until someone scrolls up to them.]";
+  // A table that draws only some of its rows says how many it has, as Spotify's playlists do.
+  for (const el of document.querySelectorAll("[aria-rowcount]")) {
+    const rows = Number(el.getAttribute("aria-rowcount")), drawn = el.querySelectorAll("tr, [role=row]").length;
+    if (drawn > 1 && rows > drawn + 2 && el.checkVisibility()) return `[Not loaded yet: a table on this page has ${rows} rows, and the text here holds ${drawn} of them; the others load when someone scrolls to them.]`;
+  }
   const root = document.scrollingElement;
   let box = root;
   for (const el of document.querySelectorAll("div, main, section, article, ul, ol")) {
@@ -975,7 +1008,7 @@ function readChatInPage() {
 async function pageData(tab) {
   const read = async (func) => {
     try {
-      const frames = await chrome.scripting.executeScript({ target: { tabId: tab.id, allFrames: true }, func, world: "MAIN" });
+      const frames = await inEveryFrame(tab, { func, world: "MAIN" });
       return frames.map((f) => f.result).filter((t) => typeof t === "string" && t).join("\n");
     } catch {
       return "";

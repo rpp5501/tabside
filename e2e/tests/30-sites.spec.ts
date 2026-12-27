@@ -116,8 +116,25 @@ test("picture descriptions, chart data, long lists, code editors, filled-in fiel
     "CM6-FACT-39", "ACE-FACT-39", "[Editor 3, all 40 lines]\nMONACO-FACT-0", "MONACO-FACT-39", "[Editor 4: only the 2 lines on screen could be read; the rest can be read after scrolling]"], ["SECRET-", "ICON-NOISE", "[Image: SAME-TEXT]", "Basic-OPTION", "old note"], tabId);
 });
 
+test("frames that never finish loading, or are too busy to answer, don't hold the page up", async ({ ext, s }) => {
+  await ext.context.route("https://busy.test/**", route => route.fulfill({ contentType: "text/html", body: "<p>BUSY</p><script>const end=Date.now()+20_000;while(Date.now()<end);</script>" }));
+  const page = await ext.openTab("about:blank");
+  for (const kind of ["", "?busy"]) {
+    await page.goto(`${s.a}/adverts.html${kind}`, { waitUntil: "commit" });
+    await page.waitForTimeout(1500);
+    await page.bringToFront();
+    const panel = await ext.openPanel({ over: page });
+    await panel.ready();
+    const t = await ask(ext, panel, `adverts${kind}`, "What does this page say?");
+    await facts(ext, panel, `adverts${kind}`, t, kind ? ["ADVERTS-MAIN-FACT"] : ["ADVERTS-MAIN-FACT", "DRIP-FACT-97", "WAITS-FACT-98"]);
+    expect(t.ms).toBeLessThan(5_000);
+    await panel.page.close();
+  }
+});
+
 test("a long ChatGPT chat is read past the messages on screen, without the chats opened before it", async ({ ext }) => {
   await ext.context.route("https://chatgpt.com/**", route => route.fulfill({ contentType: "text/html", path: join(DIR, "chat.html") }));
+  await ext.context.route("https://music.test/**", route => route.fulfill({ contentType: "text/html", path: join(DIR, "chat.html") }));
   const { panel } = await setup(ext, "https://chatgpt.com/c/1");
   const tabId = await ext.tabId("chatgpt.com");
   const t = await ask(ext, panel, "chat", "What does this chat say?");
@@ -128,6 +145,10 @@ test("a long ChatGPT chat is read past the messages on screen, without the chats
   const html = await panel.askTimed(`read #mcp:get_page_html:{"tabId":${tabId}}`, 30_000);
   expect(html.text).toContain("CHAT-LAST-ANSWER");
   expect(html.text).not.toContain("SECRET-OLD-CHAT");
+  await ext.context.pages().find(p => p.url().startsWith("https://chatgpt.com/"))!.goto("https://music.test/chat.html");
+  await panel.ready();
+  const other = await ask(ext, panel, "table", "How many rows does it have?");
+  await facts(ext, panel, "table", other, ["[Not loaded yet: a table on this page has 50 rows, and the text here holds 2 of them"], ["SECRET-"]);
 });
 
 test("a page that shows a PDF as pictures: the file behind it is read; without a file, the page says that most of it isn't loaded", async ({ ext, s }) => {

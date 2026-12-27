@@ -39,6 +39,10 @@ export async function startSites30(): Promise<Sites30> {
     const u = new URL(req.url ?? "/", "http://x"); const path = u.pathname; hits.push(`${req.method} ${req.url}`);
     const send = (body: string | Buffer, type = "text/html; charset=utf-8", extra: Record<string, string> = {}) => res.writeHead(200, { "Content-Type": type, ...extra }).end(body);
     if (path === "/long.html") return send(longArticle());
+    // Frames as adverts leave them: no answer at all, a page that never ends, and one that waits for its script.
+    if (path === "/never") return;
+    if (path === "/drip.html") return res.writeHead(200, { "Content-Type": "text/html" }).write("<p>DRIP-FACT-97</p>");
+    if (path === "/waits.html") return send(`<p>WAITS-FACT-98</p><script src="/never"></script>`);
     if (/^\/(red|grey-placeholder)\.svg$/.test(path)) return send('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 20"><rect width="40" height="20" fill="#f00"/></svg>', "image/svg+xml");
     if (path === "/once.png") return once++ ? res.writeHead(410).end() : send(BLUE_PNG, "image/png", { "Cache-Control": "no-store" });
     if (path === "/late.png") return /sid=ok/.test(req.headers.cookie ?? "") ? send(BLUE_PNG, "image/png") : res.writeHead(403).end();

@@ -22,9 +22,11 @@ A picture of at least 100 by 80 pixels has a number, `[Image 3: Red shoe]` or ju
 
 `[List 1, all 2000 rows ...]` holds the rows of a long list that draws only the ones on screen. `readListsInPage` finds them in the React or Vue component around the list, or in AG Grid. It gives only the columns whose values the rows on screen show, because the data can hold fields the site never shows; a column shown in another format, such as a date, is left out too. A list that keeps its rows in a private variable gives only the rows on screen. `find_in_page` does not search the chart and list data.
 
-`[Editor 1, all 600 lines]` holds the whole text of a code editor that draws only the lines on screen: CodeMirror, Ace, Monaco, or GitHub's file page (`readEditorsInPage`). When a page keeps Monaco to itself, the text says that only the lines on screen could be read. `[Not loaded yet: 23 of this page's 30 screens ...]` means that the page keeps the place of content it hasn't drawn (`readGapsInPage`).
+`[Editor 1, all 600 lines]` holds the whole text of a code editor that draws only the lines on screen: CodeMirror, Ace, Monaco, or GitHub's file page (`readEditorsInPage`). When a page keeps Monaco to itself, the text says that only the lines on screen could be read. `[Not loaded yet: 23 of this page's 30 screens ...]` means that the page keeps the place of content it hasn't drawn (`readGapsInPage`). A table that states more rows than it draws (`aria-rowcount`), such as a Spotify playlist, gets a similar line. A hidden field with more than 500 characters is left out: Baidu keeps 200,000 characters of its own code in one.
 
 `[Chat, the 10 messages loaded so far ...]` holds a ChatGPT chat past the messages near the screen, which are the only ones in the page (`readChatInPage`). ChatGPT and Gemini open a long chat with its last messages and load earlier ones when someone scrolls up, so the text then says that the start may be missing.
+
+Chrome runs the reader in a frame only once the frame has loaded, and an advert may never finish. After 1 s the reader takes what the frames hold by then, and 1.5 s later only the page itself, in case a frame is too busy to answer (`inEveryFrame`).
 
 Hidden parts are read as well, such as a closed answer in a list of questions. One with more than 2,000 characters goes to the end, under `[Hidden on the page now ...]`: Gmail keeps the inbox behind an open mail. A hidden part with its own `<main>` is left out while another `<main>` is on screen, because it is an earlier view: ChatGPT keeps the last chats that were opened.
 
