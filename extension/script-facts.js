@@ -34,7 +34,7 @@ const withoutSecrets = (v, name) => v === null || typeof v !== "object" ? kept(n
 export const tableText = (value, name = "", max = 60) => table(withoutSecrets(value, name.split(".").at(-1)), name, max);
 function table(value, name, max) {
   const scalar = (v) => v === null || typeof v !== "object";
-  const cell = (v) => v === undefined ? "" : scalar(v) ? String(v) : Array.isArray(v) && v.every(scalar) ? v.slice(0, 12).join("/") + (v.length > 12 ? "/…" : "") : cut(table(v, "", 5).replace(/\n/g, "; "), 120);
+  const cell = (v) => v === undefined ? "" : scalar(v) ? String(v) : Array.isArray(v) && !v.length ? "none" : Array.isArray(v) && v.every((x) => x && !scalar(x) && Object.values(x).every(scalar)) ? cut(v.map((x) => `{${Object.entries(x).map(([k, y]) => `${k} ${y}`).join(", ")}}`).join(" "), 200) : Array.isArray(v) && v.every(scalar) ? v.slice(0, 12).join("/") + (v.length > 12 ? "/…" : "") : cut(table(v, "", 5).replace(/\n/g, "; "), 120);
   const head = name ? `${name}: ` : "";
   if (scalar(value)) return head + String(value);
   if (Array.isArray(value)) {
@@ -327,7 +327,7 @@ export function scriptFacts(source, { words = [], labels = {}, buttons = [], src
       const first = own ? fixed(init.arguments[0]) : NOTHING, name = fields.get(value) ?? (first !== NOTHING && typeof first !== "object" ? `${value.name} (at first ${JSON.stringify(first)})` : value.name);
       if (own) names.set(value, name);
       const plain = name.replace(/ \(at first.*| is ticked$/, "");
-      if (set) setters.set(set, !own ? `changes ${plain}:` : shown.has(value) && !fields.has(value) ? "the page shows" : `${plain} becomes`); // [open, setOpen] = useStored("menu")
+      if (set) setters.set(set, !own ? `changes ${plain}${typeof fixed(init.arguments[0]) === "string" ? ` (its name is "${cut(fixed(init.arguments[0]), 60)}")` : ""}:` : shown.has(value) && !fields.has(value) ? "the page shows" : `${plain} becomes`); // [open, setOpen] = useStored("menu")
     }
   }
   const LOOKUP = /^(getElementById|querySelector|querySelectorAll|getElementsByClassName|getElementsByName|closest)$/;
@@ -621,7 +621,7 @@ export function scriptFacts(source, { words = [], labels = {}, buttons = [], src
       if (/^(submit|reset|focus|click|showModal|close|remove|reload|scrollIntoView|play|pause)$/.test(p ?? "")) return add(when, `${show(o)}: ${p}`);
       if (p === undefined && callee.computed && o?.type === "ThisExpression") return add(when, `runs the method named by ${show(callee.property)}`);
       if (/^(assign|replace)$/.test(p ?? "") && /(^|\.)location$/.test(show(o))) return add(when, `goes to ${show(args[0])}`);
-      if (/^\$?emit$/.test(p ?? "") && typeof fixed(args[0]) === "string") return add(when, `tells the parts around it "${fixed(args[0])}"${args[1] ? `: ${args.slice(1).map(show).join(", ")}` : ""}`); // Vue
+      if (/^\$?emit$/.test(p ?? (name && find(name, callee)?.given) ?? name ?? "") && typeof fixed(args[0]) === "string") return add(when, `tells the parts around it "${fixed(args[0])}"${args[1] ? `: ${args.slice(1).map(show).join(", ")}` : ""}`); // Vue
       if (p === "emit" && o.type === "MemberExpression" && propOf(o)) return add(when, `tells the parts around it "${propOf(o).replace(/^_/, "")}"${args[0] ? `: ${show(args[0])}` : ""}`); // Angular
       const setter = setters.get(bound(callee));
       if (setter) return add(when, `${setter} ${show(args[0])}`);
@@ -1050,6 +1050,7 @@ export function scriptFacts(source, { words = [], labels = {}, buttons = [], src
       const v = fixed(node), size = v === NOTHING ? 0 : JSON.stringify(v)?.length ?? 0;
       if (size > 12 && Object.keys(v).length > (Array.isArray(v) && typeof v[0] !== "object" ? 3 : 1)) {
         const key = node.parent?.type === "Property" ? keyOf(node.parent) : node.parent?.type === "VariableDeclarator" && node.parent.id.name?.length > 2 ? node.parent.id.name : "";
+        if (/^(sx|styles?|consts|inputs|outputs)$/.test(key)) return; // looks, and Angular's own lists
         const text = tableText(v, key), all = text.split("\n");
         // From a long table, only the rows with one of the words.
         add("table", all.length > 60 || text.length > 2500 ? cut([all[0], ...all.slice(1).filter((l) => words.some((w) => low(l).includes(w)))].map((l) => cut(l, 400)).slice(0, 40).join("\n"), 2500) : text, node);
@@ -1093,8 +1094,8 @@ export function scriptFacts(source, { words = [], labels = {}, buttons = [], src
     work = 0;
     add("shown", `The page shows: ${parts.map((e) => e.type === "Literal" ? String(e.value) : `{${show(e)}}`).join("")}`, o);
   }
-  const load = lines([...(small ? steps(program) : []), ...loaded]);
-  if (load) add("load", `When the page loads:\n${load}`);
+  const load = lines([...(small ? steps(program) : []), ...loaded].filter(({ what }) => !/^(module\.exports|exports\b|hands exports|calls define\(|(self|window|globalThis)\.webpack|\((window|self|globalThis) if typeof)/.test(what))); // not how the file is packed
+  if (load && !/Automatic publicPath/.test(load)) add("load", `When the page loads:\n${load}`);
   // In a large file, the smallest functions around the words, unless a handler already covers them.
   const near = small ? [] : functions.filter((fn) => fn.end - fn.start < 4000 && wanted(fn));
   const inner = new Set(near); // a function inside another comes later in the list, so the outer one is dropped

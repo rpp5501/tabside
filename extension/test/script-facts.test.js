@@ -138,3 +138,5 @@ test("narrow cuts out the functions that count, with their parameters and what t
   has(button(cut, { name: 'button "Save"', handlers: ["()=>{x()}"] }), `sends GET "/save/" + id`);
   assert.equal(narrow(code, ["nowhere"]), "");
 });
+
+test("Vue: emit from setup tells the parts around it", () => has(button(`const B={setup(e,{emit:t}){const n=()=>{t("save",e.id)};return()=>h("button",{onClick:n},"Save")}}`, { handlers: ['()=>{t("save",e.id)}'] }), 'tells the parts around it "save": '));

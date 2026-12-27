@@ -2615,7 +2615,12 @@ export async function inspectPage(args = {}) {
   const rank = (text) => sources.some((src) => text.includes(src)) ? 0 : keys.some((k) => text.includes(k)) ? 1 : 2;
   const facts = [], stop = Date.now() + 3000;
   // Of a very large file only the parts with the button's code are read. One that trips it up must not cost the others.
-  const read = (text, options) => { try { return scriptFacts(text.length < 5_000_000 ? text : narrow(text, [...sources, ...(options.buttons ?? []).flatMap((b) => [...(b.given ?? []).map((g) => g.src), ...(b.parts ?? []).flatMap((p) => b.handlers.filter((h) => p.includes(h.src)).map((h) => [p, h.src]))]), ...keys.filter((k) => k.length > 5)], stop), options); } catch { return null; } };
+  const quoted = (text, words) => { // each word as it is in the file's texts, not in its code
+    const low = text.toLowerCase(), out = [];
+    for (const w of words) for (let i = low.indexOf(w), n = 0, tries = 0; i >= 0 && n < 4 && tries < 300; i = low.indexOf(w, i + 1), tries++) if (/["'`>][^"'`<>\n]{0,40}$/.test(text.slice(Math.max(0, i - 41), i))) { out.push([text.slice(Math.max(0, i - 41), i + w.length), text.slice(i, i + w.length)]); n++; }
+    return out;
+  };
+  const read = (text, options) => { try { return scriptFacts(text.length < 5_000_000 ? text : narrow(text, [...sources, ...(options.buttons ?? []).flatMap((b) => [...(b.given ?? []).map((g) => g.src), ...(b.parts ?? []).flatMap((p) => b.handlers.filter((h) => p.includes(h.src)).map((h) => [p, h.src]))]), ...keys.filter((k) => k.length > 5), ...quoted(text, options.words ?? [])], stop), options); } catch { return null; } };
   let unread = 0, big = 0, lost = 0, dropped = 0;
   for (const { text, src, order } of scripts.map((s) => ({ ...s, order: rank(s.text) })).sort((a, b) => a.order - b.order || a.text.length - b.text.length)) {
     if (!text) { lost++; continue; }
