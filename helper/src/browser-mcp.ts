@@ -369,7 +369,8 @@ export class BrowserBridge {
     tabId: number,
     signal?: AbortSignal,
     maxChars?: number,
-  ): Promise<{ title?: string; url?: string; text?: string; truncated?: boolean; totalChars?: number; nextOffset?: number }> {
+    whole = false,
+  ): Promise<{ title?: string; url?: string; text?: string; truncated?: boolean; totalChars?: number; nextOffset?: number; incomplete?: boolean }> {
     const MAX_PAGE_TEXT = 3_000_000;
     const budget = maxChars === undefined
       ? MAX_PAGE_TEXT
@@ -382,8 +383,8 @@ export class BrowserBridge {
       signal?.throwIfAborted();
       return { text: "", truncated: false };
     }
-    type Page = { title?: string; url?: string; text?: string; truncated?: boolean; totalChars?: number; nextOffset?: number };
-    const first = await this.callBrowserTool(sessionId, "get_page_text", { tabId }, signal, { maxChars: budget }) as Page;
+    type Page = { title?: string; url?: string; text?: string; truncated?: boolean; totalChars?: number; nextOffset?: number; incomplete?: boolean };
+    const first = await this.callBrowserTool(sessionId, "get_page_text", { tabId, ...(whole && { whole }) }, signal, { maxChars: budget }) as Page;
     const firstText = first.text ?? "";
     let text = firstText.slice(0, budget);
     let next = first.nextOffset;
@@ -449,6 +450,7 @@ export class BrowserBridge {
       truncated,
       ...(totalChars !== undefined ? { totalChars } : {}),
       ...(next !== undefined ? { nextOffset: next } : {}),
+      ...(first.incomplete ? { incomplete: true } : {}),
     };
   }
 

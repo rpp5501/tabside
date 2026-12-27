@@ -151,6 +151,36 @@ test("a long ChatGPT chat is read past the messages on screen, without the chats
   await facts(ext, panel, "table", other, ["[Not loaded yet: a table on this page has 50 rows, and the text here holds 2 of them"], ["SECRET-"]);
 });
 
+test("whole: true scrolls to load the start of a chat, all of a playlist and the rest of a feed, and puts the page back", async ({ ext, s }) => {
+  await ext.context.route("https://chatgpt.com/**", route => route.fulfill({ contentType: "text/html", path: join(DIR, "grow.html") }));
+  for (const [url, item, total] of [["https://chatgpt.com/grow.html?chat", "MESSAGE", 40], [`${s.a}/grow.html?list`, "SONG", 80], [`${s.a}/grow.html?feed`, "POST", 40]] as const) {
+    const { page, panel } = await setup(ext, url);
+    const tabId = await ext.tabId("grow.html");
+    await page.waitForTimeout(500);
+    const at = () => page.evaluate(end => { const b = document.getElementById("box")!; return end ? b.scrollHeight - b.scrollTop : b.scrollTop; }, item === "MESSAGE");
+    const before = await at();
+    const plain = (await panel.askTimed(`read #mcp:get_page_text:{"tabId":${tabId}}`, 30_000)).text;
+    expect(plain, item).not.toContain(item === "MESSAGE" ? `${item}-1.` : `${item}-${total}.`);
+    const t0 = Date.now();
+    const text = (await panel.askTimed(`read #mcp:get_page_text:{"tabId":${tabId},"whole":true}`, 40_000)).text;
+    console.log(`[sites30] whole ${item}: ${Date.now() - t0} ms`);
+    for (let i = 1; i <= total; i++) expect.soft(text.includes(`${item}-${i}.`), `${item}-${i}`).toBe(true);
+    expect(text).not.toMatch(/Not loaded yet|may be missing|Not read to the end/);
+    if (item === "SONG") expect(text.split("collected by scrolling")[1].match(/Same Artist/g)).toHaveLength(80);
+    expect(Math.abs(await at() - before), `${item}: the page is back where it was`).toBeLessThan(3);
+    await panel.page.close();
+    await page.close();
+  }
+});
+
+test("charts and maps painted as one picture are read from the site's own objects, without running anything of the page's", async ({ ext, s }) => {
+  const { page, panel, tabId } = await setup(ext, `${s.a}/painted.html`);
+  const t = await ask(ext, panel, "painted", "What do the charts show?");
+  await facts(ext, panel, "painted", t, ["YAHOO-1, interval 5 minute, the part on screen, all 1 bars", "1970-01-01 00:00, 1, 2.5, 0.5, 2, 300", "TV-1, interval D, the last 200 of 250 bars", "1970-09-07 00:00, 249, 250, 248, 249.5, 10",
+    "[Graph data: Desmos, x from -10 to 10, y from -5 to 5 on screen]\ny=ax^2\nx_1: 1, 2", "function f(x) = x²", "[Map data: centre 40.70000, -74.00000, zoom 13; the places and markers on it]\n40.71000, -74.01000: Shop; SHOP-1 open", "9.00, 1.00: 5kt"], [], tabId);
+  expect(await page.evaluate(() => (window as any).ran)).toBeUndefined();
+});
+
 test("a page that shows a PDF as pictures: the file behind it is read; without a file, the page says that most of it isn't loaded", async ({ ext, s }) => {
   const { page, panel } = await setup(ext, `${s.a}/viewer.html?file=book.pdf`);
   const t = await ask(ext, panel, "viewer", "What does this file say?");

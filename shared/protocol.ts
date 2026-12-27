@@ -132,8 +132,9 @@ const expectSchema = { type: "object", description: "Optional: the role and name
 export const BROWSER_TOOLS: ToolSpec[] = [
   { name: "list_tabs", phase: 1, mutating: false, description: "List open tabs (id, title, url).",
     inputSchema: { type: "object", properties: {} } },
-  { name: "get_page_text", phase: 1, mutating: false, description: "Readable text of a tab, including frames and collapsed sections; up to 200,000 characters per call. When the result has nextOffset, call again with offset: nextOffset for the rest.",
-    inputSchema: { type: "object", properties: { tabId, offset: { type: "integer", description: "Character offset to start from; default 0" } } } },
+  { name: "get_page_text", phase: 1, mutating: false, description: "Readable text of a tab, including frames and collapsed sections; up to 200,000 characters per call. When the result has nextOffset, call again with offset: nextOffset for the rest. When the text says that a part isn't loaded or may be missing (the start of a long chat, more rows of a list) and the answer may need it, call with whole: true.",
+    inputSchema: { type: "object", properties: { tabId, offset: { type: "integer", description: "Character offset to start from; default 0" },
+      whole: { type: "boolean", description: "Scroll the page to load all of it first, then put it back; takes up to 25 seconds and the tab must be on screen" } } } },
   // Internal aisp_browser MCP only (excluded from EXTERNAL_TOOLS): bounded literal search in an explicitly attached HTML tab.
   { name: "find_in_page", phase: 1, mutating: false, description: "Find literal text matches inside an explicitly attached HTML tab (read-only, bounded snippets and coverage metadata). Requires an explicit tabId; use doc_search for PDFs.",
     inputSchema: { type: "object", properties: {

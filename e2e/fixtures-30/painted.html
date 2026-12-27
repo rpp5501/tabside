@@ -1,0 +1,13 @@
+<!doctype html><title>Painted</title><h1>PAINTED-HEAD</h1><div id="stock"><canvas width="400" height="200"></canvas></div><div id="map" style="height:50px">map</div>
+<script>
+// Stand-ins for the objects of the real sites, with the parts of them that readPicturesInPage uses.
+document.getElementById("stock").stx = { layout: { interval: 5, periodicity: 1, timeUnit: "minute" }, chart: { symbol: "YAHOO-1", dataSegment: [null, { DT: new Date(0), Open: 1, High: 2.5, Low: 0.5, Close: 2, Volume: 300 }] } };
+const bars = Array.from({ length: 250 }, (_, i) => [86400 * i, i, i + 1, i - 1, i + 0.5, 10]);
+window.TradingViewApi = { chartsCount: () => 1, chart: () => ({ symbol: () => "TV-1", resolution: () => "D", _chartWidget: { model: () => ({ mainSeries: () => ({ bars: () => ({ each: (f) => bars.forEach((b, i) => f(i, b)) }) }) }) } }) };
+window.Calc = { getState() {}, graphpaperBounds: { mathCoordinates: { left: -10, right: 10, bottom: -5, top: 5 } }, getExpressions: () => [{ type: "expression", latex: "y=ax^2" }, { type: "table", columns: [{ latex: "x_1", values: ["1", "2"] }] }] };
+window.ggbApplet = { getAllObjectNames: () => ["f"], getValueString: () => "f(x) = x²", getObjectType: () => "function", getVisible: () => true };
+window.shopMap = { getCenter: () => ({ lat: 40.7, lng: -74 }), getZoom: () => 13, getContainer: () => document.getElementById("map"),
+  eachLayer: (f) => f({ getLatLng: () => ({ lat: 40.71, lng: -74.01 }), getPopup: () => ({ getContent: () => "<b>SHOP-1</b> open<img src=x onerror='window.ran=1'>" }), options: { title: "Shop" } }) };
+window.W = { store: { get: (k) => ({ overlay: "wind", product: "ecmwf", timestamp: 0 })[k] }, map: { getBounds: () => ({ getSouth: () => 0, getNorth: () => 10, getWest: () => 0, getEast: () => 10 }) }, overlays: { wind: { convertValue: (v) => `${v}kt` } }, interpolator: { getLatLonInterpolator: async () => async () => [3, 4, 0] } };
+Object.defineProperty(window, "trap", { enumerable: true, get() { window.ran = 2; } });
+</script>

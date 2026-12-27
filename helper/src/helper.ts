@@ -1079,7 +1079,10 @@ export class Helper {
       };
       const unreadablePdfs = new Set<number>();
       const pendingTabs = [...new Set(msg.contextTabIds ?? [])].map(async tabId => {
-        const page = this.bridge!.pageText(msg.sessionId, tabId, turnAbort.signal).catch(() => undefined);
+        const page = this.bridge!.pageText(msg.sessionId, tabId, turnAbort.signal)
+          // These models can't ask for what the page hasn't loaded, so the panel scrolls to it for them.
+          .then(first => first.incomplete && usesApiAdapter(session.adapter) ? this.bridge!.pageText(msg.sessionId, tabId, turnAbort.signal, undefined, true).catch(() => first) : first)
+          .catch(() => undefined);
         try {
           return { tabId, doc: await this.bridge!.getDocEngine().get(await this.bridge!.tabDocId(msg.sessionId, tabId, turnAbort.signal)) };
         } catch (error) {

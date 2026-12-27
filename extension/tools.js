@@ -768,6 +768,87 @@ function readChartsInPage() {
 }
 
 /**
+ * Runs in the page's own world. Charts and maps that a site paints as one picture, read from the site's own objects: stock charts
+ * (TradingView, and ChartIQ as on Yahoo Finance), graphs (Desmos, GeoGebra), Windy's forecast, and the maps a page keeps in a global variable.
+ * Reads only. shortcut: a map kept in a private variable isn't found; its picture is all there is, and the screenshot shows it.
+ */
+async function readPicturesInPage() {
+  const BARS = 200, out = [];
+  const num = (v) => typeof v === "number" && Number.isFinite(v) ? String(+v.toPrecision(8)) : "";
+  const text = (v, n = 200) => String(v ?? "").replace(/\s+/g, " ").trim().slice(0, n);
+  const attempt = async (f) => { try { await f(); } catch {} }; // a site can change its objects at any time; the page's text is still read
+  const bars = (name, rows, all) => {
+    const shown = rows.slice(-BARS);
+    if (shown.length) out.push(`[Chart data: ${name}, ${shown.length < all ? `the last ${shown.length} of ${all} bars` : `all ${all} bars`}; time UTC, open, high, low, close, volume]\n${shown.join("\n")}`);
+  };
+  const time = (ms) => new Date(ms).toISOString().slice(0, 16).replace("T", " ");
+
+  await attempt(() => {
+    const api = window.TradingViewApi;
+    for (let i = 0; i < Math.min(api?.chartsCount?.() ?? 0, 8); i++) {
+      const chart = api.chart(i), data = chart._chartWidget.model().mainSeries().bars(), rows = [];
+      data.each((_, v) => { rows.push([time(v[0] * 1000), ...[...v].slice(1, 6).map(num)].join(", ")); });
+      bars(`${text(chart.symbol())}, interval ${text(chart.resolution())}`, rows, rows.length);
+    }
+  });
+  const holders = new Set();
+  for (const canvas of document.querySelectorAll("canvas")) {
+    if (canvas.clientWidth < 100 || canvas.clientHeight < 60) continue;
+    for (let el = canvas, i = 0; el && i < 6; el = el.parentElement, i++) if (el.stx?.chart?.dataSegment) { holders.add(el.stx); break; }
+  }
+  for (const stx of holders) await attempt(() => {
+    const { interval, timeUnit, periodicity } = stx.layout || {}, rows = stx.chart.dataSegment.filter((b) => b?.DT);
+    bars(`${text(stx.chart.symbol)}, interval ${[Number(interval) * (periodicity || 1) || text(interval), timeUnit].filter(Boolean).join(" ")}, the part on screen`, rows.map((b) => [time(+new Date(b.DT)), ...[b.Open, b.High, b.Low, b.Close, b.Volume].map(num)].join(", ")), rows.length);
+  });
+
+  const windy = window.W;
+  if (windy?.interpolator && windy.map && windy.store) await attempt(async () => {
+    const name = windy.store.get("overlay"), overlay = windy.overlays[name];
+    if (!["wind", "gust", "temp", "pressure", "rain"].includes(name)) return; // the others keep their values in ways not checked
+    const at = await Promise.race([windy.interpolator.getLatLonInterpolator(), new Promise((r) => setTimeout(r, 1500))]);
+    const b = (windy.map.map || windy.map).getBounds(), [s, w, n, e] = [b.getSouth(), b.getWest(), b.getNorth(), b.getEast()], rows = [];
+    for (let y = 0; y < 5; y++) for (let x = 0; x < 5; x++) {
+      const lat = n - ((n - s) * (y + 0.5)) / 5, lon = w + ((e - w) * (x + 0.5)) / 5, v = await at({ lat, lon });
+      if (Array.isArray(v) || ArrayBuffer.isView(v)) rows.push(`${lat.toFixed(2)}, ${lon.toFixed(2)}: ${text(overlay.convertValue(name === "wind" ? Math.hypot(v[0], v[1]) : v[0]))}`);
+    }
+    if (rows.length) out.push(`[Map data: Windy, ${text(name)}, model ${text(windy.store.get("product"))}, forecast for ${time(windy.store.get("timestamp"))} UTC, at 25 evenly spaced points of the map on screen; latitude, longitude: value]\n${rows.join("\n")}`);
+  });
+
+  const seen = new Set();
+  for (const key of Object.getOwnPropertyNames(window)) {
+    if (out.length >= 12) break;
+    const o = Object.getOwnPropertyDescriptor(window, key)?.value; // never runs a page's getter
+    if (!o || typeof o !== "object" || o === window || o instanceof Node || seen.has(o)) continue;
+    seen.add(o);
+    await attempt(() => {
+      if (typeof o.getExpressions === "function" && typeof o.getState === "function") {
+        const rows = o.getExpressions().map((x) => x.type === "table" ? (x.columns || []).map((c) => `${text(c.latex)}: ${(c.values || []).slice(0, 200).map((v) => text(v, 40)).join(", ")}`).join("; ") : text(x.latex || x.text, 500) && `${text(x.latex || x.text, 500)}${x.hidden ? " (hidden)" : ""}`).filter(Boolean).slice(0, 300);
+        const m = o.graphpaperBounds?.mathCoordinates;
+        if (rows.length) out.push(`[Graph data: Desmos${m ? `, x from ${num(m.left)} to ${num(m.right)}, y from ${num(m.bottom)} to ${num(m.top)} on screen` : ""}]\n${rows.join("\n")}`);
+      } else if (typeof o.getAllObjectNames === "function" && typeof o.getValueString === "function") {
+        const rows = [...o.getAllObjectNames()].slice(0, 300).map((n) => `${text(o.getObjectType(n))} ${text(o.getValueString(n), 300) || text(n)}${o.getVisible(n) ? "" : " (hidden)"}`);
+        if (rows.length) out.push(`[Graph data: GeoGebra]\n${rows.join("\n")}`);
+      } else if (typeof o.getCenter === "function" && typeof o.getZoom === "function" && typeof o.getContainer === "function" && o.getContainer()?.checkVisibility?.()) {
+        const c = o.getCenter(), rows = new Set();
+        o.eachLayer?.((l) => { // Leaflet
+          const at = l.getLatLng?.(), popup = l.getPopup?.()?.getContent?.(), tip = l.getTooltip?.()?.getContent?.();
+          if (!at || rows.size >= 500) return;
+          const plain = (h) => typeof h === "string" ? text(new DOMParser().parseFromString(h, "text/html").body.textContent, 300) : text(h?.textContent, 300);
+          const words = [...new Set([l.options?.title, l.options?.alt, l.feature?.properties?.name, plain(tip), plain(popup)].map((t) => text(t, 300)).filter((t) => t && t !== "Marker"))].join("; ");
+          rows.add(`${at.lat.toFixed(5)}, ${at.lng.toFixed(5)}${words ? `: ${words}` : ""}`);
+        });
+        if (typeof o.queryRenderedFeatures === "function") for (const f of o.queryRenderedFeatures()) { // Mapbox, MapLibre
+          const name = text(f.properties?.name_en || f.properties?.name, 100);
+          if (name && rows.size < 500) rows.add(name);
+        }
+        out.push(`[Map data: centre ${c.lat.toFixed(5)}, ${c.lng.toFixed(5)}, zoom ${num(o.getZoom())}${rows.size ? "; the places and markers on it" : ""}]${rows.size ? `\n${[...rows].join("\n")}` : ""}`);
+      }
+    });
+  }
+  return out.join("\n");
+}
+
+/**
  * Runs in the page's own world. A long list draws only the rows on screen and keeps the rest in the page's code: in React
  * or Vue components, or on AG Grid's elements. Reads only. A column is given only when the rows on screen show its values,
  * because the data can hold fields the site never shows.
@@ -958,7 +1039,10 @@ function readGapsInPage() {
   if (window !== top) return "";
   // Both open a long chat with its last messages and leave no trace of the others.
   const chat = [...document.querySelectorAll("[data-chat-scrollport], .thread-scroll-container")].some((el) => /(^|\.)(gemini\.google|chatgpt)\.com$/.test(location.hostname) && el.clientHeight && el.scrollHeight > el.clientHeight * 3);
-  if (chat) return "[This site loads a long chat in parts: its earliest messages may be missing here until someone scrolls up to them.]";
+  if (chat && globalThis.aispWhole !== location.href) return "[This site loads a long chat in parts: its earliest messages may be missing here until someone scrolls up to them.]";
+  // Drive adds 50 files at a time and never says that there are more.
+  const files = location.hostname === "drive.google.com" && [...document.querySelectorAll("[aria-rowcount]")].find((el) => el.checkVisibility());
+  if (files && Number(files.getAttribute("aria-rowcount")) % 50 === 0 && globalThis.aispWhole !== location.href) return `[Not loaded yet: Drive adds files as someone scrolls down, so this list of ${files.getAttribute("aria-rowcount")} may be incomplete.]`;
   // A table that draws only some of its rows says how many it has, as Spotify's playlists do.
   for (const el of document.querySelectorAll("[aria-rowcount]")) {
     const rows = Number(el.getAttribute("aria-rowcount")), drawn = el.querySelectorAll("tr, [role=row]").length;
@@ -1004,18 +1088,135 @@ function readChatInPage() {
   return lines.length ? `[Chat, the ${lines.length} messages loaded so far, with those off the screen]\n${lines.join("\n\n")}` : "";
 }
 
+/**
+ * Runs in the page. Loads what a site leaves out until someone scrolls: the earlier messages of a chat, or the rest of a list.
+ * A chat then stays in the page, so the ordinary read finds it. A list drops the rows that leave the screen, so this keeps
+ * the text of each step. The person sees the page move for a moment; it goes back to where it was, and stops when they use it.
+ * Returns { text, done, why? }. shortcut: only the page's largest scrolling part, for at most 25 seconds.
+ */
+async function readWholeInPage(limitMs) {
+  if (document.hidden) return { text: "", done: false, why: "the tab is in the background, where sites load nothing more; it has to be the tab on screen" };
+  const end = performance.now() + limitMs, CHARS = 600_000;
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const scrolls = (el) => el.scrollHeight > el.clientHeight * 1.2 && /auto|scroll/.test(getComputedStyle(el).overflowY);
+  const around = (el) => { while (el && !scrolls(el)) el = el.parentElement; return el; };
+  const chat = [...document.querySelectorAll("[data-chat-scrollport], .thread-scroll-container")].find((el) => el.clientHeight && scrolls(el));
+  const table = [...document.querySelectorAll("[aria-rowcount]")].find((el) => el.checkVisibility() && Number(el.getAttribute("aria-rowcount")) > el.querySelectorAll("tr, [role=row]").length);
+  let box = chat || (table && around(table));
+  if (!box) {
+    box = document.scrollingElement;
+    let most = innerHeight * 1.2;
+    for (const el of document.querySelectorAll("*")) { // Drive scrolls inside an element of its own kind
+      if (el.scrollHeight > Math.max(most, box.scrollHeight) && el.clientHeight > innerHeight * 0.4 && el.clientWidth > innerWidth * 0.4 && scrolls(el)) most = (box = el).scrollHeight;
+    }
+  }
+  const root = box === document.scrollingElement, screen = root ? innerHeight : box.clientHeight;
+  const reversed = getComputedStyle(box).flexDirection === "column-reverse"; // such a chat counts up from its end: 0 is the bottom
+  const go = (top) => box.scrollTo({ top, behavior: "instant" });
+  const start = box.scrollTop, fromEnd = box.scrollHeight - start;
+  let stopped = "";
+  const used = (e) => { if (e.isTrusted) stopped = "the person used the page"; };
+  const events = ["wheel", "pointerdown", "keydown", "touchstart"];
+  for (const e of events) addEventListener(e, used, { capture: true, passive: true });
+  const late = () => !stopped && performance.now() > end ? (stopped = `${Math.round(limitMs / 1000)} seconds were up`) : stopped;
+  try {
+    // A page left at its end is most likely a chat, whose earlier part comes in above.
+    if (chat || fromEnd - screen < screen / 2) {
+      for (let grew = true; grew && !late();) {
+        const height = box.scrollHeight;
+        go(reversed ? -height : 0);
+        grew = false;
+        for (let t = 0; t < 30 && !grew && !late(); t++) { await wait(100); grew = box.scrollHeight > height + 20; }
+        // The new part grows over several frames.
+        for (let h = 0; grew && h !== box.scrollHeight && !late();) { h = box.scrollHeight; await wait(250); }
+      }
+      if (chat && !stopped) globalThis.aispWhole = location.href; // for readGapsInPage, until the page reloads
+      if (chat || reversed) return { text: "", done: !stopped, ...(stopped && { why: stopped }) };
+    }
+    const lines = () => (root ? document.body : box).innerText.split("\n").map((l) => l.trim()).filter(Boolean);
+    // Rows can come in empty and be filled later. A height counts as filled when a part of the page there has text or a picture, not just the list's holder.
+    const blank = () => {
+      const r = root ? { left: 0, top: 0, width: innerWidth, height: innerHeight } : box.getBoundingClientRect();
+      const filled = (x, y) => {
+        const el = document.elementFromPoint(r.left + r.width * x, r.top + r.height * y);
+        return !!el && (!box.contains(el) || /^(IMG|VIDEO|CANVAS|IFRAME|svg|path)$/.test(el.tagName) || (el.offsetHeight < r.height * 0.6 && !!el.innerText?.trim()));
+      };
+      return [0.2, 0.35, 0.5, 0.65, 0.8, 0.93].filter((y) => ![0.02, 0.06, 0.15, 0.3, 0.5, 0.75].some((x) => filled(x, y))).length > 1;
+    };
+    const settle = async (before, longest, change) => { // change: at the end of the page, wait for more to come in
+      let last = before, still = 0, changed = !change;
+      for (let t = 0; t < longest && !late(); t += 100) {
+        await wait(100);
+        const now = lines();
+        const same = now.length === last.length && now.every((l, i) => l === last[i]);
+        still = same ? still + 1 : 0;
+        changed ||= !same;
+        last = now;
+        if (changed && still >= 2 && !blank()) break;
+      }
+      return last;
+    };
+    go(0);
+    const all = [];
+    let size = 0, prev = [];
+    // The lines of `now` that weren't there a step ago. What both steps show is one unbroken stretch, so this looks for the longest one, then
+    // on either side of it. A short match counts only when it can't be another row's, as an artist's name under every song could be.
+    const newer = (p, q) => {
+      if (!p.length || !q.length) return q;
+      let same = 0;
+      while (same < p.length && p[same] === q[same]) same++;
+      if (same > 2) return newer(p.slice(same), q.slice(same));
+      if (p.length * q.length > 9_000_000) return q;
+      let long = 0, pe = 0, qe = 0, row = new Uint16Array(q.length + 1);
+      for (let i = 0; i < p.length; i++) {
+        const next = new Uint16Array(q.length + 1);
+        for (let j = 0; j < q.length; j++) if (p[i] === q[j] && (next[j + 1] = row[j] + 1) > long) { long = next[j + 1]; pe = i + 1; qe = j + 1; }
+        row = next;
+      }
+      if (!long || (long < 3 && q.indexOf(q[qe - long]) !== q.lastIndexOf(q[qe - long]))) return q;
+      return [...newer(p.slice(0, pe - long), q.slice(0, qe - long)), ...newer(p.slice(pe), q.slice(qe))];
+    };
+    const add = (now) => {
+      const fresh = newer(prev, now);
+      for (const l of fresh) { all.push(l); size += l.length + 1; }
+      prev = now;
+      return fresh.length;
+    };
+    const first = await settle(lines(), 1500);
+    add(first);
+    const at = all.length;
+    while (!late()) {
+      if (size > CHARS) { stopped = "the list is very long"; break; }
+      const top = box.scrollTop;
+      go(top + screen * 0.8);
+      const atEnd = box.scrollTop - top < 2;
+      if (!add(await settle(prev, atEnd ? 2000 : 1500, atEnd)) && atEnd && box.scrollHeight - box.scrollTop - screen < 4) break;
+    }
+    if (!stopped) globalThis.aispWhole = location.href;
+    return { text: all.length > at ? all.join("\n") : "", done: !stopped, ...(stopped && { why: stopped }) };
+  } finally {
+    for (const e of events) removeEventListener(e, used, { capture: true });
+    if (stopped !== "the person used the page") go(reversed || !chat ? start : box.scrollHeight - fromEnd);
+  }
+}
+
 /** The numbers behind the page's charts, the rows of its long lists and the text of its code editors, or "" when there are none or the page can't be read. */
-async function pageData(tab) {
-  const read = async (func) => {
+async function pageData(tab, whole) {
+  const read = async (func, world = "MAIN") => {
     try {
-      const frames = await inEveryFrame(tab, { func, world: "MAIN" });
+      const frames = await inEveryFrame(tab, { func, world });
       return frames.map((f) => f.result).filter((t) => typeof t === "string" && t).join("\n");
     } catch {
       return "";
     }
   };
-  const [charts, lists, editors, chat, gaps] = await Promise.all([read(readChartsInPage), read(readListsInPage), read(readEditorsInPage), read(readChatInPage), read(readGapsInPage)]);
-  return [charts.slice(0, 50_000), lists.slice(0, 400_000), editors.slice(0, 400_000), chat.slice(0, 1_000_000), /^\[(List|Editor) \d+, all /m.test(`${lists}\n${editors}`) ? "" : gaps].filter(Boolean).join("\n");
+  const [charts, pictures, lists, editors, chat, gaps] = await Promise.all([read(readChartsInPage), read(readPicturesInPage), read(readListsInPage), read(readEditorsInPage), read(readChatInPage), read(readGapsInPage, "ISOLATED")]);
+  const missing = whole?.done || /^\[(List|Editor) \d+, all /m.test(`${lists}\n${editors}`) ? "" : gaps;
+  const scrolled = [
+    whole?.text && `[${whole.done ? "The whole list" : "The list as far as it was read"}, collected by scrolling; its first rows may also be above]\n${whole.text}`,
+    whole?.why && `[Not read to the end: ${whole.why}.]`,
+  ].filter(Boolean).join("\n");
+  return { incomplete: !!missing, extra: [charts.slice(0, 50_000), pictures.slice(0, 50_000), lists.slice(0, 400_000), editors.slice(0, 400_000), chat.slice(0, 1_000_000), scrolled, missing].filter(Boolean).join("\n") };
 }
 
 /** Joins the page's text (or HTML) with that of its other-site frames, each given as a clipped prefix with its full length, and cuts out one page of it. */
@@ -1037,9 +1238,10 @@ function pageRange(parts, requestedOffset, limit) {
 }
 
 /**
- * Tool: get_page_text { tabId?, offset? } (helper may attach internal maxChars up to 3,000,000)
- * Returns: { title, url, text, truncated, totalChars, nextOffset? }
+ * Tool: get_page_text { tabId?, offset?, whole? } (helper may attach internal maxChars up to 3,000,000)
+ * Returns: { title, url, text, truncated, totalChars, nextOffset?, incomplete? }; incomplete: a part hasn't loaded, and `whole` may get it.
  */
+const wholeReads = new Map(); // tab id -> { url, until, result }: the later parts of a long text come from the same scroll
 export async function getPageText(args = {}) {
   if (args && typeof args !== "object") {
     throw new Error("Invalid arguments: expected an object");
@@ -1049,6 +1251,12 @@ export async function getPageText(args = {}) {
 
   try {
     const requestedOffset = Math.max(0, args?.offset ?? 0);
+    const kept = wholeReads.get(tab.id);
+    let whole = (requestedOffset || args?.whole) && kept?.url === tab.url && kept.until > Date.now() ? kept.result : undefined;
+    if (args?.whole && !whole) {
+      whole = await executeScriptOnTab(tab, readWholeInPage, [25_000]);
+      if (whole.text) wholeReads.set(tab.id, { url: tab.url, until: whole.done ? Date.now() + 120_000 : 0, result: whole });
+    }
     const frames = await executeScriptOnTab(tab, extractPageTextInContent, [requestedOffset + limit], { allFrames: true });
     const data = frames.find((f) => f.frameId === 0)?.result;
     if (data?.isPdf) {
@@ -1061,13 +1269,13 @@ export async function getPageText(args = {}) {
       const header = `\n\n[Frame: ${frame.result.url}]\n`;
       parts.push({ text: header + frame.result.text, totalChars: header.length + frame.result.totalChars });
     }
-    const [file, extra] = await Promise.all([viewerFileText(tab.url, tab.title), pageData(tab)]);
+    const [file, { extra, incomplete }] = await Promise.all([viewerFileText(tab.url, tab.title), pageData(tab, whole)]);
     if (file || viewerFile(tab.url)) {
       const before = file ? `${file}\n\n[The page around the file]\n` : `[This page shows a file, and only the part it has loaded is below. If it is a PDF, doc_read with tabId ${tab.id} may read all of it.]\n\n`;
       parts.unshift({ text: before, totalChars: before.length });
     }
     if (extra) parts.push({ text: `\n\n${extra}`, totalChars: extra.length + 2 });
-    return { title: data?.title || tab.title || "", url: data?.url || tab.url || "", ...pageRange(parts, requestedOffset, limit) };
+    return { title: data?.title || tab.title || "", url: data?.url || tab.url || "", ...pageRange(parts, requestedOffset, limit), ...(incomplete && { incomplete }) };
   } catch (err) {
     if (err.message.includes("doc_outline")) {
       throw err;
