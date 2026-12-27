@@ -149,6 +149,7 @@ test.describe("Stop before the new provider saw anything", () => {
     await panel.press(panel.provider("codex"));
     await panel.input.fill("stopped right away");
     await panel.input.press("Enter");
+    await expect(panel.stop).toBeVisible(); // press() also reaches a hidden button, and this one hides while the message is prepared
     await panel.press(panel.stop);
     await expect(panel.input).toHaveValue("stopped right away");
     await panel.ready();
