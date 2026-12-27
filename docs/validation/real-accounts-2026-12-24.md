@@ -76,7 +76,7 @@ Seconds, with Gemini Helium on both sides. The panel was on Low, in a separate t
 | `book-cover` | 3.8 | 3.1 |
 | **Together** | **20.4** | **28.0** |
 
-That is about 1.37 times as fast together ([chart](../../store/images/speed-gemini-in-chrome.png)), but not on each task: `two-tabs` is about even and `book-cover` is slower. The panel's times still include about 1 s for encoding a screenshot in a hidden page, which was fixed afterwards. The two products were timed hours apart.
+That is about 1.37 times as fast together , but not on each task: `two-tabs` is about even and `book-cover` is slower. The panel's times still include about 1 s for encoding a screenshot in a hidden page, which was fixed afterwards. The two products were timed hours apart.
 
 What changed: Gemini gets a note under a question that looks like a lookup ([Documents and context](../wiki/Documents-and-context.md)). Its word list was chosen with these tasks in mind, so other questions may gain less.
 
@@ -114,7 +114,7 @@ A later run on `676fba8`, with Gemini Helium on Low, in a separate test browser 
 | `long-summary` | 7.9 | 6.9 | 8.6 | 7.9 |
 | `long-pdf-summary` | 13.8 | 10.5 | 11.1 | 11.1 |
 
-- The first four take 24.8 s together here, against 20.4 s in the earlier run. Against Gemini in Chrome's 28.0 s, timed earlier and not repeated, that is about 1.13 times as fast instead of 1.37.
+- The first four take 24.8 s together here, against 20.4 s in the earlier run. Against Gemini in Chrome's 28.0 s, timed earlier and not repeated, that is about 1.13 times as fast instead of 1.37. The average of the two runs, 22.6 s, is about 1.24 times as fast ([chart](../../store/images/speed-gemini-in-chrome.png)).
 - The writing rules added in between may cost up to about 1 s. The same code with and without them, in turns, 4 runs each without the panel page: 14.4 s against 13.4 s on average for `long-page`, `two-tabs` and `book-cover` together. All of it is in `two-tabs` (7.9 against 6.7 s), where the two ranges overlap (6.6 to 8.9 and 5.9 to 7.4), so chance is not ruled out. The rest of the difference is Gemini's variation between runs and slow downloads of the paper in `pdf-table`; how much each adds was not measured.
 - The 416.5 s was a slow download. arXiv sent that PDF at a trickle, and the panel had no limit on it. Downloads outside Chrome from the same computer were slow too, so the cause is not in Chrome. The panel now gives up within a minute and says that the website is too slow. The pages and PDFs had been downloaded many times that day, which may be why arXiv slowed down.
 

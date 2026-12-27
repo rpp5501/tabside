@@ -58,7 +58,7 @@ The sites and answers in these pictures are made up. The panel is real.
 | Finding what is on the first screen of 41 public sites | 318 of 328 items (97%) |
 | Speed against Claude in Chrome, ten tasks | 1.9x as fast in total, slower on one task |
 | Speed against the ChatGPT extension, eight tasks | 9.2x as fast in total |
-| Speed against Gemini in Chrome, four reading tasks | Up to 1.37x as fast in total; about 1.13x in a later session |
+| Speed against Gemini in Chrome, four reading tasks | About 1.2x as fast on average, up to 1.37x; about even on one task, slower on another |
 
 | | |
 | --- | --- |
