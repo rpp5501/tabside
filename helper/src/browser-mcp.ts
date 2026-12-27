@@ -328,7 +328,7 @@ export class BrowserBridge {
         const result = (await this.callBrowserTool(sessionId, "fetch_document", {
           ...(tabId !== undefined ? { tabId } : {}), ...(cachedUrls.length ? { cachedUrls } : {}),
           ...(Object.keys(cachedValidators).length ? { cachedValidators } : {}),
-        }, signal) ?? {}) as { url?: string; title?: string; filePath?: string; data?: string; cached?: boolean; tooLarge?: boolean; validator?: string };
+        }, signal) ?? {}) as { url?: string; title?: string; filePath?: string; data?: string; cached?: boolean; tooLarge?: boolean; downloadUrl?: string; validator?: string };
         let key = result.url, docId = result.cached && key ? this.docsByUrl.get(key)?.docId : undefined;
         if (!docId) {
           let bytes: Uint8Array;
@@ -339,7 +339,7 @@ export class BrowserBridge {
             docId = this.docsByUrl.get(key)?.docId;
             bytes = docId ? new Uint8Array() : await readFile(path);
           } else if (typeof result.data === "string") bytes = Buffer.from(result.data, "base64");
-          else if (result.tooLarge && result.url && /^https?:/.test(result.url)) bytes = await downloadPdf(result.url, signal);
+          else if (result.tooLarge && /^https?:/.test(result.downloadUrl ?? result.url ?? "")) bytes = await downloadPdf((result.downloadUrl ?? result.url)!, signal);
           else throw new Error("fetch_document did not return filePath or data");
           if (!docId) {
             const title = result.title || (result.url ? result.url.split("/").pop() : undefined);

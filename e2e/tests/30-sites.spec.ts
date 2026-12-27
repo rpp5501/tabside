@@ -116,6 +116,16 @@ test("picture descriptions, chart data, long lists, code editors, filled-in fiel
     "CM6-FACT-39", "ACE-FACT-39", "[Editor 3, all 40 lines]\nMONACO-FACT-0", "MONACO-FACT-39", "[Editor 4: only the 2 lines on screen could be read; the rest can be read after scrolling]"], ["SECRET-", "ICON-NOISE", "[Image: SAME-TEXT]", "Basic-OPTION", "old note"], tabId);
 });
 
+test("a page that shows a PDF as pictures: the file behind it is read; without a file, the page says that most of it isn't loaded", async ({ ext, s }) => {
+  const { page, panel } = await setup(ext, `${s.a}/viewer.html?file=book.pdf`);
+  const t = await ask(ext, panel, "viewer", "What does this file say?");
+  await facts(ext, panel, "viewer", t, ["<!-- p. 1", "<!-- p. 2"], ["VIEWER-MENU-FACT-96"]);
+  await page.goto(`${s.a}/viewer.html?file=gone.pdf`);
+  await panel.ready();
+  const gone = await ask(ext, panel, "viewer without its file", "What does this file say?");
+  await facts(ext, panel, "viewer without its file", gone, ["VIEWER-MENU-FACT-96", "[This page shows a file, and only the part it has loaded is below.", "[Not loaded yet: "], []);
+});
+
 test("a page's description, product data and CSS text are read; its pictures and links can be opened without what it hides", async ({ ext, s }) => {
   const { page, panel, tabId } = await setup(ext, `${s.a}/pictures.html`);
   const t = await ask(ext, panel, "pictures", "What does this page show?");

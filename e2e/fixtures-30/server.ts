@@ -3,6 +3,7 @@ import { createServer } from "node:http";
 import { readFileSync, existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { samplePdf } from "../make-pdf.mjs";
 
 export const DIR = dirname(fileURLToPath(import.meta.url));
 const para = (i: number) => `Paragraph ${i} of the long article talks about harbours, ferries and tide tables in some detail, filler filler filler.`;
@@ -32,6 +33,7 @@ export interface Sites30 { a: string; b: string; hits: string[]; close(): Promis
 export async function startSites30(): Promise<Sites30> {
   const origins = { a: "", b: "" };
   const hits: string[] = [];
+  const pdf = await samplePdf();
   let once = 0; // a picture its site gives out only once
   const handler = (req: any, res: any) => {
     const u = new URL(req.url ?? "/", "http://x"); const path = u.pathname; hits.push(`${req.method} ${req.url}`);
@@ -40,6 +42,7 @@ export async function startSites30(): Promise<Sites30> {
     if (/^\/(red|grey-placeholder)\.svg$/.test(path)) return send('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 20"><rect width="40" height="20" fill="#f00"/></svg>', "image/svg+xml");
     if (path === "/once.png") return once++ ? res.writeHead(410).end() : send(BLUE_PNG, "image/png", { "Cache-Control": "no-store" });
     if (path === "/late.png") return /sid=ok/.test(req.headers.cookie ?? "") ? send(BLUE_PNG, "image/png") : res.writeHead(403).end();
+    if (path === "/book.pdf") return send(pdf, "application/octet-stream");
     if (path === "/links.html") return send(links());
     if (path === "/order.js") return send(`place.onclick=()=>{if(zip.value.startsWith("995"))members.textContent="ORDER-FACT-91";send({csrfToken:"SECRET-CODE"})}`, "text/javascript");
     if (path === "/buttons.js") return send(`(()=>{const out=(t)=>{document.title=t},b=document.getElementById("r1"),odd=document.querySelector("main"),save=()=>{out("SAVE-FACT-93");fetch("/api/save",{method:"POST",headers:{authorization:"Bearer SECRET-HANDLER-0123456789"}})};

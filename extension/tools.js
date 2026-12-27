@@ -1,6 +1,7 @@
 // Browser tools executed by the extension on behalf of the helper MCP server.
 
 import { actionTool, describeActionTool } from "./act.js";
+import { isPdfBytes, viewerFile, viewerFileText } from "./viewer-files.js";
 import { INSPECT_SECRET, narrow, scriptFacts, tableText } from "./script-facts.js";
 
 // act.js knows this error by its first words, and the readers below by "doc_outline".
@@ -144,16 +145,13 @@ function assertScriptableTab(tab) {
       `Cannot access Chrome Web Store at "${url}". Chrome blocks extensions from scripting on the Web Store.`
     );
   }
+}
 
-  // PDF documents (Chrome's built-in PDF viewer)
-  try {
-    const parsed = new URL(url);
-    if (parsed.pathname.toLowerCase().endsWith(".pdf")) {
-      throw pdfTabError(tab);
-    }
-  } catch (err) {
-    if (err.message.includes("doc_outline")) throw err;
-  }
+/** An address that ends in .pdf shows a PDF, unless the tab holds an ordinary web page, such as GitHub's page around the file. */
+async function showsPdfPath(tab) {
+  let path = "";
+  try { path = new URL(tab.url || tab.pendingUrl).pathname; } catch { /* no address yet */ }
+  return looksLikePdfPath(path) && !(await inspectTabDocument(tab)).isOrdinaryHtml;
 }
 
 function looksLikePdfPath(pathname) {
@@ -231,9 +229,7 @@ export async function isPdfTab(tab) {
   }
 
   // 1. URL pathname ends with .pdf (ignoring query/hash)
-  if (parsedUrl.pathname.toLowerCase().endsWith(".pdf")) {
-    return true;
-  }
+  if (looksLikePdfPath(parsedUrl.pathname)) return showsPdfPath(tab);
 
   // 2. Chrome internal PDF viewer URL
   if (
@@ -296,6 +292,7 @@ export async function tabShowsVisualMedia(tab) {
  */
 export async function executeScriptOnTab(tab, func, args = [], { allFrames = false, world = "ISOLATED" } = {}) {
   assertScriptableTab(tab);
+  if (await showsPdfPath(tab)) throw pdfTabError(tab);
   try {
     const results = await chrome.scripting.executeScript({
       target: { tabId: tab.id, allFrames },
@@ -355,7 +352,7 @@ export async function listTabs(args = {}) {
  * Returns only the prefix needed for this page, plus the full length for frame offsets.
  */
 function extractPageTextInContent(maxChars, search) {
-  if (window !== top && window.frameElement) return { skip: true };
+  if (window !== top && (window.frameElement || innerWidth < 2 || innerHeight < 2)) return { skip: true }; // the second: a frame nobody sees
   if (
     document.contentType === "application/pdf" ||
     document.querySelector('embed[type="application/pdf"]') ||
@@ -906,6 +903,33 @@ function readEditorsInPage() {
   return out.join("\n");
 }
 
+/**
+ * Runs in the page. How many screens of its main scrolling part hold neither text nor pictures: sites such as ChatGPT and Drive
+ * keep the place of what they haven't drawn yet. "" when at most one does, as on a page with an ordinary gap.
+ */
+function readGapsInPage() {
+  if (window !== top) return "";
+  const root = document.scrollingElement;
+  let box = root;
+  for (const el of document.querySelectorAll("div, main, section, article, ul, ol")) {
+    if (el.scrollHeight > Math.max(box.scrollHeight, innerHeight * 3) && el.clientHeight > innerHeight * 0.4 && el.clientWidth > innerWidth * 0.4 && /auto|scroll/.test(getComputedStyle(el).overflowY)) box = el;
+  }
+  const screen = box === root ? innerHeight : box.clientHeight, screens = Math.min(Math.floor(box.scrollHeight / screen), 2000);
+  if (screens < 3) return "";
+  const from = box === root ? -scrollY : box.getBoundingClientRect().top - box.scrollTop, filled = new Set();
+  const fill = (el) => {
+    const r = el.getBoundingClientRect();
+    if (r.width > 1 && r.height > 1) for (let i = Math.max(0, Math.floor((r.top - from) / screen)); i <= Math.min(screens, (r.bottom - from) / screen); i++) filled.add(i);
+  };
+  const walk = document.createTreeWalker(box, NodeFilter.SHOW_TEXT);
+  for (let n = walk.nextNode(), last; n; n = walk.nextNode()) if (n.parentElement !== last && n.data.trim()) fill(last = n.parentElement);
+  // What this can't see into, such as a closed component, counts as filled.
+  for (const el of box.querySelectorAll("*")) if (/^(IMG|CANVAS|VIDEO|IFRAME|OBJECT|EMBED|svg|INPUT|TEXTAREA)$/.test(el.tagName) || el.tagName.includes("-") || getComputedStyle(el).backgroundImage !== "none") fill(el);
+  let blank = 0;
+  for (let i = 0; i < screens; i++) if (!filled.has(i)) blank++;
+  return blank > 1 ? `[Not loaded yet: ${blank} of this page's ${screens} screens are blank until someone scrolls to them, so the text here is incomplete.]` : "";
+}
+
 /** The numbers behind the page's charts, the rows of its long lists and the text of its code editors, or "" when there are none or the page can't be read. */
 async function pageData(tab) {
   const read = async (func) => {
@@ -916,8 +940,8 @@ async function pageData(tab) {
       return "";
     }
   };
-  const [charts, lists, editors] = await Promise.all([read(readChartsInPage), read(readListsInPage), read(readEditorsInPage)]);
-  return [charts.slice(0, 50_000), lists.slice(0, 400_000), editors.slice(0, 400_000)].filter(Boolean).join("\n");
+  const [charts, lists, editors, gaps] = await Promise.all([read(readChartsInPage), read(readListsInPage), read(readEditorsInPage), read(readGapsInPage)]);
+  return [charts.slice(0, 50_000), lists.slice(0, 400_000), editors.slice(0, 400_000), /^\[(List|Editor) \d+, all /m.test(`${lists}\n${editors}`) ? "" : gaps].filter(Boolean).join("\n");
 }
 
 /** Joins the page's text (or HTML) with that of its other-site frames, each given as a clipped prefix with its full length, and cuts out one page of it. */
@@ -949,19 +973,6 @@ export async function getPageText(args = {}) {
   const limit = resolvePageTextLimit(args?.maxChars);
   const tab = await resolveTargetTab(args?.tabId);
 
-  // Check if tab URL ends with .pdf
-  const tabUrl = tab.url || tab.pendingUrl || "";
-  let parsedUrl;
-  try {
-    parsedUrl = new URL(tabUrl);
-  } catch {
-    parsedUrl = null;
-  }
-
-  if (parsedUrl?.pathname.toLowerCase().endsWith(".pdf")) {
-    throw pdfTabError(tab);
-  }
-
   try {
     const requestedOffset = Math.max(0, args?.offset ?? 0);
     const frames = await executeScriptOnTab(tab, extractPageTextInContent, [requestedOffset + limit], { allFrames: true });
@@ -976,7 +987,11 @@ export async function getPageText(args = {}) {
       const header = `\n\n[Frame: ${frame.result.url}]\n`;
       parts.push({ text: header + frame.result.text, totalChars: header.length + frame.result.totalChars });
     }
-    const extra = await pageData(tab);
+    const [file, extra] = await Promise.all([viewerFileText(tab.url, tab.title), pageData(tab)]);
+    if (file || viewerFile(tab.url)) {
+      const before = file ? `${file}\n\n[The page around the file]\n` : `[This page shows a file, and only the part it has loaded is below. If it is a PDF, doc_read with tabId ${tab.id} may read all of it.]\n\n`;
+      parts.unshift({ text: before, totalChars: before.length });
+    }
     if (extra) parts.push({ text: `\n\n${extra}`, totalChars: extra.length + 2 });
     return { title: data?.title || tab.title || "", url: data?.url || tab.url || "", ...pageRange(parts, requestedOffset, limit) };
   } catch (err) {
@@ -1116,15 +1131,7 @@ export async function findInPage(args = {}) {
     throw new Error(`Tab ${tab.id} is navigating to "${tab.pendingUrl}". Retry after navigation completes.`);
   }
 
-  let parsedUrl;
-  try {
-    parsedUrl = new URL(tabUrl);
-  } catch {
-    parsedUrl = null;
-  }
-  if (parsedUrl && looksLikePdfPath(parsedUrl.pathname)) {
-    throw pdfTabError(tab);
-  }
+  if (viewerFile(tabUrl)) throw new Error("This page shows a file, which find_in_page can't search. Use get_page_text, or doc_search if the file is a PDF.");
 
   let frames;
   try {
@@ -1923,7 +1930,10 @@ export async function fetchDocument(args = {}) {
     throw new Error("This tab is not a PDF");
   }
 
-  const isPdfExtension = parsedUrl.pathname.toLowerCase().endsWith(".pdf");
+  // The page may show a file kept at another address. Until its first bytes say PDF, it can be any kind of file.
+  const file = viewerFile(url), source = file?.url ?? url;
+  if (file?.google) throw new Error("This tab is not a PDF");
+  const isPdfExtension = !file && looksLikePdfPath(parsedUrl.pathname);
   const isViewerUrl =
     parsedUrl.protocol === "chrome-extension:" &&
     (parsedUrl.hostname === "mhjfbmdgcfjbbpaeojofohoefgiehjai" ||
@@ -1931,7 +1941,7 @@ export async function fetchDocument(args = {}) {
 
   let isViewer = isViewerUrl;
   let docState = null;
-  if (!isViewer && !isPdfExtension) {
+  if (!file && !isViewer && !isPdfExtension) {
     docState = await inspectTabDocument(tab);
     isViewer = docState.isPdf;
   }
@@ -1956,7 +1966,7 @@ export async function fetchDocument(args = {}) {
     const hasCachedPdf =
       (Array.isArray(args?.cachedUrls) && args.cachedUrls.includes(url)) ||
       Boolean(args?.cachedValidators && Object.prototype.hasOwnProperty.call(args.cachedValidators, url));
-    if (!isViewer && !isPdfExtension && !hasCachedPdf && isConfirmedHtmlDocument(tab, url, parsedUrl, docState)) {
+    if (!file && !isViewer && !isPdfExtension && !hasCachedPdf && isConfirmedHtmlDocument(tab, url, parsedUrl, docState)) {
       throw new Error("This tab is not a PDF");
     }
     const validatorOf = response => {
@@ -1970,7 +1980,7 @@ export async function fetchDocument(args = {}) {
     };
     let headCt = "", headValidator;
     try {
-      const headResp = await fetch(url, { method: "HEAD", credentials: "include", cache: "no-store", signal: AbortSignal.timeout(PDF_CHECK_MS) });
+      const headResp = await fetch(source, { method: "HEAD", credentials: file?.credentials ?? "include", cache: "no-store", signal: AbortSignal.timeout(PDF_CHECK_MS) });
       if (headResp.ok) {
         headCt = (headResp.headers.get("content-type") || "").toLowerCase();
         headValidator = validatorOf(headResp);
@@ -1980,7 +1990,7 @@ export async function fetchDocument(args = {}) {
       if (err?.name === "TimeoutError" && args?.cachedUrls?.includes?.(url) && args.cachedValidators?.[url]) return { url, title, contentType: "application/pdf", validator: args.cachedValidators[url], cached: true };
       // HEAD failed; fall back to GET rather than trusting an unvalidated cache entry.
     }
-    if (!isPdfExtension && !isViewer) {
+    if (!file && !isPdfExtension && !isViewer) {
       if (headCt.includes("application/pdf")) isViewer = true;
       // An ordinary web page: don't download it just to learn that.
       else if (headCt) throw new Error("This tab is not a PDF");
@@ -1994,7 +2004,7 @@ export async function fetchDocument(args = {}) {
     let response;
     const slow = new AbortController(), timer = setTimeout(() => slow.abort(), PDF_ANSWER_MS);
     try {
-      response = await fetch(url, { credentials: "include", cache: "no-store", signal: slow.signal });
+      response = await fetch(source, { credentials: file?.credentials ?? "include", cache: "no-store", signal: slow.signal });
     } catch (err) {
       // Seen with arxiv.org: a download inside Chrome hung for a minute while one outside it took 0.1 s. The helper tries it itself.
       if (slow.signal.aborted && (isPdfExtension || isViewer)) return { url, title, contentType: "application/pdf", tooLarge: true };
@@ -2012,7 +2022,7 @@ export async function fetchDocument(args = {}) {
     const rawCt = response.headers.get("content-type") || "";
     const isPdfContentType = rawCt.toLowerCase().includes("application/pdf");
 
-    if (!isPdfExtension && !isViewer && !isPdfContentType) {
+    if (!file && !isPdfExtension && !isViewer && !isPdfContentType) {
       throw new Error("This tab is not a PDF");
     }
 
@@ -2020,11 +2030,14 @@ export async function fetchDocument(args = {}) {
     const MAX_BYTES = 48 * 1024 * 1024;
     // Too big to pass over native messaging: the helper downloads it itself (public PDFs; no browser cookies there).
     const validator = validatorOf(response);
-    const tooLarge = { url, title, contentType: "application/pdf", validator, tooLarge: true };
+    const tooLarge = { url, title, contentType: "application/pdf", validator, tooLarge: true, ...(file && { downloadUrl: source }) };
+    // A sign-in or error page served in place of the file isn't a document, and a video in Drive shouldn't be downloaded at all.
+    const wrongKind = (bytes) => (file ? !isPdfBytes(bytes) : !isPdfContentType && /^\s*<(!doctype html|html)/i.test(new TextDecoder().decode(bytes.subarray(0, 256))));
     const contentLength = response.headers.get("content-length");
     if (contentLength) {
       const len = parseInt(contentLength, 10);
       if (!Number.isNaN(len) && len > MAX_BYTES) {
+        if (file && !isPdfContentType) throw new Error("This tab is not a PDF");
         await response.body?.cancel();
         return tooLarge;
       }
@@ -2038,6 +2051,10 @@ export async function fetchDocument(args = {}) {
       while (true) {
         const { done, value } = await reader.read();
         if (done) break;
+        if (!totalBytes && value.byteLength && wrongKind(value)) {
+          await reader.cancel();
+          throw new Error("This tab is not a PDF");
+        }
         totalBytes += value.byteLength;
         if (totalBytes > MAX_BYTES) {
           await reader.cancel();
@@ -2057,6 +2074,7 @@ export async function fetchDocument(args = {}) {
         return tooLarge;
       }
       uint8Array = new Uint8Array(buffer);
+      if (wrongKind(uint8Array)) throw new Error("This tab is not a PDF");
     }
 
     const base64Data = uint8ArrayToBase64(uint8Array);
