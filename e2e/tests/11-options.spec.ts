@@ -43,3 +43,29 @@ test("keepReady 'always' keeps the helper after the panel closes", async ({ ext 
   await new Promise(r => setTimeout(r, 1500));
   expect(ext.helperPid()).toBe(pid);
 });
+
+test("a color theme changes the open panel and Settings at once, and is there from the first draw after reload", async ({ ext }) => {
+  const panel = await ext.openPanel();
+  await panel.ready();
+  const html = panel.page.locator("html");
+  await expect(html).not.toHaveAttribute("data-theme");
+  const options = await ext.context.newPage();
+  await options.goto(ext.url("options.html"));
+  const color = (page: typeof options) => page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+  const before = [await color(panel.page), await color(options)];
+
+  await options.locator("#theme").selectOption("nord");
+  await expect(html).toHaveAttribute("data-theme", "nord");
+  await expect.poll(() => color(panel.page)).toBe("rgb(46, 52, 64)");
+  await expect.poll(() => color(options)).toBe("rgb(46, 52, 64)");
+
+  // Read as the document finishes parsing, before chrome.storage can have answered.
+  await options.addInitScript(() => { new MutationObserver((_, o) => { if (document.body) { (window as any).firstTheme = document.documentElement.dataset.theme; o.disconnect(); } }).observe(document, { childList: true, subtree: true }); });
+  await options.reload();
+  expect(await options.evaluate(() => (window as any).firstTheme)).toBe("nord");
+  await expect(options.locator("#theme")).toHaveValue("nord");
+
+  await options.locator("#theme").selectOption("default");
+  await expect(html).not.toHaveAttribute("data-theme");
+  await expect.poll(async () => [await color(panel.page), await color(options)]).toEqual(before);
+});
