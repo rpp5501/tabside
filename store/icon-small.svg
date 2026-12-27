@@ -1,8 +1,8 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96">
-  <!-- A browser window with the side panel on the right, and a star breaking out of its open corner. Heavier, for 16 and 32 px. -->
-  <defs><linearGradient id="g" gradientUnits="userSpaceOnUse" x1="14" y1="80" x2="82" y2="16"><stop stop-color="#4f8cff"/><stop offset="1" stop-color="#2ee6a6"/></linearGradient></defs>
-  <rect width="96" height="96" rx="22" fill="#0d1333"/>
-  <path d="M17 54V68A11 11 0 0 0 28 79H41.5" fill="none" stroke="url(#g)" stroke-width="9" stroke-linecap="round"/>
-  <path d="M54 14.5H68A15.5 15.5 0 0 1 83.5 30V68A15.5 15.5 0 0 1 68 83.5H54A4 4 0 0 1 50 79.5V18.5A4 4 0 0 1 54 14.5Z" fill="url(#g)"/>
-  <path d="M26 11C28.60 23.80 33.20 28.40 46.00 31.00C33.20 33.60 28.60 38.20 26.00 51.00C23.40 38.20 18.80 33.60 6.00 31.00C18.80 28.40 23.40 23.80 26.00 11.00Z" fill="url(#g)" stroke="url(#g)" stroke-width="2.4" stroke-linejoin="round"/>
+  <!-- A browser window: the page as a line, and the side panel lit with a star in it. Heavier, for 16 and 32 px. -->
+  <defs><linearGradient id="g" gradientUnits="userSpaceOnUse" x1="14" y1="16" x2="82" y2="80"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#8fc3ff"/></linearGradient></defs>
+  <rect width="96" height="96" rx="22" fill="#0b1220"/>
+  <path d="M35 17H27A12 12 0 0 0 15 29V67A12 12 0 0 0 27 79H35" fill="none" stroke="url(#g)" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M47 13.0H69A16.0 16.0 0 0 1 85.0 29V67A16.0 16.0 0 0 1 69 83.0H47A3 3 0 0 1 44 80.0V16.0A3 3 0 0 1 47 13.0Z" fill="url(#g)"/>
+  <path d="M65 32C67.08 42.24 70.76 45.92 81.00 48.00C70.76 50.08 67.08 53.76 65.00 64.00C62.92 53.76 59.24 50.08 49.00 48.00C59.24 45.92 62.92 42.24 65.00 32.00Z" fill="#0b1220" stroke="#0b1220" stroke-width="2" stroke-linejoin="round"/>
 </svg>

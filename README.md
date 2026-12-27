@@ -1,4 +1,4 @@
-<img src="extension/icons/128.png" width="72" alt="Tabside logo: a browser window with a side panel, and a star at its open corner">
+<img src="extension/icons/128.png" width="72" alt="Tabside logo: a browser window with a star in its lit side panel">
 
 # Tabside
 

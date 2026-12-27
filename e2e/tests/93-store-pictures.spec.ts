@@ -21,7 +21,7 @@ const png = async (page: import("@playwright/test").Page, width: number, height:
 };
 const base64 = (path: string) => readFileSync(join(STORE, path)).toString("base64");
 const BASE = `<style>@font-face{font-family:B;src:url(data:font/woff2;base64,${base64("fonts/bricolage-grotesque-latin-wght-normal.woff2")});font-weight:200 800}
-*{box-sizing:border-box;margin:0}body{overflow:hidden;background:#0d1333;color:#fff;font-family:B}h1{font-weight:700;letter-spacing:-.02em;line-height:1.05}img{display:block}</style>`;
+*{box-sizing:border-box;margin:0}body{overflow:hidden;background:#0b1220;color:#fff;font-family:B}h1{font-weight:700;letter-spacing:-.02em;line-height:1.05}img{display:block}</style>`;
 
 async function draw(ext: Ext, name: string, width: number, height: number, html: string) {
   const page = await ext.context.newPage();
@@ -222,7 +222,7 @@ test("6 your own account", async ({ ext }) => {
   await options.locator("#provider-claude").evaluate(e => { const card = e.closest<HTMLElement>("section.card") ?? e.closest("section")!; document.body.replaceChildren(card); document.body.style.cssText = "display:block;padding:0;margin:0"; card.style.cssText = "margin:0;border:0;box-shadow:none;border-radius:0;max-width:none"; scrollTo(0, 0); });
   // US prices by the month, from each company's page: docs/store/README.md says where to check them.
   const plans = [["Claude Pro", "$20"], ["ChatGPT Plus", "$20"], ["Google AI Pro", "$19.99"]];
-  await draw(ext, "6-your-own-account", 1280, 800, `<style>h1{font-size:58px;padding:34px 40px 0}p{font-size:26px;font-weight:500;padding:12px 42px 0}.g{display:grid;grid-template-columns:repeat(3,1fr);gap:20px;margin:28px 40px 0}.g div{background:#fff;color:#0d1333;border-radius:14px;padding:20px 26px;font-size:27px;font-weight:600}.g b{display:block;font-size:52px;line-height:1.1;letter-spacing:-.02em}.g span{font-size:22px;font-weight:500;letter-spacing:0}small{display:block;font-size:18px;font-weight:500;padding:14px 42px 0}.i{position:absolute;left:40px;top:366px;width:1200px;height:450px;border-radius:14px 14px 0 0;overflow:hidden;background:#fff}</style>
+  await draw(ext, "6-your-own-account", 1280, 800, `<style>h1{font-size:58px;padding:34px 40px 0}p{font-size:26px;font-weight:500;padding:12px 42px 0}.g{display:grid;grid-template-columns:repeat(3,1fr);gap:20px;margin:28px 40px 0}.g div{background:#fff;color:#0b1220;border-radius:14px;padding:20px 26px;font-size:27px;font-weight:600}.g b{display:block;font-size:52px;line-height:1.1;letter-spacing:-.02em}.g span{font-size:22px;font-weight:500;letter-spacing:0}small{display:block;font-size:18px;font-weight:500;padding:14px 42px 0}.i{position:absolute;left:40px;top:366px;width:1200px;height:450px;border-radius:14px 14px 0 0;overflow:hidden;background:#fff}</style>
 <h1>Use the $20 subscription you already own</h1><p>Supercharge your productivity. No new AI plan to buy.</p><div class="g">${plans.map(([n, c]) => `<div>${n}<b>${c}<span> a month</span></b></div>`).join("")}</div><small>Or use an API key. US prices, December 2026. Each company's own terms and limits apply.</small><div class="i"><img src="${await png(options, 800, 700, 3)}" style="width:1200px"></div>`);
 });
 
