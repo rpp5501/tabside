@@ -1,6 +1,7 @@
 // Browser tools executed by the extension on behalf of the helper MCP server.
 
 import { actionTool, describeActionTool } from "./act.js";
+import { asLocalPdf } from "./local-pdf.js";
 import { isPdfBytes, viewerFile, viewerFileText } from "./viewer-files.js";
 import { INSPECT_SECRET, narrow, scriptFacts, tableText } from "./script-facts.js";
 
@@ -72,7 +73,7 @@ export async function resolveTargetTab(tabId) {
       if (!tab) {
         throw new Error(`Tab ${tabId} not found`);
       }
-      return tab;
+      return asLocalPdf(tab);
     } catch (err) {
       throw new Error(`Tab ${tabId} not found: ${err?.message || err}`);
     }
@@ -81,13 +82,13 @@ export async function resolveTargetTab(tabId) {
   // tabId omitted -> the active tab of the last focused window
   const tabs = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
   if (tabs && tabs.length > 0 && tabs[0]?.id !== undefined) {
-    return tabs[0];
+    return asLocalPdf(tabs[0]);
   }
 
   // Fallback to active tab in any window
   const fallbackTabs = await chrome.tabs.query({ active: true });
   if (fallbackTabs && fallbackTabs.length > 0 && fallbackTabs[0]?.id !== undefined) {
-    return fallbackTabs[0];
+    return asLocalPdf(fallbackTabs[0]);
   }
 
   throw new Error("No active tab found in the last focused window");
@@ -355,7 +356,7 @@ export async function listTabs(args = {}) {
   if (args && typeof args !== "object") {
     throw new Error("Invalid arguments: expected an object");
   }
-  const tabs = await chrome.tabs.query({});
+  const tabs = (await chrome.tabs.query({})).map(asLocalPdf);
   const focused = (await chrome.tabs.query({ active: true, lastFocusedWindow: true }))[0]?.id; // the helper resolves "the active tab" with this
   return tabs.map((t) => ({
     focused: t.id === focused,
@@ -2440,7 +2441,7 @@ function screenshotPrepInContent() {
 export async function captureTab(tab) {
   const dataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, { format: "png" });
   const now = await chrome.tabs.get(tab.id);
-  if (!now.active || now.windowId !== tab.windowId || now.url !== tab.url) throw new Error(`Tab ${tab.id} changed while it was being captured, so the image was discarded. Try again.`);
+  if (!now.active || now.windowId !== tab.windowId || asLocalPdf(now).url !== asLocalPdf(tab).url) throw new Error(`Tab ${tab.id} changed while it was being captured, so the image was discarded. Try again.`);
   return dataUrl;
 }
 
