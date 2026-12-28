@@ -1,0 +1,32 @@
+name: Find a rare hang (temporary)
+on:
+  push:
+    branches: [claude/project-thread-eque1t]
+permissions:
+  contents: read
+jobs:
+  hang:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    strategy:
+      matrix:
+        part: [render, test]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - if: matrix.part == 'render'
+        run: node .github/hang.mjs
+      - if: matrix.part == 'test'
+        shell: bash
+        run: |
+          fail=0; n=0; end=$((SECONDS+300))
+          while [ $SECONDS -lt $end ]; do
+            n=$((n+1))
+            node --test --test-name-pattern="(equation|scanned) PDF prompt" dist/helper/test/docs.test.js > out.txt 2>&1 || { fail=$((fail+1)); grep -E "Waiting for|duration_ms|not ok" out.txt | cut -c1-600; }
+          done
+          echo "TEST runs=$n failed=$fail"
