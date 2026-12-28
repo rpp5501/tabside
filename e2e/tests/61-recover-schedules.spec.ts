@@ -89,7 +89,7 @@ test("PC access stops a scheduled prompt before anything is opened or sent", asy
 test("Settings: the menu reaches its group, search narrows the page, and Escape restores it", async ({ ext }) => {
   const options = await ext.context.newPage();
   await options.goto(ext.url("options.html"));
-  await expect(options.locator(".group > h2")).toHaveText(["AI providers", "AI and speed", "Permissions", "Your content", "Voice and Watch", "Data and advanced"]);
+  await expect(options.locator(".group > h2")).toHaveText(["AI providers", "Appearance", "AI and speed", "Permissions", "Your content", "Voice and Watch", "Data and advanced"]);
   await expect(options.locator("#memory-clear-confirm")).toBeHidden();
   expect(await options.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true); // nothing runs off the side
   if (shots) for (const scheme of ["light", "dark"] as const) {
