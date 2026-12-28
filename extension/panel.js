@@ -17,6 +17,7 @@ const SIGN_IN_LABEL = { signed_in: "signed in", signed_out: "signed out", unknow
 const isMock = new URLSearchParams(location.search).get("mock") === "1" || !globalThis.chrome?.runtime?.connect;
 let port;
 let queryTabs;
+const getTab = (id) => chrome.tabs.get(id).then(asLocalPdf);
 let openUrl;
 if (isMock) {
   const { connectMock, MOCK_TABS } = await import("./mock-helper.js");
@@ -25,7 +26,7 @@ if (isMock) {
   openUrl = (url) => window.open(url, "_blank", "noopener,noreferrer");
 } else {
   port = chrome.runtime.connect({ name: "panel" });
-  queryTabs = (q) => chrome.tabs.query(q);
+  queryTabs = (q) => chrome.tabs.query(q).then((tabs) => tabs.map(asLocalPdf));
   openUrl = (url) => chrome.tabs.create({ url });
 }
 
@@ -43,6 +44,7 @@ const jumpBtn = $("jump-latest");
 
 // ---- safe markdown -> DOM ----
 import { renderMarkdown, safeUrl, mathReady, copyFrom, CITATION_ALIAS_KEY, WEB_SOURCE_STATUSES, isValidWebSourceKey, safeWebSourceUrl } from "./markdown.js";
+import { asLocalPdf, localPdfFile, localPdfUrl } from "./local-pdf.js";
 import { tableRows, toCsv, toIcs } from "./export.js";
 import { tabShowsVisualMedia, screenshot, captureTab, executeTool } from "./tools.js";
 import { frameDiff, FRAME_DIFF_THRESHOLD, FRAME_THUMB_WIDTH, FRAME_THUMB_HEIGHT } from "./frame-gate.js";
@@ -89,7 +91,6 @@ const state = {
   citationVersion: 0,
   resuming: false,
   checkedFileAccess: false, // chrome.extension.isAllowedFileSchemeAccess is asked at most once per panel
-  toldLocalPdf: false, // the note about selecting in a local PDF shows once per panel
   siteNotes: [],
   siteNotesLoaded: false,
   skippedSiteNotes: new Set(),
@@ -1377,7 +1378,7 @@ function takeTaskProgress(cur) {
 const routinesUi = createRoutinesUi({
   stickyScroll, messagesEl, actionRow, setBusy: setRunning, isBusy: () => state.running, runTool: executeTool, endTakeover,
   ask: sendAs,
-  tab: async (tabId) => (tabId !== undefined ? chrome.tabs.get(tabId) : (await queryTabs({ active: true, lastFocusedWindow: true }))[0]),
+  tab: async (tabId) => (tabId !== undefined ? getTab(tabId) : (await queryTabs({ active: true, lastFocusedWindow: true }))[0]),
 });
 
 function setRunning(r) {
@@ -1634,9 +1635,9 @@ async function openOrFocusTab(targetUrl) {
   try {
     const tabs = await chrome.tabs.query({});
     const targetBase = targetUrl.split("#")[0];
-    const existing = tabs.find((t) => t.url && (t.url === targetUrl || t.url.split("#")[0] === targetBase));
+    const existing = tabs.find((t) => asLocalPdf(t).url?.split("#")[0] === targetBase);
     if (existing) {
-      await chrome.tabs.update(existing.id, { active: true, url: targetUrl });
+      await chrome.tabs.update(existing.id, { active: true, url: localPdfFile(existing.url) ? localPdfUrl(targetUrl) : targetUrl });
       if (existing.windowId && chrome.windows?.update) {
         await chrome.windows.update(existing.windowId, { focused: true }).catch(() => {});
       }
@@ -2564,7 +2565,7 @@ async function tabActivated(tab) {
     if (shownTabId !== tab.id || state.running) return;
     if (chat) {
       await openChat(chat);
-      for (const t of await Promise.all(own.tabs.map((id) => chrome.tabs.get(id).catch(() => null)))) if (t && state.chips.size < MAX_TABS) state.chips.set(t.id, t);
+      for (const t of await Promise.all(own.tabs.map((id) => getTab(id).catch(() => null)))) if (t && state.chips.size < MAX_TABS) state.chips.set(t.id, t);
       return renderChips();
     }
   }
@@ -2577,10 +2578,11 @@ if (!isMock && chrome.tabs?.onActivated) {
   queryTabs({ active: true, lastFocusedWindow: true }).then((t) => { shownTabId ??= t[0]?.id ?? null; watchPdf(shownTabId); }, () => {});
   let panelWindow = null; // the side panel belongs to one window; tab switches elsewhere are not ours
   chrome.windows?.getCurrent?.().then((w) => { panelWindow = w.id; }, () => {});
-  chrome.tabs.onActivated.addListener(({ tabId, windowId }) => { if (panelWindow == null || windowId === panelWindow) chrome.tabs.get(tabId).then(tabActivated, () => {}); });
+  chrome.tabs.onActivated.addListener(({ tabId, windowId }) => { if (panelWindow == null || windowId === panelWindow) getTab(tabId).then(tabActivated, () => {}); });
   // Keep chips current when a tab navigates (the chip shows the page the AI will read).
   chrome.tabs.onUpdated?.addListener((tabId, change, tab) => {
-    if (state.chips.has(tabId) && (change.title || change.url)) { state.chips.set(tabId, tab); renderChips(); }
+    if (state.chips.has(tabId) && (change.title || change.url)) { state.chips.set(tabId, asLocalPdf(tab)); renderChips(); }
+    if (change.status === "loading") loadedTabs.add(tabId);
     if (tabId === shownTabId && change.status === "complete") watchPdf(tabId); // it may have become a PDF
   });
   chrome.tabs.onRemoved?.addListener((tabId) => {
@@ -2704,7 +2706,7 @@ async function showSelection(tabId, text) {
   if (!text && state.selection?.reply) return; // a page losing its selection says nothing about a quoted message
   if (text && !state.chips.has(tabId)) {
     if (state.chips.size >= MAX_TABS) { $("tab-note").textContent = `The selected text was not added. ${TAB_LIMIT_NOTE}`; return; }
-    const tab = await chrome.tabs.get(tabId).catch(() => null);
+    const tab = await getTab(tabId).catch(() => null);
     if (!tab) return;
     state.chips.set(tab.id, tab);
     renderChips();
@@ -2724,11 +2726,27 @@ function askPdfViewer(tabId, world, func) {
     return all.find(Boolean) ?? all.find((a) => a !== null) ?? null;
   }, () => null);
 }
+// A reopened local PDF (local-pdf.js) is a page of this extension: scripting may not enter it, but the panel can reach its window.
+const localPdfView = (tabId) => chrome.extension?.getViews?.({ tabId }).find((view) => localPdfFile(view.location.href)) ?? null;
+async function readLocalPdfSelection(view) {
+  if (view.document.contentType !== "application/pdf") return null; // the file is gone: background.js says so in the tab
+  if (!view.document.body) return false; // still loading
+  if (!view.readPdfSelection) await new Promise((resolve, reject) => {
+    const script = view.document.createElement("script");
+    script.src = chrome.runtime.getURL("local-pdf-view.js");
+    script.onload = resolve;
+    script.onerror = reject;
+    view.document.head.append(script);
+  });
+  return view.readPdfSelection();
+}
 async function readPdfSelection(tabId) {
+  const view = localPdfView(tabId);
+  if (view) return readLocalPdfSelection(view).catch(() => false); // the tab is loading something else
   // The two functions run in the tab, so each one is self-contained.
   const oopif = await askPdfViewer(tabId, "ISOLATED", () => {
     if (document.contentType !== "application/pdf") return null;
-    // The viewer answers only a window of the PDF's own origin. A local page's origin is "null", so Chrome drops the answer.
+    // The viewer answers only a window of the PDF's own origin. A local page's origin is "null", so Chrome drops the answer (local-pdf.js).
     if (location.protocol === "file:") return true;
     const root = [document.body, ...(document.body?.children ?? [])].map((e) => e && chrome.dom?.openOrClosedShadowRoot?.(e)).find(Boolean);
     const frame = root?.querySelector('iframe[type="application/pdf"]');
@@ -2752,9 +2770,27 @@ async function readPdfSelection(tabId) {
     });
   })) ?? false;
 }
+// A PDF loaded while the panel is open is reopened at once. One that was already open may hold typed-in form values, which
+// reopening drops, so the person decides; the same goes for a file they open again in the same tab.
+const loadedTabs = new Set(); // tabs that loaded a page while the panel was open
+const seenLocalPdfs = new Set(); // "tabId address"
+async function localPdfShown(tabId) {
+  const gen = pdfGen;
+  const tab = await chrome.tabs.get(tabId).catch(() => null);
+  if (gen !== pdfGen || !/^file:[^?#]*\.pdf([?#]|$)/i.test(tab?.url ?? "")) return; // a local web page can hold a PDF in a frame
+  const reopen = () => chrome.tabs.update(tabId, { url: localPdfUrl(tab.url) }).catch((e) => showError(`Couldn't reopen the PDF: ${e?.message || e}`));
+  const key = `${tabId} ${withoutPdfPage(tab.url)}`, first = !seenLocalPdfs.has(key);
+  seenLocalPdfs.add(key);
+  if (first && loadedTabs.has(tabId)) return reopen();
+  const button = el("button", "notice-link", "Reopen");
+  button.type = "button";
+  button.onclick = reopen;
+  $("local-pdf").replaceChildren("To add text you select in this PDF, reopen it here. Anything typed into it and not saved is lost. ", button);
+}
 let pdfGen = 0;
 function watchPdf(tabId) {
   const gen = ++pdfGen;
+  $("local-pdf")?.replaceChildren();
   if (isMock || tabId == null) return;
   let last = "";
   const tick = async () => {
@@ -2762,11 +2798,7 @@ function watchPdf(tabId) {
     if (!document.hidden) {
       const text = await readPdfSelection(tabId);
       if (gen !== pdfGen || text === null) return; // another tab is shown, or this one shows no PDF
-      if (text === true) {
-        if (!state.toldLocalPdf) showError("Your browser doesn't let extensions read text selected in a local PDF. To add it here, right-click the selection and choose Ask AI.");
-        state.toldLocalPdf = true;
-        return;
-      }
+      if (text === true) return void localPdfShown(tabId);
       if (text !== false) {
         const t = text.trim().slice(0, 20_000);
         if (t !== last) void showSelection(tabId, t);
@@ -3821,7 +3853,7 @@ async function captureActiveView({ uiHelp = false } = {}) {
   const chip = state.chips.get(state.autoTabId);
   if (isMock || !chip) return null;
   try {
-    const tab = await chrome.tabs.get(chip.id);
+    const tab = await getTab(chip.id);
     const url = new URL(tab.url);
     if (!tab.active) return null;
     const isPdf = /\.pdf$/i.test(url.pathname) || tab.url === state.docUrl || hasSourceUrl(state.docSources, tab.url);
@@ -3860,7 +3892,8 @@ function prewarm(minGapMs = 15_000) {
 // Before finishing, a box can be moved (drag it), resized (drag a corner) or removed (its ×). Enter or "Done" finishes,
 // Escape cancels. Uses captureVisibleTab (no screen-share prompt). Pages that refuse scripts (PDF viewer, Web Store)
 // attach the whole view. Runs inside the page via executeScript, so it must stay self-contained.
-function pickArea(max) {
+function pickArea(max, view = globalThis) { // view: another window of this extension
+  const { document, addEventListener, removeEventListener, requestAnimationFrame } = view;
   return new Promise((resolve) => {
     const BLUE = "#1a73e8", MIN = 5;
     const shade = document.createElement("div");
@@ -3903,7 +3936,7 @@ function pickArea(max) {
     const finish = (ok) => {
       shade.remove(); removeEventListener("keydown", key, true);
       // Let the overlay leave the page before the screenshot is taken.
-      requestAnimationFrame(() => requestAnimationFrame(() => resolve(ok && boxes.length ? { rects: boxes.map((b) => b.r), vw: innerWidth } : null)));
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve(ok && boxes.length ? { rects: boxes.map((b) => b.r), vw: view.innerWidth } : null)));
     };
     const key = (e) => {
       if (e.key !== "Escape" && e.key !== "Enter") return;
@@ -3923,7 +3956,7 @@ function pickArea(max) {
       if (!drag) return;
       const { mode, b, corner, sx, sy, r0 } = drag, dx = e.clientX - sx, dy = e.clientY - sy;
       if (mode === "new") place(b, { x: Math.min(sx, e.clientX), y: Math.min(sy, e.clientY), w: Math.abs(dx), h: Math.abs(dy) });
-      else if (mode === "move") place(b, { ...r0, x: Math.max(0, Math.min(innerWidth - r0.w, r0.x + dx)), y: Math.max(0, Math.min(innerHeight - r0.h, r0.y + dy)) });
+      else if (mode === "move") place(b, { ...r0, x: Math.max(0, Math.min(view.innerWidth - r0.w, r0.x + dx)), y: Math.max(0, Math.min(view.innerHeight - r0.h, r0.y + dy)) });
       else {
         let x1 = r0.x, y1 = r0.y, x2 = r0.x + r0.w, y2 = r0.y + r0.h;
         if (corner[1] === "w") x1 += dx; else x2 += dx;
@@ -3971,7 +4004,9 @@ async function selectArea() {
     if (room <= 0) return showError(`Maximum ${MAX_ATTACHMENTS} attachments allowed.`);
     let picked;
     try {
-      [{ result: picked }] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: pickArea, args: [room] });
+      const local = localPdfView(tab.id);
+      if (local) picked = await pickArea(room, local);
+      else [{ result: picked }] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: pickArea, args: [room] });
       if (!picked) return; // cancelled
     } catch {
       picked = undefined; // script not allowed on this page: use the whole view

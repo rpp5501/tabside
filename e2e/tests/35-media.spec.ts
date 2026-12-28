@@ -1,7 +1,8 @@
 // Feature 35: media parity with Gemini in Chrome - select-from-screen at zoom / HiDPI, paste, drag and drop, limits, screenshots.
-import { test, expect, ROOT, bigFile, type Ext, type Panel } from "../fixtures";
-import { readFileSync } from "node:fs";
+import { test, expect, ROOT, bigFile, samplePdfBytes, type Ext, type Panel } from "../fixtures";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import type { Page } from "@playwright/test";
 
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAYAAADED76LAAAAEklEQVR4nGP8z8Dwn4EIwDiqEAA2YgIB8A9bvAAAAABJRU5ErkJggg==", "base64");
@@ -121,9 +122,14 @@ test.describe("select an area: other behaviour", () => {
     await expect(panel.page.locator("#attachment-chips .att-chip")).toHaveCount(0);
   });
 
-  test("PDF tab: the viewer takes the overlay and the crop has the right size", async ({ ext }) => {
+  for (const place of ["web", "local"]) test(`${place} PDF tab: the viewer takes the overlay and the crop has the right size`, async ({ ext }) => {
     const pdf = await ext.openPdf(`${ext.site.url}/sample.pdf`);
     const panel = await ext.openPanel({ over: pdf }); await panel.ready();
+    if (place === "local") { // the panel reopens it at the extension's own address, where scripting may not go
+      writeFileSync(join(ext.dir, "local.pdf"), await samplePdfBytes());
+      await pdf.goto(pathToFileURL(join(ext.dir, "local.pdf")).href, { waitUntil: "commit" }).catch(() => {});
+      await ext.until("reopened", async () => (await ext.sw.evaluate(() => chrome.tabs.query({}))).some((t: any) => t.url.startsWith(ext.url("local/")) && t.status === "complete"));
+    }
     await pick(panel, pdf, [100, 100], [350, 260]);
     await expect(panel.page.locator("#attachment-chips .att-name")).toHaveText(/page-(selection|view)\.png/, { timeout: 10_000 });
     const name = await panel.page.locator("#attachment-chips .att-name").innerText();

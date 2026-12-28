@@ -15,6 +15,7 @@ import { isMemoryEnabled, readMemory, addRecentTask, formatMemoryBlock } from ".
 import { createExternalReadNotice } from "../external-notice.js";
 import { CARRY_CHARS, buildTaskHandoff } from "../task-handoff.js";
 import * as taskState from "../task-state.js";
+import * as localPdf from "../local-pdf.js";
 import { VIEW_REUSE_NOTE, imageDigest, createViewReuse } from "../view-reuse.js";
 import { isUiHelpQuestion } from "../ui-help.js";
 import { addChats, patchChat, putChat, readChat, readChats, removeChat } from "../chat-store.js";
@@ -24,7 +25,7 @@ const source = (await readFile(new URL("../panel.js", import.meta.url), "utf8"))
 const isChatKey = key => /^(chats$|chatIndex$|savedChat:|deletedChats$)/.test(key);
 /** The saved chats in the store's layout, newest first. */
 const chatsOf = saved => (saved.chatIndex?.chats ?? []).map(entry => saved[`savedChat:${entry.id}`]);
-async function harness({ session, saved = {}, sync, get, set, render = renderMarkdown, post, query, tabs = [], scripting, dom, protocol = "https:", tools, local = {} } = {}) {
+async function harness({ session, saved = {}, sync, get, set, render = renderMarkdown, post, query, tabs = [], scripting, dom, protocol = "https:", tools, local = {}, tabsApi } = {}) {
   const document = createDocument();
   globalThis.document = document;
   const sent = [], reads = [], writes = [], timers = new Map(), listeners = new Set();
@@ -60,7 +61,7 @@ async function harness({ session, saved = {}, sync, get, set, render = renderMar
     action: { setBadgeText: async ({ text }) => { badges.push(text); } },
     runtime: { connect: () => port, getURL: (path) => `chrome-extension://test/${path}` },
     scripting, dom,
-    tabs: { query: async q => { query?.(q); return tabs; } },
+    tabs: { query: async q => { query?.(q); return tabs; }, ...tabsApi },
     storage: {
       onChanged: { addListener: fn => changed.push(fn) },
       ...(session ? { session: {
@@ -113,7 +114,7 @@ async function harness({ session, saved = {}, sync, get, set, render = renderMar
     addRecentTask: (text, opts) => addRecentTask(text, { ...opts, local: chrome.storage.local, sync: chrome.storage.sync }),
     formatMemoryBlock,
     CARRY_CHARS, buildTaskHandoff,
-    ...taskState, VIEW_REUSE_NOTE, imageDigest, createViewReuse, isUiHelpQuestion,
+    ...taskState, ...localPdf, VIEW_REUSE_NOTE, imageDigest, createViewReuse, isUiHelpQuestion,
     createSiteNoteEditor: () => ({ open() {}, close() {} }),
     openRememberForm: () => {},
     actChip: () => () => {},
@@ -432,6 +433,7 @@ test("retry sends the original pages, attachment and one question to the chosen 
   h.onMessage(started("s2", "codex"));
   h.onMessage({ type: "session_config", sessionId: "s2", options: [] });
   await h.flushConfig();
+  await settle();
   assert.equal(prompts().length, 2);
   const retry = prompts()[1];
   assert.equal(retry.sessionId, "s2");
@@ -1099,8 +1101,8 @@ function pdfTab({ contentType = "application/pdf", protocol, attached = true } =
   return pdf;
 }
 const settle = async () => { for (let i = 0; i < 6; i++) await new Promise(r => setImmediate(r)); };
-async function pdfHarness(pdf) {
-  const h = await harness({ scripting: pdf.scripting, dom: pdf.dom, protocol: pdf.protocol });
+async function pdfHarness(pdf, tabsApi) {
+  const h = await harness({ tabsApi, scripting: pdf.scripting, dom: pdf.dom, protocol: pdf.protocol });
   Object.assign(h.document, { contentType: pdf.contentType, body: { children: [{}] }, querySelector: () => null });
   h.state.chips.set(7, { id: 7, title: "Paper", url: "https://example.com/paper.pdf" });
   h.fire = async (ms) => { for (const [id, t] of [...h.timers]) if (t.ms === ms) { h.timers.delete(id); t.fn(); } await settle(); };
@@ -1147,16 +1149,20 @@ test("PDF frames inside a page are asked too", async () => {
   assert.equal(pdf.calls[0].target.allFrames, true);
 });
 
-test("a local PDF is not polled, because the viewer's answer can't reach it, and the user is told once", async () => {
+test("a local PDF that was already open is not polled, and is reopened only when the user says so", async (t) => {
+  globalThis.chrome = { runtime: { id: "test" } };
+  t.after(() => { delete globalThis.chrome; });
   const pdf = pdfTab({ protocol: "file:" });
-  const h = await pdfHarness(pdf);
+  const updates = [];
+  const h = await pdfHarness(pdf, { get: async (id) => ({ id, url: "file:///C:/a%20b.pdf" }), update: async (id, props) => { updates.push([id, props.url]); } });
   h.watchPdf(7); await settle();
   assert.deepEqual(pdf.asked, []);
-  assert.match(h.document.getElementById("banner-text").textContent, /right-click/);
   assert.equal([...h.timers.values()].filter(t => t.ms === 800).length, 0);
-  h.document.getElementById("banner-text").textContent = "";
-  h.watchPdf(7); await settle();
-  assert.equal(h.document.getElementById("banner-text").textContent, "");
+  assert.deepEqual(updates, []); // what they typed into it would be lost
+  const button = h.document.getElementById("local-pdf").childNodes.find(n => n.onclick);
+  assert.equal(button.textContent, "Reopen");
+  button.onclick();
+  assert.deepEqual(updates, [[7, "chrome-extension://test/local/a%20b.pdf?f=file%3A%2F%2F%2FC%3A%2Fa%2520b.pdf"]]);
 });
 
 const replyButton = (node) => (node.textContent === "Reply" && node.onclick ? node : node.childNodes.map(replyButton).find(Boolean));

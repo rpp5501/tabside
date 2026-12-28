@@ -5,9 +5,23 @@ import { executeTool, getPageText } from "./tools.js";
 import { scheduleStore } from "./schedules.js";
 import { runSchedule, RUN_LIMIT_MS } from "./schedule-runner.js";
 import { chatIds } from "./chat-store.js";
+import { localPdfFile } from "./local-pdf.js";
 
 export const HOST_NAME = "com.aisidepanel.helper";
 export const PROTOCOL_VERSION = 1;
+
+// A local PDF reopened at the extension's own address (local-pdf.js). Every other page of the extension skips this worker.
+globalThis.addEventListener?.("install", (e) => {
+  e.addRoutes?.([{ condition: { not: { urlPattern: { pathname: "/local/*" } } }, source: "network" }])?.catch(() => {});
+});
+globalThis.addEventListener?.("fetch", (e) => {
+  const file = localPdfFile(e.request.url);
+  if (!file) return;
+  e.respondWith(fetch(file).then(
+    (r) => new Response(r.body, { headers: { "content-type": "application/pdf" } }), // always a PDF, so no file can run as a page of the extension
+    () => new Response("This PDF can't be opened. It may have been moved or deleted, or \"Allow access to file URLs\" is off for this extension.", { status: 404, headers: { "content-type": "text/plain" } }),
+  ));
+});
 
 // Keep panel open on toolbar action click
 chrome.sidePanel

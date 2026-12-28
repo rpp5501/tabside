@@ -454,8 +454,8 @@ details.thinking div { white-space: pre-wrap; margin-top: 4px; padding-left: 8px
 #selection li button { border: 0; background: none; padding: 0 6px; min-height: 24px; min-width: 24px; }
 #styles li { display: inline-flex; align-items: center; border: 1px solid var(--accent); color: var(--accent); border-radius: 12px; padding: 0 2px 0 8px; font-size: 12.5px; }
 #styles li button { border: 0; background: none; color: inherit; padding: 0 6px; min-height: 24px; min-width: 24px; }
-#tab-note { margin: 0; font-size: 13px; color: var(--muted); }
-#tab-note:empty { display: none; }
+.tab-note { margin: 0; font-size: 13px; color: var(--muted); }
+.tab-note:empty { display: none; }
 #outgoing { margin: 0; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
 #outgoing[hidden] { display: none; }
 .msg.notice { color: var(--muted); font-size: 13px; }

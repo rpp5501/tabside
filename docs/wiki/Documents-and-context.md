@@ -42,6 +42,15 @@ Google Docs, Sheets and Slides, Drive, GitHub, Dropbox, Canvas file pages, Word,
 
 A web PDF is downloaded again only when its server reports a different validator ([tools.js:1624-1627](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/extension/tools.js#L1624-L1627)). If the server doesn't answer that check within 3 s, the saved copy is used; if the download has no answer after 20 s, stops for 10 s or takes over 40 s, the helper tries it itself for 15 s and then says that the website is too slow (`fetchDocument` in `extension/tools.js`, `downloadPdf` in `helper/src/browser-mcp.ts`). A local PDF is converted again when its time or size changes ([browser-mcp.ts:306-310](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/browser-mcp.ts#L306-L310)).
 
+### Text selected in a PDF
+
+Text selected in Chrome's PDF viewer becomes the Selected chip. The panel asks the viewer for it every 800 ms (`watchPdf` in `extension/panel.js`), and the viewer answers only a page of the PDF's own origin. A `file:` page has none, so a local PDF is shown at an address of the extension instead: `/local/<file name>?f=<file address>` (`extension/local-pdf.js`). The service worker answers that address with the file's bytes, and Chrome shows them in the same viewer.
+
+- A local PDF opened while the panel is open is reopened there by itself. One that was already open gets a Reopen button, because reopening drops what was typed into it.
+- The rest of the extension, the helper and the AI still see the `file://` address (`asLocalPdf`).
+- Reloading or updating the extension closes these tabs, as Chrome does with every page of an extension.
+- Websites cannot open the address, and it needs "Allow access to file URLs".
+
 ## Conversion
 
 1. Up to four worker threads extract text, so the helper stays responsive ([converter.ts:9-66](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/docs/converter.ts#L9-L66)).
