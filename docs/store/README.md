@@ -17,7 +17,7 @@ What to paste into the [developer dashboard](https://chrome.google.com/webstore/
 ## Upload
 
 1. In the dashboard choose **New item** and upload the store zip. Do not submit it yet.
-2. Copy the ID the store gives the item. Add it, after a space, to the default of `-ExtensionId` in `scripts/install-native-host.ps1`. Without this the store copy cannot reach the helper.
+2. The store gave the item the ID `pddabbdocfdgebiikdekodaaamhdccig`. It is in the default of `-ExtensionId` in `scripts/install-native-host.ps1`, because the helper refuses any other ID. A new item would get another ID, which has to go there too.
 3. Build and package again. Publish a GitHub release with `tabside-setup.cmd` and `tabside-helper.zip` under exactly those names, and mark it as the latest release.
 4. Fill in the listing below, then submit. Broad host access means a slower, manual review.
 
