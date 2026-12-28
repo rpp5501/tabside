@@ -76,8 +76,8 @@ for (const kind of ["http", "http (no .pdf in the url, detected by content type)
     const cite = panel.assistant.last().locator("a.citation-link", { hasText: "[p. 3]" });
     await expect(cite).toHaveAttribute("data-url", `${url}#page=3`);
     await (await panel.assistant.last().locator("a.citation-link", { hasText: "[p. 4]" })).dispatchEvent("click");
-    await ext.until("pdf tab navigated to page 4", async () => (await ext.sw.evaluate(() => chrome.tabs.query({}))).some((t: any) => t.url === `${url}#page=4`));
-    const tabs = await ext.sw.evaluate(() => chrome.tabs.query({}));
+    await ext.until("pdf tab navigated to page 4", async () => (await ext.sw.evaluate(() => chrome.tabs.query({}))).some((t: any) => ext.shownUrl(t.url) === `${url}#page=4`));
+    const tabs = (await ext.sw.evaluate(() => chrome.tabs.query({}))).map((t: any) => ({ ...t, url: ext.shownUrl(t.url) })); // a local PDF is shown at Tabside's address
     expect(tabs.filter((t: any) => t.url?.startsWith(url))).toHaveLength(1); // focused the existing tab instead of opening a duplicate
     expect(tabs.find((t: any) => t.url === `${url}#page=4`).active).toBe(true);
     expect(panel.errors).toEqual([]);
