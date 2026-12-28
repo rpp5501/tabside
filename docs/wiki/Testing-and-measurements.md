@@ -45,16 +45,16 @@ The benchmark has 210 cases. It had 180 when the table below was saved. Saved an
 | ChatGPT | 48 |
 | Gemini in Chrome | 0 |
 
-These saved results cannot show how this extension compares with Gemini in Chrome. The ten tasks below can, for the five tasks run there.
+These saved results cannot show how this extension compares with Gemini in Chrome. The ten tasks below compare the answers. Speed is compared on four of them only, in the [dated report](../validation/real-accounts-2026-12-24.md).
 
 ## Real accounts and official assistants
 
-`MEASURED` on 2026-12-24 on one Windows PC. The full tables, conditions and gaps are in the [dated report](../validation/real-accounts-2026-12-24.md).
+`MEASURED` on 2026-12-24 and 2026-12-25 on one Windows PC. The full tables, conditions and gaps are in the [dated report](../validation/real-accounts-2026-12-24.md).
 
 | Test | Result |
 | --- | --- |
 | Ten tasks in the panel | Claude, ChatGPT and Gemini: 10 of 10 each |
-| The same tasks in official assistants | Claude in Chrome 10 of 10, ChatGPT extension 10 of 10, Gemini in Chrome 5 of 5 (five not run) |
+| The same tasks in official assistants | Claude in Chrome 10 of 10, ChatGPT extension 10 of 10, Gemini in Chrome 8 of 10 (one wrong, one with no answer to check) |
 | Every panel feature | Claude 21 of 21, Gemini 22 of 22, ChatGPT 22 of 22 |
 | Limits, with a stand-in AI | 13 of 13 |
 

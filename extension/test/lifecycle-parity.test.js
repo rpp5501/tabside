@@ -36,7 +36,7 @@ async function panel(extra = {}) {
       storage: { local: { get: async () => saved, set: async values => Object.assign(saved, values) } },
     },
     document, console, renderMarkdown, safeUrl, mathReady, copyFrom, CITATION_ALIAS_KEY, WEB_SOURCE_STATUSES, isValidWebSourceKey, safeWebSourceUrl, createVoiceController, tabShowsVisualMedia: async () => false, URLSearchParams, Blob,
-    addChats, patchChat, putChat, readChat, readChats, removeChat, structuredClone, localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+    addChats, patchChat, putChat, readChat, readChats, removeChat, structuredClone, localStorage: { getItem: (key) => key === "dataConsent" ? "yes" : null, setItem() {}, removeItem() {} },
     frameDiff, FRAME_DIFF_THRESHOLD, FRAME_THUMB_WIDTH, FRAME_THUMB_HEIGHT, describeOutgoing, fileKinds, readingLabel, tabTexts,
     hostFromUrl: () => "", readSiteNotes: async () => [], matchingSiteNotesForTabs: () => [], formatSiteNotesPromptPrefix: () => "",
     isMemoryEnabled: async () => false, readMemory: async () => ({}), addRecentTask: async () => {}, formatMemoryBlock: () => "",

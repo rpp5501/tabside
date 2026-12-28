@@ -1,11 +1,12 @@
 param(
-    [Parameter(Mandatory = $true)][string]$ExtensionId
+    # Space-separated. Default: the copy loaded from this repository. Add the Chrome Web Store ID once the store has assigned it.
+    [string]$ExtensionId = 'cbobhdegaecakgiibjdikmebcjlgbipn'
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
-if ($ExtensionId -notmatch '^[a-p]{32}$') {
-    throw "Invalid -ExtensionId '$ExtensionId'. Expected exactly 32 lowercase letters a-p (copy the ID from chrome://extensions)."
+if ($ExtensionId -notmatch '^[a-p]{32}( [a-p]{32})*$') {
+    throw "Invalid -ExtensionId '$ExtensionId'. Expected IDs of 32 lowercase letters a-p, separated by spaces (copy the ID from chrome://extensions)."
 }
 . (Join-Path $PSScriptRoot 'outside-package.ps1')
 if (Invoke-OutsidePackage $PSCommandPath "-ExtensionId '$ExtensionId'") { exit }
@@ -19,10 +20,10 @@ if (-not (Test-Path -LiteralPath $launcher)) { Write-Warning "Launcher not found
 
 $manifest = [ordered]@{
     name            = $hostName
-    description     = 'AI Side Panel native messaging helper'
+    description     = 'Tabside native messaging helper'
     path            = $launcher
     type            = 'stdio'
-    allowed_origins = @("chrome-extension://$ExtensionId/")
+    allowed_origins = @($ExtensionId -split ' ' | ForEach-Object { "chrome-extension://$_/" })
 }
 New-Item -ItemType Directory -Force -Path $manifestDir | Out-Null
 $json = $manifest | ConvertTo-Json -Depth 3

@@ -90,6 +90,6 @@ export function toIcs(rows, now = new Date()) {
     count++;
   }
   if (!count) return null;
-  const all = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//AI Side Panel//Table//EN", "CALSCALE:GREGORIAN", ...lines, "END:VCALENDAR"];
+  const all = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Tabside//Table//EN", "CALSCALE:GREGORIAN", ...lines, "END:VCALENDAR"];
   return { text: all.map(fold).join("\r\n") + "\r\n", count };
 }

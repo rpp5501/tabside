@@ -46,6 +46,10 @@ test("agent tab reads are limited to tabs attached to the chat", async () => {
   await assert.rejects(call("highlight_elements", { tabId: 3, refs: ["1"] }), /Tab 3 is not attached/); // drawing is gated like reading
   assert.deepEqual(await call("list_tabs", {}), [{ id: 1, focused: true }, { id: 2 }]);
   await assert.rejects(call("get_page_text", { tabId: 2 }, "other"), /not attached/); // attachments are per chat
+  bridge.attachTabs("away", [2]);
+  assert.deepEqual(await call("get_page_text", {}, "away"), { text: "tab 2" }); // the user went to another tab: the chat's only tab is meant
+  bridge.attachTabs("away", [3]);
+  await assert.rejects(call("get_page_text", {}, "away"), /active tab is not attached.*list_tabs/); // two to choose from: the AI has to say which
 });
 
 test("bridge tool timeout is 60 seconds", async t => {

@@ -110,6 +110,7 @@ test("Stop mid-stream then send again immediately: new answer is clean, only one
   await expect(panel.send).toBeVisible();
   await panel.input.fill("second question");
   await panel.input.press("Enter"); // immediately, without waiting
+  await expect(panel.assistant).toHaveCount(2); // the stopped answer must not pass for the new one
   await panel.answer();
   const texts = await panel.assistant.allInnerTexts();
   expect(texts.at(-1)).toContain("second question");
@@ -148,8 +149,8 @@ test("Enter sends, Shift+Enter inserts newline, empty/whitespace input sends not
   // Ctrl/Alt/Meta+Enter should not be swallowed into odd states
   await panel.input.fill("mod");
   await panel.input.press("Control+Enter");
+  await expect.poll(() => ext.agent("session/prompt").length).toBeGreaterThanOrEqual(2);
   await panel.answer();
-  expect(ext.agent("session/prompt").length).toBeGreaterThanOrEqual(2);
 });
 
 test("IME composition: Enter that confirms a composition does not send; next Enter does", async ({ ext }) => {

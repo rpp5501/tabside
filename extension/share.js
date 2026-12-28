@@ -12,7 +12,7 @@ async function start() {
     await video.play().catch(() => {});
     startBtn.hidden = true;
     stopBtn.hidden = false;
-    statusEl.textContent = "Screen sharing active. You can switch back to the AI Side Panel.";
+    statusEl.textContent = "Screen sharing active. You can switch back to Tabside.";
     chrome.runtime?.sendMessage?.({ type: "screen_share_status", active: true }).catch?.(() => {});
 
     const track = stream.getVideoTracks()[0];

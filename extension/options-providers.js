@@ -8,23 +8,27 @@ const PROGRAM_STATUS = {
   unknown: ["Installed", ""],
 };
 
-// field: the storage name background.js sends to the helper.
+// field: the storage name background.js sends to the helper. secret: an API key, never shown again.
+const key = (field, label = "API key") => ({ field, label, save: "Save key", secret: true });
 const ROWS = [
-  { id: "claude", hint: "Uses your Claude Code sign-in.", signIn: "Sign in with Claude Code on this computer." },
-  { id: "codex", hint: "Uses your ChatGPT sign-in." },
-  { id: "gemini", hint: "Full path to agy_acp_server.exe.", field: "geminiPath", label: "Program location", save: "Save location" },
-  { id: "nvidia", hint: "Runs through NVIDIA. Its tab appears in the panel once a key is saved.", field: "nvidiaKey", label: "API key", save: "Save key", link: "https://build.nvidia.com/settings/api-keys" },
-  { id: "openrouter", hint: "Runs through OpenRouter. Its tab appears in the panel once a key is saved.", field: "openrouterKey", label: "API key", save: "Save key", link: "https://openrouter.ai/settings/keys" },
+  { id: "claude", hint: "Uses your Claude Code sign-in. To pay by use instead, save an API key.", signIn: "Sign in with Claude Code on this computer, or save an API key.", link: "https://platform.claude.com/settings/keys", fields: [key("claudeKey", "API key (optional)")] },
+  { id: "codex", hint: "Uses your ChatGPT sign-in. To pay by use instead, save an API key.", signIn: "Open the panel and choose Sign in, or save an API key.", link: "https://platform.openai.com/api-keys", fields: [key("codexKey", "API key (optional)")] },
+  { id: "gemini", hint: "Uses your Google sign-in. To use the Gemini API instead, save an API key. Needs the full path to agy_acp_server.exe.", signIn: "Open the panel and choose Sign in, or save an API key.", link: "https://aistudio.google.com/apikey",
+    fields: [{ field: "geminiPath", label: "Program location", save: "Save location" }, key("geminiKey", "API key (optional)")] },
+  // keyOnly: no sign-in, so no key means no tab.
+  { id: "nvidia", hint: "Runs through NVIDIA. Its tab appears in the panel once a key is saved.", keyOnly: true, link: "https://build.nvidia.com/settings/api-keys", fields: [key("nvidiaKey")] },
+  { id: "openrouter", hint: "Runs through OpenRouter. Its tab appears in the panel once a key is saved.", keyOnly: true, link: "https://openrouter.ai/settings/keys", fields: [key("openrouterKey")] },
 ];
 
 /** What a row says about its AI: [words, dot]. reply: the helper's answer to get_providers, or null while waiting for it. */
 export function providerStatus(row, reply, hasKey) {
-  if (row.link) return hasKey ? ["Key saved", "good"] : ["No key", ""];
+  if (row.keyOnly) return hasKey ? ["Key saved", "good"] : ["No key", ""];
   if (!reply) return ["Checking…", ""];
   if (reply.error) return ["Could not check", "warn"];
   if (!reply.providers) return ["Helper not running", ""];
   const status = reply.providers.find((p) => p.id === row.id);
   if (!status?.installed) return [row.id === "gemini" ? "Not found" : "Not installed", "warn"];
+  if (hasKey) return status.signIn === "signed_out" ? ["Key not accepted", "warn"] : ["Using your API key", "good"];
   return PROGRAM_STATUS[status.signIn] ?? PROGRAM_STATUS.unknown;
 }
 
@@ -51,7 +55,7 @@ function button(text, label, className = "") {
 
 export async function initProviders(root, announce) {
   const local = chrome.storage.local;
-  const saved = await local.get(ROWS.flatMap((r) => r.field ?? []));
+  const saved = await local.get(ROWS.flatMap((r) => r.fields.map((f) => f.field)));
   let reply = null;
   const renders = [];
   const render = () => { for (const fn of renders) fn(); };
@@ -67,35 +71,36 @@ export async function initProviders(root, announce) {
     const title = el("h4", "setting-label provider-name", name);
     title.id = `provider-${row.id}`;
     const status = el("span", "provider-status");
-    const hint = el("p", "setting-hint", row.hint);
+    const hint = el("p", "setting-hint");
     hint.id = `provider-${row.id}-hint`;
-    if (row.link) {
-      const link = el("a", "", "Get a key");
-      link.href = row.link;
-      link.target = "_blank";
-      link.rel = "noreferrer";
-      link.setAttribute("aria-label", `Get a key for ${name}`);
-      hint.append(" ", link);
-    }
+    const hintText = el("span", "", row.hint);
+    const link = el("a", "", "Get a key");
+    link.href = row.link;
+    link.target = "_blank";
+    link.rel = "noreferrer";
+    link.setAttribute("aria-label", `Get a key for ${name}`);
+    hint.append(hintText, " ", link);
     head.append(title, status);
     box.append(head, hint);
     root.append(box);
-    const renderStatus = () => {
-      const [words, dot] = providerStatus(row, reply, Boolean(saved[row.field]));
+    renders.push(() => {
+      const [words, dot] = providerStatus(row, reply, row.fields.some((f) => f.secret && saved[f.field]));
       const mark = el("span", `provider-dot ${dot}`);
       mark.setAttribute("aria-hidden", "true");
       status.replaceChildren(mark, words);
-      if (!row.link) hint.textContent = words === "Signed out" ? row.signIn ?? "Open the panel and choose Sign in." : row.hint;
-    };
-    if (!row.field) { renders.push(renderStatus); continue; }
+      hintText.textContent = words === "Signed out" ? row.signIn : row.hint;
+    });
+    for (const field of row.fields) addField(row, field, { name, box, title, hint });
+  }
 
+  function addField(row, { field, label: labelText, save: saveText, secret }, { name, box, title, hint }) {
     const form = el("form", "provider-form");
-    const label = el("label", "setting-label", row.label);
+    const label = el("label", "setting-label", labelText);
     const input = el("input", "select-input");
-    input.id = `provider-${row.id}-input`;
+    input.id = `provider-${field}-input`;
     label.id = `${input.id}-label`;
     label.htmlFor = input.id;
-    input.type = row.link ? "password" : "text";
+    input.type = secret ? "password" : "text";
     input.autocomplete = "off";
     input.spellcheck = false;
     input.setAttribute("aria-labelledby", `${title.id} ${label.id}`);
@@ -104,7 +109,7 @@ export async function initProviders(root, announce) {
     error.setAttribute("role", "alert");
     error.hidden = true;
     input.setAttribute("aria-describedby", `${hint.id} ${error.id}`);
-    const save = button(row.save, `${row.save} for ${name}`);
+    const save = button(saveText, `${saveText} for ${name}`);
     save.type = "submit";
     const actions = el("div", "provider-field");
     actions.append(input, save);
@@ -118,18 +123,17 @@ export async function initProviders(root, announce) {
     };
     let busy = false, touched = false;
     const renderForm = () => {
-      renderStatus();
-      if (!row.link && !touched) input.value = reply?.providers?.find((p) => p.id === row.id)?.path ?? saved[row.field] ?? ""; // config.json may set it too
+      if (!secret && !touched) input.value = reply?.providers?.find((p) => p.id === row.id)?.path ?? saved[field] ?? ""; // config.json may set it too
       save.disabled = busy || !input.value.trim();
-      if (!row.link) return;
-      remove.hidden = !saved[row.field];
+      if (!secret) return;
+      remove.hidden = !saved[field];
       remove.disabled = busy;
-      input.placeholder = saved[row.field] ? "Paste a new key to replace it" : "";
+      input.placeholder = saved[field] ? "Paste a new key to replace it" : "";
     };
     // Stores a value ("" removes it), then lets the helper answer with it in place.
     const store = async (value) => {
-      if (value) await local.set({ [row.field]: value }); else await local.remove(row.field);
-      saved[row.field] = value;
+      if (value) await local.set({ [field]: value }); else await local.remove(field);
+      saved[field] = value;
       await refresh();
     };
     const attempt = async (work) => {
@@ -145,12 +149,12 @@ export async function initProviders(root, announce) {
       e.preventDefault();
       if (save.disabled) return;
       void attempt(async () => {
-        const value = cleanValue(row.field, input.value), before = saved[row.field] ?? "";
+        const value = cleanValue(field, input.value), before = saved[field] ?? "";
         await store(value);
-        if (row.link) {
+        if (secret) {
           input.value = "";
           input.focus();
-          return announce(`Key saved. ${name} is now in the panel.`);
+          return announce(row.keyOnly ? `Key saved. ${name} is now in the panel.` : `Key saved. ${name} uses it from now on.`);
         }
         if (!reply.providers) {
           await store(before);
@@ -166,12 +170,12 @@ export async function initProviders(root, announce) {
     });
 
     const remove = button("Remove key", `Remove key for ${name}`, "danger-btn");
-    if (row.link) {
+    if (secret) {
       actions.append(remove);
       const confirm = el("div", "provider-field");
       const yes = button("Remove key", `Confirm: remove key for ${name}`, "danger-btn");
       const no = button("Keep key", `Keep key for ${name}`);
-      confirm.append(el("span", "", `Remove this key? ${name} will leave the panel.`), yes, no);
+      confirm.append(el("span", "", `Remove this key? ${name} will ${row.keyOnly ? "leave the panel" : "use your sign-in again"}.`), yes, no);
       confirm.hidden = true;
       form.insertBefore(confirm, error);
       const ask = (open) => { confirm.hidden = !open; actions.hidden = open; };
@@ -186,7 +190,7 @@ export async function initProviders(root, announce) {
     }
     renders.push(renderForm);
   }
-  root.append(el("p", "setting-hint provider", "Keys are saved in this browser on this computer and sent only to NVIDIA or OpenRouter. They are not synced."));
+  root.append(el("p", "setting-hint provider", "Keys are saved in this browser on this computer and sent only to the company each one belongs to. They are not synced."));
   render();
   void refresh();
 }

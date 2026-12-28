@@ -12,8 +12,7 @@ What an agent would otherwise get wrong here. How the program works is in the [w
 
 ## Branches
 
-- Do not merge `auto-browse`, `bench`, `codex/gemini-parity-tests`, `codex/performance`, `p1-integration`, `p15-chat-parity`, `p16-int`, `pd-slim`, `swarm-int` or `claude/upbeat-noether-x8uphx`. The history of `main` was rewritten, and they share no commit with it.
-- `auto-browse` was built again on `main` as Act mode (`extension/act.js`, `extension/act-gate.js`).
+- The public copy is the whole history, cleaned by `scripts/public-history.mjs` into a new folder and pushed to a separate repository ([steps](docs/store/README.md)). Its commits have other hashes, so do not merge the two. The branch `public-release` is an older copy without history.
 
 ## Docs
 

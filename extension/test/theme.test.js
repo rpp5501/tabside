@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 
 const read = (name) => readFileSync(new URL(`../${name}`, import.meta.url), "utf8");
 const themes = Object.fromEntries([...read("theme.css").matchAll(/^:root\[data-theme="(\w+)"\] \{([^}]*)\}/gm)]
@@ -29,4 +29,9 @@ test("every theme sets every panel color, and its text is readable (4.5:1)", () 
     const low = pairs.map(([a, b]) => [a, b, contrast(colors[a], colors[b]).toFixed(2)]).filter(([, , r]) => r < 4.5);
     assert.deepEqual(low, [], `${name} has text that is hard to read`);
   }
+});
+
+test("every page of the extension loads the theme", () => {
+  for (const page of readdirSync(new URL("..", import.meta.url)).filter((f) => f.endsWith(".html")))
+    assert.match(read(page), /href="theme\.css">\s*<script src="theme\.js">/, page);
 });

@@ -6,6 +6,7 @@ The Chrome extension: plain JavaScript modules, no build step. How it works is i
 | --- | --- |
 | `background.js` | Service worker: connects to the helper, routes messages, runs browser tools |
 | `panel.js`, `panel.html`, `panel.css` | The side panel |
+| `welcome.*` | First run: consent, then the helper setup |
 | `theme.js`, `theme.css` | Color themes, loaded by every page of the extension |
 | `tools.js` | Reading tools: page text, elements, screenshot, history, PDF download |
 | `act.js`, `act-gate.js`, `act-ui.js` | Clicking and typing, the rules that allow it, and its status chip |

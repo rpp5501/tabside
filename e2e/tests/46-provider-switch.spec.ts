@@ -141,7 +141,7 @@ test("after Stop the provider can be switched; the partial answer stays and is h
 });
 
 test.describe("Stop before the new provider saw anything", () => {
-  test.use(setup({ codex: "delay-new=600" }));
+  test.use(setup({ codex: "delay-new=3000" }));
   test("a prompt stopped while still queued takes nothing with it: the next one carries the conversation", async ({ ext }) => {
     const panel = await ext.openPanel();
     await panel.ready();
@@ -149,6 +149,7 @@ test.describe("Stop before the new provider saw anything", () => {
     await panel.press(panel.provider("codex"));
     await panel.input.fill("stopped right away");
     await panel.input.press("Enter");
+    await expect(panel.stop).toBeVisible(); // press() also reaches a hidden button, and this one hides while the message is prepared
     await panel.press(panel.stop);
     await expect(panel.input).toHaveValue("stopped right away");
     await panel.ready();

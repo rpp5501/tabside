@@ -343,10 +343,10 @@ test("page with 5,000 DOM links", async ({ ext, s }) => {
 
 test("CSP: strict default-src none, sandbox, trusted-types", async ({ ext, s }) => {
   for (const [name, path] of [["csp-strict", "/csp-strict.html"], ["csp-sandbox", "/csp-sandbox.html"], ["csp-trusted-types", "/csp-trusted.html"]] as const) {
-    const { page, panel, tabId } = await setup(ext, `${s.a}${path}`);
+    const { panel, tabId } = await setup(ext, `${s.a}${path}`);
     const t = await ask(ext, panel, name, "Which region sold 9,903 units?");
     await facts(ext, panel, name, t, ["TABLE-CAPTION-FACT", "Quxia", "9,903"], [], tabId);
-    await panel.page.close(); await page.close();
+    await panel.page.close(); // the page stays: closing the only tab can close the browser window
   }
 });
 

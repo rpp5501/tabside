@@ -29,7 +29,7 @@ test("ICS: all-day, timed, end time, Time column and skipped rows", () => {
   assert.equal(ics.count, 3);
   const l = lines(ics);
   assert.equal(l[0], "BEGIN:VCALENDAR");
-  assert.ok(l.includes("PRODID:-//AI Side Panel//Table//EN"));
+  assert.ok(l.includes("PRODID:-//Tabside//Table//EN"));
   assert.ok(l.includes("DTSTART;VALUE=DATE:20270305") && l.includes("DTEND;VALUE=DATE:20270306"));
   assert.ok(l.includes("DTSTART:20270309T143000") && l.includes("DTEND:20270309T153000"));
   assert.ok(l.includes("DTSTART:20271231T233000") && l.includes("DTEND:20280101T003000"));

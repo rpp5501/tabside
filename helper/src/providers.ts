@@ -23,13 +23,17 @@ const DEFAULT_CONTEXT_CHARS: Record<ProviderId, number> = { claude: 400_000, cod
 export function contextBudget(config: Config, provider: ProviderId): number { return config.contextChars?.[provider] ?? DEFAULT_CONTEXT_CHARS[provider]; }
 
 let setup: ProviderSetup = {};
+const SETUP_OWNER: Record<keyof ProviderSetup, ProviderId> = { claudeKey: "claude", codexKey: "codex", geminiKey: "gemini", nvidiaKey: "nvidia", openrouterKey: "openrouter", geminiPath: "gemini" };
 /** Takes the Options page's keys and Gemini location. Returns the providers whose running adapter now has an old value. */
-export function setProviderSetup({ nvidiaKey, openrouterKey, geminiPath }: ProviderSetup): ProviderId[] {
-  const old = setup;
-  setup = { nvidiaKey, openrouterKey, geminiPath };
-  return ([["nvidia", "nvidiaKey"], ["openrouter", "openrouterKey"], ["gemini", "geminiPath"]] as const)
-    .filter(([, field]) => (old[field] || undefined) !== (setup[field] || undefined)).map(([id]) => id);
+export function setProviderSetup(next: ProviderSetup): ProviderId[] {
+  const old = setup, fields = Object.keys(SETUP_OWNER) as (keyof ProviderSetup)[];
+  setup = Object.fromEntries(fields.map(field => [field, next[field] || undefined]));
+  return [...new Set(fields.filter(field => old[field] !== setup[field]).map(field => SETUP_OWNER[field]))];
 }
+
+/** The user's own API key for an AI that otherwise uses its sign-in. */
+export const ownKey = (provider: ProviderId): string | undefined =>
+  provider === "claude" ? setup.claudeKey : provider === "codex" ? setup.codexKey : provider === "gemini" ? setup.geminiKey : undefined;
 
 export async function loadConfig(): Promise<Config> {
   const config = await readConfig();
@@ -217,14 +221,24 @@ export function adapterEnvironment(pcAccess = true, provider?: ProviderId, guide
   for (const key of ["PATH", "PATHEXT", "SystemRoot", "WINDIR", "COMSPEC", "HOME", "USERPROFILE", "HOMEDRIVE", "HOMEPATH", "LOCALAPPDATA", "APPDATA", "TEMP", "TMP", "TMPDIR", "LANG"]) {
     if (process.env[key] !== undefined) env[key] = process.env[key];
   }
-  if (provider === "claude") env.ENABLE_TOOL_SEARCH = "false";
+  const key = provider && ownKey(provider); // from Settings only: a key in the environment must not replace a sign-in unasked
+  if (provider === "claude") {
+    env.ENABLE_TOOL_SEARCH = "false";
+    if (key) env.ANTHROPIC_API_KEY = key;
+  }
+  if (provider === "gemini" && key) env.GEMINI_API_KEY = key;
   const api = provider && API_PROVIDERS[provider];
   if (api) env[api.key] = apiKey(api.key); // only that provider's own key
   if (api?.extra) env.AISP_API_EXTRA = JSON.stringify(api.extra); // extra request fields (e.g. OpenRouter provider routing)
   if (api && process.env.AISP_PRUNE_AUTO_IMAGES_EVERY) env.AISP_PRUNE_AUTO_IMAGES_EVERY = process.env.AISP_PRUNE_AUTO_IMAGES_EVERY; // experiment, off unless set
   if (provider === "codex") {
     // Codex has no ACP systemPrompt; developer instructions are its equivalent channel.
-    const panel = guide ? { developer_instructions: GUIDE } : {};
+    // A provider entry rather than Codex's own API key sign-in, which would replace the user's ChatGPT sign-in on this computer.
+    if (key) env.OPENAI_API_KEY = key;
+    const panel = {
+      ...(guide ? { developer_instructions: GUIDE } : {}),
+      ...(key ? { model_provider: "openai_api_key", model_providers: { openai_api_key: { name: "OpenAI API key", base_url: "https://api.openai.com/v1", env_key: "OPENAI_API_KEY", wire_api: "responses" } } } : {}),
+    };
     env.CODEX_CONFIG = JSON.stringify(pcAccess ? panel : {
       ...panel,
       approval_policy: "never",

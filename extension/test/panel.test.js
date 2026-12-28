@@ -95,7 +95,7 @@ async function harness({ session, saved = {}, sync, get, set, render = renderMar
   const api = await vm.runInNewContext(`(async () => { ${source}\nreturn { state, onMessage, appendDelta, renderDirty, turnDone, newChat, openChat, forkChat, prewarm, flushQueued, handleDocumentReady, importChats, saveCurrentChat, renameChat, deleteChat, renderHistoryList, restoreOrNew, tabActivated, saveConfigs, getSavedConfigs, setRunning, transcript, chatMarkdown, submit, flushConfig: () => configQueue, watchPdf, setSharingScreenActive, setLocalVideo: (v) => { localVideo = v; }, frameGate: () => lastFrameThumb, refreshSiteNotes, renderChips, routinesUi }; })()`, {
     chrome, document, console, renderMarkdown: render, tableRows, toCsv, toIcs, safeUrl, mathReady, copyFrom, CITATION_ALIAS_KEY, WEB_SOURCE_STATUSES, isValidWebSourceKey, safeWebSourceUrl, createVoiceController, createExternalReadNotice, tabShowsVisualMedia: async () => false, URL: TestURL, URLSearchParams, Blob,
     addChats, patchChat, putChat, readChat, readChats, removeChat, structuredClone,
-    localStorage: { getItem: (key) => local[key] ?? null, setItem: (key, value) => { local[key] = value; }, removeItem: (key) => { delete local[key]; } },
+    localStorage: { getItem: (key) => local[key] ?? (key === "dataConsent" ? "yes" : null), setItem: (key, value) => { local[key] = value; }, removeItem: (key) => { delete local[key]; } },
     crypto: { randomUUID },
     FileReader: class {
       async readAsDataURL(blob) {

@@ -1,4 +1,4 @@
-// AI Side Panel - Settings Controller
+// Tabside - Settings Controller
 import { readSkills, saveCustomSkill, deleteCustomSkill, setBuiltinHidden } from "./skills.js";
 import { readRoutines, deleteRoutine } from "./routines.js";
 import { VOICE_DEFAULTS, sortVoices, formatVoiceLabel } from "./voice.js";

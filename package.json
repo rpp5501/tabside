@@ -4,6 +4,7 @@
   "type": "module",
   "scripts": {
     "build": "tsc -p tsconfig.json",
+    "package": "node scripts/package.mjs",
     "test": "node --import ./scripts/test-env.mjs --test \"dist/helper/test/**/*.test.js\" \"extension/test/*.test.js\"",
     "test:extension": "node --import ./scripts/test-env.mjs --test \"extension/test/*.test.js\"",
     "speed": "node scripts/speed-report.mjs",

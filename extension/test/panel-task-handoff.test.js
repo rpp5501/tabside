@@ -430,7 +430,7 @@ async function bootPanel(caseName, savedChat) {
   globalThis.removeEventListener = winEvents.removeEventListener.bind(winEvents);
   globalThis.dispatchEvent = winEvents.dispatchEvent.bind(winEvents);
   globalThis.location = { search: "", reload() {} };
-  globalThis.localStorage = makeWebStorage({ openChat: savedChat.id });
+  globalThis.localStorage = makeWebStorage({ dataConsent: "yes", openChat: savedChat.id });
   globalThis.sessionStorage = makeWebStorage({});
   globalThis.temml = { renderToString: () => "" };
   globalThis.chrome = {

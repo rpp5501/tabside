@@ -1,4 +1,4 @@
-// AI Side Panel - Background Service Worker
+// Tabside - Background Service Worker
 // Mirrored from shared/protocol.ts (source of truth).
 
 import { executeTool, getPageText } from "./tools.js";
@@ -29,7 +29,8 @@ chrome.sidePanel
   .catch((err) => console.error("Failed to set side panel behavior:", err));
 
 // Right-click "Ask AI" on selected text, as in Gemini in Chrome: open the panel with the selection ready to ask about.
-chrome.runtime.onInstalled.addListener(() => {
+chrome.runtime.onInstalled.addListener((details) => {
+  if (details?.reason === "install") void chrome.tabs.create({ url: "welcome.html" });
   chrome.contextMenus.create({ id: "ask-selection", title: "Ask AI about \"%s\"", contexts: ["selection"] });
   // Chrome injects content scripts only into pages loaded later, so a selection on an already open tab went unseen.
   chrome.tabs.query({}).then((tabs) => {
@@ -103,7 +104,7 @@ export function getIdleDelayMs(keepReady) {
 }
 
 // What the user entered under Options > AI providers. Kept in local storage: sync would copy the keys to their Google account.
-const PROVIDER_SETUP = ["nvidiaKey", "openrouterKey", "geminiPath"];
+const PROVIDER_SETUP = ["claudeKey", "codexKey", "geminiKey", "nvidiaKey", "openrouterKey", "geminiPath"];
 async function helperSettings() {
   const [settings, stored] = await Promise.all([getSettings(), chrome.storage.local.get(PROVIDER_SETUP)]);
   const setup = Object.fromEntries(PROVIDER_SETUP.filter(k => typeof stored?.[k] === "string" && stored[k]).map(k => [k, stored[k]]));
@@ -207,10 +208,8 @@ async function scheduleIdle() {
   }, delayMs);
 }
 
-function getHelperNotInstalledMessage(detail) {
-  const extId = chrome.runtime?.id || "<extension-id>";
-  const reason = detail ? ` (${detail})` : "";
-  return `Native messaging helper is not installed or failed to connect${reason}. Please run:\n  powershell scripts/install-native-host.ps1 -ExtensionId ${extId}`;
+function helperMissing(detail) {
+  return { type: "error", message: `The helper program is not installed or did not start${detail ? ` (${detail})` : ""}.`, helperMissing: true };
 }
 
 function broadcastToPanels(msg) {
@@ -281,7 +280,7 @@ async function sendToHelper(msg, expectedPort, origin = null) {
       helloAck = null;
       clearConnections();
       port.disconnect();
-      broadcastToPanels({ type: "error", message: getHelperNotInstalledMessage(err?.message) });
+      broadcastToPanels(helperMissing(err?.message));
     }
     throw err;
   }
@@ -368,7 +367,7 @@ async function handleHelperMessage(msg, sourcePort) {
         if (nativePort !== sourcePort) return;
         if (!externalMcp) throw new Error("External MCP access is disabled.");
         // The helper outlives the panel (keepReady), but only a panel can show that the tab is being read.
-        if (!panelPorts.size) throw new Error("The AI Side Panel is closed. Open the side panel in Chrome, then try again.");
+        if (!panelPorts.size) throw new Error("Tabside is closed. Open the side panel in Chrome, then try again.");
       }
       // The panel keeps the chat's task state (task-state.js): an action that started but never reported back stays "uncertain".
       if (msg.sessionId !== undefined) postToOwner(sessionOwners.get(msg.sessionId)?.port, { type: "tool_event", sessionId: msg.sessionId, callId, tool, args, phase: "start" });
@@ -436,8 +435,7 @@ function ensureNativeConnected() {
       clearConnections();
       cancelIdle();
       broadcastToPanels({
-        type: "error",
-        message: getHelperNotInstalledMessage(lastError),
+        ...helperMissing(lastError),
         ...(wasUp ? { helperLost: true } : {}),
       });
     });
@@ -450,17 +448,14 @@ function ensureNativeConnected() {
       clearConnections();
       cancelIdle();
       port.disconnect();
-      broadcastToPanels({ type: "error", message: getHelperNotInstalledMessage(err?.message) });
+      broadcastToPanels(helperMissing(err?.message));
     });
 
     return port;
   } catch (err) {
     nativePort = null;
     clearConnections();
-    broadcastToPanels({
-      type: "error",
-      message: getHelperNotInstalledMessage(err?.message || String(err)),
-    });
+    broadcastToPanels(helperMissing(err?.message || String(err)));
     return null;
   }
 }
@@ -486,7 +481,8 @@ async function handlePanelMessage(msg, port) {
     await sendToHelper(msg, undefined, port);
   } catch (err) {
     // With no helper connected, a request's own error ("disconnected during initialization") would replace the install hint.
-    postToOwner(port, { type: "error", message: nativePort ? err?.message || String(err) : getHelperNotInstalledMessage(err?.message || String(err)) });
+    const detail = err?.message || String(err);
+    postToOwner(port, nativePort ? { type: "error", message: detail } : helperMissing(detail));
   }
 }
 

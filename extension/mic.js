@@ -11,7 +11,7 @@ async function requestMic() {
   try {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
     stream.getTracks().forEach((t) => t.stop());
-    statusEl.textContent = "Microphone access granted. You can return to the AI Side Panel.";
+    statusEl.textContent = "Microphone access granted. You can return to Tabside.";
     chrome.runtime?.sendMessage?.({ type: "mic_permission", granted: true }).catch?.(() => {});
     window.close();
   } catch (err) {

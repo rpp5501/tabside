@@ -22,6 +22,8 @@ Ten tasks on public websites, with right answers read from each site beforehand 
 
 The runs are in [official-2026-12-24.jsonl](../../bench/results/official-2026-12-24.jsonl).
 
+As multiples, on the same model: [against Claude in Chrome](../../store/images/speed-claude-in-chrome.png), 1.9 times as fast over all ten tasks and slower on `filter-pages`; [against the ChatGPT extension](../../store/images/speed-chatgpt-extension.png), 9.2 times as fast over the eight tasks where it did not wait for a person.
+
 How to read the times:
 
 - Each time is one run, so small differences mean little.
@@ -30,7 +32,7 @@ How to read the times:
 - ChatGPT used GPT-6.3 Astra on Ultra for its first seven tasks in both places. The extension's last three used GPT-6.2 Sol on High. The numbers in brackets are the panel on that same model.
 - In the panel, the test pressed each Allow card itself. The ChatGPT extension's times for `pdf-table` and `fill-form` include waiting for a person to deny its request to control all of Chrome.
 - The ChatGPT extension was started from ChatGPT's own app, and single steps often took 10 to 30 seconds or timed out. The cause was not found.
-- Gemini in Chrome was run by hand, without a timer. Its last five tasks were not run.
+- Gemini in Chrome was run by hand, without a timer. Its last five tasks were not run then; the later run of all ten is below.
 
 Not counted, or scored again:
 
@@ -39,6 +41,12 @@ Not counted, or scored again:
 - `book-cover` first expected "no author on this page". The author is on the cover picture, so the expected answer was corrected.
 
 Before [pull request 17](https://github.com/rpp5501/ai-side-panel/pull/17), Gemini in the panel failed `long-page` and `filter-pages`. Its program cut long messages, which lost the question, and it could not open the panel's screenshots.
+
+### Gemini in Chrome, all ten tasks
+
+The person ran all ten tasks in Gemini in Chrome on December 24 and timed them by hand. They later found errors in those times, so the times are left out. Four of the tasks were timed again on December 26, below. Its answers: eight right, `book-cover` wrong (it said the page names no author), and `fill-form` empty, so not checked.
+
+On December 25 the panel ran the ten tasks with Gemini Helium on Low, the level the person reports for Chrome. All ten were right, in 357 s: `long-page` 12, `pdf-table` 11, `two-tabs` 16, `book-cover` 7, `filter-pages` 81, `cheapest` 21, `endless-scroll` 73, `find-release` 61, `fill-form` 37, `fill-cart` 38. The runs are in [official-2026-12-25.jsonl](../../bench/results/official-2026-12-25.jsonl).
 
 ### Read-only answers with Gemini on Low, 2026-12-26
 
@@ -68,7 +76,7 @@ Seconds, with Gemini Helium on both sides. The panel was on Low, in a separate t
 | `book-cover` | 3.8 | 3.1 |
 | **Together** | **20.4** | **28.0** |
 
-That is about 1.37 times as fast together, but not on each task: `two-tabs` is about even and `book-cover` is slower. The panel's times still include about 1 s for encoding a screenshot in a hidden page, which was fixed afterwards. The two products were timed hours apart.
+That is about 1.37 times as fast together , but not on each task: `two-tabs` is about even and `book-cover` is slower. The panel's times still include about 1 s for encoding a screenshot in a hidden page, which was fixed afterwards. The two products were timed hours apart.
 
 What changed: Gemini gets a note under a question that looks like a lookup ([Documents and context](../wiki/Documents-and-context.md)). Its word list was chosen with these tasks in mind, so other questions may gain less.
 
@@ -106,9 +114,13 @@ A later run on `676fba8`, with Gemini Helium on Low, in a separate test browser 
 | `long-summary` | 7.9 | 6.9 | 8.6 | 7.9 |
 | `long-pdf-summary` | 13.8 | 10.5 | 11.1 | 11.1 |
 
-- The first four take 24.8 s together here, against 20.4 s in the earlier run. Against Gemini in Chrome's 28.0 s, timed earlier and not repeated, that is about 1.13 times as fast instead of 1.37.
+- The first four take 24.8 s together here, against 20.4 s in the earlier run. Against Gemini in Chrome's 28.0 s, timed earlier and not repeated, that is about 1.13 times as fast instead of 1.37. The average of the two runs, 22.6 s, is about 1.24 times as fast ([chart](../../store/images/speed-gemini-in-chrome.png)).
 - The writing rules added in between may cost up to about 1 s. The same code with and without them, in turns, 4 runs each without the panel page: 14.4 s against 13.4 s on average for `long-page`, `two-tabs` and `book-cover` together. All of it is in `two-tabs` (7.9 against 6.7 s), where the two ranges overlap (6.6 to 8.9 and 5.9 to 7.4), so chance is not ruled out. The rest of the difference is Gemini's variation between runs and slow downloads of the paper in `pdf-table`; how much each adds was not measured.
 - The 416.5 s was a slow download. arXiv sent that PDF at a trickle, and the panel had no limit on it. Downloads outside Chrome from the same computer were slow too, so the cause is not in Chrome. The panel now gives up within a minute and says that the website is too slow. The pages and PDFs had been downloaded many times that day, which may be why arXiv slowed down.
+
+## What Tabside reads on public sites, 2026-12-27
+
+On 41 public sites, opened in the installed extension, it found 318 of 328 visible items (97%); on 34 of the sites it found all of them. The items were picked from a screenshot of each page's first screen, so content further down is not covered, and a short item could match by chance. Three more sites had no fair score: ScienceDirect (robot check), Nature (server error) and Spotify (blank screenshot).
 
 ## Every feature, with signed-in accounts
 
@@ -146,7 +158,7 @@ On the code merged as `99afb5b`: 689 unit tests passed, 0 failed, 3 skipped (Win
 ## Not tested
 
 - DeepSeek, because the OpenRouter key had expired.
+- How fast Gemini in Chrome is on the other six tasks.
 - Step 5, because NVIDIA's service did not answer.
 - What the panel shows when ChatGPT reaches its usage limit.
-- Gemini in Chrome on the last five tasks.
 - The installed panel in the person's own Chrome. The runs used a separate test browser.

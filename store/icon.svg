@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96">
+  <!-- A browser window: the page as a line, and the side panel lit with a star in it. -->
+  <defs><linearGradient id="g" gradientUnits="userSpaceOnUse" x1="14" y1="16" x2="82" y2="80"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#8fc3ff"/></linearGradient><filter id="f" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="3.2"/></filter></defs>
+  <rect width="96" height="96" rx="22" fill="#0b1220"/>
+  <g filter="url(#f)" opacity="0.8"><path d="M37 17H27A12 12 0 0 0 15 29V67A12 12 0 0 0 27 79H37" fill="none" stroke="url(#g)" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M49 14.5H69A14.5 14.5 0 0 1 83.5 29V67A14.5 14.5 0 0 1 69 81.5H49A3 3 0 0 1 46 78.5V17.5A3 3 0 0 1 49 14.5Z" fill="url(#g)"/></g>
+  <path d="M37 17H27A12 12 0 0 0 15 29V67A12 12 0 0 0 27 79H37" fill="none" stroke="url(#g)" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M49 14.5H69A14.5 14.5 0 0 1 83.5 29V67A14.5 14.5 0 0 1 69 81.5H49A3 3 0 0 1 46 78.5V17.5A3 3 0 0 1 49 14.5Z" fill="url(#g)"/>
+  <path d="M64.5 34C66.32 42.96 69.54 46.18 78.50 48.00C69.54 49.82 66.32 53.04 64.50 62.00C62.68 53.04 59.46 49.82 50.50 48.00C59.46 46.18 62.68 42.96 64.50 34.00Z" fill="#0b1220" stroke="#0b1220" stroke-width="2" stroke-linejoin="round"/>
+</svg>
