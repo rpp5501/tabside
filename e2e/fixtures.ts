@@ -270,10 +270,14 @@ export class Panel {
   provider(id: ProviderId) { return this.page.locator("#providers button", { hasText: PROVIDER_LABEL[id] }); }
   /** Session is usable once the attach button (disabled while "Starting session...") is enabled. */
   async ready(timeout = 15_000) { await expect(this.attach).toBeEnabled({ timeout }); }
-  async ask(text: string) { await this.input.fill(text); await this.input.press("Enter"); }
-  /** Waits until the turn has ended (Send button is back) and returns the last assistant message text. */
+  async ask(text: string) {
+    await this.input.fill(text);
+    await this.page.evaluate(() => { (window as any).__beforeAsk = [...document.querySelectorAll("#messages > .msg")].at(-1); });
+    await this.input.press("Enter");
+  }
+  /** Waits until the turn started by the last ask() has ended (Send button is back) and returns the last assistant message text. */
   async answer(timeout = 15_000) {
-    await this.page.waitForFunction(() => { const a = [...document.querySelectorAll("#messages > .msg")].at(-1); return a?.classList.contains("assistant") && !a.hasAttribute("aria-busy") && !(document.getElementById("send") as HTMLElement).hidden; }, undefined, { polling: 10, timeout });
+    await this.page.waitForFunction(() => { const a = [...document.querySelectorAll("#messages > .msg")].at(-1); return a?.classList.contains("assistant") && a !== (window as any).__beforeAsk && !a.hasAttribute("aria-busy") && !(document.getElementById("send") as HTMLElement).hidden; }, undefined, { polling: 10, timeout });
     return (await this.assistant.last().innerText()).trim();
   }
   /** Types `text`, presses Enter and returns ms until the first reply text appeared and until the turn ended (in-page stamps). */
