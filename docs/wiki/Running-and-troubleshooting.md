@@ -52,7 +52,7 @@ The script writes one manifest and points Chrome, Edge and Chromium at it ([inst
 | "did not accept your key" or "your API key" | The key expired or was deleted | Create a new key and save it in Settings, "AI providers" |
 | "did not answer within 90 seconds" (Step 5, DeepSeek) | NVIDIA or OpenRouter accepted the question and sent nothing (`SILENCE_MS` in `helper/src/openai-acp.ts`) | Try again later or pick another AI |
 | The screenshot of a local PDF is missing | File access is off for the extension ([panel.js:3834-3840](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/extension/panel.js#L3834-L3840)) | Turn on "Allow access to file URLs" in `chrome://extensions` |
-| Text selected in a local PDF is not added | The PDF was open before the panel, or file access is off | Press Reopen above the message box. If there is no button, turn on "Allow access to file URLs" in `chrome://extensions` |
+| Text selected in a local PDF is not added | The PDF was open before the extension was loaded, or file access is off | Press Reopen above the message box. If there is no button, turn on "Allow access to file URLs" in `chrome://extensions` |
 | "The active tab is not attached to this chat" | The AI asked for a tab that is not shared, or named none while several are ([browser-mcp.ts:621-623](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/browser-mcp.ts#L621-L623)) | Add the tab with `@` |
 | The AI says it cannot click | The mode is Look only or Guide | Options, "What the AI may do in your tabs" |
 | "Claude is signed out", or another AI is, in the middle of a chat | Its sign-in ran out | Sign in again as above, then send the message again. The chat goes on where it was |

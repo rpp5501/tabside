@@ -46,7 +46,7 @@ A web PDF is downloaded again only when its server reports a different validator
 
 Text selected in Chrome's PDF viewer becomes the Selected chip. The panel asks the viewer for it every 800 ms (`watchPdf` in `extension/panel.js`), and the viewer answers only a page of the PDF's own origin. A `file:` page has none, so a local PDF is shown at an address of the extension instead: `/local/<file name>?f=<file address>` (`extension/local-pdf.js`). The service worker answers that address with the file's bytes, and Chrome shows them in the same viewer.
 
-- A local PDF opened while the panel is open is reopened there by itself. One that was already open gets a Reopen button, because reopening drops what was typed into it.
+- Every local PDF is reopened there as it opens, whether or not the panel is open (`extension/background.js`). One that was open before the extension was loaded, or that the user went back to, gets a Reopen button in the panel instead, because reopening drops what was typed into it.
 - The rest of the extension, the helper and the AI still see the `file://` address (`asLocalPdf`).
 - Reloading or updating the extension closes these tabs, as Chrome does with every page of an extension.
 - Websites cannot open the address, and it needs "Allow access to file URLs".

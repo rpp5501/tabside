@@ -5,7 +5,7 @@ import { executeTool, getPageText } from "./tools.js";
 import { scheduleStore } from "./schedules.js";
 import { runSchedule, RUN_LIMIT_MS } from "./schedule-runner.js";
 import { chatIds } from "./chat-store.js";
-import { localPdfFile } from "./local-pdf.js";
+import { isLocalPdf, localPdfFile, localPdfUrl } from "./local-pdf.js";
 
 export const HOST_NAME = "com.aisidepanel.helper";
 export const PROTOCOL_VERSION = 1;
@@ -22,6 +22,20 @@ globalThis.addEventListener?.("fetch", (e) => {
     () => new Response("This PDF can't be opened. It may have been moved or deleted, or \"Allow access to file URLs\" is off for this extension.", { status: 404, headers: { "content-type": "text/plain" } }),
   ));
 });
+
+// Reopens a local PDF there as it opens, whether or not the panel is open. Left alone: one the person went back to, and one
+// open for a while (jumping to a page also changes its address), which may hold typed-in form values. Without "Allow access
+// to file URLs" the script can't run, and nothing happens.
+async function reopenLocalPdf(tab) {
+  if (!isLocalPdf(tab.url)) return;
+  const fresh = await chrome.scripting.executeScript({ target: { tabId: tab.id }, injectImmediately: true, func: () =>
+    document.contentType === "application/pdf" && performance.now() < 10_000 && performance.getEntriesByType("navigation")[0]?.type !== "back_forward",
+  }).then(([r]) => r?.result, () => false);
+  if (fresh) await chrome.tabs.update(tab.id, { url: localPdfUrl(tab.url) }).catch(() => {}); // the tab was closed
+}
+chrome.tabs?.onUpdated?.addListener((tabId, change, tab) => { if (change.status) void reopenLocalPdf(tab); });
+// Opening a PDF can be what starts Chrome, and then it can load before this worker does.
+void chrome.tabs?.query({}).then((tabs) => tabs.forEach(reopenLocalPdf));
 
 // Keep panel open on toolbar action click
 chrome.sidePanel

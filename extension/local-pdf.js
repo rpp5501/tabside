@@ -1,8 +1,11 @@
 // Chrome's PDF viewer never tells an extension what is selected in a PDF opened from disk (a file: page has no origin to
-// answer to). So the panel reopens such a PDF at an address of the extension itself, /local/<file name>?f=<file address>:
+// answer to). So such a PDF is reopened at an address of the extension itself, /local/<file name>?f=<file address>:
 // background.js answers it with the file's bytes, and Chrome shows them in the same viewer.
 // Everything else in the extension keeps seeing the file's own address, through asLocalPdf.
 const base = () => `chrome-extension://${globalThis.chrome?.runtime?.id}/local/`;
+
+/** A PDF at its own file: address. A local web page is left out: it can hold a PDF in a frame. */
+export const isLocalPdf = (url) => /^file:[^?#]*\.pdf([?#]|$)/i.test(url ?? "");
 
 export function localPdfUrl(fileUrl) {
   const [file, page] = fileUrl.split("#");
