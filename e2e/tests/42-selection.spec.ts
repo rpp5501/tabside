@@ -147,17 +147,70 @@ test.describe("real drag in the OOPIF viewer", () => {
     expect(panel.errors).toEqual([]);
   });
 
-  test("a local PDF can't be read, even with file access on: the panel says so and doesn't keep asking", async ({ ext }) => {
-    const file = join(ext.dir, "local.pdf");
+});
+
+// Chrome's viewer never answers a file: page, so a local PDF is reopened at the extension's own address (extension/local-pdf.js).
+for (const [viewer, args] of [["OOPIF viewer", ["--enable-features=PdfOopif"]], ["embed viewer", ["--disable-features=PdfOopif"]]] as const) test.describe(`local PDF, ${viewer}`, () => {
+  test.use({ setup: { flags: {}, config: {}, sync: {}, noHost: false, args: [...args] } });
+  const localPdf = async (ext: any) => {
+    const file = join(ext.dir, "my notes #1.pdf");
     writeFileSync(file, await samplePdfBytes());
-    const pdf = await ext.openPdf(pathToFileURL(file).href);
-    const dropped: string[] = []; // the viewer's answer to a local page never arrives; Chrome logs each one
-    pdf.on("console", (m: any) => { if (m.text().includes("postMessage")) dropped.push(m.text()); });
+    return pathToFileURL(file).href;
+  };
+  const tabUrls = (ext: any): Promise<string[]> => ext.sw.evaluate(() => chrome.tabs.query({}).then((tabs) => tabs.map((t) => t.url ?? "")));
+  const reopened = (ext: any) => expect.poll(async () => (await tabUrls(ext)).filter((u) => u.startsWith(ext.url("local/my%20notes%20%231.pdf"))).length, { timeout: 10_000 }).toBe(1);
+
+  test("opened while the panel is open: reopened by itself; the dragged text, the file and the view go with the question", async ({ ext }) => {
+    const panel = await ext.openPanel();
+    await panel.ready();
+    const url = await localPdf(ext);
+    const pdf = await ext.context.newPage();
+    await pdf.goto(url, { waitUntil: "commit" }).catch(() => {});
+    await reopened(ext);
+    const chip = panel.page.locator("#selection li");
+    await dragUntilChip(pdf, chip);
+    await panel.askTimed("what does this say? #cite");
+    const sent = ext.prompts().at(-1)!.blocks;
+    expect(sent.map((b: any) => b.text ?? "").join("\n")).toContain(`"""\n${LINE}\n"""`);
+    expect(sent.some((b: any) => b.type === "resource")).toBe(true);
+    expect(sent.some((b: any) => b.type === "image")).toBe(true);
+    expect(ext.nm("prompt", "in").at(-1)!.msg.tabs.map((t: any) => t.url)).toEqual([url]); // the AI and the chat only know the file
+    const cite = panel.assistant.last().locator("a.citation-link").first();
+    const target = (await cite.getAttribute("data-url"))!;
+    expect(target.startsWith(`${url}#page=`)).toBe(true);
+    await cite.dispatchEvent("click"); // jumps in the same tab, which stays at the extension's address
+    await expect.poll(async () => (await tabUrls(ext)).filter((u) => u.startsWith(ext.url("local/")) && u.endsWith(new URL(target).hash)).length).toBe(1);
+    expect((await tabUrls(ext)).filter((u) => u.startsWith("file:"))).toEqual([]);
+    expect(panel.errors).toEqual([]);
+  });
+
+  test("already open: left alone until Reopen is pressed, and a file opened there again stays", async ({ ext }) => {
+    const url = await localPdf(ext);
+    const pdf = await ext.openPdf(url);
+    await expect.poll(() => ext.sw.evaluate((u) => chrome.tabs.query({}).then((tabs) => tabs.find((t) => t.url === u)?.status), url)).toBe("complete");
     const panel = await ext.openPanel({ over: pdf });
     await panel.ready();
-    await expect(panel.banner).toContainText("right-click", { timeout: 5000 });
-    await panel.page.waitForTimeout(2500);
-    expect(dropped).toEqual([]);
+    const button = panel.page.getByRole("button", { name: "Reopen" });
+    await expect(button).toBeVisible({ timeout: 5000 });
+    await panel.page.waitForTimeout(1500);
+    expect(await tabUrls(ext)).toContain(url);
+    await panel.press(button);
+    await reopened(ext);
+    await expect(button).toBeHidden();
+    await dragUntilChip(pdf, panel.page.locator("#selection li"));
+    await pdf.goto(url, { waitUntil: "commit" }).catch(() => {}); // the person wants the file's own page after all
+    await expect(button).toBeVisible({ timeout: 10_000 });
+    expect(await tabUrls(ext)).toContain(url);
     expect(panel.errors).toEqual([]);
+  });
+
+  test("a website can't open or frame a file through the extension's address", async ({ ext }) => {
+    const url = await localPdf(ext);
+    const page = await ext.openTab("/site/alpha.html");
+    const target = `${ext.url("local/x.pdf")}?f=${encodeURIComponent(url)}`;
+    expect(await page.evaluate((u) => fetch(u).then(() => "read", () => "refused"), target)).toBe("refused");
+    await page.evaluate((u) => { const f = document.createElement("iframe"); f.src = u; document.body.append(f); open(u); }, target);
+    await page.waitForTimeout(1500);
+    expect(ext.context.pages().flatMap((p: any) => p.frames().map((f: any) => f.url())).filter((u: string) => u.startsWith("chrome-extension://mhjf"))).toEqual([]);
   });
 });
