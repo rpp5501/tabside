@@ -10,7 +10,7 @@ jobs:
     timeout-minutes: 15
     strategy:
       matrix:
-        part: [1, 2, 3, 4]
+        part: [1, 2, 3, 4, 5, 6]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -19,10 +19,9 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build
-      - run: node .github/hang.mjs
       - shell: bash
         run: |
-          fail=0; n=0; end=$((SECONDS+360))
+          fail=0; n=0; end=$((SECONDS+480))
           while [ $SECONDS -lt $end ]; do
             n=$((n+1))
             node --test --test-name-pattern="equation PDF prompt" dist/helper/test/docs.test.js > out.txt 2>&1 || { fail=$((fail+1)); echo "=== FAILED $n"; grep -E "@@|Waiting for|duration_ms" out.txt | cut -c1-300 | head -60; }

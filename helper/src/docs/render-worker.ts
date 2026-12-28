@@ -1,19 +1,20 @@
-// worker_threads entry for render.ts: renders the requested pages to JPEG with pdfjs + @napi-rs/canvas.
-// Like extract-worker.ts it is the only place pdfjs is loaded, so the helper's main thread never sees it.
+// Child process for render.ts: renders the requested pages to JPEG with pdfjs + @napi-rs/canvas.
+// Not a worker thread: on Windows a thread that had loaded the native canvas sometimes never finished closing (about 1 in 80
+// in CI, with the pages already drawn), and the question waiting for the pages was never sent.
 import { createRequire } from "node:module";
 import { dirname, join, sep } from "node:path";
-import { parentPort, workerData } from "node:worker_threads";
 
 export interface RenderJob { bytes: Uint8Array; pages: number[]; longEdge: number; quality: number }
 export interface RenderedPage { page: number; jpeg: Uint8Array }
 
-const { bytes, pages, longEdge, quality } = workerData as RenderJob;
+process.once("disconnect", () => process.exit()); // the helper is gone
+const { bytes, pages, longEdge, quality } = await new Promise<RenderJob>(resolve => process.once("message", m => resolve(m as RenderJob)));
 const pdfjsLib = await import("pdfjs-dist/legacy/build/pdf.mjs");
 // Fonts a PDF names without embedding (Times, Helvetica, Symbol...) come from pdfjs' own data: Node's canvas has no system
 // fonts, so with useSystemFonts their text would render blank.
 const data = dirname(createRequire(import.meta.url).resolve("pdfjs-dist/package.json"));
 const standardFontDataUrl = join(data, "standard_fonts") + sep;
-const task = pdfjsLib.getDocument({ data: bytes, useSystemFonts: false, standardFontDataUrl, cMapUrl: join(data, "cmaps") + sep, cMapPacked: true, verbosity: 0 });
+const task = pdfjsLib.getDocument({ data: new Uint8Array(bytes), useSystemFonts: false, standardFontDataUrl, cMapUrl: join(data, "cmaps") + sep, cMapPacked: true, verbosity: 0 });
 const out: RenderedPage[] = [];
 try {
   const doc = await task.promise;
@@ -31,5 +32,4 @@ try {
 } finally {
   await task.destroy();
 }
-parentPort!.postMessage(out);
-parentPort!.close();
+process.send!(out); // render.ts ends this process once it has the pages

@@ -8,9 +8,10 @@ import { spawn } from "node:child_process";
 import { PDFDocument, PDFName, PDFString, StandardFonts, type PDFFont, type PDFPage } from "pdf-lib";
 import type { HelperToPanel, PanelToHelper } from "../../shared/protocol.js";
 import { convertPdfToMarkdown } from "../src/docs/converter.js";
-import { getOrConvertDocument, loadCachedDocument } from "../src/docs/cache.js";
+import { getDocsCacheDir, getOrConvertDocument, loadCachedDocument } from "../src/docs/cache.js";
 import { DocumentEngine } from "../src/docs/engine.js";
 import { buildDocumentContext, buildPageImageBlocks, parseDocumentReferences, resolveDocumentReference } from "../src/docs/context.js";
+import { renderDocumentPages } from "../src/docs/render.js";
 import { isMathDense } from "../src/docs/page-quality.js";
 
 test("page references use printed Arabic and Roman labels, with physical fallback only for unlabelled PDFs", async () => {
@@ -928,6 +929,14 @@ test("equation page images: named pages and sections first, then the page in vie
 
     // Text-only providers are unchanged: equation pages add nothing.
     assert.deepEqual(await buildPageImageBlocks([{ doc: math }], "page 2", false), []);
+  });
+});
+
+test("drawing the pages of a damaged PDF fails instead of holding up the question", async () => {
+  await inTempCache(async () => {
+    await mkdir(getDocsCacheDir(), { recursive: true });
+    await writeFile(join(getDocsCacheDir(), "broken.pdf"), "not a PDF");
+    await assert.rejects(renderDocumentPages("broken", [1]), /PDF render process ended with code 1/);
   });
 });
 
