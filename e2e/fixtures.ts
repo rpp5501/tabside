@@ -185,13 +185,20 @@ export class Ext {
     return new Panel(page, this, over ?? undefined);
   }
 
+  /** The file: address behind a local PDF that the extension reopened at its own address (extension/local-pdf.js); any other address unchanged. */
+  shownUrl(url = "") {
+    if (!url.startsWith(this.url("local/"))) return url;
+    const u = new URL(url);
+    return u.searchParams.get("f") + u.hash;
+  }
+
   /** Opens a PDF in Chrome's viewer (navigation "fails" from Playwright's side, the viewer takes over) and waits until the tab has its url. */
   async openPdf(url: string): Promise<Page> {
     const canonicalUrl = new URL(url).href;
     const page = await this.context.newPage();
     for (const blank of this.context.pages()) if (blank !== page && blank.url() === "about:blank") await blank.close();
     await page.goto(canonicalUrl, { waitUntil: "commit" }).catch(() => {});
-    await this.until("pdf tab url", async () => (await this.sw.evaluate(() => chrome.tabs.query({}))).some((t: any) => t.url === canonicalUrl));
+    await this.until("pdf tab url", async () => (await this.sw.evaluate(() => chrome.tabs.query({}))).some((t: any) => this.shownUrl(t.url) === canonicalUrl));
     return page;
   }
   /** Registers the native messaging host (the wrapper script that starts the helper) for this extension id. */

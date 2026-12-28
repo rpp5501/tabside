@@ -1156,6 +1156,7 @@ test("a local PDF that was already open is not polled, and is reopened only when
   const updates = [];
   const h = await pdfHarness(pdf, { get: async (id) => ({ id, url: "file:///C:/a%20b.pdf" }), update: async (id, props) => { updates.push([id, props.url]); } });
   h.watchPdf(7); await settle();
+  await h.fire(1000);
   assert.deepEqual(pdf.asked, []);
   assert.equal([...h.timers.values()].filter(t => t.ms === 800).length, 0);
   assert.deepEqual(updates, []); // what they typed into it would be lost

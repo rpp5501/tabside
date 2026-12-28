@@ -48,7 +48,7 @@ const jumpBtn = $("jump-latest");
 
 // ---- safe markdown -> DOM ----
 import { renderMarkdown, safeUrl, mathReady, copyFrom, CITATION_ALIAS_KEY, WEB_SOURCE_STATUSES, isValidWebSourceKey, safeWebSourceUrl } from "./markdown.js";
-import { asLocalPdf, localPdfFile, localPdfUrl } from "./local-pdf.js";
+import { asLocalPdf, isLocalPdf, localPdfFile, localPdfUrl } from "./local-pdf.js";
 import { tableRows, toCsv, toIcs } from "./export.js";
 import { tabShowsVisualMedia, screenshot, captureTab, executeTool } from "./tools.js";
 import { frameDiff, FRAME_DIFF_THRESHOLD, FRAME_THUMB_WIDTH, FRAME_THUMB_HEIGHT } from "./frame-gate.js";
@@ -2594,7 +2594,6 @@ if (!isMock && chrome.tabs?.onActivated) {
   // Keep chips current when a tab navigates (the chip shows the page the AI will read).
   chrome.tabs.onUpdated?.addListener((tabId, change, tab) => {
     if (state.chips.has(tabId) && (change.title || change.url)) { state.chips.set(tabId, asLocalPdf(tab)); renderChips(); }
-    if (change.status === "loading") loadedTabs.add(tabId);
     if (tabId === shownTabId && change.status === "complete") watchPdf(tabId); // it may have become a PDF
   });
   chrome.tabs.onRemoved?.addListener((tabId) => {
@@ -2782,21 +2781,16 @@ async function readPdfSelection(tabId) {
     });
   })) ?? false;
 }
-// A PDF loaded while the panel is open is reopened at once. One that was already open may hold typed-in form values, which
-// reopening drops, so the person decides; the same goes for a file they open again in the same tab.
-const loadedTabs = new Set(); // tabs that loaded a page while the panel was open
-const seenLocalPdfs = new Set(); // "tabId address"
+// background.js reopens a local PDF as it opens. One still at its own address was open before the extension was loaded, or
+// the person went back to it. It may hold typed-in form values, which reopening drops, so the person decides.
 async function localPdfShown(tabId) {
   const gen = pdfGen;
+  await new Promise((resolve) => setTimeout(resolve, 1000)); // background.js may be about to reopen it
   const tab = await chrome.tabs.get(tabId).catch(() => null);
-  if (gen !== pdfGen || !/^file:[^?#]*\.pdf([?#]|$)/i.test(tab?.url ?? "")) return; // a local web page can hold a PDF in a frame
-  const reopen = () => chrome.tabs.update(tabId, { url: localPdfUrl(tab.url) }).catch((e) => showError(`Couldn't reopen the PDF: ${e?.message || e}`));
-  const key = `${tabId} ${withoutPdfPage(tab.url)}`, first = !seenLocalPdfs.has(key);
-  seenLocalPdfs.add(key);
-  if (first && loadedTabs.has(tabId)) return reopen();
+  if (gen !== pdfGen || !isLocalPdf(tab?.url)) return;
   const button = el("button", "notice-link", "Reopen");
   button.type = "button";
-  button.onclick = reopen;
+  button.onclick = () => chrome.tabs.update(tabId, { url: localPdfUrl(tab.url) }).catch((e) => showError(`Couldn't reopen the PDF: ${e?.message || e}`));
   $("local-pdf").replaceChildren("To add text you select in this PDF, reopen it here. Anything typed into it and not saved is lost. ", button);
 }
 let pdfGen = 0;

@@ -232,8 +232,8 @@ for (const [kind, path] of Object.entries(LOCAL)) {
     const cite = panel.assistant.last().locator("a.citation-link", { hasText: "[p. 3]" });
     await expect(cite).toHaveAttribute("data-url", `${url}#page=3`);
     await cite.dispatchEvent("click");
-    await ext.until("pdf tab navigated to page 3", async () => (await ext.sw.evaluate(() => chrome.tabs.query({}))).some((t: any) => t.url === `${url}#page=3`));
-    expect((await ext.sw.evaluate(() => chrome.tabs.query({}))).filter((t: any) => t.url?.startsWith(url))).toHaveLength(1);
+    await ext.until("pdf tab navigated to page 3", async () => (await ext.sw.evaluate(() => chrome.tabs.query({}))).some((t: any) => ext.shownUrl(t.url) === `${url}#page=3`));
+    expect((await ext.sw.evaluate(() => chrome.tabs.query({}))).filter((t: any) => ext.shownUrl(t.url).startsWith(url))).toHaveLength(1);
     void pdf;
   });
 }

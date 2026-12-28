@@ -184,23 +184,25 @@ for (const [viewer, args] of [["OOPIF viewer", ["--enable-features=PdfOopif"]], 
     expect(panel.errors).toEqual([]);
   });
 
-  test("already open: left alone until Reopen is pressed, and a file opened there again stays", async ({ ext }) => {
+  test("opened before the panel: reopened all the same, and again each time it is opened; one gone back to waits for Reopen", async ({ ext }) => {
     const url = await localPdf(ext);
-    const pdf = await ext.openPdf(url);
-    await expect.poll(() => ext.sw.evaluate((u) => chrome.tabs.query({}).then((tabs) => tabs.find((t) => t.url === u)?.status), url)).toBe("complete");
+    const pdf = await ext.context.newPage();
+    for (let i = 0; i < 2; i++) { // the second time in the same tab
+      await pdf.goto(url, { waitUntil: "commit" }).catch(() => {});
+      await reopened(ext);
+    }
     const panel = await ext.openPanel({ over: pdf });
     await panel.ready();
-    const button = panel.page.getByRole("button", { name: "Reopen" });
-    await expect(button).toBeVisible({ timeout: 5000 });
+    const chip = panel.page.locator("#selection li"), button = panel.page.getByRole("button", { name: "Reopen" });
+    await dragUntilChip(pdf, chip);
+    await expect(button).toHaveCount(0);
+    await pdf.goBack({ waitUntil: "commit" }).catch(() => {}); // unlike Chrome's Back button, this doesn't skip the address the tab was moved from
+    await expect(button).toBeVisible({ timeout: 10_000 });
     await panel.page.waitForTimeout(1500);
     expect(await tabUrls(ext)).toContain(url);
     await panel.press(button);
     await reopened(ext);
-    await expect(button).toBeHidden();
-    await dragUntilChip(pdf, panel.page.locator("#selection li"));
-    await pdf.goto(url, { waitUntil: "commit" }).catch(() => {}); // the person wants the file's own page after all
-    await expect(button).toBeVisible({ timeout: 10_000 });
-    expect(await tabUrls(ext)).toContain(url);
+    await expect(button).toHaveCount(0);
     expect(panel.errors).toEqual([]);
   });
 
