@@ -1,7 +1,7 @@
 @echo off
 rem The one file a user downloads and double-clicks: fetches the helper zip, unpacks it and runs its install.cmd.
 setlocal
-if not defined TABSIDE_ZIP set "TABSIDE_ZIP=https://github.com/rpp5501/ai-side-panel/releases/latest/download/tabside-helper.zip"
+if not defined TABSIDE_ZIP set "TABSIDE_ZIP=https://github.com/rpp5501/tabside/releases/latest/download/tabside-helper.zip"
 set "TARGET=%LOCALAPPDATA%\Programs\Tabside"
 echo Setting up the Tabside helper in %TARGET%
 if not exist "%TARGET%" mkdir "%TARGET%"

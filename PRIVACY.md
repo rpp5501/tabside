@@ -40,6 +40,8 @@ If you turn on access for terminal agents in Settings, AI programs you run on th
 - Text and pictures of the PDFs you ask about, and a log of response times, in `%LOCALAPPDATA%\ai-side-panel`. They stay until you delete that folder.
 - The AI programs keep their own copies of your chats in their own folders.
 
+If you turn on "Allow access to file URLs" for Tabside in Chrome, every PDF you open from your disk is shown at an address of the extension, whether or not the panel is open, so that text you select in it can be offered in the panel. The file is read on your computer and is not sent unless you ask about it.
+
 ## Deleting it
 
 You can delete chats in the panel's history and keys in Settings. Removing the extension deletes everything in its storage. Delete `%LOCALAPPDATA%\ai-side-panel` for the PDF copies and `%LOCALAPPDATA%\Programs\Tabside` for the helper. What an AI company received is covered by its own policy.
@@ -56,4 +58,4 @@ Tabside reads and sends nothing until you agree on its first page. A change to t
 
 ## Contact
 
-Open an issue at <https://github.com/rpp5501/ai-side-panel/issues>. Issues are public, so leave out private details.
+Open an issue at <https://github.com/rpp5501/tabside/issues>. Issues are public, so leave out private details.

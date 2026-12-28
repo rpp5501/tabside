@@ -1,6 +1,6 @@
 // Writes a copy of the current branch, with its whole history, that can be made public. This repository is not changed.
 // In every commit it puts the given address on the owner's commits, and takes out Windows user names, the owner's section of AGENTS.md and the withdrawn speed charts.
-// The last commit points links and commit names at the copy's own commits. Needs git-filter-repo.
+// The last commit points links and commit names at the copy's own commits, in rpp5501/tabside. Needs git-filter-repo.
 //   node scripts/public-history.mjs <new folder> <GitHub noreply address> [file with one old==>new a line]
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
@@ -43,6 +43,12 @@ function main(folder, address, words) {
   for (const path of run(out, "ls-files", "*.md").trim().split("\n")) {
     const file = join(out, path), text = readFileSync(file, "utf8");
     writeFileSync(file, forPublic(text, rename));
+  }
+  // The copy names its own repository. This script and its test keep the private name.
+  const named = run(out, "grep", "-lIF", "rpp5501/ai-side-panel", "--", ".", ":!scripts/public-history.mjs", ":!extension/test/public-history.test.js").trim().split("\n");
+  for (const path of named) {
+    const file = join(out, path);
+    writeFileSync(file, readFileSync(file, "utf8").replaceAll("rpp5501/ai-side-panel", "rpp5501/tabside"));
   }
   run(out, "branch", "-M", "main");
   run(out, "add", "-A");
