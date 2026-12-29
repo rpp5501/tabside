@@ -3,9 +3,9 @@ import assert from "node:assert/strict";
 import { readFileSync, existsSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, resolve } from "node:path";
-import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
+import { chmod, mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { adapterEnvironment, codexServerNames, loadConfig, newerCli, newestCli, providerCommand, setProviderSetup } from "../src/providers.js";
+import { adapterEnvironment, codexServerNames, installedCliEnv, loadConfig, newerCli, newestCli, providerCommand, setProviderSetup } from "../src/providers.js";
 import { GUIDE } from "../src/guide.js";
 import { DOC_TOOLS, browserToolsForMode } from "../../shared/protocol.js";
 import { adapterInitTimeout } from "../src/acp.js";
@@ -101,6 +101,35 @@ test("newestCli picks the newest copy, or none when the bundled one is as new", 
   assert.equal(newestCli([app, npm], "0.178.0"), "app");
   assert.equal(newestCli([npm, broken], "0.179.0"), undefined);
   assert.equal(newestCli([], "0.179.0"), undefined);
+});
+
+test("the chosen CLI is remembered while its file is unchanged, and checked again afterwards", { skip: process.platform === "win32" }, async () => {
+  const dir = await mkdtemp(resolve(tmpdir(), "cli-choice-")), previous = process.env.LOCALAPPDATA;
+  const cli = async (name: string, version: string) => { const path = resolve(dir, name); await writeFile(path, `#!/bin/sh\necho ${version}\n`); await chmod(path, 0o755); return path; };
+  let searches = 0, copies: string[] = [];
+  const chosen = async (recheckMs = 1e6) => (await installedCliEnv("claude", async () => { searches++; return copies; }, recheckMs))?.CLAUDE_CODE_EXECUTABLE;
+  try {
+    process.env.LOCALAPPDATA = dir;
+    const own = await cli("own", "2.9000.0");
+    copies = [own];
+    assert.equal(await chosen(), own);
+    assert.equal(await chosen(), own);
+    assert.equal(searches, 1, "the second start does not search");
+
+    const newer = await cli("newer", "2.9001.10");
+    copies = [own, newer];
+    assert.equal(await chosen(0), own, "a newer copy elsewhere does not hold up this start");
+    for (let i = 0; i < 100 && await chosen() !== newer; i++) await new Promise(r => setTimeout(r, 20));
+    assert.equal(await chosen(), newer, "the next start runs it");
+
+    await cli("newer", "2.1.0 older now");
+    assert.equal(await chosen(), own, "a changed file is asked again at once");
+    await rm(own); await rm(newer); copies = [];
+    assert.equal(await chosen(), undefined, "a removed one too: the bundled copy runs");
+  } finally {
+    if (previous === undefined) delete process.env.LOCALAPPDATA; else process.env.LOCALAPPDATA = previous;
+    await rm(dir, { recursive: true, force: true });
+  }
 });
 
 test("Claude loads MCP tools directly without ToolSearch in either access mode", () => {

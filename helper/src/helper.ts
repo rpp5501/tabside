@@ -5,9 +5,9 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ContentBlock, McpServer, NewSessionRequest, RequestPermissionRequest, RequestPermissionResponse, ResumeSessionResponse, LoadSessionResponse, SessionConfigOption, SessionNotification } from "@agentclientprotocol/sdk";
 import { ACTION_TOOLS, AGENT_MODES, PROTOCOL_VERSION, type AgentMode, type ComparisonSource, type ConfigOption, type KeepReady, type PanelToHelper, type HelperToPanel, type ProviderId, type SignInState, type Attachment } from "../../shared/protocol.js";
-import { Adapter } from "./acp.js";
+import type { Adapter } from "./acp.js"; // loaded with the first AI, so that the helper itself starts sooner
 import type { BrowserBridge } from "./browser-mcp.js";
-import { contextBudget, GEMINI_MESSAGE_BYTES, loadConfig, ownKey, PROVIDER_IDS, PROVIDER_LABELS, providerStatuses, setProviderSetup, type Config } from "./providers.js";
+import { bundledOnly, contextBudget, GEMINI_MESSAGE_BYTES, loadConfig, ownKey, PROVIDER_IDS, PROVIDER_LABELS, providerStatuses, setProviderSetup, type Config } from "./providers.js";
 import { buildDocumentContext, buildFocusedDocument, buildPageImageBlocks, buildWholeDocument, focusCoverageKey, MAX_PAGE_IMAGES, pageAt, selectFocusedRange, type FocusedRange } from "./docs/context.js";
 import { allocateSourceBudget } from "./docs/source-budget.js";
 import { isValidTraceId, since, timing, traceTiming } from "./timing.js";
@@ -776,9 +776,9 @@ export class Helper {
         // A sign-in finished while this request was out: the refusal is out of date, so ask again.
         if (this.signInsDone.get(provider) !== signInsDone) return this.newSession(provider, correlation, unattended);
         this.states.set(provider, "signed_out"); this.send({ type: "sign_in_required", ...correlation, provider });
-      } else if (adapter.installedCli && !this.closing && !Adapter.bundledOnly.has(provider)) {
+      } else if (adapter.installedCli && !this.closing && !bundledOnly.has(provider)) {
         // The user's own newer CLI does not work with this adapter: fall back to the bundled one, once.
-        Adapter.bundledOnly.add(provider);
+        bundledOnly.add(provider);
         timing(`${provider} installed CLI failed (${(error as Error).message}); using the bundled one`);
         if (this.adapters.get(provider) !== undefined) this.adapters.delete(provider);
         this.retire(adapter);

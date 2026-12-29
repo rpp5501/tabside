@@ -48,6 +48,8 @@ All providers get the same answer guide. Adapters that accept a system prompt ge
 
 The list comes from the Claude Code or Codex program that the adapter runs, not from this project. When the adapter starts, the helper compares the user's own `claude` or `codex` on `PATH` with the bundled one and runs the newest, if the major version is the same. For Codex it also checks the copy inside the ChatGPT desktop app, which the Microsoft Store updates, and the copy that Codex's background service updates itself ([providers.ts:118-173](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/providers.ts#L118-L173)). New models therefore appear once that program updates and the adapter restarts.
 
+That search asks every copy for its version, which took about 0.4 s for Codex and 0.1 s for Claude on the Windows PC it was measured on (2026-12-29). So the helper remembers the last choice in `cli-choice.json` and runs it at once while that file's size and date, and the bundled version, are unchanged. It searches again 15 s later, in the background: a different copy that became the newest is used from the next start (`installedCliEnv` in `helper/src/providers.ts`).
+
 If the user's copy does not start, the helper uses the bundled one until it restarts itself ([acp.ts:122-131](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/acp.ts#L122-L131)) ([helper.ts:723-731](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/helper.ts#L723-L731)). A provider override in `config.json` skips all of this.
 
 ## Permissions
@@ -115,6 +117,7 @@ Everything is under `%LOCALAPPDATA%\ai-side-panel`:
 | --- | --- |
 | `config.json` | Optional settings, below |
 | `com.aisidepanel.helper.json` | Native host manifest, written by the installer ([install-native-host.ps1:13-30](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/scripts/install-native-host.ps1#L13-L30)) |
+| `cli-choice.json` | Which copy of Claude Code and Codex to run, from the last search |
 | `docs\` | Converted PDFs ([cache.ts:8-11](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/docs/cache.ts#L8-L11)) |
 | `pyi-cache\` | Unpacked Gemini adapter ([pyi.ts:103](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/pyi.ts#L103)) |
 | `nim-sessions\` | Chats of the two API providers ([openai-acp.ts:32-38](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/openai-acp.ts#L32-L38)) |

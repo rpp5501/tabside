@@ -1,9 +1,9 @@
-import { access, readFile, stat } from "node:fs/promises";
+import { access, mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { constants, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { delimiter, dirname, isAbsolute, join, resolve } from "node:path";
 import { execFile, execFileSync } from "node:child_process";
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 import type { ProviderId, ProviderSetup, ProviderStatus, SignInState } from "../../shared/protocol.js";
@@ -81,8 +81,16 @@ export function apiKey(name: string): string | undefined {
   if (setting && setup[setting]) return setup[setting];
   if (process.env[name]) return process.env[name];
   if (process.platform !== "win32") return undefined;
-  try { return new RegExp(`${name}\\s+REG_\\w+\\s+(\\S+)`).exec(execFileSync("reg", ["query", "HKCU\\Environment", "/v", name], { encoding: "utf8", windowsHide: true, stdio: ["ignore", "pipe", "ignore"] }))?.[1]; }
+  try { return registryKey(userEnvironment ?? execFileSync("reg", REG_ENVIRONMENT, { encoding: "utf8", windowsHide: true, stdio: ["ignore", "pipe", "ignore"] }), name); }
   catch { return undefined; }
+}
+const REG_ENVIRONMENT = ["query", "HKCU\\Environment"];
+const registryKey = (text: string, name: string) => new RegExp(`^\\s*${name}\\s+REG_\\w+\\s+(\\S+)`, "m").exec(text)?.[1];
+let userEnvironment: string | undefined;
+/** Reads it once for all keys and without blocking: the provider list is asked for while the first AI is starting. */
+async function readUserEnvironment(): Promise<void> {
+  if (process.platform !== "win32" || Object.values(API_PROVIDERS).every(api => setup[api.setting] || process.env[api.key])) return;
+  userEnvironment = await run("reg", REG_ENVIRONMENT).catch(() => "");
 }
 
 export function providerCommand(id: ProviderId, config: Config): Command | undefined {
@@ -112,7 +120,7 @@ export async function resolveCommand(command: string): Promise<string | undefine
 }
 
 export async function providerStatuses(states: Map<ProviderId, SignInState>): Promise<ProviderStatus[]> {
-  const config = await loadConfig();
+  const [config] = await Promise.all([loadConfig(), readUserEnvironment()]);
   return Promise.all(PROVIDER_IDS.map(async id => {
     const cmd = providerCommand(id, config);
     return { id, installed: !!cmd && !!await resolveCommand(cmd.command), signIn: states.get(id) ?? "unknown", ...(id === "gemini" && config.geminiAcpPath ? { path: config.geminiAcpPath } : {}) };
@@ -201,19 +209,45 @@ async function installedClis(provider: "claude" | "codex"): Promise<string[]> {
   return paths.filter((path): path is string => !!path);
 }
 
+/** Providers whose installed copy failed to start: they keep the bundled one until the helper restarts. */
+export const bundledOnly = new Set<ProviderId>();
+
 // The model list comes from the Claude Code or Codex program the adapter runs. The user's own copies update more often than
 // this package, so the adapter runs the newest one and new models appear without a panel update.
-export async function installedCliEnv(provider: ProviderId): Promise<NodeJS.ProcessEnv | undefined> {
+export async function installedCliEnv(provider: ProviderId, find = installedClis, recheckMs = 15_000): Promise<NodeJS.ProcessEnv | undefined> {
   if (provider !== "claude" && provider !== "codex") return undefined;
   try {
     const require = createRequire(import.meta.url);
     const manifest = (name: string) => JSON.parse(readFileSync(join(dirname(require.resolve("@agentclientprotocol/claude-agent-acp/package.json")), "..", "..", name, "package.json"), "utf8"));
     const bundled: string = provider === "claude" ? manifest("@anthropic-ai/claude-agent-sdk").claudeCodeVersion : manifest("@openai/codex").version;
-    const found = await Promise.all((await installedClis(provider)).map(async path => ({ path, version: await run(path, ["--version"]).catch(() => "") })));
-    const path = newestCli(found, bundled);
+    const choose = async () => {
+      const found = await Promise.all((await find(provider)).map(async path => ({ path, version: await run(path, ["--version"]).catch(() => "") })));
+      const path = newestCli(found, bundled) ?? "";
+      await saveCli(provider, { path, stamp: await fileStamp(path), bundled });
+      return path;
+    };
+    // Asking every copy for its version holds up each start, so the last choice runs at once while its file is unchanged.
+    // It is checked again once the chat is up: a newer copy elsewhere is used from the next start on.
+    const last = (await savedClis())[provider];
+    let path: string;
+    if (last && last.bundled === bundled && last.stamp === await fileStamp(last.path)) {
+      path = last.path;
+      setTimeout(() => { void choose().catch(() => {}); }, recheckMs).unref();
+    } else path = await choose();
     return path ? { [provider === "claude" ? "CLAUDE_CODE_EXECUTABLE" : "CODEX_PATH"]: path } : undefined;
   } catch { return undefined; } // no usable copy: the bundled one runs
 }
+
+interface CliChoice { path: string; stamp: string; bundled: string } // path "": the bundled copy
+const cliChoicePath = () => join(process.env.LOCALAPPDATA ?? tmpdir(), "ai-side-panel", "cli-choice.json");
+const savedClis = async (): Promise<Record<string, CliChoice | undefined>> => { try { return JSON.parse(await readFile(cliChoicePath(), "utf8")) ?? {}; } catch { return {}; } };
+async function saveCli(provider: ProviderId, choice: CliChoice): Promise<void> {
+  try {
+    await mkdir(dirname(cliChoicePath()), { recursive: true });
+    await writeFile(cliChoicePath(), JSON.stringify({ ...await savedClis(), [provider]: choice }));
+  } catch { /* only costs the next start its shortcut */ }
+}
+const fileStamp = async (path: string) => { if (!path) return ""; try { const s = await stat(path); return `${s.size}|${s.mtimeMs}`; } catch { return "gone"; } };
 
 // Only runtime and OS paths are inherited; provider credentials belong to the adapters.
 export function adapterEnvironment(pcAccess = true, provider?: ProviderId, guide = true): NodeJS.ProcessEnv {
