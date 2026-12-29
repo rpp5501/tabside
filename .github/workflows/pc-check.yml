@@ -1,0 +1,36 @@
+name: PC check
+on: { push: { branches: ["claude/project-thread-hw7vzm"] } }
+permissions: { contents: read }
+jobs:
+  source:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: pnpm, run: 'npm i -g pnpm; $env:PNPM_HOME="$env:LOCALAPPDATA\pnpm"; $env:SHELL="powershell"; pnpm setup; $env:Path="$env:PNPM_HOME\bin;$env:PNPM_HOME;$env:Path"; pnpm add -g "@anthropic-ai/claude-code" "@openai/codex"' }
+          - { name: yarn, run: 'npm i -g yarn; yarn global add "@anthropic-ai/claude-code" "@openai/codex"; $b=(yarn global bin); "yarn bin $b"; [Environment]::SetEnvironmentVariable("Path", [Environment]::GetEnvironmentVariable("Path","User")+";$b","User")' }
+          - { name: bun, run: 'irm bun.sh/install.ps1 | iex; & "$env:USERPROFILE\.bun\bin\bun.exe" add -g "@anthropic-ai/claude-code" "@openai/codex"' }
+          - { name: volta, run: 'choco install volta -y --no-progress; $v="C:\Program Files\Volta"; $env:Path="$v;$env:LOCALAPPDATA\Volta\bin;$env:Path"; volta install node@22; volta install "@anthropic-ai/claude-code"; volta install "@openai/codex"' }
+          - { name: nvm, run: 'choco install nvm -y --no-progress; $env:NVM_HOME=[Environment]::GetEnvironmentVariable("NVM_HOME","Machine"); if(!$env:NVM_HOME){$env:NVM_HOME=[Environment]::GetEnvironmentVariable("NVM_HOME","User")}; $env:NVM_SYMLINK=[Environment]::GetEnvironmentVariable("NVM_SYMLINK","Machine"); if(!$env:NVM_SYMLINK){$env:NVM_SYMLINK=[Environment]::GetEnvironmentVariable("NVM_SYMLINK","User")}; "$env:NVM_HOME | $env:NVM_SYMLINK"; $env:NPM_CONFIG_PREFIX=$null; $env:npm_config_prefix=$null; & "$env:NVM_HOME\nvm.exe" install 22; & "$env:NVM_HOME\nvm.exe" use 22; $env:Path="$env:NVM_SYMLINK;$env:Path"; & "$env:NVM_SYMLINK\npm.cmd" i -g --prefix "$env:NVM_SYMLINK" "@anthropic-ai/claude-code" "@openai/codex"' }
+          - { name: fnm, run: 'winget install Schniz.fnm --accept-source-agreements --accept-package-agreements --disable-interactivity; $f=(Get-ChildItem "$env:LOCALAPPDATA\Microsoft\WinGet" -Recurse -Filter fnm.exe | select -First 1).FullName; $p=$env:Path; & $f env --shell powershell | Out-String | iex; & $f install 22; & $f default 22; & $f use 22; $d="$env:FNM_MULTISHELL_PATH"; $env:NPM_CONFIG_PREFIX=$null; & "$d\npm.cmd" i -g --prefix (Get-Item $d).Target "@anthropic-ai/claude-code" "@openai/codex"; $env:Path=$p; cmd /c dir "$env:APPDATA\fnm" "$env:APPDATA\fnm\aliases"' }
+          - { name: scoop, run: 'iex "& {$(irm get.scoop.sh)} -RunAsAdmin"; $env:Path="$env:USERPROFILE\scoop\shims;$env:Path"; scoop install main/claude-code main/codex main/antigravity-cli; Get-Content "$env:USERPROFILE\scoop\shims\*.shim"' }
+          - { name: choco, run: 'choco search codex; choco search claude; choco search antigravity; choco install codex claude-code antigravity-cli -y --no-progress' }
+          - { name: editor, run: 'choco install vscode -y --no-progress; $c="C:\Program Files\Microsoft VS Code\bin\code.cmd"; & $c --install-extension openai.chatgpt; & $c --install-extension anthropic.claude-code' }
+          - { name: chatgpt-app, run: 'winget install --id 9PLM9XGG6VKS -s msstore --accept-source-agreements --accept-package-agreements --disable-interactivity; Get-AppxPackage *OpenAI* | fl Name,PackageFullName,InstallLocation,Status' }
+          - { name: claude-app, run: 'winget install --id Anthropic.Claude -s winget --accept-source-agreements --accept-package-agreements --disable-interactivity; Get-AppxPackage *Claude* | fl Name,PackageFullName,InstallLocation; cmd /c dir "$env:LOCALAPPDATA\AnthropicClaude" "$env:LOCALAPPDATA\Claude-Data"' }
+          - { name: antigravity-app, run: 'winget install --id Google.Antigravity -s winget --accept-source-agreements --accept-package-agreements --disable-interactivity; winget install --id Google.AntigravityIDE -s winget --accept-source-agreements --accept-package-agreements --disable-interactivity; cmd /c dir "$env:USERPROFILE\.gemini\bin"' }
+          - { name: github-files, run: 'mkdir D:\apps | Out-Null; $h=@{Authorization="Bearer $env:GH"}; foreach($r in "openai/codex","anthropics/claude-code"){ $a=(irm "https://api.github.com/repos/$r/releases/latest" -Headers $h).assets; $a.name | sls win }; gh release download -R openai/codex -p "codex-x86_64-pc-windows-msvc.exe.zip" -D D:\apps; Expand-Archive D:\apps\*.zip D:\apps; dir D:\apps; & "D:\apps\codex-x86_64-pc-windows-msvc.exe" --version' }
+    name: ${{ matrix.name }}
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults: { run: { shell: pwsh } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm ci; npm run build
+      - name: install
+        continue-on-error: true
+        env: { GH: "${{ github.token }}", GH_TOKEN: "${{ github.token }}" }
+        run: ${{ matrix.run }}
+      - run: .github/pc-check/look.ps1 ${{ matrix.name }}
