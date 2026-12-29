@@ -112,7 +112,7 @@ A changed model or reasoning level makes the adapter start its agent again, abou
 
 For that reason the helper also remembers the last chosen model, with its level, and starts Gemini's program on it (`AGY_ACP_DEFAULT_MODEL`), so a new chat opens on it at once and is not opened twice. This applies to a Google sign-in only: with an API key, Gemini accepts an id it no longer offers.
 
-Gemini's program runs a separate engine for each chat and connects to it as `localhost`. Windows tries the IPv6 address first, and the engine listens only on IPv4, which costs 2 s per chat. The helper therefore has Gemini start `helper/gemini-engine.cmd` in its place (`ANTIGRAVITY_HARNESS_PATH`), which runs the real engine and asks it to listen on `::1` (`helper/src/gemini-engine.ts`). Opening a chat at level Low went from 6.2 s to about 1.7 s on one Windows PC, 2026-12-29, after the 2 to 4 s that the program itself needs. If a chat fails to open this way, the helper starts Gemini the plain way until it restarts.
+Gemini's program runs a separate engine for each chat and connects to it as `localhost`. Windows tries the IPv6 address first, and the engine listens only on IPv4, which costs 2 s per chat. The helper therefore has Gemini start `helper/gemini-engine.cmd` in its place (`ANTIGRAVITY_HARNESS_PATH`), which runs the real engine and asks it to listen on `::1` (`helper/src/gemini-engine.ts`). On one Windows PC, 2026-12-29, the first chat at level Low was ready 4.4 s after the helper started, before 9.2 s (medians of 5); 2.7 s of that is the program itself. Where Windows puts IPv4 first, the engine keeps its usual address. If a new chat fails to open this way, the helper starts Gemini the plain way, and does so for a day.
 
 ## Files
 

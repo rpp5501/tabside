@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ClientApp, ndJsonStream, type AgentCapabilities, type ClientConnection, type RequestPermissionRequest, type RequestPermissionResponse, type SessionNotification } from "@agentclientprotocol/sdk";
 import type { PromptCapabilities, ProviderId } from "../../shared/protocol.js";
-import { adapterEnvironment, bundledOnly, geminiModelEnv, installedCliEnv, loadConfig, ownKey, PROVIDER_LABELS, providerCommand, resolveCommand } from "./providers.js";
+import { adapterEnvironment, bundledOnly, geminiModelEnv, geminiStartsPlain, installedCliEnv, loadConfig, ownKey, PROVIDER_LABELS, providerCommand, resolveCommand } from "./providers.js";
 import { since, timing } from "./timing.js";
 import { cacheKey, cachedHome, harvest, harvestSync, invalidateCache, isPyInstallerOnefile, makeStaging, pyiCacheRoot, pyiEnv, sweepStages } from "./pyi.js";
 
@@ -142,7 +142,7 @@ export class Adapter {
     const home = cachedHome(key, root);
     if (home) {
       try {
-        const fast = bundledOnly.has(provider) ? undefined : await geminiFastStart(executable);
+        const fast = bundledOnly.has(provider) || await geminiStartsPlain() ? undefined : await geminiFastStart(executable);
         const adapter = await start(spawnAdapter({ ...baseEnv, ...fast, ...pyiEnv(executable, home) }), 30_000);
         adapter.installedCli = !!fast;
         return adapter;
