@@ -40,6 +40,8 @@ The person likes the current look of the panel and the settings page. Do not rec
 
 ## 2. "AI providers" group
 
+Changed 2026-12-29: rows are named after the company (Anthropic, OpenAI, Google, NVIDIA, OpenRouter), the AI is in the hint ("For Claude. …"), and the card is titled "Your providers". The rest of this section shows the older names.
+
 - First group and first menu entry, `id="ai-providers"`. One card, titled "Your AIs".
 - Card hint: "Choose which AIs the panel can use. Claude, ChatGPT and Gemini use your own sign-in. DeepSeek and Step 5 need an API key."
 - One `.setting` row each, in the order of the panel's tabs: Claude, ChatGPT, Gemini, Step 5 (NIM), DeepSeek V4.1 Flash. A line separates rows.

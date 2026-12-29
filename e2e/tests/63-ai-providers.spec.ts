@@ -13,6 +13,8 @@ test("a saved key shows DeepSeek's tab in an open panel, and removing it hides t
 
   const [options] = await Promise.all([ext.context.waitForEvent("page"), panel.press(panel.page.locator("#settings-btn"))]);
   await options.waitForURL(/options\.html/);
+  await expect(options.locator(".provider-name")).toHaveText(["Anthropic", "OpenAI", "Google", "NVIDIA", "OpenRouter"]);
+  await expect(options.locator(".provider", { hasText: "NVIDIA" }).first()).toContainText("For Step 5 (NIM).");
   const row = options.locator(".provider", { hasText: "DeepSeek" }).first();
   const key = row.locator("input");
   await expect(row).toContainText("No key");

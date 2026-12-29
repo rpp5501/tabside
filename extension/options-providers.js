@@ -1,4 +1,4 @@
-// The "AI providers" group in Options: how each AI is doing, the API keys, and where Gemini is installed.
+// The "AI providers" group in Options: one row per company, with the AI it runs, how that is doing, the API keys, and where Gemini is installed.
 // Values stay in chrome.storage.local (never sync) and background.js passes them to the helper. A saved key is never shown again.
 import { PROVIDERS } from "./schedules.js";
 
@@ -11,13 +11,13 @@ const PROGRAM_STATUS = {
 // field: the storage name background.js sends to the helper. secret: an API key, never shown again.
 const key = (field, label = "API key") => ({ field, label, save: "Save key", secret: true });
 const ROWS = [
-  { id: "claude", hint: "Uses your Claude Code sign-in. To pay by use instead, save an API key.", signIn: "Sign in with Claude Code on this computer, or save an API key.", link: "https://platform.claude.com/settings/keys", fields: [key("claudeKey", "API key (optional)")] },
-  { id: "codex", hint: "Uses your ChatGPT sign-in. To pay by use instead, save an API key.", signIn: "Open the panel and choose Sign in, or save an API key.", link: "https://platform.openai.com/api-keys", fields: [key("codexKey", "API key (optional)")] },
-  { id: "gemini", hint: "Uses your Google sign-in. To use the Gemini API instead, save an API key. Needs the full path to agy_acp_server.exe.", signIn: "Open the panel and choose Sign in, or save an API key.", link: "https://aistudio.google.com/apikey",
+  { id: "claude", company: "Anthropic", hint: "Uses your Claude Code sign-in. To pay by use instead, save an API key.", signIn: "Sign in with Claude Code on this computer, or save an API key.", link: "https://platform.claude.com/settings/keys", fields: [key("claudeKey", "API key (optional)")] },
+  { id: "codex", company: "OpenAI", hint: "Uses your ChatGPT sign-in. To pay by use instead, save an API key.", signIn: "Open the panel and choose Sign in, or save an API key.", link: "https://platform.openai.com/api-keys", fields: [key("codexKey", "API key (optional)")] },
+  { id: "gemini", company: "Google", hint: "Uses your Google sign-in. To use the Gemini API instead, save an API key. Needs the full path to agy_acp_server.exe.", signIn: "Open the panel and choose Sign in, or save an API key.", link: "https://aistudio.google.com/apikey",
     fields: [{ field: "geminiPath", label: "Program location", save: "Save location" }, key("geminiKey", "API key (optional)")] },
   // keyOnly: no sign-in, so no key means no tab.
-  { id: "nvidia", hint: "Runs through NVIDIA. Its tab appears in the panel once a key is saved.", keyOnly: true, link: "https://build.nvidia.com/settings/api-keys", fields: [key("nvidiaKey")] },
-  { id: "openrouter", hint: "Runs through OpenRouter. Its tab appears in the panel once a key is saved.", keyOnly: true, link: "https://openrouter.ai/settings/keys", fields: [key("openrouterKey")] },
+  { id: "nvidia", company: "NVIDIA", hint: "Its tab appears in the panel once a key is saved.", keyOnly: true, link: "https://build.nvidia.com/settings/api-keys", fields: [key("nvidiaKey")] },
+  { id: "openrouter", company: "OpenRouter", hint: "Its tab appears in the panel once a key is saved.", keyOnly: true, link: "https://openrouter.ai/settings/keys", fields: [key("openrouterKey")] },
 ];
 
 /** What a row says about its AI: [words, dot]. reply: the helper's answer to get_providers, or null while waiting for it. */
@@ -68,17 +68,17 @@ export async function initProviders(root, announce) {
     const name = PROVIDERS[row.id];
     const box = el("div", "setting provider");
     const head = el("div", "provider-head");
-    const title = el("h4", "setting-label provider-name", name);
+    const title = el("h4", "setting-label provider-name", row.company);
     title.id = `provider-${row.id}`;
     const status = el("span", "provider-status");
     const hint = el("p", "setting-hint");
     hint.id = `provider-${row.id}-hint`;
-    const hintText = el("span", "", row.hint);
+    const hintText = el("span");
     const link = el("a", "", "Get a key");
     link.href = row.link;
     link.target = "_blank";
     link.rel = "noreferrer";
-    link.setAttribute("aria-label", `Get a key for ${name}`);
+    link.setAttribute("aria-label", `Get a key for ${row.company}`);
     hint.append(hintText, " ", link);
     head.append(title, status);
     box.append(head, hint);
@@ -88,7 +88,7 @@ export async function initProviders(root, announce) {
       const mark = el("span", `provider-dot ${dot}`);
       mark.setAttribute("aria-hidden", "true");
       status.replaceChildren(mark, words);
-      hintText.textContent = words === "Signed out" ? row.signIn : row.hint;
+      hintText.textContent = `For ${name}. ${words === "Signed out" ? row.signIn : row.hint}`;
     });
     for (const field of row.fields) addField(row, field, { name, box, title, hint });
   }
@@ -109,7 +109,7 @@ export async function initProviders(root, announce) {
     error.setAttribute("role", "alert");
     error.hidden = true;
     input.setAttribute("aria-describedby", `${hint.id} ${error.id}`);
-    const save = button(saveText, `${saveText} for ${name}`);
+    const save = button(saveText, `${saveText} for ${row.company}`);
     save.type = "submit";
     const actions = el("div", "provider-field");
     actions.append(input, save);
@@ -169,12 +169,12 @@ export async function initProviders(root, announce) {
       });
     });
 
-    const remove = button("Remove key", `Remove key for ${name}`, "danger-btn");
+    const remove = button("Remove key", `Remove key for ${row.company}`, "danger-btn");
     if (secret) {
       actions.append(remove);
       const confirm = el("div", "provider-field");
-      const yes = button("Remove key", `Confirm: remove key for ${name}`, "danger-btn");
-      const no = button("Keep key", `Keep key for ${name}`);
+      const yes = button("Remove key", `Confirm: remove key for ${row.company}`, "danger-btn");
+      const no = button("Keep key", `Keep key for ${row.company}`);
       confirm.append(el("span", "", `Remove this key? ${name} will ${row.keyOnly ? "leave the panel" : "use your sign-in again"}.`), yes, no);
       confirm.hidden = true;
       form.insertBefore(confirm, error);

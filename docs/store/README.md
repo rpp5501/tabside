@@ -116,7 +116,7 @@ Draw them again with `STORE_PICTURES=1 node e2e/run.mjs 93-store --trace off`.
 > Tabside needs a local helper program on Windows 10 or 11.
 > 1. After adding the extension, press "Agree and continue" on the page that opens.
 > 2. Press "Download setup" and run tabside-setup.cmd. It installs the helper, and Node.js if missing. This takes a few minutes. Its source is scripts/setup.cmd in the public repository.
-> 3. When the page says Tabside is ready, open Settings and save the Anthropic API key given below under Claude.
+> 3. When the page says Tabside is ready, open Settings and save the Anthropic API key given below under Anthropic.
 > 4. Open any article, click the Tabside icon and ask "Summarize this page".
 > To see an action: in Settings set "What the AI may do in your tabs" to act, then ask it to click a link. A card asks for approval first.
 
