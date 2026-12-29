@@ -1,7 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { Helper } from "../src/helper.js";
 import type { Adapter } from "../src/acp.js";
+import { GEMINI_AGENT } from "../src/providers.js";
 import type { HelperToPanel, ProviderId } from "../../shared/protocol.js";
 
 test("a scheduled prompt's Claude session gets no web search; an ordinary one keeps it", async t => {
@@ -67,4 +70,34 @@ test("without PC access Gemini gets none of its own file or command tools, no mo
   assert.equal(requests[3]._meta, undefined);
   assert.deepEqual(offered(), ["mode"]);
   assert.equal(modes.length, 3);
+});
+
+test("the Antigravity CLI gets its tools from an agent file, and only without PC access", async t => {
+  const cwds: string[] = [], requests: any[] = [];
+  const helper = new Helper(() => {});
+  const adapter = {
+    provider: "gemini", takesAgentFile: true, idleMs: 0, capabilities: {}, promptCapabilities: {}, close() {}, stopped: Promise.resolve(),
+    connection: { signal: new AbortController().signal, agent: { request: async (_method: string, params: any) => {
+      const file = join(params.cwd, ".agents", "agents", `${GEMINI_AGENT}.md`);
+      cwds.push(existsSync(file) ? readFileSync(file, "utf8") : ""); // read during the request: the CLI reads it while it opens the chat
+      requests.push(params);
+      return { sessionId: `s${requests.length}` };
+    } } },
+  } as unknown as Adapter;
+  (helper as unknown as { adapters: Map<ProviderId, Promise<Adapter>> }).adapters.set("gemini", Promise.resolve(adapter));
+  t.after(() => helper.close());
+  await helper.handle({ type: "settings", pcAccess: false, autoAllowReadTools: true });
+  await helper.handle({ type: "new_session", provider: "gemini" });
+  await helper.handle({ type: "resume_session", provider: "gemini", remoteSessionId: "old" });
+  await helper.handle({ type: "new_session", provider: "gemini", unattended: true });
+  const ask = async (name: string) => (await (helper as any).permission("gemini", { sessionId: "s1", toolCall: { toolCallId: "1", name, title: `Run ${name}` },
+    options: [{ optionId: "yes", kind: "allow_once", name: "Allow" }, { optionId: "no", kind: "reject_once", name: "Reject" }] })).outcome.optionId;
+  assert.equal(await ask("mcp_aisp_browser_list_tabs"), "yes");
+  assert.equal(await ask("mcp_other_list_tabs"), "no");
+  await helper.handle({ type: "settings", pcAccess: true, autoAllowReadTools: true });
+  await helper.handle({ type: "new_session", provider: "gemini" });
+  for (const file of cwds.slice(0, 2)) assert.match(file, /^tools: \[search_web\]\nexcludeDefaultComponents: true$/m);
+  assert.match(cwds[2], /^tools: \[\]\nexcludeDefaultComponents: true$/m);
+  assert.equal(cwds[3], "");
+  assert.deepEqual(requests[3]._meta, { antigravity: { eagerMcpServers: ["aisp_browser"] } });
 });

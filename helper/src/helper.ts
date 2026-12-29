@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -7,7 +7,7 @@ import type { ContentBlock, McpServer, NewSessionRequest, RequestPermissionReque
 import { ACTION_TOOLS, AGENT_MODES, PROTOCOL_VERSION, type AgentMode, type ComparisonSource, type ConfigOption, type KeepReady, type PanelToHelper, type HelperToPanel, type ProviderId, type SignInState, type Attachment } from "../../shared/protocol.js";
 import type { Adapter } from "./acp.js"; // loaded with the first AI, so that the helper itself starts sooner
 import type { BrowserBridge } from "./browser-mcp.js";
-import { bundledOnly, contextBudget, GEMINI_MESSAGE_BYTES, loadConfig, ownKey, PROVIDER_IDS, PROVIDER_LABELS, providerStatuses, saveGeminiModel, saveGeminiPlain, setProviderSetup, type Config } from "./providers.js";
+import { bundledOnly, contextBudget, GEMINI_AGENT, GEMINI_MESSAGE_BYTES, loadConfig, ownKey, PROVIDER_IDS, PROVIDER_LABELS, providerStatuses, saveGeminiModel, saveGeminiPlain, setProviderSetup, type Config } from "./providers.js";
 import { buildDocumentContext, buildFocusedDocument, buildPageImageBlocks, buildWholeDocument, focusCoverageKey, MAX_PAGE_IMAGES, pageAt, selectFocusedRange, type FocusedRange } from "./docs/context.js";
 import { allocateSourceBudget } from "./docs/source-budget.js";
 import { isValidTraceId, since, timing, traceTiming } from "./timing.js";
@@ -86,9 +86,31 @@ const NO_WEB_CLAUDE_META = { claudeCode: { options: { ...LEAN_CLAUDE_META.claude
 // search stays. It learns the panel's tools from files too, so their descriptions are sent up front.
 const leanGeminiMeta = (web: boolean) => ({ antigravity: { enabledTools: web ? ["search_web"] : [], eagerMcpServers: ["aisp_browser"] } });
 
+
+/**
+ * Google's Antigravity CLI (`agy acp`, 1.6.2) ignores enabledTools and disabledTools, and its read_file reads its settings folder
+ * without asking. An agent file in the chat's folder is an allowlist it does keep: only the tools named there and the panel's.
+ * Without the file the CLI falls back to its usual agent, tools and all, so a chat must not start when it can't be written.
+ */
+async function lockDownFiles(session: Session): Promise<void> {
+  if (!session.adapter.takesAgentFile || session.pcAccess) return;
+  const dir = join(session.cwd, ".agents", "agents");
+  await mkdir(dir, { recursive: true });
+  await writeFile(join(dir, `${GEMINI_AGENT}.md`), `---
+name: ${GEMINI_AGENT}
+description: Answers questions in a browser side panel
+tools: [${session.unattended ? "" : "search_web"}]
+excludeDefaultComponents: true
+mainAgent: true
+subagent: false
+---
+You are the assistant in a browser side panel.
+`);
+}
+
 /** What a chat without PC access tells its agent to switch off. */
 function lockdown(session: Session): { _meta?: Record<string, unknown> } {
-  if (session.pcAccess) return {};
+  if (session.pcAccess) return session.adapter.takesAgentFile ? { _meta: { antigravity: { eagerMcpServers: ["aisp_browser"] } } } : {};
   if (session.adapter.provider === "gemini") return { _meta: leanGeminiMeta(!session.unattended) };
   return session.adapter.provider === "claude" ? { _meta: session.unattended ? NO_WEB_CLAUDE_META : LEAN_CLAUDE_META } : {};
 }
@@ -188,7 +210,7 @@ type ToolCallInfo = { title?: string | null; name?: string | null; rawInput?: un
 // arbitrary command text, so neither may grant a permission. Anchored: Claude "mcp__aisp_browser__x", Codex "mcp.aisp_browser.x".
 function namesAispTool(toolCall: ToolCallInfo, tools: readonly string[]): boolean {
   const claudeCode = (toolCall._meta as { claudeCode?: { toolName?: unknown; mcpServer?: { name?: unknown } } } | null | undefined)?.claudeCode;
-  const prefixed = String.raw`(?:mcp__aisp_browser__|mcp\.aisp_browser\.|aisp_browser(?:[.:] ?|_))`; // Gemini: "aisp_browser_get_page_text"
+  const prefixed = String.raw`(?:mcp__aisp_browser__|mcp\.aisp_browser\.|(?:mcp_)?aisp_browser(?:[.:] ?|_))`; // Gemini: "aisp_browser_get_page_text", from the Antigravity CLI "mcp_aisp_browser_get_page_text"
   const test = (val: unknown, prefix: string) => typeof val === "string" && tools.some(tool =>
     new RegExp(String.raw`^${prefix}${tool}(?: \(MCP\))?$`, "i").test(val.trim()));
   // A bare name is trusted only from the adapter's name field, never from a display title.
@@ -760,6 +782,7 @@ export class Helper {
     this.sessions.set(id, session);
     const signInsDone = this.signInsDone.get(provider);
     try {
+      await lockDownFiles(session);
       const request: NewSessionRequest = { cwd, mcpServers: this.mcpServers(id, adapter), ...systemPrompt(adapter, session.guide), ...lockdown(session) };
       const started = performance.now();
       const reply = await adapter.connection.agent.request("session/new", request);
@@ -834,6 +857,7 @@ export class Helper {
         sentContextKey: priorSent ? key : undefined,
       };
       this.sessions.set(id, session);
+      await lockDownFiles(session);
       const request = {
         sessionId: remoteSessionId, cwd, mcpServers: this.mcpServers(id, adapter), ...systemPrompt(adapter, session.guide), ...lockdown(session),
       };

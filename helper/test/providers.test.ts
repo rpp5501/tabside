@@ -5,7 +5,7 @@ import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { chmod, mkdtemp, mkdir, readFile, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { adapterEnvironment, codexServerNames, geminiModelEnv, geminiStartsPlain, installedCliEnv, loadConfig, newerCli, newestCli, providerCommand, saveGeminiModel, saveGeminiPlain, setProviderSetup } from "../src/providers.js";
+import { adapterEnvironment, codexServerNames, geminiModelEnv, geminiStartsPlain, installedClis, installedCliEnv, loadConfig, newerCli, newestCli, providerCommand, saveGeminiModel, saveGeminiPlain, setProviderSetup } from "../src/providers.js";
 import { GUIDE } from "../src/guide.js";
 import { DOC_TOOLS, browserToolsForMode } from "../../shared/protocol.js";
 import { adapterInitTimeout } from "../src/acp.js";
@@ -263,4 +263,37 @@ test("an API key from Options replaces the sign-in of Claude, ChatGPT or Gemini,
   assert.equal(config.sandbox_mode, "read-only", "the lockdown stays");
   assert.deepEqual(setProviderSetup({ geminiPath: "agy" }), ["claude", "codex", "gemini"]);
   assert.equal(env("claude").ANTHROPIC_API_KEY, undefined);
+});
+
+test("the AI programs are found wherever their installers put them, without a setting", async t => {
+  const home = await mkdtemp(join(tmpdir(), "aisp Zoë 李-")), exe = process.platform === "win32" ? ".exe" : "";
+  const saved = { ...process.env };
+  t.after(async () => { for (const k of ["PATH", "LOCALAPPDATA", "APPDATA", "HOME", "USERPROFILE"]) if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k]; await rm(home, { recursive: true, force: true }); });
+  Object.assign(process.env, { PATH: join(home, "bin"), HOME: home, USERPROFILE: home, LOCALAPPDATA: join(home, "local"), APPDATA: join(home, "roaming") });
+  const put = async (...path: string[]) => { const file = join(home, ...path); await mkdir(dirname(file), { recursive: true }); await writeFile(file, "", { mode: 0o755 }); return file; };
+  setProviderSetup({});
+
+  assert.equal(providerCommand("gemini", await loadConfig()), undefined);
+  // Each later one wins over those before it.
+  const links = await put("local", "Microsoft", "WinGet", "Links", "agy" + exe);
+  assert.deepEqual(providerCommand("gemini", await loadConfig()), { command: links, args: ["acp", "--agent=tabside-panel"] });
+  const own = await put("local", "agy", "bin", "agy" + exe);
+  assert.equal((await loadConfig()).geminiAcpPath, own);
+  const onPath = await put("bin", "agy" + exe);
+  assert.equal((await loadConfig()).geminiAcpPath, onPath);
+  const old = await put("local", "ai-side-panel", "agy-acp", "agy_acp_server.exe");
+  assert.deepEqual(providerCommand("gemini", await loadConfig()), { command: old, args: [] }, "the older program takes no arguments");
+  assert.deepEqual(providerCommand("gemini", { geminiAcpPath: "C:\\Down loads\\cli_windows_arm64.exe" })?.args, ["acp", "--agent=tabside-panel"]);
+
+  assert.deepEqual(await installedClis("claude"), []);
+  const native = await put(".local", "bin", "claude" + exe);
+  assert.deepEqual(await installedClis("claude"), [native]);
+  const codex = await put("local", "Programs", "OpenAI", "Codex", "bin", "codex" + exe);
+  assert.deepEqual(await installedClis("codex"), [codex]);
+  if (process.platform !== "win32") return;
+  const npm = await put("roaming", "npm", "node_modules", "@anthropic-ai", "claude-code", "bin", "claude.exe");
+  const linked = await put("local", "Microsoft", "WinGet", "Links", "claude.exe");
+  assert.deepEqual(await installedClis("claude"), [native, linked, npm]);
+  const arm = await put("roaming", "npm", "node_modules", "@openai", "codex", "node_modules", "@openai", "codex-win32-arm64", "vendor", "aarch64-pc-windows-msvc", "bin", "codex.exe");
+  assert.deepEqual((await installedClis("codex")).slice(0, 2), [codex, arm]);
 });

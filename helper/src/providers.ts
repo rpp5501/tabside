@@ -37,8 +37,28 @@ export const ownKey = (provider: ProviderId): string | undefined =>
 
 export async function loadConfig(): Promise<Config> {
   const config = await readConfig();
-  return setup.geminiPath ? { ...config, geminiAcpPath: setup.geminiPath } : config;
+  const geminiAcpPath = setup.geminiPath || config.geminiAcpPath || await installedGemini();
+  return geminiAcpPath ? { ...config, geminiAcpPath } : config;
 }
+
+const EXE = process.platform === "win32" ? ".exe" : "";
+const localAppData = (...path: string[]) => join(process.env.LOCALAPPDATA ?? "", ...path);
+// winget's folder for programs. Chrome keeps the PATH it started with, so a program installed since is only found by its folder.
+const winget = (name: string) => localAppData("Microsoft", "WinGet", "Links", name + EXE);
+
+/** Google's program for Gemini where its installer, winget or the user's PATH has it. The first one is the older separate program. */
+async function installedGemini(): Promise<string | undefined> {
+  for (const path of [localAppData("ai-side-panel", "agy-acp", "agy_acp_server.exe"), "agy" + EXE, localAppData("agy", "bin", "agy" + EXE), winget("agy")]) {
+    const found = await resolveCommand(path);
+    if (found) return found;
+  }
+  return undefined;
+}
+
+/** The agent file (helper.ts lockDownFiles) that `agy acp` runs a chat with. A chat folder without it gets Gemini's usual agent. */
+export const GEMINI_AGENT = "tabside-panel";
+// Google's Antigravity CLI by its own names: from the installer, from the archive and from the ACP registry. Anything else is an ACP program of its own.
+const geminiArgs = (path: string) => /(?:^|[\\/])(?:agy|antigravity|cli_windows_\w+)(?:\.exe)?$/i.test(path) ? ["acp", `--agent=${GEMINI_AGENT}`] : [];
 
 async function readConfig(): Promise<Config> {
   const path = join(process.env.LOCALAPPDATA ?? "", "ai-side-panel", "config.json");
@@ -95,7 +115,7 @@ async function readUserEnvironment(): Promise<void> {
 
 export function providerCommand(id: ProviderId, config: Config): Command | undefined {
   if (config.providers?.[id]) return config.providers[id];
-  if (id === "gemini") return config.geminiAcpPath ? { command: config.geminiAcpPath, args: [] } : undefined;
+  if (id === "gemini") return config.geminiAcpPath ? { command: config.geminiAcpPath, args: geminiArgs(config.geminiAcpPath) } : undefined;
   const api = API_PROVIDERS[id];
   if (api) return apiKey(api.key) ? { command: process.execPath, args: [fileURLToPath(new URL("./openai-acp.js", import.meta.url)), api.url, api.model, api.key, api.options] } : undefined;
   const name = id === "claude" ? "claude-agent-acp" : "codex-acp";
@@ -193,20 +213,26 @@ async function storeCodex(): Promise<string | undefined> {
 }
 
 // Every copy of the provider's program on this computer.
-async function installedClis(provider: "claude" | "codex"): Promise<string[]> {
-  const windows = process.platform === "win32", suffix = windows ? ".exe" : "";
-  const paths = [await resolveCommand(provider + suffix)];
-  if (provider === "codex") {
-    // Codex's background service updates this copy itself.
-    paths.push(await resolveCommand(join(homedir(), ".codex/packages/app-server-daemon/current/bin/codex" + suffix)));
-    if (windows) {
-      // npm installs a codex.cmd shim; the program itself sits in the platform package below it.
-      const shim = await resolveCommand("codex.cmd");
-      if (shim) paths.push(await resolveCommand(join(dirname(shim), "node_modules/@openai/codex/node_modules/@openai/codex-win32-x64/vendor/x86_64-pc-windows-msvc/bin/codex.exe")));
+export async function installedClis(provider: "claude" | "codex"): Promise<string[]> {
+  const windows = process.platform === "win32";
+  const paths: (string | undefined)[] = [provider + EXE];
+  if (provider === "claude") paths.push(join(homedir(), ".local", "bin", "claude" + EXE)); // Claude Code's own installer
+  else paths.push(
+    join(homedir(), ".codex/packages/app-server-daemon/current/bin/codex" + EXE), // Codex's background service updates this copy itself
+    localAppData("Programs", "OpenAI", "Codex", "bin", "codex" + EXE)); // Codex's own installer
+  if (windows) {
+    paths.push(winget(provider));
+    // npm installs a .cmd shim; the program itself sits in a package below it.
+    const shim = await resolveCommand(provider + ".cmd") ?? join(process.env.APPDATA ?? "", "npm", provider + ".cmd");
+    const modules = join(dirname(shim), "node_modules");
+    if (provider === "claude") paths.push(join(modules, "@anthropic-ai/claude-code/bin/claude.exe"));
+    else {
+      for (const [cpu, target] of [["x64", "x86_64"], ["arm64", "aarch64"]]) paths.push(join(modules, `@openai/codex/node_modules/@openai/codex-win32-${cpu}/vendor/${target}-pc-windows-msvc/bin/codex.exe`));
       paths.push(await storeCodex());
     }
   }
-  return paths.filter((path): path is string => !!path);
+  const found = await Promise.all(paths.map(path => path && resolveCommand(path)));
+  return [...new Set(found.filter((path): path is string => !!path))];
 }
 
 /** Providers whose installed copy, or for Gemini its faster start, failed: they start the plain way until the helper restarts. */
@@ -263,7 +289,8 @@ const fileStamp = async (path: string) => { if (!path) return ""; try { const s 
 // Only runtime and OS paths are inherited; provider credentials belong to the adapters.
 export function adapterEnvironment(pcAccess = true, provider?: ProviderId, guide = true): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
-  for (const key of ["PATH", "PATHEXT", "SystemRoot", "WINDIR", "COMSPEC", "HOME", "USERPROFILE", "HOMEDRIVE", "HOMEPATH", "LOCALAPPDATA", "APPDATA", "TEMP", "TMP", "TMPDIR", "LANG"]) {
+  for (const key of ["PATH", "PATHEXT", "SystemRoot", "WINDIR", "COMSPEC", "HOME", "USERPROFILE", "HOMEDRIVE", "HOMEPATH", "LOCALAPPDATA", "APPDATA", "TEMP", "TMP", "TMPDIR", "LANG",
+    "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "NODE_EXTRA_CA_CERTS"]) {
     if (process.env[key] !== undefined) env[key] = process.env[key];
   }
   const key = provider && ownKey(provider); // from Settings only: a key in the environment must not replace a sign-in unasked
