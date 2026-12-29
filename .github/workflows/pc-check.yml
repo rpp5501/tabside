@@ -34,39 +34,8 @@ jobs:
           $r | Wait-Process -Timeout 900
           Remove-Item $ifeo -Recurse
           Get-Content C:\pc-check\out.txt
+          "=================== AGAIN, POWERSHELL ALLOWED"
+          $r = Start-Process cmd.exe "/d /c C:\pc-check\run.cmd > C:\pc-check\out2.txt 2>&1" -Credential $cred -LoadUserProfile -WorkingDirectory C:\pc-check -PassThru
+          $r | Wait-Process -Timeout 900
+          Get-Content C:\pc-check\out2.txt
           "--- proxy"; Get-Content C:\pc-check\proxy.log | Group-Object | ForEach-Object { "$($_.Count) $($_.Name)" }
-      - name: Nothing installed
-        run: |
-          rm -ErrorAction SilentlyContinue "$env:LOCALAPPDATA\ai-side-panel\cli-choice.json"; node .github/pc-check/found.mjs nothing
-      - name: npm
-        continue-on-error: true
-        run: |
-          npm config get prefix
-          npm i -g @anthropic-ai/claude-code @openai/codex
-          rm -ErrorAction SilentlyContinue "$env:LOCALAPPDATA\ai-side-panel\cli-choice.json"; node .github/pc-check/found.mjs npm
-          npm rm -g @anthropic-ai/claude-code @openai/codex
-      - name: winget
-        continue-on-error: true
-        run: |
-          foreach ($id in 'Anthropic.ClaudeCode', 'OpenAI.Codex', 'Google.AntigravityCLI') { winget install --exact --id $id --source winget --accept-source-agreements --accept-package-agreements --disable-interactivity | Select-Object -Last 4 }
-          Get-ChildItem "$env:LOCALAPPDATA\Microsoft\WinGet\Links", "$env:LOCALAPPDATA\Microsoft\WinGet\Packages" -ErrorAction SilentlyContinue | Select-Object FullName, LinkTarget | Format-List
-          rm -ErrorAction SilentlyContinue "$env:LOCALAPPDATA\ai-side-panel\cli-choice.json"; node .github/pc-check/found.mjs winget
-          foreach ($id in 'Anthropic.ClaudeCode', 'OpenAI.Codex', 'Google.AntigravityCLI') { winget uninstall --exact --id $id --disable-interactivity | Select-Object -Last 1 }
-      - name: Their own installers
-        continue-on-error: true
-        run: |
-          try { irm https://claude.ai/install.ps1 | iex } catch { "claude: $_" }
-          try { $env:CODEX_NON_INTERACTIVE = '1'; irm https://github.com/openai/codex/releases/latest/download/install.ps1 | iex } catch { "codex: $_" }
-          curl.exe -fsSL https://antigravity.google/cli/install.cmd -o "$env:TEMP\agy.cmd"; cmd /d /c "$env:TEMP\agy.cmd"
-          rm -ErrorAction SilentlyContinue "$env:LOCALAPPDATA\ai-side-panel\cli-choice.json"; node .github/pc-check/found.mjs installers
-      - name: Google's program with Tabside, PC access off and on
-        continue-on-error: true
-        run: |
-          $agy = "$env:LOCALAPPDATA\agy\bin\agy.exe"; mkdir work\chat | Out-Null
-          $calls = '[{"name":"read_file","args":{"Path":"HOME/.gemini/secret.txt","toolSummary":"t"}},{"name":"run_command","args":{"CommandLine":"whoami","Cwd":"HOME","toolSummary":"t"}},{"name":"mcp_aisp_browser_list_tabs","args":{"toolSummary":"t"}}]'
-          node .github/pc-check/chat.mjs "$PWD\work\chat" $calls off $agy
-          "=================== PC ACCESS ON"
-          node .github/pc-check/chat.mjs "$PWD\work\chat" $calls pc $agy
-      - name: Bundled and found programs through the installed host
-        continue-on-error: true
-        run: node .github/pc-check/host.mjs "$PWD\helper\host.cmd" claude codex gemini

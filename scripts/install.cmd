@@ -46,6 +46,8 @@ echo Installing Google's Antigravity CLI.
 "%SystemRoot%\System32\curl.exe" -fL --retry 3 --ssl-revoke-best-effort -o antigravity-install.cmd https://antigravity.google/cli/install.cmd
 rem In a cmd of its own: it refuses to run when the command line that opened this window has a character such as "&" in it.
 if not errorlevel 1 "%SystemRoot%\System32\cmd.exe" /d /c antigravity-install.cmd
+rem That one can't work under a user name with letters outside the PC's own alphabet. Google's other installer can, but needs PowerShell.
+if errorlevel 1 "%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -Command "irm https://antigravity.google/cli/install.ps1 | iex"
 if errorlevel 1 echo Google's program was not installed. Everything else works. You can get it later from https://antigravity.google/download
 if exist antigravity-install.cmd del antigravity-install.cmd
 :done

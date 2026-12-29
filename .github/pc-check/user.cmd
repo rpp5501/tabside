@@ -1,6 +1,8 @@
 @echo off
 chcp 65001 >nul
 whoami
+set npm_config_cache=
+set npm_config_prefix=
 whoami /groups | find "S-1-5-32-544" && echo ADMIN GROUP
 echo PROFILE "%USERPROFILE%" "%LOCALAPPDATA%" CS=%PROCESSOR_ARCHITECTURE%
 set "PATH=%SystemRoot%\System32"
