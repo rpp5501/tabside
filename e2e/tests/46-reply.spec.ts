@@ -86,3 +86,68 @@ test("a quote has no tab: it outlives the tab leaving the chat and the page losi
   await expect(chip).toHaveCount(0);
   expect(panel.errors).toEqual([]);
 });
+
+test("text selected in an answer goes with the next question by itself, and only a click in the chat or × drops it", async ({ ext }) => {
+  const alpha = await ext.openTab("/site/alpha.html");
+  const panel = await ext.openPanel({ over: alpha });
+  await panel.ready();
+  await panel.askTimed("alpha beta gamma delta epsilon zeta");
+  await panel.page.bringToFront(); // the mouse goes to the tab in front
+  const { mouse } = panel.page;
+  const chip = panel.page.locator("#selection li");
+  const answer = panel.assistant.first().locator("p").first();
+  const drag = async (beyond = false) => {
+    const box = (await answer.boundingBox())!;
+    await mouse.move(box.x + 1, box.y + 8);
+    await mouse.down();
+    if (beyond) await mouse.move(box.x + 60, (await panel.page.locator("#composer").boundingBox())!.y + 20, { steps: 6 });
+    else await mouse.move(box.x + 60, box.y + 8, { steps: 4 });
+    await mouse.up();
+    return panel.page.evaluate(() => String(getSelection()).trim());
+  };
+
+  const part = await drag();
+  expect(part.length).toBeGreaterThan(0);
+  await expect(chip).toContainText(`Selected: “${part}”`);
+  await panel.page.locator("#input").click(); // ends the selection, but the text stays
+  await alpha.evaluate(() => getSelection()!.removeAllRanges());
+  await panel.page.waitForTimeout(600);
+  await expect(chip).toContainText(`Selected: “${part}”`);
+  await panel.askTimed("what does this mean?");
+  expect(prompt(ext)).toContain(`an earlier message in this chat:\n"""\n${part}\n"""`);
+  await expect(chip).toHaveCount(0); // used once
+  await expect(panel.user.last().locator(".msg-quote")).toContainText(part);
+  await panel.page.waitForTimeout(600);
+  await expect(chip).toHaveCount(0);
+
+  await panel.page.locator("#messages").evaluate((m) => { m.scrollTop = 0; });
+  await drag();
+  await expect(chip).toHaveCount(1);
+  await answer.click(); // selecting nothing, as on a page
+  await expect(chip).toHaveCount(0);
+
+  await drag();
+  await chip.getByRole("button", { name: "Don't include the selected text" }).click();
+  await panel.page.waitForTimeout(600);
+  await expect(chip).toHaveCount(0);
+
+  // Dragged past the end of the chat, down to the message box. A drag that starts on selected text would move it instead.
+  await panel.page.locator("#input").click();
+  await drag(true);
+  await expect(chip).toContainText("Selected: “echo(");
+  const passage = await chip.locator("span").getAttribute("title");
+  expect(passage).toContain("what does this mean?"); // the later messages it was dragged over
+  expect(passage).not.toMatch(/Jump to latest|Fork/);
+
+  // Selected to the end of the message: no button labels, and reading it does not set off more selection events.
+  await panel.page.evaluate(() => {
+    (window as any).changes = 0;
+    document.addEventListener("selectionchange", () => { (window as any).changes++; });
+    getSelection()!.selectAllChildren(document.querySelector("#messages .msg.assistant")!);
+  });
+  await expect(chip).toContainText("Selected: “Thinking");
+  expect(await chip.locator("span").getAttribute("title")).not.toContain("Fork");
+  await panel.page.waitForTimeout(1000);
+  expect(await panel.page.evaluate(() => (window as any).changes)).toBeLessThan(4);
+  expect(panel.errors).toEqual([]);
+});

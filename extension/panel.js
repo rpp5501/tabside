@@ -830,18 +830,49 @@ function addMsgAction(bubble, label, aria, onclick) {
   btn.onclick = onclick;
   actionRow(bubble).append(btn);
 }
-// Reply: the message, or the part of it selected here, goes with the next question. selection.js can't run in the panel's page.
+// Text selected inside root, without the labels of the buttons under a message: user-select: none does not always keep them out.
+function selectedIn(root) {
+  const sel = getSelection();
+  if (sel.isCollapsed || !root.contains(sel.anchorNode) || !root.contains(sel.focusNode)) return "";
+  const rows = [...root.querySelectorAll(".msg-actions")].filter((row) => sel.containsNode(row, true));
+  for (const row of rows) row.style.display = "none";
+  const text = sel.toString().trim().slice(0, 20_000);
+  for (const row of rows) row.style.display = "";
+  return text;
+}
+// Reply: the message, or the part of it selected here, goes with the next question.
 function addReply(bubble, text) {
   addMsgAction(bubble, "Reply", "Quote this message in your next question", () => {
-    const sel = getSelection(), row = actionRow(bubble);
-    row.style.display = "none"; // user-select: none does not always keep the button labels out of a selection's text
-    const part = bubble.contains(sel.anchorNode) && bubble.contains(sel.focusNode) ? sel.toString().trim() : "";
-    row.style.display = "";
-    state.selection = { reply: true, text: (part || text).slice(0, 20_000) };
+    state.selection = { reply: true, text: selectedIn(bubble) || text.slice(0, 20_000) };
     renderSelection();
     input.focus();
   });
 }
+// Text selected in the chat goes with the next question too, as on a page (selection.js can't run in the panel's own page).
+// Moving to the message box, or an answer redrawn while it streams, also ends the selection, so only a click in the chat drops the text.
+let pickTimer = 0, lastPicked = "";
+document.onselectionchange = () => {
+  clearTimeout(pickTimer);
+  pickTimer = setTimeout(() => {
+    const sel = getSelection();
+    if (messagesEl.contains(sel.anchorNode) && !messagesEl.contains(sel.focusNode)) { // dragged past the edge of the chat: stop at it
+      const below = messagesEl.compareDocumentPosition(sel.focusNode) & Node.DOCUMENT_POSITION_FOLLOWING;
+      sel.extend(messagesEl, below ? messagesEl.childNodes.length : 0);
+    }
+    const text = selectedIn(messagesEl);
+    if (text === lastPicked) return;
+    lastPicked = text;
+    if (!text) return;
+    state.selection = { reply: true, picked: true, text };
+    renderSelection();
+  }, 250);
+};
+messagesEl.addEventListener("pointerdown", () => { lastPicked = ""; }); // the same words can be selected again
+messagesEl.addEventListener("click", (e) => {
+  if (!state.selection?.picked || !getSelection().isCollapsed || e.target.closest("button, a, summary")) return;
+  state.selection = null;
+  renderSelection();
+});
 const rememberButtons = new Set();
 function updateRememberButtons() {
   for (const b of rememberButtons) b.hidden = !state.memoryEnabled;
@@ -2821,9 +2852,9 @@ function renderSelection() {
   $("selection")?.replaceChildren(...(state.selection ? [(() => {
     const x = el("button", "", "×");
     x.type = "button";
-    x.setAttribute("aria-label", s.reply ? "Don't include the quoted message" : "Don't include the selected text");
+    x.setAttribute("aria-label", s.reply && !s.picked ? "Don't include the quoted message" : "Don't include the selected text");
     x.onclick = () => { state.selection = null; renderSelection(); };
-    const quote = el("span", "", `${s.reply ? "Replying to" : "Selected"}: “${state.selection.text.replace(/\s+/g, " ")}”`);
+    const quote = el("span", "", `${s.reply && !s.picked ? "Replying to" : "Selected"}: “${state.selection.text.replace(/\s+/g, " ")}”`);
     quote.title = state.selection.text.slice(0, 1000);
     return el("li", "", quote, x);
   })()] : []));

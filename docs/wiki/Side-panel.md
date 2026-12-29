@@ -46,7 +46,7 @@ A meter shows how full the chat is when the provider reports it. From 80%, **Con
 
 | Added | When |
 | --- | --- |
-| Selected text | The user highlighted something in a tab of this chat ([panel.js:3701-3708](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/extension/panel.js#L3701-L3708)) |
+| Selected text | The user highlighted something in a tab of this chat (`showSelection` in `extension/panel.js`) or in the chat itself, such as part of an earlier answer (`document.onselectionchange` in `extension/panel.js`). Clicking elsewhere in the chat, or ×, drops it; clicking the message box does not |
 | Site notes | A shared tab matches the note's site ([panel.js:3709-3712](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/extension/panel.js#L3709-L3712)) |
 | Memory | First message of a chat, if memory is on (off by default) ([panel.js:3648-3652](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/extension/panel.js#L3648-L3652)) ([panel.js:3713-3716](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/extension/panel.js#L3713-L3716)) |
 | Earlier messages | After a fork or provider change ([panel.js:3733-3736](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/extension/panel.js#L3733-L3736)) |
