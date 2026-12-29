@@ -341,7 +341,7 @@ test.describe("a new provider without image input", () => {
     await panel.ready();
     await expect(panel.page.locator("#attachment-chips .att-chip")).toHaveCount(1);
     await expect(panel.banner).toContainText("dot.png");
-    await expect(panel.attach).toHaveAttribute("title", /does not support images/);
+    await expect(panel.attach).toHaveAttribute("title", /does not accept images/);
     await panel.input.fill("#attach what came through?");
     await panel.input.press("Enter");
     expect(await panel.answer()).toContain("notes.txt");

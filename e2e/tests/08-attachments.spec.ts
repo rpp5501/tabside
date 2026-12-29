@@ -151,10 +151,10 @@ test.describe("provider without image input", () => {
   test("images are refused up front and the attach button says why", async ({ ext }) => {
     const panel = await ext.openPanel();
     await panel.ready();
-    await expect(panel.attach).toHaveAttribute("title", /does not support images/);
+    await expect(panel.attach).toHaveAttribute("title", /does not accept images/);
     await expect(panel.share).toBeDisabled();
     await panel.page.locator("#file-input").setInputFiles({ name: "dot.png", mimeType: "image/png", buffer: PNG });
-    await expect(panel.banner).toContainText("not supported by the current provider");
+    await expect(panel.banner).toContainText("does not accept images");
     await expect(panel.page.locator("#attachment-chips .att-chip")).toHaveCount(0);
   });
 });
