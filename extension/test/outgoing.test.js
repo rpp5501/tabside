@@ -6,8 +6,8 @@ test("describeOutgoing names each provider in plain words", () => {
   assert.equal(describeOutgoing({ provider: "claude", parts: ["your message"] }), "Sending to Anthropic (Claude): your message");
   assert.equal(describeOutgoing({ provider: "codex", parts: ["your message"] }), "Sending to OpenAI (ChatGPT): your message");
   assert.equal(describeOutgoing({ provider: "gemini", parts: ["your message"] }), "Sending to Google (Gemini): your message");
-  assert.equal(describeOutgoing({ provider: "nvidia", parts: ["your message"] }), "Sending to NVIDIA (Step 5): your message");
-  assert.equal(describeOutgoing({ provider: "openrouter", parts: ["your message"] }), "Sending to OpenRouter (DeepSeek): your message");
+  assert.equal(describeOutgoing({ provider: "nvidia", parts: ["your message"] }), "Sending to NVIDIA: your message");
+  assert.equal(describeOutgoing({ provider: "openrouter", parts: ["your message"] }), "Sending to OpenRouter: your message");
 });
 
 test("describeOutgoing lists what the message carries", () => {

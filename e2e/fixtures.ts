@@ -31,7 +31,7 @@ function removeTestDirectory(dir: string) {
   rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 }
 export type ProviderId = "claude" | "codex" | "gemini" | "nvidia" | "openrouter";
-export const PROVIDER_LABEL: Record<ProviderId, string> = { claude: "Claude", codex: "ChatGPT", gemini: "Gemini", nvidia: "Step 5 (NIM)", openrouter: "DeepSeek V4.1 Flash" };
+export const PROVIDER_LABEL: Record<ProviderId, string> = { claude: "Claude", codex: "ChatGPT", gemini: "Gemini", nvidia: "NVIDIA", openrouter: "OpenRouter" };
 
 export interface Setup {
   /** Stub agent flags per provider, e.g. { gemini: "no-image" } (see stub-agent.mjs). */

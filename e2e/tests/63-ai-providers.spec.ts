@@ -1,10 +1,12 @@
 // The AI providers group in Settings, and the tabs that depend on it.
-import { test, expect } from "../fixtures";
+import { createServer } from "node:http";
+import { join } from "node:path";
+import { test, expect, ROOT } from "../fixtures";
 
 const config = { providers: { gemini: undefined } }; // no stub, so the location from Settings decides
 test.use({ setup: { flags: {}, config, sync: {}, noHost: false, args: [] } });
 
-test("a saved key shows DeepSeek's tab in an open panel, and removing it hides the tab", async ({ ext }) => {
+test("a saved key shows OpenRouter's tab in an open panel, and removing it hides the tab", async ({ ext }) => {
   const panel = await ext.openPanel();
   await panel.ready();
   await expect(panel.provider("openrouter")).toHaveCount(0);
@@ -13,7 +15,9 @@ test("a saved key shows DeepSeek's tab in an open panel, and removing it hides t
 
   const [options] = await Promise.all([ext.context.waitForEvent("page"), panel.press(panel.page.locator("#settings-btn"))]);
   await options.waitForURL(/options\.html/);
-  const row = options.locator(".provider", { hasText: "DeepSeek" }).first();
+  await expect(options.locator(".provider-name")).toHaveText(["Anthropic", "OpenAI", "Google", "NVIDIA", "OpenRouter"]);
+  await expect(options.locator(".provider", { hasText: "NVIDIA" }).first()).toContainText("from many makers");
+  const row = options.locator(".provider", { hasText: "OpenRouter" }).first();
   const key = row.locator("input");
   await expect(row).toContainText("No key");
   await expect(options.locator(".provider", { hasText: "Claude" }).first()).toContainText("Ready"); // the panel has a chat with it
@@ -32,7 +36,7 @@ test("a saved key shows DeepSeek's tab in an open panel, and removing it hides t
   await expect(row).toContainText("Key saved");
   expect(await options.content()).not.toContain("sk-test-1");
   expect(JSON.stringify(await ext.sw.evaluate(() => chrome.storage.sync.get(null)))).not.toContain("sk-test-1");
-  await options.locator("#settings-search").fill("deepseek");
+  await options.locator("#settings-search").fill("openrouter");
   await expect(row).toBeVisible();
   await expect(options.locator("#permissions")).toBeHidden();
   await options.locator("#settings-search").fill("");
@@ -48,7 +52,7 @@ test("a saved key shows DeepSeek's tab in an open panel, and removing it hides t
   await row.getByRole("button", { name: "Confirm" }).click();
   await expect(row).toContainText("No key");
   await expect(panel.provider("openrouter")).toHaveCount(0);
-  await expect(panel.page.locator("#signin-text")).toHaveText("DeepSeek V4.1 Flash needs an API key.");
+  await expect(panel.page.locator("#signin-text")).toHaveText("OpenRouter needs an API key.");
   await panel.input.fill("still there?");
   await expect(panel.send).toBeDisabled();
   await key.fill("sk-test-2");
@@ -125,5 +129,53 @@ test.describe("an own API key", () => {
     const panel = await ext.openPanel();
     await panel.ready();
     expect(ext.agent("authenticate").filter(r => r.provider === "gemini").map(r => r.params.methodId)).toEqual(["gemini-api-key"]);
+  });
+});
+
+test.describe("the models of a service", () => {
+  // The real adapter against a stand-in for OpenRouter.
+  const asked: any[] = [];
+  const entry = (id: string, name: string, input: string[], efforts: string[]) => ({ id, name, context_length: 1_000_000, endpoints: ["/api/v1/chat/completions"],
+    architecture: { input_modalities: input, output_modalities: ["text"] }, top_provider: {}, reasoning: { supported_efforts: efforts, default_effort: efforts[0] } });
+  const service = createServer((req, res) => {
+    if (req.method === "GET") return void res.end(JSON.stringify({ data: [entry("d/flash", "Dee: Flash", ["text"], ["high"]), entry("q/seer", "Quill: Seer", ["text", "image"], ["max", "low"]), entry("q/plain", "Quill: Plain", ["text"], ["max", "low"])] }));
+    let raw = ""; req.on("data", c => (raw += c)); req.on("end", () => {
+      asked.push(JSON.parse(raw));
+      res.writeHead(200, { "Content-Type": "text/event-stream" });
+      res.end(`data: ${JSON.stringify({ choices: [{ delta: { content: `from ${asked.at(-1).model}` } }] })}\n\n`);
+    });
+  });
+  const port = 18463;
+  test.beforeAll(() => new Promise<void>(r => service.listen(port, "127.0.0.1", r)));
+  test.afterAll(() => { service.closeAllConnections(); service.close(); });
+  const openrouter = { command: process.execPath, args: [join(ROOT, "dist/helper/src/openai-acp.js"), `http://127.0.0.1:${port}/v1/chat/completions`, "d/flash", "OPENROUTER_API_KEY", "reasoning"] };
+  test.use({ setup: { flags: {}, config: { providers: { openrouter } }, sync: {}, noHost: false, args: [] } });
+
+  test("are all in the panel's menu, and the chosen one is used and remembered", async ({ ext }) => {
+    await ext.sw.evaluate(() => chrome.storage.local.set({ openrouterKey: "k", lastProvider: "openrouter", controlsCollapsed: false }));
+    const panel = await ext.openPanel();
+    await panel.ready();
+    const model = panel.page.locator("#config-opt-model"), effort = panel.page.locator("#config-opt-effort");
+    await expect(model).toHaveValue("d/flash");
+    expect(await model.locator("optgroup").evaluateAll(all => all.map(g => [(g as HTMLOptGroupElement).label, ...[...g.children].map(o => o.textContent)]))).toEqual([["Dee", "Flash"], ["Quill", "Plain", "Seer"]]);
+    await expect(panel.page.locator("#select-area-btn")).toBeDisabled(); // Flash takes no pictures here
+    await model.selectOption("q/seer");
+    await expect(effort).toHaveValue("max");
+    await expect(panel.page.locator("#select-area-btn")).toBeEnabled();
+    await effort.selectOption("low");
+    await expect(effort).toBeEnabled();
+    await expect(panel.page.locator("#controls-summary")).toHaveText("OpenRouter · Seer");
+    await panel.ask("hello");
+    await expect(panel.assistant.last()).toContainText("from q/seer");
+    expect(asked.at(-1).reasoning).toEqual({ enabled: true, effort: "low" });
+    await panel.press(panel.page.locator("#new-chat"));
+    await panel.ready();
+    await expect(model).toHaveValue("q/seer");
+    await expect(effort).toHaveValue("low"); // a level the first model does not have
+    await panel.ask("again");
+    await expect(panel.assistant.last()).toContainText("from q/seer");
+    expect(asked.at(-1).reasoning).toEqual({ enabled: true, effort: "low" });
+    if (process.env.E2E_SHOTS) await panel.page.screenshot({ path: join(process.env.E2E_SHOTS, "models.png") });
+    expect(panel.errors).toEqual([]);
   });
 });

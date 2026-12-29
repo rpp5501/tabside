@@ -1,20 +1,22 @@
 // Minimal ACP agent over stdio for an OpenAI-compatible chat-completions API (NVIDIA NIM, OpenRouter), for side-by-side
-// comparison with the CLI agents. Usage: node openai-acp.js <chat-completions url> <model> <api-key env var> [options]
-// options (comma list): "images" = accepts images; "reasoning" = OpenRouter reasoning on, reasoning_details handed back.
+// comparison with the CLI agents. Usage: node openai-acp.js <chat-completions url> <default model> <api-key env var> [options]
+// options (comma list), for the default model: "images" = accepts images; "reasoning" = OpenRouter reasoning on, reasoning_details handed back.
+// The service's other models come from its own list (api-models.ts).
 // Text plus inlined page/PDF context; no tools (the browser MCP is not offered to it).
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
+import { API_MODEL_LIST_MS, listModels, type ApiModel } from "./api-models.js";
 import { pruneSupersededAutoImages, shouldPrune, type Message, type MessageTags, type Part, type Tag } from "./image-pruning.js";
 
-const [, , url = "", model = "", keyVar = "", optionArg = "images"] = process.argv;
+const [, , url = "", defaultModel = "", keyVar = "", optionArg = "images"] = process.argv;
 const options = new Set(optionArg.split(","));
 const images = options.has("images"), reasoning = options.has("reasoning");
 const SILENCE_MS = Number(process.env.AISP_API_SILENCE_MS) || 90_000;
-const extra = (() => { try { return JSON.parse(process.env.AISP_API_EXTRA || "{}"); } catch { return {}; } })(); // merged into every request body
+const extra = (() => { try { return JSON.parse(process.env.AISP_API_EXTRA || "{}"); } catch { return {}; } })(); // merged into the default model's request bodies
 const pruneEvery = Number(process.env.AISP_PRUNE_AUTO_IMAGES_EVERY) || 0;
-type SessionState = { messages: Message[]; tags: MessageTags; abort?: AbortController; effort?: string; system?: string; closed?: boolean };
+type SessionState = { messages: Message[]; tags: MessageTags; abort?: AbortController; model?: string; effort?: string; system?: string; closed?: boolean };
 const sessions = new Map<string, SessionState>();
 // ACP systemPrompt (append mode only): the system message of every request; the client sends it again on resume, so it is not saved.
 function systemText(params: { systemPrompt?: { mode?: string; content?: { type?: string; text?: string }[] } | null } | undefined): string | undefined {
@@ -25,14 +27,43 @@ function systemText(params: { systemPrompt?: { mode?: string; content?: { type?:
 }
 // The Reasoning dropdown (OpenRouter reasoning.effort); the panel remembers the choice per provider and re-applies it.
 const EFFORTS = ["low", "medium", "high"], DEFAULT_EFFORT = "medium";
+const EFFORT_NAMES: Record<string, string> = { none: "Off", xhigh: "Extra high" };
 // Reasoning tokens count toward max_tokens: 4096 ran out mid-thought on multi-step math, leaving no answer.
-const MAX_TOKENS = 32768;
-const configOptionsFor = (id: string) => reasoning ? [{ id: "effort", name: "Reasoning", category: "thought_level", type: "select",
-  currentValue: sessions.get(id)?.effort ?? DEFAULT_EFFORT, options: EFFORTS.map(v => ({ value: v, name: v[0].toUpperCase() + v.slice(1) })) }] : [];
+const MAX_TOKENS = 32768, SMALL_MAX_TOKENS = 4096;
+// The default model keeps the settings it was tried with, whatever the list says: its requests are pinned to one endpoint.
+const base: ApiModel = { id: defaultModel, name: defaultModel.replace("/", ": "), image: images, reasoning, ...(reasoning ? { efforts: EFFORTS, defaultEffort: DEFAULT_EFFORT } : {}) };
+let models: ApiModel[] = [base];
+const useList = (list: ApiModel[]) => {
+  const own = list.find(m => m.id === defaultModel);
+  models = [{ ...base, name: own?.name ?? base.name }, ...list.filter(m => m.id !== defaultModel)].sort((a, b) => a.name.localeCompare(b.name));
+};
+const modelOf = (session?: SessionState): ApiModel => models.find(m => m.id === session?.model) ?? models.find(m => m.id === defaultModel)!;
+const effortOf = (session: SessionState | undefined, { efforts, defaultEffort }: ApiModel): string | undefined =>
+  !efforts?.length ? undefined : session?.effort && efforts.includes(session.effort) ? session.effort : defaultEffort && efforts.includes(defaultEffort) ? defaultEffort : efforts[0];
+// _meta.image: whether the chosen model takes pictures, which ACP only says once per agent.
+const configOptionsFor = (id: string) => {
+  const session = sessions.get(id), model = modelOf(session), effort = effortOf(session, model);
+  return [
+    { id: "model", name: "Model", category: "model", type: "select", _meta: { image: model.image }, currentValue: model.id, options: models.map(m => ({ value: m.id, name: m.name })) },
+    ...(effort ? [{ id: "effort", name: "Reasoning", category: "thought_level", type: "select", currentValue: effort,
+      options: model.efforts!.map(v => ({ value: v, name: EFFORT_NAMES[v] ?? v[0].toUpperCase() + v.slice(1) })) }] : []),
+  ];
+};
 
 // History is kept on disk so a reopened chat resumes after this process (or the helper) was restarted.
 const historyDir = join(process.env.AISP_NIM_DIR ?? join(process.env.LOCALAPPDATA ?? process.cwd(), "ai-side-panel", "nim-sessions"));
 mkdirSync(historyDir, { recursive: true });
+// The last model list, so a chat need not wait for the service and keeps its model while the list can't be loaded.
+const listFile = join(historyDir, `models-${keyVar.replace(/\W/g, "")}.json`);
+let listed = false;
+try { const saved = JSON.parse(readFileSync(listFile, "utf8")); if (Array.isArray(saved)) { useList(saved); listed = true; } } catch { /* first start */ }
+const loading = listModels(url, process.env[keyVar]).then(list => {
+  if (!list.length) return;
+  useList(list);
+  const tmp = `${listFile}.${process.pid}.tmp`;
+  writeFileSync(tmp, JSON.stringify(list)); renameSync(tmp, listFile);
+}).catch(() => { /* the default model still works */ });
+const modelsReady = () => listed ? Promise.resolve() : Promise.race([loading, new Promise<void>(r => setTimeout(r, API_MODEL_LIST_MS).unref())]);
 const historyFile = (id: string) => {
   const safe = id.replace(/[^\w-]/g, "");
   return safe ? join(historyDir, `${safe}.json`) : undefined;
@@ -141,6 +172,10 @@ function partsWithTags(prompt: PromptBlock[]): { content: Part[]; tags?: Tag[] }
   return { content, ...(hasTag ? { tags } : {}) };
 }
 
+/** A message for a model that takes no pictures: they can be in the history after a change of model. */
+const withoutImages = (m: Message): Message => typeof m.content === "string" || !m.content.some(p => p.type === "image_url") ? m
+  : { ...m, content: m.content.map(p => p.type === "image_url" ? { type: "text", text: "[A picture was here; this model does not take pictures.]" } : p) };
+
 /** The lines of a UTF-8 stream; a character may be split across chunks and the last line may lack its newline. */
 async function* linesOf(body: AsyncIterable<Uint8Array>): AsyncGenerator<string> {
   const decoder = new TextDecoder();
@@ -158,6 +193,7 @@ async function prompt(sessionId: string, blocks: PromptBlock[]): Promise<{ stopR
   if (!session) throw new Error("Unknown session");
   const key = process.env[keyVar];
   if (!key) throw new Error(`${keyVar} is not set`);
+  const info = modelOf(session), model = info.id, effort = effortOf(session, info);
   const { content, tags } = partsWithTags(blocks);
   const userTags = pruneEvery > 0 ? tags : undefined; // tags switch the history file to { messages, tags }, which older helpers read as corrupt: keep them only while the experiment is on
   const userMessage: Message = { role: "user", content };
@@ -187,12 +223,21 @@ async function prompt(sessionId: string, blocks: PromptBlock[]): Promise<{ stopR
     save(sessionId, session);
   };
   try {
-    const outbound = [...session.messages, userMessage];
-    const response = await fetch(url, {
+    const outbound = [...session.messages, userMessage].map(m => info.image ? m : withoutImages(m));
+    const ask = (maxTokens: number) => fetch(url, {
       method: "POST", signal: AbortSignal.any([abort.signal, silence.signal]),
       headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json", Accept: "text/event-stream" },
-      body: JSON.stringify({ model, messages: session.system ? [{ role: "system", content: session.system }, ...outbound] : outbound, stream: true, max_tokens: MAX_TOKENS, temperature: 0.5, top_p: 1, ...(reasoning ? { reasoning: { enabled: true, effort: session.effort ?? DEFAULT_EFFORT } } : {}), ...extra }),
+      body: JSON.stringify({ model, messages: session.system ? [{ role: "system", content: session.system }, ...outbound] : outbound, stream: true, max_tokens: maxTokens,
+        ...(info.reasoning ? { reasoning: effort === "none" ? { enabled: false } : { enabled: true, ...(effort ? { effort } : {}) } } : {}),
+        ...(model === defaultModel ? { temperature: 0.5, top_p: 1, ...extra } : {}) }),
     });
+    const maxTokens = Math.min(MAX_TOKENS, info.maxTokens ?? MAX_TOKENS);
+    let response = await ask(maxTokens);
+    // NVIDIA's list does not say how long an answer may be; a model with a lower limit refuses the request.
+    if ((response.status === 400 || response.status === 422) && maxTokens > SMALL_MAX_TOKENS) {
+      const why = await response.text();
+      response = /max(imum|_|\b)/i.test(why) ? await ask(SMALL_MAX_TOKENS) : new Response(why, { status: response.status });
+    }
     if (response.status === 401) throw new Error(`${keyVar === "NVIDIA_API_KEY" ? "NVIDIA" : "OpenRouter"} did not accept your key. It may have expired. Save a new one in Settings`);
     if (!response.ok || !response.body) throw new Error(`${model}: HTTP ${response.status} ${(await response.text()).slice(0, 300)}`);
     for await (const raw of linesOf(response.body as unknown as AsyncIterable<Uint8Array>)) {
@@ -235,6 +280,7 @@ async function handle(m: { id?: number | string; method: string; params?: any })
     case "initialize": return { protocolVersion: 1, agentCapabilities: { promptCapabilities: { image: images, audio: false, embeddedContext: true }, sessionCapabilities: { close: {}, resume: {}, systemPrompt: {} } }, authMethods: [] };
     case "session/new": {
       const system = systemText(m.params), sessionId = randomUUID();
+      await modelsReady();
       const session: SessionState = { messages: [], tags: [], system };
       sessions.set(sessionId, session);
       save(sessionId, session);
@@ -243,13 +289,19 @@ async function handle(m: { id?: number | string; method: string; params?: any })
     case "session/set_config_option": {
       const session = sessions.get(String(m.params?.sessionId));
       if (!session) throw new Error("Unknown session");
-      if (m.params?.configId !== "effort" || !EFFORTS.includes(m.params?.value)) throw new Error("Unknown setting or value");
-      session.effort = m.params.value;
+      const { configId, value } = m.params, model = modelOf(session);
+      if (configId === "model" && models.some(o => o.id === value)) {
+        // One model's reasoning is no use to another, and some refuse it.
+        if (value !== model.id) for (const message of session.messages) delete message.reasoning_details;
+        session.model = value;
+      } else if (configId === "effort" && model.efforts?.includes(value)) session.effort = value;
+      else throw new Error("Unknown setting or value");
       return { configOptions: configOptionsFor(m.params.sessionId) };
     }
     case "session/resume": {
       const id = String(m.params?.sessionId ?? ""), system = systemText(m.params);
       let gap: "missing" | "corrupt" | undefined;
+      await modelsReady();
       if (!sessions.has(id)) {
         let messages: Message[] = [], tags: MessageTags = [];
         const file = historyFile(id);
@@ -267,10 +319,7 @@ async function handle(m: { id?: number | string; method: string; params?: any })
       } else {
         sessions.get(id)!.system = system;
       }
-      return {
-        ...(reasoning ? { configOptions: configOptionsFor(id) } : {}),
-        ...(gap ? { _meta: { historyLost: true, reason: gap } } : {}),
-      };
+      return { configOptions: configOptionsFor(id), ...(gap ? { _meta: { historyLost: true, reason: gap } } : {}) };
     }
     case "session/prompt": return prompt(m.params.sessionId, m.params.prompt ?? []);
     case "session/cancel": sessions.get(m.params?.sessionId)?.abort?.abort(); return undefined;

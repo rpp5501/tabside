@@ -35,6 +35,7 @@ export interface ConfigOption {
   name: string;
   category?: string; // ACP category, e.g. "model" | "thought_level" | "mode"
   currentValue: string;
+  image?: boolean; // on NVIDIA's and OpenRouter's model: whether the chosen one takes pictures (else promptCapabilities says it)
   options: { value: string; name: string }[];
 }
 

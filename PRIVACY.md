@@ -24,8 +24,8 @@ Watching a tab and scheduled prompts send the same kinds of data at the times yo
 | Claude | Anthropic | <https://www.anthropic.com/legal/privacy> |
 | ChatGPT | OpenAI | <https://openai.com/policies/privacy-policy/> |
 | Gemini | Google | <https://policies.google.com/privacy> |
-| Step 5 | NVIDIA | <https://www.nvidia.com/en-us/about-nvidia/privacy-policy/> |
-| DeepSeek V4.1 Flash | OpenRouter and the company that runs the model for it | <https://openrouter.ai/privacy> |
+| A model on NVIDIA | NVIDIA | <https://www.nvidia.com/en-us/about-nvidia/privacy-policy/> |
+| A model on OpenRouter | OpenRouter and the company that runs the model for it | <https://openrouter.ai/privacy> |
 
 An API key is sent only to the company it belongs to, to sign your requests.
 
