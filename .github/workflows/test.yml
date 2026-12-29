@@ -42,6 +42,6 @@ jobs:
           $manifest = (Get-ItemProperty 'HKCU:\Software\Google\Chrome\NativeMessagingHosts\com.aisidepanel.helper').'(default)'
           $entry = Get-Content $manifest | ConvertFrom-Json
           if ($entry.path -notlike "$env:LOCALAPPDATA\Programs\Tabside\*" -or -not (Test-Path $entry.path)) { exit 1 }
-          # One frame in, one frame out: the installed helper answers Chrome's greeting.
+          # One frame in, one frame out: the installed helper, started with cmd /d /s /c as Chrome does, answers Chrome's greeting.
           $node = (Get-ChildItem "$env:LOCALAPPDATA\Programs\Tabside\node-v*\node.exe").FullName
-          & $node -e "const c=require('child_process').spawn('cmd',['/c',process.argv[1]]);const b=Buffer.from(JSON.stringify({type:'hello',version:1}));const n=Buffer.alloc(4);n.writeUInt32LE(b.length);c.stdin.write(Buffer.concat([n,b]));c.stdout.once('data',d=>{process.exit(d.includes('hello_ack')?0:1)});setTimeout(()=>process.exit(1),30000)" $entry.path
+          & $node -e "const c=require('child_process').spawn('cmd',['/d','/s','/c',String.fromCharCode(34,34)+process.argv[1]+String.fromCharCode(34,34)],{windowsVerbatimArguments:true});const b=Buffer.from(JSON.stringify({type:'hello',version:1}));const n=Buffer.alloc(4);n.writeUInt32LE(b.length);c.stdin.write(Buffer.concat([n,b]));c.stdout.once('data',d=>{process.exit(d.includes('hello_ack')?0:1)});setTimeout(()=>process.exit(1),30000)" $entry.path
