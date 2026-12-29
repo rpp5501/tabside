@@ -49,7 +49,25 @@ All providers get the same answer guide. Adapters that accept a system prompt ge
 
 ## Which models are offered
 
-The list comes from the Claude Code or Codex program that the adapter runs, not from this project. When the adapter starts, the helper compares the user's own `claude` or `codex` on `PATH` with the bundled one and runs the newest, if the major version is the same. For Codex it also checks the copy inside the ChatGPT desktop app, which the Microsoft Store updates, and the copy that Codex's background service updates itself ([providers.ts:118-173](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/providers.ts#L118-L173)). New models therefore appear once that program updates and the adapter restarts.
+The list comes from the Claude Code or Codex program that the adapter runs, not from this project. When the adapter starts, the helper compares every copy it finds on the PC with the bundled one and runs the newest, if the major version is the same. It looks in these places (`installedClis` in `helper/src/providers.ts`):
+
+| Where it came from | Where the helper looks |
+|---|---|
+| Anthropic's or OpenAI's own installer | `~\.local\bin`; `%LOCALAPPDATA%\Programs\OpenAI\Codex\bin` and the copy that Codex's background service updates |
+| ChatGPT desktop app (`OpenAI.Codex` package) | The folder Windows recorded for the package, on any drive, and the copy the app puts in `%LOCALAPPDATA%\OpenAI\Codex\bin` |
+| winget | Its `Links` folder |
+| Scoop, Chocolatey, a release file named `claude.exe` or `codex.exe` | `PATH` |
+| npm, pnpm, Yarn, nvm | The `.cmd` file on `PATH`, which names the `node_modules` folder; npm's usual folder is also checked without it |
+| Bun, Volta, fnm | Their folders for global packages |
+| VS Code, Cursor and Windsurf | The Claude Code and ChatGPT extensions, which bring their own copy |
+
+`PATH` means both the one Chrome started with and the one in the registry now, because Chrome keeps the old one until it restarts (`newPath`). In a `node_modules` folder the helper takes the package for the processor, such as `claude-code-win32-x64`: npm 12 and pnpm do not run install scripts, and then `claude-code\bin\claude.exe` is only a placeholder.
+
+The Claude desktop app's own copy is left out: it has been [reported](https://github.com/anthropics/claude-code/issues/113459) to exit without a word when started from its folder. A copy inside WSL cannot be used either, because it is a Linux program. In both cases the bundled one runs.
+
+For any other folder or file name, set the location under Settings, "AI providers". That copy runs whatever its version, as long as it answers `--version` (`chosenCli`). A `.cmd` file works too.
+
+New models therefore appear once that program updates and the adapter restarts.
 
 That search asks every copy for its version, which took about 0.4 s for Codex and 0.1 s for Claude on the Windows PC it was measured on (2026-12-29). So the helper remembers the last choice in `cli-choice.json` and runs it at once while that file's size and date, and the bundled version, are unchanged. It searches again 15 s later, in the background: a different copy that became the newest is used from the next start (`installedCliEnv` in `helper/src/providers.ts`).
 
@@ -108,7 +126,7 @@ An adapter that supports neither resume nor load stays up while it has a chat ([
 
 ## Which Gemini program
 
-Google replaced its separate program, `agy_acp_server.exe`, with the Antigravity CLI in December 2026. The helper runs either. Without a location from Settings or `config.json` it takes the first it finds (`installedGemini` in `helper/src/providers.ts`): the older program in `%LOCALAPPDATA%\ai-side-panel\agy-acp`, then `agy.exe` on `PATH`, in `%LOCALAPPDATA%\agy\bin` (Google's installer) and in winget's folder. It starts `agy.exe` as `agy acp`. The two do not share a sign-in.
+Google replaced its separate program, `agy_acp_server.exe`, with the Antigravity CLI in December 2026. The helper runs either. Without a location from Settings or `config.json` it takes the first it finds (`installedGemini` in `helper/src/providers.ts`): the older program in `%LOCALAPPDATA%\ai-side-panel\agy-acp`, then `agy.exe` on `PATH`, in `%LOCALAPPDATA%\agy\bin` (Google's installer), in winget's folder, in `~\.gemini\bin` (the Antigravity IDE) and on the registry's `PATH`, which covers Scoop and Chocolatey. It starts `agy.exe` as `agy acp`. The two do not share a sign-in.
 
 Google's [terms](https://antigravity.google/terms) (section 6, read 2026-12-29) allow running the unmodified program from another app's window over ACP, and do not allow using its sign-in outside it.
 

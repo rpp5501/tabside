@@ -3,9 +3,9 @@ import assert from "node:assert/strict";
 import { readFileSync, existsSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
-import { chmod, mkdtemp, mkdir, readFile, writeFile, rm } from "node:fs/promises";
+import { chmod, mkdtemp, mkdir, readFile, writeFile, rename, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { adapterEnvironment, codexServerNames, geminiModelEnv, geminiStartsPlain, installedClis, installedCliEnv, loadConfig, newerCli, newestCli, providerCommand, saveGeminiModel, saveGeminiPlain, setProviderSetup } from "../src/providers.js";
+import { adapterEnvironment, codexServerNames, geminiModelEnv, geminiStartsPlain, installedClis, installedCliEnv, loadConfig, newerCli, newestCli, providerCommand, providerStatuses, saveGeminiModel, saveGeminiPlain, setProviderSetup } from "../src/providers.js";
 import { GUIDE } from "../src/guide.js";
 import { DOC_TOOLS, browserToolsForMode } from "../../shared/protocol.js";
 import { adapterInitTimeout } from "../src/acp.js";
@@ -270,7 +270,7 @@ test("the AI programs are found wherever their installers put them, without a se
   const saved = { ...process.env };
   t.after(async () => { for (const k of ["PATH", "LOCALAPPDATA", "APPDATA", "HOME", "USERPROFILE"]) if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k]; await rm(home, { recursive: true, force: true }); });
   Object.assign(process.env, { PATH: join(home, "bin"), HOME: home, USERPROFILE: home, LOCALAPPDATA: join(home, "local"), APPDATA: join(home, "roaming") });
-  const put = async (...path: string[]) => { const file = join(home, ...path); await mkdir(dirname(file), { recursive: true }); await writeFile(file, "", { mode: 0o755 }); return file; };
+  const put = async (...path: string[]) => { const file = join(home, ...path); await mkdir(dirname(file), { recursive: true }); await writeFile(file, "{}", { mode: 0o755 }); return file; };
   setProviderSetup({});
 
   assert.equal(providerCommand("gemini", await loadConfig()), undefined);
@@ -285,15 +285,43 @@ test("the AI programs are found wherever their installers put them, without a se
   assert.deepEqual(providerCommand("gemini", await loadConfig()), { command: old, args: [] }, "the older program takes no arguments");
   assert.deepEqual(providerCommand("gemini", { geminiAcpPath: "C:\\Down loads\\cli_windows_arm64.exe" })?.args, ["acp", "--agent=tabside-panel"]);
 
+  const ide = await put("ide", "agy" + exe); await rm(old); await rm(onPath); await rm(own); await rm(links); // the Antigravity IDE's copy
+  await mkdir(join(home, ".gemini", "bin"), { recursive: true }); await rename(ide, join(home, ".gemini", "bin", "agy" + exe));
+  assert.equal((await loadConfig()).geminiAcpPath, join(home, ".gemini", "bin", "agy" + exe));
+
   assert.deepEqual(await installedClis("claude"), []);
   const native = await put(".local", "bin", "claude" + exe);
   assert.deepEqual(await installedClis("claude"), [native]);
   const codex = await put("local", "Programs", "OpenAI", "Codex", "bin", "codex" + exe);
   assert.deepEqual(await installedClis("codex"), [codex]);
   if (process.platform !== "win32") return;
-  const npm = await put("roaming", "npm", "node_modules", "@anthropic-ai", "claude-code", "bin", "claude.exe");
+  // npm 12 leaves a placeholder in the main package, so the program comes from the package for the processor.
+  const claudePackage = async (...modules: string[]) => { await put(...modules, "@anthropic-ai", "claude-code", "bin", "claude.exe"); await put(...modules, "@anthropic-ai", "claude-code-win32-x64", "package.json"); return put(...modules, "@anthropic-ai", "claude-code-win32-x64", "claude.exe"); };
+  const npm = await claudePackage("roaming", "npm", "node_modules");
   const linked = await put("local", "Microsoft", "WinGet", "Links", "claude.exe");
   assert.deepEqual(await installedClis("claude"), [native, linked, npm]);
+  const editor = await put(".cursor", "extensions", "anthropic.claude-code-2.1.358-win32-x64", "resources", "native-binary", "claude.exe");
+  const pnpm = await claudePackage("pnpm", "global", "v11", "1", "node_modules");
+  await writeFile(await put("bin", "claude.cmd"), '@IF NOT DEFINED NODE_PATH (@SET "NODE_PATH=C:\\x\\node_modules")\r\n@"%~dp0\\..\\pnpm\\global\\v11\\1\\node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe" %*');
+  assert.deepEqual(await installedClis("claude"), [native, linked, pnpm, npm, editor]);
+  await put("roaming", "npm", "node_modules", "@openai", "codex", "package.json");
+  await put("roaming", "npm", "node_modules", "@openai", "codex", "node_modules", "@openai", "codex-win32-arm64", "package.json");
   const arm = await put("roaming", "npm", "node_modules", "@openai", "codex", "node_modules", "@openai", "codex-win32-arm64", "vendor", "aarch64-pc-windows-msvc", "bin", "codex.exe");
   assert.deepEqual((await installedClis("codex")).slice(0, 2), [codex, arm]);
+  const app = await put("local", "OpenAI", "Codex", "bin", "9691020b546a15b2", "codex.exe"); await put("local", "OpenAI", "Codex", "bin", ".staging-1", "codex.exe");
+  assert.equal((await installedClis("codex")).at(-1), app);
+});
+
+test("a Claude or ChatGPT program chosen in Settings runs whatever its version, and a wrong one does not", { skip: process.platform === "win32" }, async t => {
+  const folder = await mkdtemp(join(tmpdir(), "aisp chosen-"));
+  t.after(async () => { setProviderSetup({}); await rm(folder, { recursive: true, force: true }); });
+  const put = async (name: string, says: string) => { await writeFile(join(folder, name), `#!/bin/sh\necho "${says}"\n`, { mode: 0o755 }); return join(folder, name); };
+  const old = await put("claude", "1.0.0 (Claude Code)"), other = await put("other", "hello");
+  const status = async () => (await providerStatuses(new Map())).find(p => p.id === "claude");
+  assert.deepEqual(setProviderSetup({ claudePath: old }), ["claude"]);
+  assert.deepEqual(await installedCliEnv("claude", async () => []), { CLAUDE_CODE_EXECUTABLE: old });
+  assert.equal((await status())?.path, old);
+  setProviderSetup({ claudePath: other });
+  assert.equal(await installedCliEnv("claude", async () => []), undefined);
+  assert.deepEqual([(await status())?.path, (await status())?.installed], [undefined, true], "the bundled one still runs");
 });

@@ -118,7 +118,7 @@ export function getIdleDelayMs(keepReady) {
 }
 
 // What the user entered under Options > AI providers. Kept in local storage: sync would copy the keys to their Google account.
-const PROVIDER_SETUP = ["claudeKey", "codexKey", "geminiKey", "nvidiaKey", "openrouterKey", "geminiPath"];
+const PROVIDER_SETUP = ["claudeKey", "codexKey", "geminiKey", "nvidiaKey", "openrouterKey", "claudePath", "codexPath", "geminiPath"];
 async function helperSettings() {
   const [settings, stored] = await Promise.all([getSettings(), chrome.storage.local.get(PROVIDER_SETUP)]);
   const setup = Object.fromEntries(PROVIDER_SETUP.filter(k => typeof stored?.[k] === "string" && stored[k]).map(k => [k, stored[k]]));

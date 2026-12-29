@@ -255,7 +255,7 @@ function validateMessage(value: unknown): asserts value is PanelToHelper {
     case "new_session": valid = PROVIDER_IDS.includes(m.provider as ProviderId) && (m.unattended === undefined || typeof m.unattended === "boolean"); break;
     case "resume_session": valid = PROVIDER_IDS.includes(m.provider as ProviderId) && string("remoteSessionId"); break;
     case "settings": valid = typeof m.pcAccess === "boolean" && typeof m.autoAllowReadTools === "boolean" && (m.externalMcp === undefined || typeof m.externalMcp === "boolean") && (m.agentMode === undefined || AGENT_MODES.includes(m.agentMode as AgentMode)) && (m.keepReady === undefined || Object.keys(KEEP_READY_MS).includes(m.keepReady as string)) &&
-      [m.claudeKey, m.codexKey, m.geminiKey, m.nvidiaKey, m.openrouterKey, m.geminiPath].every(v => v === undefined || typeof v === "string"); break;
+      [m.claudeKey, m.codexKey, m.geminiKey, m.nvidiaKey, m.openrouterKey, m.claudePath, m.codexPath, m.geminiPath].every(v => v === undefined || typeof v === "string"); break;
     case "prompt": valid = string("sessionId") && typeof m.text === "string" && (m.contextTabIds === undefined || (Array.isArray(m.contextTabIds) && m.contextTabIds.every(Number.isSafeInteger))) &&
       (m.instructions === undefined || (typeof m.instructions === "string" && m.instructions.length <= 20_000)); break;
     case "set_config": valid = string("sessionId") && string("optionId") && typeof m.value === "string"; break;

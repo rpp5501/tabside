@@ -1,4 +1,4 @@
-// The "AI providers" group in Options: one row per company, with the models it offers, how its AI is doing, the API keys, and where Gemini is installed.
+// The "AI providers" group in Options: one row per company, with the models it offers, how its AI is doing, the API keys, and where its program is.
 // Values stay in chrome.storage.local (never sync) and background.js passes them to the helper. A saved key is never shown again.
 import { PROVIDERS } from "./schedules.js";
 
@@ -10,11 +10,12 @@ const PROGRAM_STATUS = {
 
 // field: the storage name background.js sends to the helper. secret: an API key, never shown again.
 const key = (field, label = "API key") => ({ field, label, save: "Save key", secret: true });
+const location = (field) => ({ field, label: "Program location (optional)", save: "Save location", placeholder: "Found automatically" });
 const ROWS = [
-  { id: "claude", company: "Anthropic", models: "The Claude models.", hint: "Uses your Claude Code sign-in. To pay by use instead, save an API key.", signIn: "Sign in with Claude Code on this computer, or save an API key.", link: "https://platform.claude.com/settings/keys", fields: [key("claudeKey", "API key (optional)")] },
-  { id: "codex", company: "OpenAI", models: "The GPT models, through ChatGPT.", hint: "Uses your ChatGPT sign-in. To pay by use instead, save an API key.", signIn: "Open the panel and choose Sign in, or save an API key.", link: "https://platform.openai.com/api-keys", fields: [key("codexKey", "API key (optional)")] },
-  { id: "gemini", company: "Google", models: "The Gemini models.", hint: "Uses your Google sign-in. To use the Gemini API instead, save an API key. Needs Google's Antigravity CLI (antigravity.google/download). Set its location only if it isn't found.", signIn: "Open the panel and choose Sign in, or save an API key.", link: "https://aistudio.google.com/apikey",
-    fields: [{ field: "geminiPath", label: "Program location", save: "Save location" }, key("geminiKey", "API key (optional)")] },
+  { id: "claude", program: "Claude Code", company: "Anthropic", models: "The Claude models.", hint: "Uses your Claude Code sign-in. To pay by use instead, save an API key.", signIn: "Sign in with Claude Code on this computer, or save an API key.", link: "https://platform.claude.com/settings/keys", fields: [key("claudeKey", "API key (optional)"), location("claudePath")] },
+  { id: "codex", program: "Codex", company: "OpenAI", models: "The GPT models, through ChatGPT.", hint: "Uses your ChatGPT sign-in. To pay by use instead, save an API key.", signIn: "Open the panel and choose Sign in, or save an API key.", link: "https://platform.openai.com/api-keys", fields: [key("codexKey", "API key (optional)"), location("codexPath")] },
+  { id: "gemini", program: "Google's program", company: "Google", models: "The Gemini models.", hint: "Uses your Google sign-in. To use the Gemini API instead, save an API key. Needs Google's Antigravity CLI (antigravity.google/download). Set its location only if it isn't found.", signIn: "Open the panel and choose Sign in, or save an API key.", link: "https://aistudio.google.com/apikey",
+    fields: [location("geminiPath"), key("geminiKey", "API key (optional)")] },
   // keyOnly: no sign-in, so no key means no tab.
   { id: "nvidia", company: "NVIDIA", models: "The chat models NVIDIA hosts, from many makers.", hint: "Its tab appears in the panel once a key is saved.", keyOnly: true, link: "https://build.nvidia.com/settings/api-keys", fields: [key("nvidiaKey")] },
   { id: "openrouter", company: "OpenRouter", models: "Hundreds of models from many makers, paid by use.", hint: "Its tab appears in the panel once a key is saved.", keyOnly: true, link: "https://openrouter.ai/settings/keys", fields: [key("openrouterKey")] },
@@ -35,7 +36,7 @@ export function providerStatus(row, reply, hasKey) {
 /** The text to store, or an Error that says what is wrong with it. */
 export function cleanValue(field, text) {
   const value = text.trim();
-  if (field === "geminiPath") return value.replace(/^"(.*)"$/, "$1"); // Windows "Copy as path" adds quotes
+  if (field.endsWith("Path")) return value.replace(/^"(.*)"$/, "$1"); // Windows "Copy as path" adds quotes
   if (!/^[\x21-\x7e]+$/.test(value)) throw new Error("a key has no spaces or special characters");
   return value;
 }
@@ -93,7 +94,7 @@ export async function initProviders(root, announce) {
     for (const field of row.fields) addField(row, field, { name, box, title, hint });
   }
 
-  function addField(row, { field, label: labelText, save: saveText, secret }, { name, box, title, hint }) {
+  function addField(row, { field, label: labelText, save: saveText, secret, placeholder = "" }, { name, box, title, hint }) {
     const form = el("form", "provider-form");
     const label = el("label", "setting-label", labelText);
     const input = el("input", "select-input");
@@ -103,6 +104,7 @@ export async function initProviders(root, announce) {
     input.type = secret ? "password" : "text";
     input.autocomplete = "off";
     input.spellcheck = false;
+    input.placeholder = placeholder;
     input.setAttribute("aria-labelledby", `${title.id} ${label.id}`);
     const error = el("p", "skill-error");
     error.id = `${input.id}-error`;
@@ -124,7 +126,7 @@ export async function initProviders(root, announce) {
     let busy = false, touched = false;
     const renderForm = () => {
       if (!secret && !touched) input.value = reply?.providers?.find((p) => p.id === row.id)?.path ?? saved[field] ?? ""; // config.json may set it too
-      save.disabled = busy || !input.value.trim();
+      save.disabled = busy || !(input.value.trim() || (!secret && saved[field])); // an emptied location is found automatically again
       if (!secret) return;
       remove.hidden = !saved[field];
       remove.disabled = busy;
@@ -160,9 +162,10 @@ export async function initProviders(root, announce) {
           await store(before);
           return showError("Not saved: the helper is not running, so the location could not be checked. Try again in a moment.");
         }
-        if (!reply.providers.find((p) => p.id === row.id)?.installed) {
+        const status = reply.providers.find((p) => p.id === row.id);
+        if (value && !(status?.installed && status.path)) {
           await store(before);
-          return showError("No program at that location. Check the path and save again.");
+          return showError(`${row.program} is not at that location. Check the path and save again.`);
         }
         touched = false;
         announce("Saved");

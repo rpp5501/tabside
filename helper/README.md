@@ -37,9 +37,9 @@ script from their installed package manifests: `claude-agent-acp` 0.119.2 and
 `codex-acp` 2.17.0. There is no npx or shell in these default launches.
 
 The model list comes from the Claude Code or Codex program that the adapter
-runs. The helper looks for the user's own `claude` or `codex` on `PATH`, where their own
-installers, winget and npm put them and, for Codex, also in the ChatGPT desktop app
-(Microsoft Store) and in Codex's self-updating background service. The adapter runs the newest copy when it is newer
+runs. The helper looks for the user's own `claude` or `codex` wherever installers, package managers,
+editor extensions and the ChatGPT desktop app put them
+([list](../docs/wiki/Helper.md#which-models-are-offered)), or uses the one chosen in Settings. The adapter runs the newest copy when it is newer
 than the bundled one (same major version), so new models appear once it updates. The choice is made when the adapter starts. If that copy does not
 start, the helper uses the bundled one until it restarts. `config.json` provider
 overrides turn this off for that provider.

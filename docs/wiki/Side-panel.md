@@ -24,7 +24,7 @@ History belongs to the extension's ID. A build with another ID starts empty. The
 
 ## AI tabs and Settings
 
-The Settings button in the header opens the Options page. Its first group, "AI providers", lists Anthropic, OpenAI, Google, NVIDIA and OpenRouter with the models each one offers. It shows whether its AI is ready and holds the API keys and Gemini's program location (`extension/options-providers.js`). They are kept in `chrome.storage.local`, never in sync storage, and a saved key is not shown again. Content scripts cannot read that storage (`setAccessLevel` in `extension/background.js`).
+The Settings button in the header opens the Options page. Its first group, "AI providers", lists Anthropic, OpenAI, Google, NVIDIA and OpenRouter with the models each one offers. It shows whether its AI is ready and holds the API keys and, for Claude, ChatGPT and Gemini, the location of a program that isn't found by itself (`extension/options-providers.js`). They are kept in `chrome.storage.local`, never in sync storage, and a saved key is not shown again. Content scripts cannot read that storage (`setAccessLevel` in `extension/background.js`).
 
 NVIDIA and OpenRouter have a tab only while their key is saved there. An open panel follows a change at once. A chat whose AI has lost its key stays readable and asks for a key.
 
