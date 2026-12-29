@@ -23,7 +23,11 @@ jobs:
           $pw = ConvertTo-SecureString "Pc-check-$(Get-Random)!aA" -AsPlainText -Force
           New-LocalUser "Zoë 李 x" -Password $pw | Out-Null
           $cred = [pscredential]::new("Zoë 李 x", $pw)
-          "@echo off`r`nreg add `"HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings`" /v ProxyEnable /t REG_DWORD /d 1 /f`r`nreg add `"HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings`" /v ProxyServer /t REG_SZ /d 127.0.0.1:3128 /f`r`ncall C:\pc-check\user.cmd`r`n" | Set-Content -NoNewline C:\pc-check\run.cmd
+          Start-Process cmd.exe "/c ver" -Credential $cred -LoadUserProfile -WorkingDirectory C:\pc-check -Wait
+          $sid = (Get-LocalUser "Zoë 李 x").SID.Value
+          $profile2 = (Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\$sid").ProfileImagePath
+          $inet = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings'
+          [IO.File]::WriteAllText("C:\pc-check\run.cmd", "@echo off`r`nchcp 65001 >nul`r`nset `"USERPROFILE=$profile2`"`r`nset `"LOCALAPPDATA=$profile2\AppData\Local`"`r`nset `"APPDATA=$profile2\AppData\Roaming`"`r`nset `"TEMP=$profile2\AppData\Local\Temp`"`r`nset `"TMP=$profile2\AppData\Local\Temp`"`r`nset HOMEPATH=`r`nreg add `"$inet`" /v ProxyEnable /t REG_DWORD /d 1 /f`r`nreg add `"$inet`" /v ProxyServer /t REG_SZ /d 127.0.0.1:3128 /f`r`ncall C:\pc-check\user.cmd`r`n")
           $ifeo = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\powershell.exe"
           New-Item $ifeo -Force | Out-Null; Set-ItemProperty $ifeo Debugger "C:\blocked.exe"
           $r = Start-Process cmd.exe "/d /c C:\pc-check\run.cmd > C:\pc-check\out.txt 2>&1" -Credential $cred -LoadUserProfile -WorkingDirectory C:\pc-check -PassThru
@@ -32,28 +36,29 @@ jobs:
           Get-Content C:\pc-check\out.txt
           "--- proxy"; Get-Content C:\pc-check\proxy.log | Group-Object | ForEach-Object { "$($_.Count) $($_.Name)" }
       - name: Nothing installed
-        run: node .github/pc-check/found.mjs nothing
+        run: |
+          rm -ErrorAction SilentlyContinue "$env:LOCALAPPDATA\ai-side-panel\cli-choice.json"; node .github/pc-check/found.mjs nothing
       - name: npm
         continue-on-error: true
         run: |
           npm config get prefix
           npm i -g @anthropic-ai/claude-code @openai/codex
-          node .github/pc-check/found.mjs npm
+          rm -ErrorAction SilentlyContinue "$env:LOCALAPPDATA\ai-side-panel\cli-choice.json"; node .github/pc-check/found.mjs npm
           npm rm -g @anthropic-ai/claude-code @openai/codex
       - name: winget
         continue-on-error: true
         run: |
           foreach ($id in 'Anthropic.ClaudeCode', 'OpenAI.Codex', 'Google.AntigravityCLI') { winget install --exact --id $id --source winget --accept-source-agreements --accept-package-agreements --disable-interactivity | Select-Object -Last 4 }
           Get-ChildItem "$env:LOCALAPPDATA\Microsoft\WinGet\Links", "$env:LOCALAPPDATA\Microsoft\WinGet\Packages" -ErrorAction SilentlyContinue | Select-Object FullName, LinkTarget | Format-List
-          node .github/pc-check/found.mjs winget
+          rm -ErrorAction SilentlyContinue "$env:LOCALAPPDATA\ai-side-panel\cli-choice.json"; node .github/pc-check/found.mjs winget
           foreach ($id in 'Anthropic.ClaudeCode', 'OpenAI.Codex', 'Google.AntigravityCLI') { winget uninstall --exact --id $id --disable-interactivity | Select-Object -Last 1 }
       - name: Their own installers
         continue-on-error: true
         run: |
           try { irm https://claude.ai/install.ps1 | iex } catch { "claude: $_" }
           try { $env:CODEX_NON_INTERACTIVE = '1'; irm https://github.com/openai/codex/releases/latest/download/install.ps1 | iex } catch { "codex: $_" }
-          cmd /c "curl -fsSL https://antigravity.google/cli/install.cmd -o %TEMP%\agy.cmd && type %TEMP%\agy.cmd && call %TEMP%\agy.cmd"
-          node .github/pc-check/found.mjs installers
+          curl.exe -fsSL https://antigravity.google/cli/install.cmd -o "$env:TEMP\agy.cmd"; cmd /d /c "$env:TEMP\agy.cmd"
+          rm -ErrorAction SilentlyContinue "$env:LOCALAPPDATA\ai-side-panel\cli-choice.json"; node .github/pc-check/found.mjs installers
       - name: Google's program with Tabside, PC access off and on
         continue-on-error: true
         run: |
