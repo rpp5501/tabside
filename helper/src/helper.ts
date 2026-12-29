@@ -112,6 +112,7 @@ function configOptions(session: Session, options: SessionConfigOption[] | null |
   const locked = (session.adapter.provider === "codex" || session.adapter.provider === "gemini") && !session.pcAccess;
   return (options ?? []).filter(o => !(locked && o.category === "mode")).filter(o => o.type === "select").map(o => ({
     id: o.id, name: o.name, ...(o.category != null ? { category: o.category } : {}), currentValue: o.currentValue,
+    ...(usesApiAdapter(session.adapter) && typeof o._meta?.image === "boolean" ? { image: o._meta.image } : {}),
     options: o.options.flatMap(value => "options" in value ? value.options : [value]).map(({ value, name }) => ({ value, name })),
   }));
 }
@@ -120,7 +121,11 @@ function configOptions(session: Session, options: SessionConfigOption[] | null |
 export const MAX_ATTACHMENT_BYTES = 100 * 1024 * 1024; // PDFs and text files, as in Gemini in Chrome
 const MAX_UPLOAD_PARTS = 16, UPLOAD_TTL_MS = 10 * 60_000;
 
-function attachmentBlocks(attachments: unknown, adapter: Adapter): ContentBlock[] {
+/** NVIDIA and OpenRouter say it per model (openai-acp.ts), the others once for the agent. */
+const takesImages = (session: Session): boolean => session.options.find(o => o.image !== undefined)?.image ?? !!session.adapter.promptCapabilities.image;
+
+function attachmentBlocks(attachments: unknown, session: Session): ContentBlock[] {
+  const { adapter } = session;
   if (attachments === undefined) return [];
   if (!Array.isArray(attachments)) throw new Error("Attachments must be an array.");
   if (attachments.length > 10) throw new Error("Attach at most 10 attachments per prompt.");
@@ -135,7 +140,7 @@ function attachmentBlocks(attachments: unknown, adapter: Adapter): ContentBlock[
     // Large uploaded text was already trimmed to the context budget; images arrive downscaled.
     if (bytes > 20 * 1024 * 1024) throw new Error(`Attachment ${a.name} exceeds 20 MB; attach a smaller file.`);
     if (a.kind === "image") {
-      if (!adapter.promptCapabilities.image) throw new Error(`${adapter.provider} does not accept images`);
+      if (!takesImages(session)) throw new Error(`${adapter.provider} does not accept images`);
       // Only openai-acp reads the tag (its opt-in pruning of superseded automatic captures); the CLI adapters get plain images.
       const auto = typeof a.auto === "string" && /^[\w:.-]{1,64}$/.test(a.auto) && usesApiAdapter(adapter) ? a.auto : undefined;
       return { type: "image", mimeType: a.mimeType, data: a.data, ...(auto ? { _meta: { aispAuto: auto } } : {}) };
@@ -1331,7 +1336,7 @@ export class Helper {
         pdfBlocks.push(...blocks);
       }
 
-      const otherBlocks = attachmentBlocks(otherAttachments, session.adapter);
+      const otherBlocks = attachmentBlocks(otherAttachments, session);
       if (session.cancelled) { finishCancelled(); return; }
       // One image budget per prompt: attached images (e.g. the PDF viewer screenshot) count against it. The viewed page
       // belongs to a PDF tab, not to an attached file.
@@ -1339,7 +1344,7 @@ export class Helper {
       const viewedPage = typeof extras.pdfPage === "number" ? extras.pdfPage : undefined;
       const pageImageBlocks = await this.awaitOrCancel(
         buildPageImageBlocks([...uniqueDocuments.values()].map(doc => ({ doc, page: tabDocIds.has(doc.metadata.docId) ? viewedPage : undefined })),
-          msg.text, session.adapter.promptCapabilities.image, MAX_PAGE_IMAGES - otherBlocks.filter(b => b.type === "image").length),
+          msg.text, takesImages(session), MAX_PAGE_IMAGES - otherBlocks.filter(b => b.type === "image").length),
         turnAbort.signal,
       );
       if (!pageImageBlocks || session.cancelled) { finishCancelled(); return; }

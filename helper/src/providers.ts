@@ -11,7 +11,7 @@ import { GUIDE } from "./guide.js";
 
 export const PROVIDER_IDS: ProviderId[] = ["claude", "codex", "gemini", "nvidia", "openrouter"];
 /** What the user knows each provider by (panel.js PROVIDERS), for messages shown in the panel. */
-export const PROVIDER_LABELS: Record<ProviderId, string> = { claude: "Claude", codex: "ChatGPT", gemini: "Gemini", nvidia: "Step 5 (NIM)", openrouter: "DeepSeek V4.1 Flash" };
+export const PROVIDER_LABELS: Record<ProviderId, string> = { claude: "Claude", codex: "ChatGPT", gemini: "Gemini", nvidia: "NVIDIA", openrouter: "OpenRouter" };
 export interface Command { command: string; args: string[] }
 export interface Config { pcAccess?: boolean; geminiAcpPath?: string; idleSeconds?: number; pyiCache?: boolean; sweepStaleMei?: boolean; contextChars?: Partial<Record<ProviderId, number>>; providers?: Partial<Record<ProviderId, Command>>;
   assistantPrompt?: "off" | "append" | "replace" } // the panel guide; "off" is the quality bench's A/B baseline

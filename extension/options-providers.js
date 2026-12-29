@@ -1,4 +1,4 @@
-// The "AI providers" group in Options: one row per company, with the AI it runs, how that is doing, the API keys, and where Gemini is installed.
+// The "AI providers" group in Options: one row per company, with the models it offers, how its AI is doing, the API keys, and where Gemini is installed.
 // Values stay in chrome.storage.local (never sync) and background.js passes them to the helper. A saved key is never shown again.
 import { PROVIDERS } from "./schedules.js";
 
@@ -11,13 +11,13 @@ const PROGRAM_STATUS = {
 // field: the storage name background.js sends to the helper. secret: an API key, never shown again.
 const key = (field, label = "API key") => ({ field, label, save: "Save key", secret: true });
 const ROWS = [
-  { id: "claude", company: "Anthropic", hint: "Uses your Claude Code sign-in. To pay by use instead, save an API key.", signIn: "Sign in with Claude Code on this computer, or save an API key.", link: "https://platform.claude.com/settings/keys", fields: [key("claudeKey", "API key (optional)")] },
-  { id: "codex", company: "OpenAI", hint: "Uses your ChatGPT sign-in. To pay by use instead, save an API key.", signIn: "Open the panel and choose Sign in, or save an API key.", link: "https://platform.openai.com/api-keys", fields: [key("codexKey", "API key (optional)")] },
-  { id: "gemini", company: "Google", hint: "Uses your Google sign-in. To use the Gemini API instead, save an API key. Needs the full path to agy_acp_server.exe.", signIn: "Open the panel and choose Sign in, or save an API key.", link: "https://aistudio.google.com/apikey",
+  { id: "claude", company: "Anthropic", models: "The Claude models.", hint: "Uses your Claude Code sign-in. To pay by use instead, save an API key.", signIn: "Sign in with Claude Code on this computer, or save an API key.", link: "https://platform.claude.com/settings/keys", fields: [key("claudeKey", "API key (optional)")] },
+  { id: "codex", company: "OpenAI", models: "The GPT models, through ChatGPT.", hint: "Uses your ChatGPT sign-in. To pay by use instead, save an API key.", signIn: "Open the panel and choose Sign in, or save an API key.", link: "https://platform.openai.com/api-keys", fields: [key("codexKey", "API key (optional)")] },
+  { id: "gemini", company: "Google", models: "The Gemini models.", hint: "Uses your Google sign-in. To use the Gemini API instead, save an API key. Needs the full path to agy_acp_server.exe.", signIn: "Open the panel and choose Sign in, or save an API key.", link: "https://aistudio.google.com/apikey",
     fields: [{ field: "geminiPath", label: "Program location", save: "Save location" }, key("geminiKey", "API key (optional)")] },
   // keyOnly: no sign-in, so no key means no tab.
-  { id: "nvidia", company: "NVIDIA", hint: "Its tab appears in the panel once a key is saved.", keyOnly: true, link: "https://build.nvidia.com/settings/api-keys", fields: [key("nvidiaKey")] },
-  { id: "openrouter", company: "OpenRouter", hint: "Its tab appears in the panel once a key is saved.", keyOnly: true, link: "https://openrouter.ai/settings/keys", fields: [key("openrouterKey")] },
+  { id: "nvidia", company: "NVIDIA", models: "The chat models NVIDIA hosts, from many makers.", hint: "Its tab appears in the panel once a key is saved.", keyOnly: true, link: "https://build.nvidia.com/settings/api-keys", fields: [key("nvidiaKey")] },
+  { id: "openrouter", company: "OpenRouter", models: "Hundreds of models from many makers, paid by use.", hint: "Its tab appears in the panel once a key is saved.", keyOnly: true, link: "https://openrouter.ai/settings/keys", fields: [key("openrouterKey")] },
 ];
 
 /** What a row says about its AI: [words, dot]. reply: the helper's answer to get_providers, or null while waiting for it. */
@@ -88,7 +88,7 @@ export async function initProviders(root, announce) {
       const mark = el("span", `provider-dot ${dot}`);
       mark.setAttribute("aria-hidden", "true");
       status.replaceChildren(mark, words);
-      hintText.textContent = `For ${name}. ${words === "Signed out" ? row.signIn : row.hint}`;
+      hintText.textContent = `${row.models} ${words === "Signed out" ? row.signIn : row.hint}`;
     });
     for (const field of row.fields) addField(row, field, { name, box, title, hint });
   }

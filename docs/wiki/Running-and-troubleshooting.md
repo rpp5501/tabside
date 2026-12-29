@@ -45,12 +45,12 @@ The script writes one manifest and points Chrome, Edge and Chromium at it ([inst
 | "The helper program is not installed or did not start" | Not registered, registered for another extension ID, or not built | Press **Set up** and run the setup file. From the repository: compare the ID on `chrome://extensions` with `allowed_origins` in `%LOCALAPPDATA%\ai-side-panel\com.aisidepanel.helper.json`. Build, then run the install script with the ID you see |
 | History is empty after an update | The new build has another extension ID | Do not remove the old extension: that deletes its chats. Use a build whose manifest has the key |
 | Gemini button is greyed out | Its location is missing or wrong | Correct it in Settings, "AI providers" |
-| No Step 5 or DeepSeek tab | No key is saved in Settings (`shownProviders` in `extension/panel.js`) | Save one in Settings, "AI providers" |
+| No NVIDIA or OpenRouter tab | No key is saved in Settings (`shownProviders` in `extension/panel.js`) | Save one in Settings, "AI providers" |
 | First Gemini chat takes up to a minute | Its adapter is being unpacked | Wait once, or run `node dist\helper\src\index.js --prepare-gemini` |
 | "Adapter not found … install Node 22+" | A dependency or provider command is missing ([acp.ts:99-102](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/acp.ts#L99-L102)) | Run `npm.cmd ci` with Node 22 or newer |
-| "needs an API key" (Step 5, DeepSeek) | The chat uses an AI whose key was removed | Save a key in Settings, "AI providers", or choose another AI |
+| "needs an API key" (NVIDIA, OpenRouter) | The chat uses an AI whose key was removed | Save a key in Settings, "AI providers", or choose another AI |
 | "did not accept your key" or "your API key" | The key expired or was deleted | Create a new key and save it in Settings, "AI providers" |
-| "did not answer within 90 seconds" (Step 5, DeepSeek) | NVIDIA or OpenRouter accepted the question and sent nothing (`SILENCE_MS` in `helper/src/openai-acp.ts`) | Try again later or pick another AI |
+| "did not answer within 90 seconds" (NVIDIA, OpenRouter) | NVIDIA or OpenRouter accepted the question and sent nothing (`SILENCE_MS` in `helper/src/openai-acp.ts`) | Try again later or pick another AI |
 | The screenshot of a local PDF is missing | File access is off for the extension ([panel.js:3834-3840](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/extension/panel.js#L3834-L3840)) | Turn on "Allow access to file URLs" in `chrome://extensions` |
 | Text selected in a local PDF is not added | The PDF was open before the extension was loaded, or file access is off | Press Reopen above the message box. If there is no button, turn on "Allow access to file URLs" in `chrome://extensions` |
 | "The active tab is not attached to this chat" | The AI asked for a tab that is not shared, or named none while several are ([browser-mcp.ts:621-623](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/browser-mcp.ts#L621-L623)) | Add the tab with `@` |

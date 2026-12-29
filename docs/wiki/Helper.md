@@ -22,12 +22,14 @@ This page covers the Node process that runs the AI adapters: providers, sessions
 | `claude` | Claude | `claude-agent-acp` from `node_modules` | Dependencies are installed |
 | `codex` | ChatGPT | `codex-acp` from `node_modules` | Dependencies are installed |
 | `gemini` | Gemini | The executable named in Settings or `geminiAcpPath` | A program is there |
-| `nvidia` | Step 5 (NIM) | `openai-acp.js` | A key is saved in Settings, or `NVIDIA_API_KEY` is set |
-| `openrouter` | DeepSeek V4.1 Flash | `openai-acp.js` | A key is saved in Settings, or `OPENROUTER_API_KEY` is set |
+| `nvidia` | NVIDIA | `openai-acp.js` | A key is saved in Settings, or `NVIDIA_API_KEY` is set |
+| `openrouter` | OpenRouter | `openai-acp.js` | A key is saved in Settings, or `OPENROUTER_API_KEY` is set |
 
 Sources: ([providers.ts:49-75](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/providers.ts#L49-L75)) ([panel.js:7-13](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/extension/panel.js#L7-L13)). What the user enters under "AI providers" in Settings comes with the `settings` message and wins (`setProviderSetup` in `helper/src/providers.ts`). A change replaces that provider's adapter, and open chats move to the new one with their next message. The panel shows a tab for the two API providers only while their key is saved in Settings. Without a saved key the helper still finds one in the environment or, on Windows, from the user's registry environment ([providers.ts:56-62](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/providers.ts#L56-L62)).
 
 An adapter gets a short list of operating system variables. The two API providers also get their own key ([providers.ts:175-184](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/providers.ts#L175-L184)).
+
+The models of NVIDIA and OpenRouter come from the service's own list (`helper/src/api-models.ts`), without the ones that cannot chat. The panel shows them in its model menu, grouped by maker, and remembers the choice. The last list is kept in `nim-sessions`, so a chat keeps its model when the list cannot be loaded. OpenRouter's list says whether a model takes pictures, which reasoning levels it has and how long its answers may be. NVIDIA's mostly gives names, so a model whose name does not suggest pictures is treated as text only. Until something else is chosen, NVIDIA uses Step 5 and OpenRouter uses DeepSeek V4.1 Flash, pinned to one endpoint.
 
 `openai-acp.js` has no tools. It answers from the text and images in the prompt, and keeps its chats on disk for 30 days ([openai-acp.ts:1-4](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/openai-acp.ts#L1-L4)) ([openai-acp.ts:32-49](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/openai-acp.ts#L32-L49)).
 
