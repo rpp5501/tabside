@@ -336,7 +336,7 @@ body {
 .provider-dot { width: 8px; height: 8px; border: 1px solid var(--text-muted); border-radius: 50%; }
 .provider-dot.good { background: var(--saved-color); border-color: var(--saved-color); }
 .provider-dot.warn { background: var(--warn-color); border-color: var(--warn-color); }
-.provider a, .setting-hint a { color: var(--focus-ring); }
+.provider a { color: var(--focus-ring); }
 .provider-form { display: grid; gap: 4px; margin-top: 8px; }
 .provider-field { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .provider-field input { flex: 1; min-width: 0; height: 32px; cursor: text; }

@@ -8,9 +8,8 @@ What to paste into the [developer dashboard](https://chrome.google.com/webstore/
    1. Install [git-filter-repo](https://github.com/newren/git-filter-repo) and run `node scripts/public-history.mjs <new folder> <your GitHub noreply address> [words file]` on the merged `main`. It writes a copy of the whole history with that address on your commits and without Windows user names or the owner's section of `AGENTS.md`, and points its links at `rpp5501/tabside`. The words file, kept outside the repository, lists more text to replace, one `old==>new` a line.
    2. In the new folder, push the copy: `git push https://github.com/rpp5501/tabside.git main`.
    3. Look it over on GitHub, then make it public in its settings.
-2. Put the support page's address in the "Support Tabside" section of the main `README.md` and in `.github/FUNDING.yml`. Settings and the store text link to that section, so the extension does not change with it.
-3. Register as a developer (a one-time fee) and turn on 2-step verification for that Google account.
-4. Run `npm ci`, `npm run build` and `npm run package`. This writes to `work/`:
+2. Register as a developer (a one-time fee) and turn on 2-step verification for that Google account.
+3. Run `npm ci`, `npm run build` and `npm run package`. This writes to `work/`:
    - `tabside-store-<version>.zip`, for the store. It leaves out the manifest `key`, which the store refuses in a first upload.
    - `tabside-setup.cmd` and `tabside-helper.zip`, for a GitHub release.
 
@@ -66,9 +65,6 @@ For each later version, raise `version` in `extension/manifest.json`, and publis
 > Your questions and the pages you ask about go to the AI you pick. The developer receives nothing. Chats and keys stay on your computer.
 >
 > Tabside is open source: https://github.com/rpp5501/tabside
->
-> Support Tabside
-> Tabside is free, and nothing in it is locked. I'm a broke student, so anything helps, even a dollar: https://github.com/rpp5501/tabside#support-tabside
 >
 > Tabside is not made by or affiliated with Anthropic, OpenAI or Google. Chrome™ and Gemini™ are trademarks of Google LLC. Use of these trademarks is subject to Google Permissions.
 
