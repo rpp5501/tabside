@@ -6,7 +6,7 @@ This page covers the Node process that runs the AI adapters: providers, sessions
 
 ## Entry points
 
-`dist/helper/src/index.js` has four modes ([index.ts:1-15](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/index.ts#L1-L15)):
+`dist/helper/src/index.js` has five modes ([index.ts:1-15](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/index.ts#L1-L15)):
 
 | Argument | Purpose |
 | --- | --- |
@@ -14,6 +14,7 @@ This page covers the Node process that runs the AI adapters: providers, sessions
 | `--mcp` | Browser tools over stdio, for adapters without HTTP MCP |
 | `--external-mcp` | Read-only tools for terminal agents |
 | `--prepare-gemini` | Unpacks the Gemini adapter ahead of time |
+| `--gemini-engine` | Runs Gemini's engine for its program, see [Gemini start-up](#gemini-start-up) |
 
 ## Providers
 
@@ -109,6 +110,10 @@ The Gemini adapter is a one-file program that unpacks about 320 MB on each launc
 
 A changed model or reasoning level makes the adapter start its agent again, about 2 s, and by itself it does that only at the next question. The panel sets the saved level in every new chat, so the helper resumes the chat 100 ms after the last change to have it ready before the question (`rebuild` in `helper/src/helper.ts`).
 
+For that reason the helper also remembers the last chosen model, with its level, and starts Gemini's program on it (`AGY_ACP_DEFAULT_MODEL`), so a new chat opens on it at once and is not opened twice. This applies to a Google sign-in only: with an API key, Gemini accepts an id it no longer offers.
+
+Gemini's program runs a separate engine for each chat and connects to it as `localhost`. Windows tries the IPv6 address first, and the engine listens only on IPv4, which costs 2 s per chat. The helper therefore has Gemini start `helper/gemini-engine.cmd` in its place (`ANTIGRAVITY_HARNESS_PATH`), which runs the real engine and asks it to listen on `::1` (`helper/src/gemini-engine.ts`). Opening a chat at level Low went from 6.2 s to about 1.7 s on one Windows PC, 2026-12-29, after the 2 to 4 s that the program itself needs. If a chat fails to open this way, the helper starts Gemini the plain way until it restarts.
+
 ## Files
 
 Everything is under `%LOCALAPPDATA%\ai-side-panel`:
@@ -117,7 +122,7 @@ Everything is under `%LOCALAPPDATA%\ai-side-panel`:
 | --- | --- |
 | `config.json` | Optional settings, below |
 | `com.aisidepanel.helper.json` | Native host manifest, written by the installer ([install-native-host.ps1:13-30](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/scripts/install-native-host.ps1#L13-L30)) |
-| `cli-choice.json` | Which copy of Claude Code and Codex to run, from the last search |
+| `cli-choice.json` | Which copy of Claude Code and Codex to run, from the last search, and the last chosen Gemini model |
 | `docs\` | Converted PDFs ([cache.ts:8-11](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/docs/cache.ts#L8-L11)) |
 | `pyi-cache\` | Unpacked Gemini adapter ([pyi.ts:103](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/pyi.ts#L103)) |
 | `nim-sessions\` | Chats of the two API providers ([openai-acp.ts:32-38](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/openai-acp.ts#L32-L38)) |

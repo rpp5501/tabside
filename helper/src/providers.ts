@@ -209,7 +209,7 @@ async function installedClis(provider: "claude" | "codex"): Promise<string[]> {
   return paths.filter((path): path is string => !!path);
 }
 
-/** Providers whose installed copy failed to start: they keep the bundled one until the helper restarts. */
+/** Providers whose installed copy, or for Gemini its faster start, failed: they start the plain way until the helper restarts. */
 export const bundledOnly = new Set<ProviderId>();
 
 // The model list comes from the Claude Code or Codex program the adapter runs. The user's own copies update more often than
@@ -236,6 +236,14 @@ export async function installedCliEnv(provider: ProviderId, find = installedClis
     } else path = await choose();
     return path ? { [provider === "claude" ? "CLAUDE_CODE_EXECUTABLE" : "CODEX_PATH"]: path } : undefined;
   } catch { return undefined; } // no usable copy: the bundled one runs
+}
+
+/** The id of the Gemini model the user chose last, with its thinking level. Its program can open chats on it, instead of on its default and then again. */
+export const saveGeminiModel = (id: string) => saveCli("gemini", { path: id, stamp: "", bundled: "" });
+// Only with a Google sign-in: with an API key, Gemini takes an id it no longer offers for a model of the user's own.
+export async function geminiModelEnv(): Promise<NodeJS.ProcessEnv> {
+  const id = ownKey("gemini") ? undefined : (await savedClis()).gemini?.path;
+  return id ? { AGY_ACP_DEFAULT_MODEL: id } : {};
 }
 
 interface CliChoice { path: string; stamp: string; bundled: string } // path "": the bundled copy

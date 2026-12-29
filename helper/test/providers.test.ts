@@ -5,7 +5,7 @@ import { createRequire } from "node:module";
 import { dirname, resolve } from "node:path";
 import { chmod, mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { adapterEnvironment, codexServerNames, installedCliEnv, loadConfig, newerCli, newestCli, providerCommand, setProviderSetup } from "../src/providers.js";
+import { adapterEnvironment, codexServerNames, geminiModelEnv, installedCliEnv, loadConfig, newerCli, newestCli, providerCommand, saveGeminiModel, setProviderSetup } from "../src/providers.js";
 import { GUIDE } from "../src/guide.js";
 import { DOC_TOOLS, browserToolsForMode } from "../../shared/protocol.js";
 import { adapterInitTimeout } from "../src/acp.js";
@@ -126,6 +126,13 @@ test("the chosen CLI is remembered while its file is unchanged, and checked agai
     assert.equal(await chosen(), own, "a changed file is asked again at once");
     await rm(own); await rm(newer); copies = [];
     assert.equal(await chosen(), undefined, "a removed one too: the bundled copy runs");
+
+    assert.deepEqual(await geminiModelEnv(), {});
+    await saveGeminiModel("gemini-x-low");
+    assert.deepEqual(await geminiModelEnv(), { AGY_ACP_DEFAULT_MODEL: "gemini-x-low" });
+    setProviderSetup({ geminiKey: "k" });
+    assert.deepEqual(await geminiModelEnv(), {}, "not with an API key: Gemini would accept a model that is gone");
+    setProviderSetup({});
   } finally {
     if (previous === undefined) delete process.env.LOCALAPPDATA; else process.env.LOCALAPPDATA = previous;
     await rm(dir, { recursive: true, force: true });
