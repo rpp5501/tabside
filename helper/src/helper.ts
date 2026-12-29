@@ -7,7 +7,7 @@ import type { ContentBlock, McpServer, NewSessionRequest, RequestPermissionReque
 import { ACTION_TOOLS, AGENT_MODES, PROTOCOL_VERSION, type AgentMode, type ComparisonSource, type ConfigOption, type KeepReady, type PanelToHelper, type HelperToPanel, type ProviderId, type SignInState, type Attachment } from "../../shared/protocol.js";
 import type { Adapter } from "./acp.js"; // loaded with the first AI, so that the helper itself starts sooner
 import type { BrowserBridge } from "./browser-mcp.js";
-import { bundledOnly, contextBudget, GEMINI_MESSAGE_BYTES, loadConfig, ownKey, PROVIDER_IDS, PROVIDER_LABELS, providerStatuses, saveGeminiModel, setProviderSetup, type Config } from "./providers.js";
+import { bundledOnly, contextBudget, GEMINI_MESSAGE_BYTES, loadConfig, ownKey, PROVIDER_IDS, PROVIDER_LABELS, providerStatuses, saveGeminiModel, saveGeminiPlain, setProviderSetup, type Config } from "./providers.js";
 import { buildDocumentContext, buildFocusedDocument, buildPageImageBlocks, buildWholeDocument, focusCoverageKey, MAX_PAGE_IMAGES, pageAt, selectFocusedRange, type FocusedRange } from "./docs/context.js";
 import { allocateSourceBudget } from "./docs/source-budget.js";
 import { isValidTraceId, since, timing, traceTiming } from "./timing.js";
@@ -782,7 +782,8 @@ export class Helper {
         timing(`${provider} ${provider === "gemini" ? "faster start" : "installed CLI"} failed (${(error as Error).message}); starting the plain way`);
         if (this.adapters.get(provider) !== undefined) this.adapters.delete(provider);
         this.retire(adapter);
-        return this.newSession(provider, correlation, unattended);
+        await this.newSession(provider, correlation, unattended);
+        if (provider === "gemini") await saveGeminiPlain();
       } else throw error;
     }
   }

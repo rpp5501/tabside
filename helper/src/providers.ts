@@ -239,7 +239,10 @@ export async function installedCliEnv(provider: ProviderId, find = installedClis
 }
 
 /** The id of the Gemini model the user chose last, with its thinking level. Its program can open chats on it, instead of on its default and then again. */
-export const saveGeminiModel = (id: string) => saveCli("gemini", { path: id, stamp: "", bundled: "" });
+export const saveGeminiModel = async (id: string) => saveCli("gemini", { bundled: "", stamp: "", ...(await savedClis()).gemini, path: id });
+/** Gemini opened a chat only the plain way: later helpers do not try the faster start for a day, because a failed try costs seconds. */
+export const saveGeminiPlain = async () => saveCli("gemini", { bundled: "", path: "", ...(await savedClis()).gemini, stamp: new Date().toISOString() });
+export const geminiStartsPlain = async () => Date.now() - Date.parse((await savedClis()).gemini?.stamp ?? "") < 86_400_000;
 // Only with a Google sign-in: with an API key, Gemini takes an id it no longer offers for a model of the user's own.
 export async function geminiModelEnv(): Promise<NodeJS.ProcessEnv> {
   const id = ownKey("gemini") ? undefined : (await savedClis()).gemini?.path;
