@@ -26,9 +26,10 @@
     <h2>Kept on this computer</h2>
     <ul>
       <li>Your chats, API keys and memory, plus copies of the PDFs you ask about. The AI programs keep their own copy of your chats.</li>
+      <li>PDFs on your disk, only if you turn on "Allow access to file URLs" in Chrome. Tabside then opens each one at its own address, even with the panel closed, so you can ask about text you select. Nothing is sent until you ask.</li>
       <li>Your settings, saved prompts and site notes. Chrome syncs these if you turned on sync.</li>
     </ul>
-    <p>The developer receives nothing: there are no accounts, ads or tracking. <a href="https://github.com/rpp5501/ai-side-panel/blob/main/PRIVACY.md" target="_blank" rel="noreferrer">Privacy policy</a></p>
+    <p>The developer receives nothing: there are no accounts, ads or tracking. <a href="https://github.com/rpp5501/tabside/blob/main/PRIVACY.md" target="_blank" rel="noreferrer">Privacy policy</a></p>
     <button id="agree" type="button" class="primary">Agree and continue</button>
     <p class="note">If you don't agree, close this page. Nothing is read or sent.</p>
   </main>
@@ -39,13 +40,13 @@
     <ol>
       <li>
         <p>Download the setup file. It works on Windows 10 and 11.</p>
-        <a id="download" class="primary" href="https://github.com/rpp5501/ai-side-panel/releases/latest/download/tabside-setup.cmd">Download setup</a>
+        <a id="download" class="primary" href="https://github.com/rpp5501/tabside/releases/latest/download/tabside-setup.cmd">Download setup</a>
       </li>
       <li><p>Double-click <b>tabside-setup.cmd</b> in your downloads. Chrome and Windows may ask you to confirm, because the file is new and not signed.</p></li>
       <li><p>Wait a few minutes. It installs the helper, and Node.js if you don't have it. This page moves on by itself.</p></li>
     </ol>
     <p id="setup-status" role="status"></p>
-    <p class="note"><a href="https://github.com/rpp5501/ai-side-panel/blob/main/scripts/setup.cmd" target="_blank" rel="noreferrer">Read what the setup file does</a></p>
+    <p class="note"><a href="https://github.com/rpp5501/tabside/blob/main/scripts/setup.cmd" target="_blank" rel="noreferrer">Read what the setup file does</a></p>
   </main>
 
   <main id="ready" hidden>

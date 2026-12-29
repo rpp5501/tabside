@@ -111,6 +111,12 @@ Dashed parts are optional: two providers that work only with an API key, and rea
 
 [AGENTS.md](AGENTS.md) has working notes for AI coding agents. [PLAN.md](PLAN.md), [ROUTING.md](ROUTING.md) and `ROUTING_LOG.md` record how the project was planned and built.
 
+## Support Tabside
+
+Tabside is free, and nothing in it is locked. I'm a broke student, so anything helps, even a dollar.
+
+The support page isn't open yet. Its link will be here.
+
 ## Privacy and license
 
 What is sent and stored is in the [privacy policy](PRIVACY.md). The code is under the [MIT license](LICENSE). How the store release is made is in [docs/store](docs/store/README.md).

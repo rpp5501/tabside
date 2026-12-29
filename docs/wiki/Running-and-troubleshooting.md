@@ -18,7 +18,7 @@ This page covers installing, starting and repairing the extension on Windows. Te
    ```
 
 2. Open `chrome://extensions`, turn on Developer mode, choose **Load unpacked** and pick the `extension` folder.
-3. Register the helper. Without `-ExtensionId` the script registers the ID that the key in the manifest gives in every folder ([manifest.json:6](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/extension/manifest.json#L6)):
+3. Register the helper. Without `-ExtensionId` the script registers the Chrome Web Store copy and the ID that the key in the manifest gives in every folder ([manifest.json:6](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/extension/manifest.json#L6)):
 
    ```powershell
    powershell -ExecutionPolicy Bypass -File scripts\install-native-host.ps1

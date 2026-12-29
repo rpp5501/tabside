@@ -1,6 +1,6 @@
 param(
-    # Space-separated. Default: the copy loaded from this repository. Add the Chrome Web Store ID once the store has assigned it.
-    [string]$ExtensionId = 'cbobhdegaecakgiibjdikmebcjlgbipn'
+    # Space-separated. Default: the copy loaded from this repository, then the Chrome Web Store copy.
+    [string]$ExtensionId = 'cbobhdegaecakgiibjdikmebcjlgbipn pddabbdocfdgebiikdekodaaamhdccig'
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'

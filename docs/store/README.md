@@ -4,19 +4,20 @@ What to paste into the [developer dashboard](https://chrome.google.com/webstore/
 
 ## Before the first upload
 
-1. Publish the source. The setup file, the privacy policy and the source link are read from `rpp5501/ai-side-panel`, so that has to be public. Making this repository public would also show the old commits kept with its pull requests, so a cleaned copy goes to a new one:
-   1. Install [git-filter-repo](https://github.com/newren/git-filter-repo) and run `node scripts/public-history.mjs <new folder> <your GitHub noreply address> [words file]` on the merged `main`. It writes a copy of the whole history with that address on your commits and without Windows user names or the owner's section of `AGENTS.md`. The words file, kept outside the repository, lists more text to replace, one `old==>new` a line.
-   2. Rename this repository, for example to `ai-side-panel-private`, and keep it private.
-   3. Create a new public repository named `ai-side-panel`, and push the copy to it: `git push https://github.com/rpp5501/ai-side-panel.git main`, in the new folder.
-2. Register as a developer (a one-time fee) and turn on 2-step verification for that Google account.
-3. Run `npm ci`, `npm run build` and `npm run package`. This writes to `work/`:
+1. Publish the source. The setup file, the privacy policy and the source link are read from `rpp5501/tabside`, so that has to be public. This repository stays private, because it also shows the old commits kept with its pull requests:
+   1. Install [git-filter-repo](https://github.com/newren/git-filter-repo) and run `node scripts/public-history.mjs <new folder> <your GitHub noreply address> [words file]` on the merged `main`. It writes a copy of the whole history with that address on your commits and without Windows user names or the owner's section of `AGENTS.md`, and points its links at `rpp5501/tabside`. The words file, kept outside the repository, lists more text to replace, one `old==>new` a line.
+   2. In the new folder, push the copy: `git push https://github.com/rpp5501/tabside.git main`.
+   3. Look it over on GitHub, then make it public in its settings.
+2. Put the support page's address in the "Support Tabside" section of the main `README.md` and in `.github/FUNDING.yml`. Settings and the store text link to that section, so the extension does not change with it.
+3. Register as a developer (a one-time fee) and turn on 2-step verification for that Google account.
+4. Run `npm ci`, `npm run build` and `npm run package`. This writes to `work/`:
    - `tabside-store-<version>.zip`, for the store. It leaves out the manifest `key`, which the store refuses in a first upload.
    - `tabside-setup.cmd` and `tabside-helper.zip`, for a GitHub release.
 
 ## Upload
 
 1. In the dashboard choose **New item** and upload the store zip. Do not submit it yet.
-2. Copy the ID the store gives the item. Add it, after a space, to the default of `-ExtensionId` in `scripts/install-native-host.ps1`. Without this the store copy cannot reach the helper.
+2. The store gave the item the ID `pddabbdocfdgebiikdekodaaamhdccig`. It is in the default of `-ExtensionId` in `scripts/install-native-host.ps1`, because the helper refuses any other ID. A new item would get another ID, which has to go there too.
 3. Build and package again. Publish a GitHub release with `tabside-setup.cmd` and `tabside-helper.zip` under exactly those names, and mark it as the latest release.
 4. Fill in the listing below, then submit. Broad host access means a slower, manual review.
 
@@ -40,6 +41,7 @@ For each later version, raise `version` in `extension/manifest.json`, and publis
 >
 > What you can do
 > • Ask about a web page, a PDF, selected text, an image or your shared screen
+> • Select text in a PDF, also one on your disk if you allow file access, and ask about it
 > • Click a page number in an answer to open the PDF there
 > • Compare several tabs and PDFs in one table
 > • Switch to another AI in the middle of a chat
@@ -63,7 +65,10 @@ For each later version, raise `version` in `extension/manifest.json`, and publis
 > Your data
 > Your questions and the pages you ask about go to the AI you pick. The developer receives nothing. Chats and keys stay on your computer.
 >
-> Tabside is open source: https://github.com/rpp5501/ai-side-panel
+> Tabside is open source: https://github.com/rpp5501/tabside
+>
+> Support Tabside
+> Tabside is free, and nothing in it is locked. I'm a broke student, so anything helps, even a dollar: https://github.com/rpp5501/tabside#support-tabside
 >
 > Tabside is not made by or affiliated with Anthropic, OpenAI or Google. Chrome™ and Gemini™ are trademarks of Google LLC. Use of these trademarks is subject to Google Permissions.
 
@@ -86,7 +91,7 @@ Draw them again with `STORE_PICTURES=1 node e2e/run.mjs 93-store --trace off`.
 
 ## Privacy tab
 
-**Privacy policy:** https://github.com/rpp5501/ai-side-panel/blob/main/PRIVACY.md
+**Privacy policy:** https://github.com/rpp5501/tabside/blob/main/PRIVACY.md
 
 **Single purpose:** Answer the user's questions about the pages, PDFs and tabs they have open, in Chrome's side panel, with the AI they pick.
 
@@ -98,14 +103,14 @@ Draw them again with `STORE_PICTURES=1 node e2e/run.mjs 93-store --trace off`.
 | nativeMessaging | Connects to the user's local helper program, which runs the AI companies' own programs. The extension has no server. |
 | tabs | Shows the titles and addresses of open tabs, so the user can pick which ones to ask about, and keeps the panel on the active tab. |
 | activeTab | Takes a picture of the current tab when the user asks about it. |
-| scripting | Reads the text of the tabs the user asks about, points at elements in them, and carries out clicks and typing the user allowed. |
+| scripting | Reads the text of the tabs the user asks about, checks that a file opened from disk is a PDF that just opened (only if the user allowed file access), points at elements in them, and carries out clicks and typing the user allowed. |
 | pageCapture | Gets the pictures of a page when the AI opens one to answer a question, also pictures that can't be downloaded a second time. Only the chosen pictures are used. The rest of the saved page is dropped at once and never sent. |
 | history | Finds a page the user visited when they ask for it. History is searched only during such a question. |
 | storage | Saves settings, chats and keys on the computer. |
 | unlimitedStorage | Chats with pictures and files can be larger than the normal limit. |
 | alarms | Starts prompts the user scheduled and checks pages the user chose to watch. |
 | contextMenus | Adds "Ask AI about" to the menu for selected text. |
-| Host access to all sites | The user can ask about any page, so the sites are not known in advance. Pages are read for a question, a scheduled prompt or a watch the user set up. A small script on each page reports only the text the user selects, to offer it in the panel. |
+| Host access to all sites | The user can ask about any page, so the sites are not known in advance. Pages are read for a question, a scheduled prompt or a watch the user set up. A small script on each page reports only the text the user selects, to offer it in the panel. If the user also allows access to file URLs, PDFs opened from disk are shown at an address of the extension, so that text selected in them can be offered too. |
 
 **Remote code:** No. All code is in the package. The helper returns text and requests for the extension's fixed set of tools. When the AI asks what a page's scripts do, the extension reads them as text and never runs them.
 
