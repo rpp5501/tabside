@@ -1,6 +1,6 @@
 # Disagreements
 
-Verified against `claude/project-thread-201znr` @ `f075060`
+Verified against `claude/project-thread-201znr` @ `8e4bb53`
 
 This page lists places where code, docs, settings and plans contradict each other. The code is right about what happens, not always about what should happen.
 
@@ -10,8 +10,8 @@ These need a change to code or settings text, or a person's decision.
 
 | # | One source says | Another source says | Effect |
 | --- | --- | --- | --- |
-| 1 | The manifest names Claude, ChatGPT and Gemini ([manifest.json:5](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/extension/manifest.json#L5)) | The panel has five providers ([panel.js:7-13](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/extension/panel.js#L7-L13)) | Wording only |
-| 2 | A comment calls turn tracing "opt-in" ([panel.js:106](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/extension/panel.js#L106)) | It is on unless the user turns it off ([panel.js:121](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/extension/panel.js#L121)) | Comment only |
+| 1 | The manifest names Claude, ChatGPT and Gemini ([manifest.json:5](https://github.com/rpp5501/tabside/blob/8e4bb53caea9bed9c49f63c715dce415285a1d22/extension/manifest.json#L5)) | The panel has five providers ([panel.js:7-13](https://github.com/rpp5501/tabside/blob/8e4bb53caea9bed9c49f63c715dce415285a1d22/extension/panel.js#L7-L13)) | Wording only |
+| 2 | A comment calls turn tracing "opt-in" ([panel.js:106](https://github.com/rpp5501/tabside/blob/8e4bb53caea9bed9c49f63c715dce415285a1d22/extension/panel.js#L106)) | It is on unless the user turns it off ([panel.js:121](https://github.com/rpp5501/tabside/blob/8e4bb53caea9bed9c49f63c715dce415285a1d22/extension/panel.js#L121)) | Comment only |
 
 ## Plan against code
 
@@ -19,11 +19,11 @@ These need a change to code or settings text, or a person's decision.
 
 | Plan | Code |
 | --- | --- |
-| Actions through `chrome.debugger` ([PLAN.md:34](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/PLAN.md#L34)) | Synthetic page events ([act.js:4-5](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/extension/act.js#L4-L5)) |
-| Actions only in a dedicated coloured tab group ([PLAN.md:34](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/PLAN.md#L34)) | Any tab shared with the chat; there is no tab group code |
-| A blocklist of sensitive domains ([PLAN.md:35](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/PLAN.md#L35)) | Only the lists the user types ([act-gate.js:44-51](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/extension/act-gate.js#L44-L51)) |
-| One on/off switch for acting ([PLAN.md:36](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/PLAN.md#L36)) | Four modes ([act-gate.js:5-13](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/extension/act-gate.js#L5-L13)) |
-| `ai` address-bar keyword and tab grouping ([PLAN.md:40](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/PLAN.md#L40)) | Not in the code |
+| Actions through `chrome.debugger` ([PLAN.md:34](https://github.com/rpp5501/tabside/blob/8e4bb53caea9bed9c49f63c715dce415285a1d22/PLAN.md#L34)) | Synthetic page events ([act.js:4-5](https://github.com/rpp5501/tabside/blob/8e4bb53caea9bed9c49f63c715dce415285a1d22/extension/act.js#L4-L5)) |
+| Actions only in a dedicated coloured tab group ([PLAN.md:34](https://github.com/rpp5501/tabside/blob/8e4bb53caea9bed9c49f63c715dce415285a1d22/PLAN.md#L34)) | Any tab shared with the chat; there is no tab group code |
+| A blocklist of sensitive domains ([PLAN.md:35](https://github.com/rpp5501/tabside/blob/8e4bb53caea9bed9c49f63c715dce415285a1d22/PLAN.md#L35)) | Only the lists the user types ([act-gate.js:44-51](https://github.com/rpp5501/tabside/blob/8e4bb53caea9bed9c49f63c715dce415285a1d22/extension/act-gate.js#L44-L51)) |
+| One on/off switch for acting ([PLAN.md:36](https://github.com/rpp5501/tabside/blob/8e4bb53caea9bed9c49f63c715dce415285a1d22/PLAN.md#L36)) | Four modes ([act-gate.js:5-13](https://github.com/rpp5501/tabside/blob/8e4bb53caea9bed9c49f63c715dce415285a1d22/extension/act-gate.js#L5-L13)) |
+| `ai` address-bar keyword and tab grouping ([PLAN.md:40](https://github.com/rpp5501/tabside/blob/8e4bb53caea9bed9c49f63c715dce415285a1d22/PLAN.md#L40)) | Not in the code |
 
 ## Fixed in code
 
@@ -31,20 +31,20 @@ These were open when this page was first written.
 
 | Was | Now |
 | --- | --- |
-| The PC access switch did not reach ChatGPT, and turning it off did not restore the lockdown | The switch wins over `config.json`, and a change replaces the ChatGPT adapter ([acp.ts:95](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/acp.ts#L95)) ([helper.ts:498-517](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/helper.ts#L498-L517)) |
-| A terminal agent could read the active tab after the panel closed | Refused when no panel is open ([background.js:340-346](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/extension/background.js#L340-L346)) |
-| The "Sending to" line named at most 3 tabs and left out notes, memory and earlier messages | All are listed ([panel.js:3657-3672](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/extension/panel.js#L3657-L3672)) |
-| The panel labelled a `find_in_page` tool that did not exist | The tool exists ([protocol.ts:130-139](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/shared/protocol.ts#L130-L139)) |
+| The PC access switch did not reach ChatGPT, and turning it off did not restore the lockdown | The switch wins over `config.json`, and a change replaces the ChatGPT adapter ([acp.ts:95](https://github.com/rpp5501/tabside/blob/8e4bb53caea9bed9c49f63c715dce415285a1d22/helper/src/acp.ts#L95)) ([helper.ts:498-517](https://github.com/rpp5501/tabside/blob/8e4bb53caea9bed9c49f63c715dce415285a1d22/helper/src/helper.ts#L498-L517)) |
+| A terminal agent could read the active tab after the panel closed | Refused when no panel is open ([background.js:340-346](https://github.com/rpp5501/tabside/blob/8e4bb53caea9bed9c49f63c715dce415285a1d22/extension/background.js#L340-L346)) |
+| The "Sending to" line named at most 3 tabs and left out notes, memory and earlier messages | All are listed ([panel.js:3657-3672](https://github.com/rpp5501/tabside/blob/8e4bb53caea9bed9c49f63c715dce415285a1d22/extension/panel.js#L3657-L3672)) |
+| The panel labelled a `find_in_page` tool that did not exist | The tool exists ([protocol.ts:130-139](https://github.com/rpp5501/tabside/blob/8e4bb53caea9bed9c49f63c715dce415285a1d22/shared/protocol.ts#L130-L139)) |
 | An error told the user to install Node 20+ | It says Node 22+, which the Claude adapter needs ([acp.ts](../../helper/src/acp.ts)) |
 | Cut pages and documents told every model to call `get_page_text` or `doc_read` | NVIDIA and OpenRouter models, which have no tools, are told the rest was not sent ([helper.ts](../../helper/src/helper.ts)) |
 | Two comments in `protocol.ts` named `agentTools` and said `installed` means "found on PATH" | Both describe the code ([protocol.ts](../../shared/protocol.ts)) |
-| An NVIDIA or OpenRouter chat untouched for 30 days still opened, but the model no longer had its earlier messages | The panel sends the saved messages to a new session, as text and up to 60,000 characters ([helper.ts:795-798](https://github.com/rpp5501/ai-side-panel/blob/9a3d2f0fc7b0152b8de0fd6c3b96a850a1c7ea03/helper/src/helper.ts#L795-L798)) ([panel.js:2395-2411](https://github.com/rpp5501/ai-side-panel/blob/9a3d2f0fc7b0152b8de0fd6c3b96a850a1c7ea03/extension/panel.js#L2395-L2411)) |
+| An NVIDIA or OpenRouter chat untouched for 30 days still opened, but the model no longer had its earlier messages | The panel sends the saved messages to a new session, as text and up to 60,000 characters ([helper.ts:795-798](https://github.com/rpp5501/tabside/blob/f4e8de5babcfea4ee92d5555457cb2d0abcf3969/helper/src/helper.ts#L795-L798)) ([panel.js:2395-2411](https://github.com/rpp5501/tabside/blob/f4e8de5babcfea4ee92d5555457cb2d0abcf3969/extension/panel.js#L2395-L2411)) |
 
 ## Installed against main
 
 Checked on the development computer on 2026-12-21 and 2026-12-22, read-only, and not since:
 
-- The browsers are registered to run the helper in the main checkout. It was rebuilt on 2026-12-22 from `f7eb49f`, which includes Wave 5.
+- The browsers are registered to run the helper in the main checkout. It was rebuilt on 2026-12-22 from `2573057`, which includes Wave 5.
 - The registration file is from 2026-11-16 and allows only the extension ID `dlhcbacpkmahabfloeklkdeaabgfjneb`. The key on `main` gives `cbobhdegaecakgiibjdikmebcjlgbipn`. An extension built from `main` would be refused by this helper until the install script is run again.
 
 ## Fixed in the docs

@@ -1,6 +1,6 @@
 # Testing and measurements
 
-Verified against `claude/project-thread-201znr` @ `f075060`
+Verified against `claude/project-thread-201znr` @ `8e4bb53`
 
 This page is the only place for counts and measured numbers. Commands to run the program itself are on [Running and troubleshooting](Running-and-troubleshooting.md).
 
@@ -14,9 +14,9 @@ This page is the only place for counts and measured numbers. Commands to run the
 | Answer quality | See the [guide](../../bench/quality/README.md) | Real AI accounts; uses up plan limits |
 | Real accounts | `E2E_REAL=1` with `REAL_PROVIDERS=claude`, `codex` or `gemini`, then `node e2e/run.mjs 91-real-ai` or `92-official` | The AI accounts signed in on this computer; uses up plan limits |
 
-Set `E2E_HEADLESS=1` to keep browser windows off the desktop ([run.mjs:1-10](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/e2e/run.mjs#L1-L10)). Screen-sharing tests are skipped then ([54-share-frames.spec.ts:63](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/e2e/tests/54-share-frames.spec.ts#L63)). Browser tests run one at a time ([playwright.config.ts:3-13](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/e2e/playwright.config.ts#L3-L13)).
+Set `E2E_HEADLESS=1` to keep browser windows off the desktop ([run.mjs:1-10](https://github.com/rpp5501/tabside/blob/8e4bb53caea9bed9c49f63c715dce415285a1d22/e2e/run.mjs#L1-L10)). Screen-sharing tests are skipped then ([54-share-frames.spec.ts:63](https://github.com/rpp5501/tabside/blob/8e4bb53caea9bed9c49f63c715dce415285a1d22/e2e/tests/54-share-frames.spec.ts#L63)). Browser tests run one at a time ([playwright.config.ts:3-13](https://github.com/rpp5501/tabside/blob/8e4bb53caea9bed9c49f63c715dce415285a1d22/e2e/playwright.config.ts#L3-L13)).
 
-GitHub runs the build and the unit suite on Windows with Node 22, on every push and pull request ([test.yml:4-27](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/.github/workflows/test.yml#L4-L27)). The browser suite is run by hand, because it takes more than 20 minutes.
+GitHub runs the build and the unit suite on Windows with Node 22, on every push and pull request ([test.yml:4-27](https://github.com/rpp5501/tabside/blob/8e4bb53caea9bed9c49f63c715dce415285a1d22/.github/workflows/test.yml#L4-L27)). The browser suite is run by hand, because it takes more than 20 minutes.
 
 ## Results
 
@@ -24,17 +24,17 @@ GitHub runs the build and the unit suite on Windows with Node 22, on every push 
 
 | Suite | Where | Commit | Passed | Failed | Skipped | Time |
 | --- | --- | --- | --- | --- | --- | --- |
-| Unit | [GitHub](https://github.com/rpp5501/ai-side-panel/actions/runs/51450984016), Windows, Node 22.24.0 | `f075060` | 679 | 0 | 0 | 147 s |
-| Unit | Linux, Node 22.24.0 | `f075060` | 676 | 0 | 3 (Windows only) | 90 s |
-| Browser | Linux | before the last fix in `d06de9e` | 361 | 1 | 5 | not recorded |
+| Unit | GitHub, Windows, Node 22.24.0 | `8e4bb53` | 679 | 0 | 0 | 147 s |
+| Unit | Linux, Node 22.24.0 | `8e4bb53` | 676 | 0 | 3 (Windows only) | 90 s |
+| Browser | Linux | before the last fix in `dbb39fa` | 361 | 1 | 5 | not recorded |
 
-The browser numbers come from the description of [pull request 7](https://github.com/rpp5501/ai-side-panel/pull/7). The failure was selecting an area of a picture: a drag could select the labels, and the next drag then froze the box. The same pull request fixes it. The three spec files that select an area then passed twice; the whole suite was not run again. An earlier run on Windows (2026-12-22, `e585770`, 354 passed) failed once in "an area of a PDF can be selected", probably for the same reason. The browser suite has not been run on Windows since.
+The browser numbers come from the description of pull request 7. The failure was selecting an area of a picture: a drag could select the labels, and the next drag then froze the box. The same pull request fixes it. The three spec files that select an area then passed twice; the whole suite was not run again. An earlier run on Windows (2026-12-22, `107bee7`, 354 passed) failed once in "an area of a PDF can be selected", probably for the same reason. The browser suite has not been run on Windows since.
 
-Two browser tests are switched off with `test.fixme`. Both cover knowing the current PDF page after scrolling ([31-pdf-parity.spec.ts:422](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/e2e/tests/31-pdf-parity.spec.ts#L422)) ([31-pdf-parity.spec.ts:443](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/e2e/tests/31-pdf-parity.spec.ts#L443)).
+Two browser tests are switched off with `test.fixme`. Both cover knowing the current PDF page after scrolling ([31-pdf-parity.spec.ts:422](https://github.com/rpp5501/tabside/blob/8e4bb53caea9bed9c49f63c715dce415285a1d22/e2e/tests/31-pdf-parity.spec.ts#L422)) ([31-pdf-parity.spec.ts:443](https://github.com/rpp5501/tabside/blob/8e4bb53caea9bed9c49f63c715dce415285a1d22/e2e/tests/31-pdf-parity.spec.ts#L443)).
 
 ## Answer quality
 
-The benchmark has 210 cases. It had 180 when the table below was saved. Saved answers date from 2026-10-21, before the Act modes, routines, memory and site notes, and do not cover every case ([comparison-status.json:3-58](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/bench/results/comparison-status.json#L3-L58)):
+The benchmark has 210 cases. It had 180 when the table below was saved. Saved answers date from 2026-10-21, before the Act modes, routines, memory and site notes, and do not cover every case ([comparison-status.json:3-58](https://github.com/rpp5501/tabside/blob/8e4bb53caea9bed9c49f63c715dce415285a1d22/bench/results/comparison-status.json#L3-L58)):
 
 | Provider | Cases answered, of 180 |
 | --- | --- |
@@ -70,7 +70,7 @@ These saved results cannot show how this extension compares with Gemini in Chrom
 
 Browser-test timings use stub agents, so they leave out network and model time.
 
-`MEASURED` on 2026-12-24 on Linux (4 cores, Node 22, Chromium) with made-up inputs, before and after the speed changes on top of `2ef4b12`. All are medians except the click, which was timed once:
+`MEASURED` on 2026-12-24 on Linux (4 cores, Node 22, Chromium) with made-up inputs, before and after the speed changes on top of `86794fe`. All are medians except the click, which was timed once:
 
 | Work | Before | After |
 | --- | --- | --- |

@@ -40,7 +40,7 @@ Not counted, or scored again:
 - `filter-pages` in Claude in Chrome was first marked wrong, because the scoring rejected answers that named the books they left out. The rule was changed and the saved answer passes.
 - `book-cover` first expected "no author on this page". The author is on the cover picture, so the expected answer was corrected.
 
-Before [pull request 17](https://github.com/rpp5501/ai-side-panel/pull/17), Gemini in the panel failed `long-page` and `filter-pages`. Its program cut long messages, which lost the question, and it could not open the panel's screenshots.
+Before pull request 17, Gemini in the panel failed `long-page` and `filter-pages`. Its program cut long messages, which lost the question, and it could not open the panel's screenshots.
 
 ### Gemini in Chrome, all ten tasks
 
@@ -68,7 +68,7 @@ The four reading tasks with the real helper and the same account, Gemini Helium 
 
 Seconds, with Gemini Helium on both sides. The panel was on Low, in a separate test browser without a window, asked 3 s after the chat opened. Gemini in Chrome had extended thinking off and was timed from Enter until its stop button went away. Middle of 3 runs each; all 24 answers were right.
 
-| Task | Panel, `21224ce` | Gemini in Chrome |
+| Task | Panel, `af9d6a0` | Gemini in Chrome |
 | --- | --- | --- |
 | `long-page` | 2.9 | 8.7 |
 | `pdf-table` | 6.8 | 8.9 |
@@ -99,7 +99,7 @@ Six more tasks (`LONG_TASKS` in [tasks.mjs](../../bench/official/tasks.mjs)), ti
 
 ### All ten reading tasks in the real panel, 2026-12-26
 
-A later run on `676fba8`, with Gemini Helium on Low, in a separate test browser without a window, asked 3 s after the chat opened. Three rounds, in seconds from Enter to the finished answer; all 30 answers were right:
+A later run on `3e839ed`, with Gemini Helium on Low, in a separate test browser without a window, asked 3 s after the chat opened. Three rounds, in seconds from Enter to the finished answer; all 30 answers were right:
 
 | Task | Round 1 | Round 2 | Round 3 | Middle |
 | --- | --- | --- | --- | --- |
@@ -129,17 +129,17 @@ On 41 public sites, opened in the installed extension, it found 318 of 328 visib
 | AI | First run | Last run | Code in the last run |
 | --- | --- | --- | --- |
 | Claude | 17 of 21 | 21 of 21 | Pull request 17 plus the page search change, before pull request 18 |
-| Gemini | 20 of 21 | 22 of 22 | `0a3e26e`, the code merged as `99afb5b` |
-| ChatGPT | 22 of 22 | not repeated | `99afb5b` |
+| Gemini | 20 of 21 | 22 of 22 | `bb95c59`, the code merged as `84294d1` |
+| ChatGPT | 22 of 22 | not repeated | `84294d1` |
 
-- The first runs were on `930f01c`. What failed there is fixed in [pull request 16](https://github.com/rpp5501/ai-side-panel/pull/16).
+- The first runs were on `2fb1f66`. What failed there is fixed in pull request 16.
 - ChatGPT used GPT-6.2 Sol on High. Most answers took 2 to 8 seconds, a very long page 13, and Act mode tasks 12 to 23.
 - Claude and ChatGPT each took over a chat started by the other.
-- With PC access off, no AI could read a test file. Before [pull request 18](https://github.com/rpp5501/ai-side-panel/pull/18), Gemini could read its own `.gemini` folder.
+- With PC access off, no AI could read a test file. Before pull request 18, Gemini could read its own `.gemini` folder.
 
 ## At its limits
 
-[62-limits.spec.ts](../../e2e/tests/62-limits.spec.ts) uses a stand-in AI, so it times the panel and not a real AI. Longest freeze on the same PC, before (`930f01c`) and after (`68d529b`):
+[62-limits.spec.ts](../../e2e/tests/62-limits.spec.ts) uses a stand-in AI, so it times the panel and not a real AI. Longest freeze on the same PC, before (`2fb1f66`) and after (`385ef47`):
 
 | Case | Before | After |
 | --- | --- | --- |
@@ -153,7 +153,7 @@ After the fixes, all 13 limits tests and all 9 attachment tests passed on that P
 
 ## Automated suites
 
-On the code merged as `99afb5b`: 689 unit tests passed, 0 failed, 3 skipped (Windows only). The browser suite passed 385, with 0 failed and the real-account tests skipped.
+On the code merged as `84294d1`: 689 unit tests passed, 0 failed, 3 skipped (Windows only). The browser suite passed 385, with 0 failed and the real-account tests skipped.
 
 ## Not tested
 

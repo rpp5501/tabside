@@ -1,6 +1,6 @@
 # Sidebar opening and provider-switch startup
 
-Measured on Windows with the installed providers and existing sign-ins, using integration `2be6796` plus the pending optimizations on `codex/startup-optimization`. All five providers created sessions and completed a synthetic history-seeding prompt. PC access was disabled for the benchmark, no browser/document content was supplied, and default session options were used.
+Measured on Windows with the installed providers and existing sign-ins, using integration `69cba2a` plus the pending optimizations on `codex/startup-optimization`. All five providers created sessions and completed a synthetic history-seeding prompt. PC access was disabled for the benchmark, no browser/document content was supplied, and default session options were used.
 
 ## Real provider results
 
@@ -40,7 +40,7 @@ All **15/15** browser cases passed: five provider rotations with three independe
 
 These include the panel, background/native bridge, helper, and fake adapter; they exclude actual vendor startup and toolbar animation. Do not add these medians to the native medians: their helper/adapter work overlaps. Provider differences in this table are local/harness variation, not measurements of real vendor performance. [Recorded samples and medians](startup-ui-2026-10-18.json).
 
-The user supplied earlier single-sample fake-provider results from `6a6b2c8`: 823 ms cold open, 67 ms warm reopen, and 328–335 ms cold switch **through the answer**. That is useful historical context but not a matched before/after experiment: the revision, sample count, lifecycle behavior, and some endpoints differ. No startup speedup or regression is attributed to the new context/history optimizations from that comparison.
+The user supplied earlier single-sample fake-provider results from `3bb076d`: 823 ms cold open, 67 ms warm reopen, and 328–335 ms cold switch **through the answer**. That is useful historical context but not a matched before/after experiment: the revision, sample count, lifecycle behavior, and some endpoints differ. No startup speedup or regression is attributed to the new context/history optimizations from that comparison.
 
 ## Reproduction and raw results
 

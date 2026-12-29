@@ -1,6 +1,6 @@
 # Running and troubleshooting
 
-Verified against `claude/project-thread-201znr` @ `f075060`
+Verified against `claude/project-thread-201znr` @ `8e4bb53`
 
 This page covers installing, starting and repairing the extension on Windows. Test commands are on [Testing and measurements](Testing-and-measurements.md).
 
@@ -8,7 +8,7 @@ This page covers installing, starting and repairing the extension on Windows. Te
 
 **As a user.** The welcome page opens after the extension is added (`extension/welcome.js`). It asks for consent, then offers `tabside-setup.cmd` (`scripts/setup.cmd`). That file unpacks the helper into `%LOCALAPPDATA%\Programs\Tabside` and runs `install.cmd`, which installs Node with `winget` if needed, downloads the packages and registers the helper.
 
-**From the repository.** You need Node 22 or newer on `PATH`, because the Claude adapter requires it and `helper/host.cmd` runs plain `node` ([host.cmd:1-3](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/host.cmd#L1-L3)).
+**From the repository.** You need Node 22 or newer on `PATH`, because the Claude adapter requires it and `helper/host.cmd` runs plain `node` ([host.cmd:1-3](https://github.com/rpp5501/tabside/blob/8e4bb53caea9bed9c49f63c715dce415285a1d22/helper/host.cmd#L1-L3)).
 
 1. In the repository folder:
 
@@ -18,23 +18,23 @@ This page covers installing, starting and repairing the extension on Windows. Te
    ```
 
 2. Open `chrome://extensions`, turn on Developer mode, choose **Load unpacked** and pick the `extension` folder.
-3. Register the helper. Without `-ExtensionId` the script registers the Chrome Web Store copy and the ID that the key in the manifest gives in every folder ([manifest.json:6](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/extension/manifest.json#L6)):
+3. Register the helper. Without `-ExtensionId` the script registers the Chrome Web Store copy and the ID that the key in the manifest gives in every folder ([manifest.json:6](https://github.com/rpp5501/tabside/blob/8e4bb53caea9bed9c49f63c715dce415285a1d22/extension/manifest.json#L6)):
 
    ```powershell
    powershell -ExecutionPolicy Bypass -File scripts\install-native-host.ps1
    ```
 
-4. Open the panel with the toolbar button or Alt+G ([manifest.json:40-47](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/extension/manifest.json#L40-L47)).
+4. Open the panel with the toolbar button or Alt+G ([manifest.json:40-47](https://github.com/rpp5501/tabside/blob/8e4bb53caea9bed9c49f63c715dce415285a1d22/extension/manifest.json#L40-L47)).
 
-The script writes one manifest and points Chrome, Edge and Chromium at it ([install-native-host.ps1:41-51](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/scripts/install-native-host.ps1#L41-L51)). `-ExtensionId` takes several IDs with spaces between them, for a store copy next to this one. The script replaces an earlier registration, including one for another copy of the repository. `scripts\uninstall-native-host.ps1` removes it.
+The script writes one manifest and points Chrome, Edge and Chromium at it ([install-native-host.ps1:41-51](https://github.com/rpp5501/tabside/blob/8e4bb53caea9bed9c49f63c715dce415285a1d22/scripts/install-native-host.ps1#L41-L51)). `-ExtensionId` takes several IDs with spaces between them, for a store copy next to this one. The script replaces an earlier registration, including one for another copy of the repository. `scripts\uninstall-native-host.ps1` removes it.
 
 ## Sign in
 
 | Provider | How |
 | --- | --- |
 | Claude, ChatGPT, Gemini with an API key | Save the key in Settings, "AI providers". It is used instead of the sign-in until you remove it (`ownKey` in `helper/src/providers.ts`). ChatGPT's own sign-in on the computer is left alone |
-| Claude | Sign in with the Claude Code CLI first ([helper.ts:442-444](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/helper.ts#L442-L444)) |
-| ChatGPT, Gemini | Press Sign in in the panel ([acp.ts:178-184](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/acp.ts#L178-L184)) |
+| Claude | Sign in with the Claude Code CLI first ([helper.ts:442-444](https://github.com/rpp5501/tabside/blob/8e4bb53caea9bed9c49f63c715dce415285a1d22/helper/src/helper.ts#L442-L444)) |
+| ChatGPT, Gemini | Press Sign in in the panel ([acp.ts:178-184](https://github.com/rpp5501/tabside/blob/8e4bb53caea9bed9c49f63c715dce415285a1d22/helper/src/acp.ts#L178-L184)) |
 | Gemini, before that | Enter its program location in Settings, "AI providers", or set `geminiAcpPath` in [config.json](Helper.md#configjson) |
 | NVIDIA, OpenRouter | Save the API key in Settings, "AI providers". Their tabs appear only then, even if the key is in an environment variable |
 
@@ -47,21 +47,21 @@ The script writes one manifest and points Chrome, Edge and Chromium at it ([inst
 | Gemini button is greyed out | Its location is missing or wrong | Correct it in Settings, "AI providers" |
 | No Step 5 or DeepSeek tab | No key is saved in Settings (`shownProviders` in `extension/panel.js`) | Save one in Settings, "AI providers" |
 | First Gemini chat takes up to a minute | Its adapter is being unpacked | Wait once, or run `node dist\helper\src\index.js --prepare-gemini` |
-| "Adapter not found … install Node 22+" | A dependency or provider command is missing ([acp.ts:99-102](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/acp.ts#L99-L102)) | Run `npm.cmd ci` with Node 22 or newer |
+| "Adapter not found … install Node 22+" | A dependency or provider command is missing ([acp.ts:99-102](https://github.com/rpp5501/tabside/blob/8e4bb53caea9bed9c49f63c715dce415285a1d22/helper/src/acp.ts#L99-L102)) | Run `npm.cmd ci` with Node 22 or newer |
 | "needs an API key" (Step 5, DeepSeek) | The chat uses an AI whose key was removed | Save a key in Settings, "AI providers", or choose another AI |
 | "did not accept your key" or "your API key" | The key expired or was deleted | Create a new key and save it in Settings, "AI providers" |
 | "did not answer within 90 seconds" (Step 5, DeepSeek) | NVIDIA or OpenRouter accepted the question and sent nothing (`SILENCE_MS` in `helper/src/openai-acp.ts`) | Try again later or pick another AI |
-| The screenshot of a local PDF is missing | File access is off for the extension ([panel.js:3834-3840](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/extension/panel.js#L3834-L3840)) | Turn on "Allow access to file URLs" in `chrome://extensions` |
+| The screenshot of a local PDF is missing | File access is off for the extension ([panel.js:3834-3840](https://github.com/rpp5501/tabside/blob/8e4bb53caea9bed9c49f63c715dce415285a1d22/extension/panel.js#L3834-L3840)) | Turn on "Allow access to file URLs" in `chrome://extensions` |
 | Text selected in a local PDF is not added | The PDF was open before the extension was loaded, or file access is off | Press Reopen above the message box. If there is no button, turn on "Allow access to file URLs" in `chrome://extensions` |
-| "The active tab is not attached to this chat" | The AI asked for a tab that is not shared, or named none while several are ([browser-mcp.ts:621-623](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/browser-mcp.ts#L621-L623)) | Add the tab with `@` |
+| "The active tab is not attached to this chat" | The AI asked for a tab that is not shared, or named none while several are ([browser-mcp.ts:621-623](https://github.com/rpp5501/tabside/blob/8e4bb53caea9bed9c49f63c715dce415285a1d22/helper/src/browser-mcp.ts#L621-L623)) | Add the tab with `@` |
 | The AI says it cannot click | The mode is Look only or Guide | Options, "What the AI may do in your tabs" |
 | "Claude is signed out", or another AI is, in the middle of a chat | Its sign-in ran out | Sign in again as above, then send the message again. The chat goes on where it was |
 | "The user took over this tab" | A click or key press in that tab | Send another message |
 | "Update the helper to the same version as the extension" on a scheduled prompt | The extension is newer than the helper | Build in the repository folder the helper is registered from, then reload the extension |
-| "This chat is already open in another panel" | A chat can be open once ([background.js:451-456](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/extension/background.js#L451-L456)) | Close it in the other window |
-| A terminal agent gets "isn't running or external access is off" | The helper is not running, or the setting is off ([external-mcp.ts:9-10](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/external-mcp.ts#L9-L10)) | Open the panel and turn the setting on |
-| A terminal agent gets "Tabside is closed" | No side panel is open, so nothing could show the read ([background.js:344-345](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/extension/background.js#L344-L345)) | Open the panel |
-| ChatGPT still runs commands after PC access was turned off | An answer that was already running finishes under the old setting ([helper.ts:498-517](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/helper.ts#L498-L517)) | Press Stop |
+| "This chat is already open in another panel" | A chat can be open once ([background.js:451-456](https://github.com/rpp5501/tabside/blob/8e4bb53caea9bed9c49f63c715dce415285a1d22/extension/background.js#L451-L456)) | Close it in the other window |
+| A terminal agent gets "isn't running or external access is off" | The helper is not running, or the setting is off ([external-mcp.ts:9-10](https://github.com/rpp5501/tabside/blob/8e4bb53caea9bed9c49f63c715dce415285a1d22/helper/src/external-mcp.ts#L9-L10)) | Open the panel and turn the setting on |
+| A terminal agent gets "Tabside is closed" | No side panel is open, so nothing could show the read ([background.js:344-345](https://github.com/rpp5501/tabside/blob/8e4bb53caea9bed9c49f63c715dce415285a1d22/extension/background.js#L344-L345)) | Open the panel |
+| ChatGPT still runs commands after PC access was turned off | An answer that was already running finishes under the old setting ([helper.ts:498-517](https://github.com/rpp5501/tabside/blob/8e4bb53caea9bed9c49f63c715dce415285a1d22/helper/src/helper.ts#L498-L517)) | Press Stop |
 
 Start-up times, answer times and PDF conversions are logged in `%LOCALAPPDATA%\ai-side-panel\timing.log`. `npm run speed` shows the answer times per AI; `npm run speed -- 2026-12-24` compares before and from that day.
 
