@@ -37,9 +37,9 @@ script from their installed package manifests: `claude-agent-acp` 0.119.2 and
 `codex-acp` 2.17.0. There is no npx or shell in these default launches.
 
 The model list comes from the Claude Code or Codex program that the adapter
-runs. The helper looks for the user's own `claude` or `codex` on `PATH` and, for
-Codex, also in the ChatGPT desktop app (Microsoft Store) and in Codex's
-self-updating background service. The adapter runs the newest copy when it is newer
+runs. The helper looks for the user's own `claude` or `codex` on `PATH`, where their own
+installers, winget and npm put them and, for Codex, also in the ChatGPT desktop app
+(Microsoft Store) and in Codex's self-updating background service. The adapter runs the newest copy when it is newer
 than the bundled one (same major version), so new models appear once it updates. The choice is made when the adapter starts. If that copy does not
 start, the helper uses the bundled one until it restarts. `config.json` provider
 overrides turn this off for that provider.
@@ -57,7 +57,7 @@ Configure `%LOCALAPPDATA%\ai-side-panel\config.json`:
 ```json
 {
   "idleSeconds": 60,
-  "geminiAcpPath": "C:\\path\\to\\agy_acp_server.exe",
+  "geminiAcpPath": "C:\\path\\to\\agy.exe",
   "providers": {
     "codex": {
       "command": "C:\\path\\to\\custom-adapter.exe",
@@ -70,7 +70,8 @@ Configure `%LOCALAPPDATA%\ai-side-panel\config.json`:
 `providers.claude`, `providers.codex`, and `providers.gemini` accept the same
 `command`/`args` override. Commands can be absolute paths or found on PATH;
 do not include shell expressions or credentials. The helper passes only OS
-and runtime paths to adapter processes, plus that provider's own API key.
+and runtime paths and proxy settings (`HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY`,
+`NODE_EXTRA_CA_CERTS`) to adapter processes, plus that provider's own API key.
 
 Every provider gets the same answer guide (`src/guide.ts`): how replies should
 read in a Markdown/LaTeX chat panel rather than a terminal. It goes as an ACP

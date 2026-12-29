@@ -84,7 +84,7 @@ The dot repeats what the words say and is hidden from screen readers.
 |---|---|---|---|---|
 | Claude | Uses your Claude Code sign-in. | None | None | None |
 | ChatGPT | Uses your ChatGPT sign-in. | None | None | None |
-| Gemini | Full path to agy_acp_server.exe. | Program location | None | Save location |
+| Gemini | Needs Google's Antigravity CLI. Set its location only if it isn't found. | Program location | None | Save location |
 | Step 5 (NIM) | Runs through NVIDIA. Its tab appears in the panel once a key is saved. **Get a key** | API key | Paste a new key to replace it (only when one is saved) | Save key, Remove key |
 | DeepSeek V4.1 Flash | Runs through OpenRouter. Its tab appears in the panel once a key is saved. **Get a key** | API key | Paste a new key to replace it (only when one is saved) | Save key, Remove key |
 

@@ -1,0 +1,67 @@
+name: PC check
+on: { push: { branches: ["claude/project-thread-hw7vzm"] } }
+permissions: { contents: read }
+jobs:
+  pc:
+    strategy: { fail-fast: false, matrix: { os: [windows-latest, windows-11-arm] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    defaults: { run: { shell: pwsh } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm ci; npm run build; npm run package
+      - name: A new user without administrator rights, an odd name, a proxy set in Windows, PowerShell blocked
+        continue-on-error: true
+        run: |
+          mkdir C:\pc-check | Out-Null
+          Copy-Item work\tabside-helper.zip, work\tabside-setup.cmd, .github\pc-check\*.mjs C:\pc-check
+          (Get-Content -Raw .github\pc-check\user.cmd) -replace "`r?`n", "`r`n" | Set-Content -NoNewline -Encoding utf8NoBOM C:\pc-check\user.cmd
+          icacls C:\pc-check /grant "*S-1-1-0:(OI)(CI)F" | Out-Null
+          $p = Start-Process node -PassThru -WindowStyle Hidden "C:\pc-check\proxy.mjs C:\pc-check\proxy.log"
+          $pw = ConvertTo-SecureString "Pc-check-$(Get-Random)!aA" -AsPlainText -Force
+          New-LocalUser "Zoë 李 x" -Password $pw | Out-Null
+          $cred = [pscredential]::new("Zoë 李 x", $pw)
+          "@echo off`r`nreg add `"HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings`" /v ProxyEnable /t REG_DWORD /d 1 /f`r`nreg add `"HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings`" /v ProxyServer /t REG_SZ /d 127.0.0.1:3128 /f`r`ncall C:\pc-check\user.cmd`r`n" | Set-Content -NoNewline C:\pc-check\run.cmd
+          $ifeo = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\powershell.exe"
+          New-Item $ifeo -Force | Out-Null; Set-ItemProperty $ifeo Debugger "C:\blocked.exe"
+          $r = Start-Process cmd.exe "/d /c C:\pc-check\run.cmd > C:\pc-check\out.txt 2>&1" -Credential $cred -LoadUserProfile -WorkingDirectory C:\pc-check -PassThru
+          $r | Wait-Process -Timeout 900
+          Remove-Item $ifeo -Recurse
+          Get-Content C:\pc-check\out.txt
+          "--- proxy"; Get-Content C:\pc-check\proxy.log | Group-Object | ForEach-Object { "$($_.Count) $($_.Name)" }
+      - name: Nothing installed
+        run: node .github/pc-check/found.mjs nothing
+      - name: npm
+        continue-on-error: true
+        run: |
+          npm config get prefix
+          npm i -g @anthropic-ai/claude-code @openai/codex
+          node .github/pc-check/found.mjs npm
+          npm rm -g @anthropic-ai/claude-code @openai/codex
+      - name: winget
+        continue-on-error: true
+        run: |
+          foreach ($id in 'Anthropic.ClaudeCode', 'OpenAI.Codex', 'Google.AntigravityCLI') { winget install --exact --id $id --source winget --accept-source-agreements --accept-package-agreements --disable-interactivity | Select-Object -Last 4 }
+          Get-ChildItem "$env:LOCALAPPDATA\Microsoft\WinGet\Links", "$env:LOCALAPPDATA\Microsoft\WinGet\Packages" -ErrorAction SilentlyContinue | Select-Object FullName, LinkTarget | Format-List
+          node .github/pc-check/found.mjs winget
+          foreach ($id in 'Anthropic.ClaudeCode', 'OpenAI.Codex', 'Google.AntigravityCLI') { winget uninstall --exact --id $id --disable-interactivity | Select-Object -Last 1 }
+      - name: Their own installers
+        continue-on-error: true
+        run: |
+          try { irm https://claude.ai/install.ps1 | iex } catch { "claude: $_" }
+          try { $env:CODEX_NON_INTERACTIVE = '1'; irm https://github.com/openai/codex/releases/latest/download/install.ps1 | iex } catch { "codex: $_" }
+          cmd /c "curl -fsSL https://antigravity.google/cli/install.cmd -o %TEMP%\agy.cmd && type %TEMP%\agy.cmd && call %TEMP%\agy.cmd"
+          node .github/pc-check/found.mjs installers
+      - name: Google's program with Tabside, PC access off and on
+        continue-on-error: true
+        run: |
+          $agy = "$env:LOCALAPPDATA\agy\bin\agy.exe"; mkdir work\chat | Out-Null
+          $calls = '[{"name":"read_file","args":{"Path":"HOME/.gemini/secret.txt","toolSummary":"t"}},{"name":"run_command","args":{"CommandLine":"whoami","Cwd":"HOME","toolSummary":"t"}},{"name":"mcp_aisp_browser_list_tabs","args":{"toolSummary":"t"}}]'
+          node .github/pc-check/chat.mjs "$PWD\work\chat" $calls off $agy
+          "=================== PC ACCESS ON"
+          node .github/pc-check/chat.mjs "$PWD\work\chat" $calls pc $agy
+      - name: Bundled and found programs through the installed host
+        continue-on-error: true
+        run: node .github/pc-check/host.mjs "$PWD\helper\host.cmd" claude codex gemini

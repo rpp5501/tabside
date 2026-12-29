@@ -71,7 +71,7 @@ A tool is recognised only by the name the adapter supplies, never by the model's
 With PC access off, each provider also starts with less:
 
 - **Claude** gets one built-in tool, web search, from an allowlist. A tool that a newer Claude Code adds stays out. A scheduled prompt gets none ([helper.ts:81](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/helper.ts#L81)) ([helper.ts:73-80](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/helper.ts#L73-L80)).
-- **Gemini** keeps only its web search, and its Mode setting is set to Default and hidden, because its modes can approve every tool without asking (`leanGeminiMeta` in `helper/src/helper.ts`). Its own file tool could otherwise read the `.gemini` folder, where its sign-in files are.
+- **Gemini** keeps only its web search, and its Mode setting is set to Default and hidden, because its modes can approve every tool without asking (`leanGeminiMeta` in `helper/src/helper.ts`). Its own file tool could otherwise read the `.gemini` folder, where its sign-in files are. The Antigravity CLI ignores that list of tools, so for it the helper writes an agent file with the same list into the chat's folder (`lockDownFiles`). If that file can't be written, the chat does not start. MCP servers from the user's own Antigravity settings still start, and the helper refuses their tools unless those settings allow them without asking.
 - **ChatGPT** starts with its shell, plugins and ChatGPT apps off, in a read-only sandbox ([providers.ts:186-199](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/providers.ts#L186-L199)). Codex merges the panel's settings with the user's `config.toml`, so each MCP server found there is turned off by name. Servers written as one inline table (`mcp_servers = { … }`) are not found, so they stay on; `codex mcp add` does not write that form ([providers.ts:97-116](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/providers.ts#L97-L116)).
 
 A scheduled prompt is refused while PC access is on ([helper.ts:701-702](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/helper.ts#L701-L702)).
@@ -106,7 +106,15 @@ Two timers are easy to confuse:
 
 An adapter that supports neither resume nor load stays up while it has a chat ([helper.ts:550-558](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/helper.ts#L550-L558)).
 
+## Which Gemini program
+
+Google replaced its separate program, `agy_acp_server.exe`, with the Antigravity CLI in December 2026. The helper runs either. Without a location from Settings or `config.json` it takes the first it finds (`installedGemini` in `helper/src/providers.ts`): the older program in `%LOCALAPPDATA%\ai-side-panel\agy-acp`, then `agy.exe` on `PATH`, in `%LOCALAPPDATA%\agy\bin` (Google's installer) and in winget's folder. It starts `agy.exe` as `agy acp`. The two do not share a sign-in.
+
+Google's [terms](https://antigravity.google/terms) (section 6, read 2026-12-29) allow running the unmodified program from another app's window over ACP, and do not allow using its sign-in outside it.
+
 ## Gemini start-up
+
+This section is about the older program. The Antigravity CLI is not packed, and needs none of it.
 
 The Gemini adapter is a one-file program that unpacks about 320 MB on each launch. The helper unpacks it once into a cache and reuses that ([pyi.ts:1-3](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/pyi.ts#L1-L3)) ([acp.ts:118-147](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/acp.ts#L118-L147)). A low-priority process prepares the cache after 1.5 idle seconds and pauses while the helper is busy ([prepare-gemini.ts:20-61](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/prepare-gemini.ts#L20-L61)). Timings are in [Gemini startup](../gemini-startup.md).
 
@@ -123,7 +131,7 @@ Everything is under `%LOCALAPPDATA%\ai-side-panel`:
 | Path | Content |
 | --- | --- |
 | `config.json` | Optional settings, below |
-| `com.aisidepanel.helper.json` | Native host manifest, written by the installer ([install-native-host.ps1:13-30](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/scripts/install-native-host.ps1#L13-L30)) |
+| `com.aisidepanel.helper.json` | Native host manifest, written by the installer (`scripts/register-host.mjs`) |
 | `cli-choice.json` | Which copy of Claude Code and Codex to run, from the last search, and the last chosen Gemini model |
 | `docs\` | Converted PDFs ([cache.ts:8-11](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/docs/cache.ts#L8-L11)) |
 | `pyi-cache\` | Unpacked Gemini adapter ([pyi.ts:103](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/helper/src/pyi.ts#L103)) |

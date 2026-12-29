@@ -17,7 +17,7 @@ What to paste into the [developer dashboard](https://chrome.google.com/webstore/
 ## Upload
 
 1. In the dashboard choose **New item** and upload the store zip. Do not submit it yet.
-2. The store gave the item the ID `pddabbdocfdgebiikdekodaaamhdccig`. It is in the default of `-ExtensionId` in `scripts/install-native-host.ps1`, because the helper refuses any other ID. A new item would get another ID, which has to go there too.
+2. The store gave the item the ID `pddabbdocfdgebiikdekodaaamhdccig`. It is in the list in `scripts/register-host.mjs`, because the helper refuses any other ID. A new item would get another ID, which has to go there too.
 3. Build and package again. Publish a GitHub release with `tabside-setup.cmd` and `tabside-helper.zip` under exactly those names, and mark it as the latest release.
 4. Fill in the listing below, then submit. Broad host access means a slower, manual review.
 
@@ -55,10 +55,10 @@ For each later version, raise `version` in `extension/manifest.json`, and publis
 >
 > What you need
 > • Windows 10 or 11
-> • The free helper program. The first page downloads its setup file, which also installs Node.js if it is missing. It needs about 1 GB
+> • The free helper program. The first page downloads its setup file. It needs about 1 GB and no administrator rights
 > • For Claude: Claude Code signed in on your computer, or an API key
 > • For ChatGPT: a ChatGPT account or an API key
-> • For Gemini: Google's Antigravity ACP program, with a Google account or an API key
+> • For Gemini: Google's free Antigravity CLI, which the setup can install, with a Google account or an API key
 >
 > The AI companies set their own terms, limits and prices. $20 a month is the US price of Claude Pro and ChatGPT Plus; Google AI Pro is $19.99.
 >
@@ -120,7 +120,7 @@ Draw them again with `STORE_PICTURES=1 node e2e/run.mjs 93-store --trace off`.
 
 > Tabside needs a local helper program on Windows 10 or 11.
 > 1. After adding the extension, press "Agree and continue" on the page that opens.
-> 2. Press "Download setup" and run tabside-setup.cmd. It installs the helper, and Node.js if missing. This takes a few minutes. Its source is scripts/setup.cmd in the public repository.
+> 2. Press "Download setup" and run tabside-setup.cmd. If it asks about Gemini, type n. It installs the helper with its own copy of Node.js. This takes a few minutes. Its source is scripts/setup.cmd in the public repository.
 > 3. When the page says Tabside is ready, open Settings and save the Anthropic API key given below under Anthropic.
 > 4. Open any article, click the Tabside icon and ask "Summarize this page".
 > To see an action: in Settings set "What the AI may do in your tabs" to act, then ask it to click a link. A card asks for approval first.
