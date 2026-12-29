@@ -16,7 +16,7 @@ This page is the only place for counts and measured numbers. Commands to run the
 
 Set `E2E_HEADLESS=1` to keep browser windows off the desktop ([run.mjs:1-10](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/e2e/run.mjs#L1-L10)). Screen-sharing tests are skipped then ([54-share-frames.spec.ts:63](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/e2e/tests/54-share-frames.spec.ts#L63)). Browser tests run one at a time ([playwright.config.ts:3-13](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/e2e/playwright.config.ts#L3-L13)).
 
-GitHub runs the build and the unit suite on Windows with Node 22, on every push and pull request ([test.yml:4-27](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/.github/workflows/test.yml#L4-L27)). The browser suite is run by hand, because it takes more than 20 minutes.
+GitHub runs the build and the unit suite on Windows, on Intel and on ARM, with Node 22, on every push and pull request, and then sets up the packaged helper as a store user would ([test.yml:4-27](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/.github/workflows/test.yml#L4-L27)). The browser suite is run by hand, because it takes more than 20 minutes.
 
 ## Results
 
