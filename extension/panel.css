@@ -439,7 +439,7 @@ details.thinking div { white-space: pre-wrap; margin-top: 4px; padding-left: 8px
 .drop-zone-content .drop-icon { stroke: var(--accent); }
 
 /* One card: what goes with the message, the text, then a single row of quiet buttons. */
-#composer { margin: 0 8px 8px; padding: 0 8px 6px; display: flex; flex-direction: column; gap: 4px; background: var(--bg); border: 1px solid var(--border); border-radius: 14px; box-shadow: 0 1px 6px rgb(0 0 0 / 0.07); font-size: 14px; }
+#composer { position: relative; margin: 0 8px 8px; padding: 0 8px 6px; display: flex; flex-direction: column; gap: 4px; background: var(--bg); border: 1px solid var(--border); border-radius: 14px; box-shadow: 0 1px 6px rgb(0 0 0 / 0.07); font-size: 14px; }
 #composer:has(#input:focus) { border-color: var(--accent); }
 #composer-resize { flex: none; height: 12px; margin: 0 -8px -4px; border-radius: 14px 14px 0 0; cursor: ns-resize; touch-action: none; display: grid; place-items: center; }
 #composer-resize::before { content: ""; width: 28px; height: 3px; border-radius: 2px; background: var(--border); transition: background .15s, width .15s; }
@@ -451,7 +451,27 @@ details.thinking div { white-space: pre-wrap; margin-top: 4px; padding-left: 8px
 #site-notes li button { border: 0; background: none; padding: 0 6px; min-height: 24px; min-width: 24px; }
 #selection li { display: inline-flex; align-items: center; max-width: 100%; background: var(--surface); border: 1px solid var(--border); border-left: 3px solid var(--accent); border-radius: 6px; padding: 0 2px 0 8px; font-size: 12.5px; }
 #selection li span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 260px; font-style: italic; }
-#selection li button { border: 0; background: none; padding: 0 6px; min-height: 24px; min-width: 24px; }
+#selection li button { border: 0; background: none; font-size: inherit; padding: 0 6px; min-height: 24px; min-width: 24px; }
+/* Passages with comments: the same chip, and a list that opens above the message box like the tab picker. */
+#passages { display: flex; align-self: flex-start; align-items: center; max-width: 100%; background: var(--surface); border: 1px solid var(--border); border-left: 3px solid var(--accent); border-radius: 6px; padding: 0 2px 0 0; font-size: 12.5px; }
+#passages[hidden] { display: none; }
+#passages button { border: 0; background: none; padding: 0 6px; min-height: 24px; min-width: 24px; font-size: inherit; }
+#passages-open { display: flex; align-items: center; gap: 6px; min-width: 0; color: inherit; }
+#passages-open span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 280px; font-style: italic; }
+#passages-list { position: absolute; bottom: 100%; left: 0; right: 0; z-index: 3; margin: 0 0 4px; padding: 0 10px; list-style: none; max-height: 50vh; overflow-y: auto; background: var(--bg); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 2px 8px rgb(0 0 0 / 0.25); font-size: 13px; }
+#passages-list li { padding: 6px 0 8px; }
+#passages-list li + li { border-top: 1px solid var(--border); }
+.passage-head { display: flex; align-items: center; gap: 4px; color: var(--muted); }
+.passage-head span { flex: 1; }
+.passage-head .msg-action { margin: 0; }
+.passage-text { max-height: 6em; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; padding-left: 8px; border-left: 3px solid var(--border); color: var(--muted); }
+.passage-comment { margin-top: 6px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.passage-comment:empty:not(textarea) { display: none; }
+textarea.passage-comment { display: block; box-sizing: border-box; width: 100%; resize: vertical; font: inherit; border-radius: 6px; }
+.msg:has(> .passage-mark) { position: relative; }
+.passage-mark { position: absolute; min-width: 20px; height: 20px; min-height: 0; padding: 0 5px; border: 1px solid var(--bg); border-radius: 10px 10px 10px 2px; background: var(--accent); color: var(--accent-fg); font-size: 11px; font-weight: 600; line-height: 1; cursor: pointer; user-select: none; }
+.passage-mark[hidden] { display: none; }
+::highlight(passages) { background-color: color-mix(in srgb, var(--accent) 22%, transparent); }
 #styles li { display: inline-flex; align-items: center; border: 1px solid var(--accent); color: var(--accent); border-radius: 12px; padding: 0 2px 0 8px; font-size: 12.5px; }
 #styles li button { border: 0; background: none; color: inherit; padding: 0 6px; min-height: 24px; min-width: 24px; }
 .tab-note { margin: 0; font-size: 13px; color: var(--muted); }

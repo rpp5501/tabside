@@ -9,6 +9,7 @@ import { describeOutgoing, fileKinds, readingLabel, tabTexts } from "../outgoing
 import { createVoiceController } from "../voice.js";
 import { splitSiteLessons } from "../site-notes.js";
 import { createRoutinesUi } from "../panel-routines.js";
+import { createPassagesUi, withPassages } from "../panel-passages.js";
 import * as taskState from "../task-state.js";
 import * as localPdf from "../local-pdf.js";
 import { VIEW_REUSE_NOTE, imageDigest, createViewReuse } from "../view-reuse.js";
@@ -41,7 +42,7 @@ async function panel(extra = {}) {
     hostFromUrl: () => "", readSiteNotes: async () => [], matchingSiteNotesForTabs: () => [], formatSiteNotesPromptPrefix: () => "",
     isMemoryEnabled: async () => false, readMemory: async () => ({}), addRecentTask: async () => {}, formatMemoryBlock: () => "",
     createSiteNoteEditor: () => ({ open() {}, close() {} }), openRememberForm: () => {}, actChip: () => () => {},
-    splitSiteLessons, createRoutinesUi, executeTool: async () => { throw new Error("no tools here"); }, endTakeover: async () => {},
+    splitSiteLessons, createRoutinesUi, createPassagesUi, withPassages, executeTool: async () => { throw new Error("no tools here"); }, endTakeover: async () => {},
     ...taskState, ...localPdf, VIEW_REUSE_NOTE, imageDigest, createViewReuse, isUiHelpQuestion,
     addEventListener() {}, location: { search: "" }, window: { addEventListener() {} },
     setTimeout: (fn, ms) => { timers.set(++timer, { fn, ms }); return timer; },

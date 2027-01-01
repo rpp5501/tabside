@@ -11,6 +11,7 @@ import { createVoiceController } from "../voice.js";
 import { tableRows, toCsv, toIcs } from "../export.js";
 import { hostFromUrl, readSiteNotes, matchingSiteNotesForTabs, formatSiteNotesPromptPrefix, splitSiteLessons } from "../site-notes.js";
 import { createRoutinesUi } from "../panel-routines.js";
+import { createPassagesUi, withPassages } from "../panel-passages.js";
 import { isMemoryEnabled, readMemory, addRecentTask, formatMemoryBlock } from "../memory.js";
 import { createExternalReadNotice } from "../external-notice.js";
 import { CARRY_CHARS, buildTaskHandoff } from "../task-handoff.js";
@@ -108,7 +109,7 @@ async function harness({ session, saved = {}, sync, get, set, render = renderMar
     readSiteNotes: () => readSiteNotes(chrome.storage.sync),
     matchingSiteNotesForTabs,
     formatSiteNotesPromptPrefix,
-    splitSiteLessons, createRoutinesUi, executeTool: async (tool, args) => tools(tool, args), endTakeover: async () => {},
+    splitSiteLessons, createRoutinesUi, createPassagesUi, withPassages, executeTool: async (tool, args) => tools(tool, args), endTakeover: async () => {},
     isMemoryEnabled: () => isMemoryEnabled(chrome.storage.sync),
     readMemory: () => readMemory(chrome.storage.local),
     addRecentTask: (text, opts) => addRecentTask(text, { ...opts, local: chrome.storage.local, sync: chrome.storage.sync }),
