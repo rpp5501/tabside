@@ -1,6 +1,6 @@
 # Optimization review — 2026-10-18
 
-Initially reviewed integration `62b69dc`; after a concurrent merge, reapplied the optimizations to `2be6796` in the isolated `codex/startup-optimization` branch. These optimizations do not change provider models, permissions, or history-search behavior.
+Initially reviewed integration `e99c4ca`; after a concurrent merge, reapplied the optimizations to `69cba2a` in the isolated `codex/startup-optimization` branch. These optimizations do not change provider models, permissions, or history-search behavior.
 
 ## Changes and evidence
 
@@ -22,10 +22,10 @@ History timings are five-run Node 22.19.0 medians after one warm-up. They came f
 
 ## Validation scope
 
-The latest combined worktree (`2be6796` plus these changes) builds and passes all **245 unit/helper integration tests**, with test concurrency limited to two. This includes deduplication checks for text/scanned PDFs and preservation of distinct PDFs sharing a filename. One prewarm test timed out in the initial default-concurrency run on the older snapshot, passed in isolation, and passed in both combined runs; its assertion was not changed.
+The latest combined worktree (`69cba2a` plus these changes) builds and passes all **245 unit/helper integration tests**, with test concurrency limited to two. This includes deduplication checks for text/scanned PDFs and preservation of distinct PDFs sharing a filename. One prewarm test timed out in the initial default-concurrency run on the older snapshot, passed in isolation, and passed in both combined runs; its assertion was not changed.
 
 Browser validation on the latest worktree: **15/15 repeated startup/switch cases** (five providers, three independent contexts each) and **8/8 remaining site-compatibility cases** passed. These cover code formatting, international text, large DOMs, CSP, local files, restricted pages, navigation, and background-tab selection. An earlier run on the initial snapshot passed 23 history/page/PDF/site cases before its runner was interrupted; no assertion failure was reported. This is targeted browser validation, not a claim that the entire project's e2e suite was rerun after the concurrent merge.
 
-Initial validation used a separate source snapshot of `62b69dc`, excluding an unfinished DeepSeek edit. The subsequent `2be6796` merge completed that provider work; validation now uses a coherent worktree with all five providers. The earlier five TypeScript errors are resolved by that upstream merge. Shared integration work was preserved rather than overwritten.
+Initial validation used a separate source snapshot of `e99c4ca`, excluding an unfinished DeepSeek edit. The subsequent `69cba2a` merge completed that provider work; validation now uses a coherent worktree with all five providers. The earlier five TypeScript errors are resolved by that upstream merge. Shared integration work was preserved rather than overwritten.
 
 The earlier Gemini report measured initialization at 2.32–2.90 seconds **after preparation**, which itself took about 38 seconds. This review also measures authenticated session creation and reopening: see [the startup review](startup-review-2026-10-18.md). It does not demonstrate an unprepared first-ever launch below five seconds.

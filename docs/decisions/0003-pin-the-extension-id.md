@@ -1,8 +1,8 @@
 # 0003: Pin the extension ID with a manifest key
 
-Status: `IMPLEMENTED` since 2026-11-06 (`0f683c2`). Recorded afterwards from the commit message.
+Status: `IMPLEMENTED` since 2026-11-06 (`e93fd55`). Recorded afterwards from the commit message.
 
-**Choice.** The manifest carries a public key, so the extension has the same ID in every folder and browser ([manifest.json:6](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/extension/manifest.json#L6)).
+**Choice.** The manifest carries a public key, so the extension has the same ID in every folder and browser ([manifest.json:6](https://github.com/rpp5501/tabside/blob/8e4bb53caea9bed9c49f63c715dce415285a1d22/extension/manifest.json#L6)).
 
 **Why.** The ID used to follow the install folder. A build unpacked elsewhere got a new ID, an empty history and a helper that refused it. Removing the old copy then deleted the chats.
 

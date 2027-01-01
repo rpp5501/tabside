@@ -1,6 +1,6 @@
 # Resume saved chats while rebuilding their transcript
 
-This change on `codex/startup-optimization`, based on `7adccb2`, moves the existing session acquisition request ahead of synchronous history rendering in `openChat()`. It does not create an additional session, add a cache, or extend process idle times. A synchronous port failure goes through the existing read-only error handling, while the saved conversation remains visible.
+This change on `codex/startup-optimization`, based on `4b37dcf`, moves the existing session acquisition request ahead of synchronous history rendering in `openChat()`. It does not create an additional session, add a cache, or extend process idle times. A synchronous port failure goes through the existing read-only error handling, while the saved conversation remains visible.
 
 ## Matched browser measurements
 

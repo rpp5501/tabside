@@ -1,8 +1,8 @@
 # Tabside wiki
 
-Verified against `claude/project-thread-201znr` @ `f075060`
+Verified against `claude/project-thread-201znr` @ `8e4bb53`
 
-This page says how the wiki is organised and which source wins when two disagree. The commit above is pull request 7, which includes `main` @ `7ebb42c`. For a first start, go to [Running and troubleshooting](Running-and-troubleshooting.md).
+This page says how the wiki is organised and which source wins when two disagree. The commit above is pull request 7, which includes `main` @ `0e5827c`. For a first start, go to [Running and troubleshooting](Running-and-troubleshooting.md).
 
 | Question | Page |
 | --- | --- |
@@ -17,7 +17,7 @@ This page says how the wiki is organised and which source wins when two disagree
 
 ## Which source wins
 
-1. The code, and its tests. GitHub runs the build and the unit tests on every push ([test.yml:4-27](https://github.com/rpp5501/ai-side-panel/blob/f0750606a6f91dfb4acb25cd0a4cf77e243a54ed/.github/workflows/test.yml#L4-L27)).
+1. The code, and its tests. GitHub runs the build and the unit tests on every push ([test.yml:4-27](https://github.com/rpp5501/tabside/blob/8e4bb53caea9bed9c49f63c715dce415285a1d22/.github/workflows/test.yml#L4-L27)).
 2. Recorded measurements, for the commit and machine they name.
 3. [Decision records](../decisions/).
 4. Plans: [PLAN.md](../../PLAN.md) and the notes kept outside the repo.
