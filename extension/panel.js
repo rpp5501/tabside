@@ -651,6 +651,7 @@ async function handleSessionConfig(m) {
     }
   } else {
     const confirmed = {};
+    for (const id of [...state.pendingConfig.keys()]) if (!state.configOptions.some((o) => o.id === id)) state.pendingConfig.delete(id); // the new model does not have this setting
     for (const opt of state.configOptions) {
       const later = state.laterConfig.get(opt.id);
       if (later && later !== opt.currentValue && opt.options?.some((o) => o.value === later)) {

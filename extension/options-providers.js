@@ -63,9 +63,8 @@ export async function initProviders(root, announce) {
   let asked = 0;
   const refresh = async () => {
     const turn = ++asked, answer = await chrome.runtime.sendMessage({ type: "get_providers" }).catch(() => null) ?? {};
-    if (turn !== asked) return; // a later question is already out; this answer does not know what was saved since
-    reply = answer;
-    render();
+    if (turn === asked) { reply = answer; render(); } // else a later question is out, which knows what was saved since
+    return answer;
   };
 
   for (const row of ROWS) {
@@ -139,7 +138,7 @@ export async function initProviders(root, announce) {
     const store = async (value) => {
       if (value) await local.set({ [field]: value }); else await local.remove(field);
       saved[field] = value;
-      await refresh();
+      return refresh();
     };
     const attempt = async (work) => {
       busy = true;
@@ -155,17 +154,17 @@ export async function initProviders(root, announce) {
       if (save.disabled) return;
       void attempt(async () => {
         const value = cleanValue(field, input.value), before = saved[field] ?? "";
-        await store(value);
+        const { providers } = await store(value);
         if (secret) {
           input.value = "";
           input.focus();
           return announce(row.keyOnly ? `Key saved. ${name} is now in the panel.` : `Key saved. ${name} uses it from now on.`);
         }
-        if (!reply.providers) {
+        if (!providers) {
           await store(before);
           return showError("Not saved: the helper is not running, so the location could not be checked. Try again in a moment.");
         }
-        const status = reply.providers.find((p) => p.id === row.id);
+        const status = providers.find((p) => p.id === row.id);
         if (value && !(status?.installed && status.path)) {
           await store(before);
           return showError(`${row.program} is not at that location. Check the path and save again.`);
