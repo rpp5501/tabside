@@ -1,9 +1,12 @@
 import { execFile, spawn, spawnSync, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { Readable, Writable } from "node:stream";
 import { rm } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { ClientApp, ndJsonStream, type AgentCapabilities, type ClientConnection, type RequestPermissionRequest, type RequestPermissionResponse, type SessionNotification } from "@agentclientprotocol/sdk";
 import type { PromptCapabilities, ProviderId } from "../../shared/protocol.js";
-import { adapterEnvironment, installedCliEnv, loadConfig, ownKey, PROVIDER_LABELS, providerCommand, resolveCommand } from "./providers.js";
+import { adapterEnvironment, bundledOnly, geminiModelEnv, geminiStartsPlain, installedCliEnv, loadConfig, ownKey, PROVIDER_LABELS, providerCommand, resolveCommand } from "./providers.js";
 import { since, timing } from "./timing.js";
 import { cacheKey, cachedHome, harvest, harvestSync, invalidateCache, isPyInstallerOnefile, makeStaging, pyiCacheRoot, pyiEnv, sweepStages } from "./pyi.js";
 
@@ -15,6 +18,14 @@ export function adapterInitTimeout(provider: ProviderId): number {
 export const SLOW_START_IDLE_SECONDS: Partial<Record<ProviderId, number>> = { gemini: 600 };
 export const DEFAULT_IDLE_SECONDS = 60;
 export const idleSecondsFor = (provider: ProviderId, configured?: number) => configured ?? SLOW_START_IDLE_SECONDS[provider] ?? DEFAULT_IDLE_SECONDS;
+
+/** Settings of Gemini's own program that open its chats sooner: the user's model from the start, and gemini-engine.ts in place of its engine. */
+async function geminiFastStart(executable: string): Promise<NodeJS.ProcessEnv> {
+  const engine = ["localharness_external.exe", "localharness.exe"].map(name => join(dirname(executable), name)).find(existsSync); // where Gemini looks for it
+  return { ...await geminiModelEnv(), ...(engine ? {
+    ANTIGRAVITY_HARNESS_PATH: fileURLToPath(new URL("../../../helper/gemini-engine.cmd", import.meta.url)), AISP_GEMINI_ENGINE: engine, AISP_NODE: process.execPath,
+  } : {}) };
+}
 
 export class Adapter {
   private static activeAdapters = new Set<Adapter>();
@@ -33,10 +44,8 @@ export class Adapter {
   private urlTimer?: NodeJS.Timeout;
   private killing = false;
   private treeStopped?: Promise<void>;
-  /** Runs the user's own newer Claude Code or Codex instead of the bundled one. */
+  /** Runs the user's own newer Claude Code or Codex instead of the bundled one, or Gemini with geminiFastStart. */
   installedCli = false;
-  /** Providers whose installed copy failed to start: they keep the bundled one until the helper restarts. */
-  static readonly bundledOnly = new Set<ProviderId>();
   /** Called synchronously from the process exit hook, after the process tree is killed. */
   onExit?: () => void;
 
@@ -119,7 +128,7 @@ export class Adapter {
     let key: string | undefined;
     const root = pyiCacheRoot();
     try { if (provider === "gemini" && process.platform === "win32" && !shell && config.pyiCache !== false && isPyInstallerOnefile(executable)) key = cacheKey(executable); } catch { /* normal launch */ }
-    const cli = config.providers?.[provider] || Adapter.bundledOnly.has(provider) ? undefined : await installedCliEnv(provider);
+    const cli = config.providers?.[provider] || bundledOnly.has(provider) ? undefined : await installedCliEnv(provider);
     signal.throwIfAborted();
     if (cli) {
       try {
@@ -127,12 +136,17 @@ export class Adapter {
         adapter.installedCli = true;
         timing(`${provider} runs the installed CLI ${Object.values(cli)[0]}`);
         return adapter;
-      } catch (error) { signal.throwIfAborted(); Adapter.bundledOnly.add(provider); timing(`${provider} installed CLI failed (${(error as Error).message}); using the bundled one`); }
+      } catch (error) { signal.throwIfAborted(); bundledOnly.add(provider); timing(`${provider} installed CLI failed (${(error as Error).message}); using the bundled one`); }
     }
     if (!key) return start(spawnAdapter(baseEnv), adapterInitTimeout(provider));
     const home = cachedHome(key, root);
     if (home) {
-      try { return await start(spawnAdapter({ ...baseEnv, ...pyiEnv(executable, home) }), 30_000); }
+      try {
+        const fast = bundledOnly.has(provider) || await geminiStartsPlain() ? undefined : await geminiFastStart(executable);
+        const adapter = await start(spawnAdapter({ ...baseEnv, ...fast, ...pyiEnv(executable, home) }), 30_000);
+        adapter.installedCli = !!fast;
+        return adapter;
+      }
       catch (error) { signal.throwIfAborted(); timing(`gemini cached launch failed (${(error as Error).message}); falling back`); await invalidateCache(key, root); }
     }
     let stage: string | undefined;

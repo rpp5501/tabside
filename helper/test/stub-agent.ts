@@ -111,7 +111,7 @@ async function handle(m: any): Promise<void> {
       if (mode === "resume-config") options.find((o: SessionConfigOption) => o.id === "effort").currentValue = "high";
       if (m.method === "session/load") update(sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "old history" } });
       result = {
-        configOptions: options,
+        configOptions: options, models: { currentModelId: "large-low", availableModels: [] },
         ...(mode === "resume-missing" || mode === "resume-corrupt"
           ? { _meta: { historyLost: true, reason: mode === "resume-missing" ? "missing" : "corrupt" } }
           : {}),

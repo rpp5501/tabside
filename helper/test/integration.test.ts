@@ -143,6 +143,7 @@ test("Gemini takes over changed settings before the next question, once for seve
   await until(async () => (await methods()).includes("session/resume"));
   h.send({ type: "prompt", sessionId, text: "hi" }); await h.next("turn_done");
   assert.deepEqual(await methods(), ["session/new", "session/set_config_option", "session/set_config_option", "session/resume", "session/prompt"]);
+  assert.equal(JSON.parse(await readFile(join(h.dir, "ai-side-panel/cli-choice.json"), "utf8")).gemini.path, "large-low", "the next Gemini process opens its chats on this model");
 });
 
 for (const [optionId, value, error] of [

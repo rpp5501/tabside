@@ -3,6 +3,9 @@ if (process.argv.includes("--prepare-gemini")) {
   try { await prepareGemini(process.argv.includes("--background")); }
   catch (error) { if (!process.argv.includes("--background")) { console.error(`Gemini preparation skipped: ${(error as Error).message}`); process.exitCode = 1; } }
   if (process.connected) process.disconnect();
+} else if (process.argv.includes("--gemini-engine")) {
+  const { runGeminiEngine } = await import("./gemini-engine.js");
+  await runGeminiEngine(process.env.AISP_GEMINI_ENGINE!);
 } else if (process.argv.includes("--mcp")) {
   const { runMcp } = await import("./browser-mcp.js");
   await runMcp();

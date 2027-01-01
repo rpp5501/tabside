@@ -2,6 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 
 const helper = fileURLToPath(new URL("../src/index.js", import.meta.url));
@@ -26,4 +27,8 @@ test("hello -> hello_ack", async () => {
   assert.equal(ack.version, 1);
   assert.equal(typeof ack.helperPath, "string");
   assert.match(ack.helperPath, /index\.js$/);
+});
+
+test("the helper does not load the ACP library before an AI starts: it more than doubles its start time", async () => {
+  assert.doesNotMatch(await readFile(new URL("../src/helper.js", import.meta.url), "utf8"), /^import .*"\.\/acp\.js"/m);
 });

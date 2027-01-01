@@ -5,9 +5,9 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ContentBlock, McpServer, NewSessionRequest, RequestPermissionRequest, RequestPermissionResponse, ResumeSessionResponse, LoadSessionResponse, SessionConfigOption, SessionNotification } from "@agentclientprotocol/sdk";
 import { ACTION_TOOLS, AGENT_MODES, PROTOCOL_VERSION, type AgentMode, type ComparisonSource, type ConfigOption, type KeepReady, type PanelToHelper, type HelperToPanel, type ProviderId, type SignInState, type Attachment } from "../../shared/protocol.js";
-import { Adapter } from "./acp.js";
+import type { Adapter } from "./acp.js"; // loaded with the first AI, so that the helper itself starts sooner
 import type { BrowserBridge } from "./browser-mcp.js";
-import { contextBudget, GEMINI_MESSAGE_BYTES, loadConfig, ownKey, PROVIDER_IDS, PROVIDER_LABELS, providerStatuses, setProviderSetup, type Config } from "./providers.js";
+import { bundledOnly, contextBudget, GEMINI_MESSAGE_BYTES, loadConfig, ownKey, PROVIDER_IDS, PROVIDER_LABELS, providerStatuses, saveGeminiModel, saveGeminiPlain, setProviderSetup, type Config } from "./providers.js";
 import { buildDocumentContext, buildFocusedDocument, buildPageImageBlocks, buildWholeDocument, focusCoverageKey, MAX_PAGE_IMAGES, pageAt, selectFocusedRange, type FocusedRange } from "./docs/context.js";
 import { allocateSourceBudget } from "./docs/source-budget.js";
 import { isValidTraceId, since, timing, traceTiming } from "./timing.js";
@@ -776,13 +776,14 @@ export class Helper {
         // A sign-in finished while this request was out: the refusal is out of date, so ask again.
         if (this.signInsDone.get(provider) !== signInsDone) return this.newSession(provider, correlation, unattended);
         this.states.set(provider, "signed_out"); this.send({ type: "sign_in_required", ...correlation, provider });
-      } else if (adapter.installedCli && !this.closing && !Adapter.bundledOnly.has(provider)) {
-        // The user's own newer CLI does not work with this adapter: fall back to the bundled one, once.
-        Adapter.bundledOnly.add(provider);
-        timing(`${provider} installed CLI failed (${(error as Error).message}); using the bundled one`);
+      } else if (adapter.installedCli && !this.closing && !bundledOnly.has(provider)) {
+        // The user's own newer CLI, or Gemini's faster start, does not work here: start the plain way, once.
+        bundledOnly.add(provider);
+        timing(`${provider} ${provider === "gemini" ? "faster start" : "installed CLI"} failed (${(error as Error).message}); starting the plain way`);
         if (this.adapters.get(provider) !== undefined) this.adapters.delete(provider);
         this.retire(adapter);
-        return this.newSession(provider, correlation, unattended);
+        await this.newSession(provider, correlation, unattended);
+        if (provider === "gemini") await saveGeminiPlain();
       } else throw error;
     }
   }
@@ -893,7 +894,11 @@ export class Helper {
       if (session.busy || session.suspended || session.closing || this.closing || this.sessions.get(id) !== session || adapter.capabilities.sessionCapabilities?.resume == null) return;
       session.rebuilding = adapter.connection.agent.request<ResumeSessionResponse>("session/resume", {
         sessionId: session.remoteId, cwd: session.cwd, mcpServers: this.mcpServers(id, adapter), ...systemPrompt(adapter, session.guide), ...lockdown(session),
-      }).then(reply => resetGeminiMode(session, reply.configOptions))
+      }).then(reply => {
+        const model = (reply as { models?: { currentModelId?: unknown } | null }).models?.currentModelId;
+        if (typeof model === "string") void saveGeminiModel(model);
+        return resetGeminiMode(session, reply.configOptions);
+      })
         .then(() => timing(`gemini ready with the new setting ${since(started)}`), () => { session.suspended = true; }) // the next question opens the chat again, and reports it if that fails too
         .finally(() => { session.rebuilding = undefined; });
     }, 100);
