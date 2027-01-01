@@ -7,11 +7,13 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { apiModel } from "../src/api-models.js";
 
 // The comparison adapter against a local fake chat-completions server: streaming, thoughts, images, history, errors, resume.
 test("openai-acp streams answers and thoughts, sends images and history, reports HTTP errors, and resumes after a restart", async t => {
   const bodies: any[] = [];
   const server = createServer((req, res) => {
+    if (req.method === "GET") { res.writeHead(404); res.end(); return; } // no model list: the default model alone
     let raw = ""; req.on("data", c => (raw += c)); req.on("end", () => {
       const body = JSON.parse(raw); bodies.push({ body, auth: req.headers.authorization });
       if (body.messages.at(-1).content[0]?.text === "fail") { res.writeHead(429); res.end("rate limited"); return; }
@@ -74,16 +76,16 @@ test("openai-acp streams answers and thoughts, sends images and history, reports
   // A reopened chat in a fresh adapter process (panel reopened, helper restarted) resumes with its earlier turns.
   start();
   assert.ok((await call("initialize", { protocolVersion: 1 })).result.agentCapabilities.sessionCapabilities.resume);
-  assert.deepEqual((await call("session/resume", { sessionId, cwd: ".", mcpServers: [], systemPrompt: system })).result, {});
+  assert.deepEqual((await call("session/resume", { sessionId, cwd: ".", mcpServers: [], systemPrompt: system })).result._meta, undefined);
   await call("session/prompt", { sessionId, prompt: [{ type: "text", text: "after reopen" }] });
   assert.deepEqual(bodies.at(-1).body.messages.map((m: any) => m.role), ["system", "user", "assistant", "user", "assistant", "user"]); // re-sent on resume, not saved
   // A chat untouched for over 30 days is deleted at the next start, and resume says so.
   const old = new Date(Date.now() - 31 * 86_400_000);
   utimesSync(join(dir, `${sessionId}.json`), old, old);
   start();
-  assert.deepEqual((await call("session/resume", { sessionId, cwd: ".", mcpServers: [] })).result, { _meta: { historyLost: true, reason: "missing" } });
+  assert.deepEqual((await call("session/resume", { sessionId, cwd: ".", mcpServers: [] })).result._meta, { historyLost: true, reason: "missing" });
   // An unknown id (history pruned) stays usable and signals the gap instead of silently resuming as empty.
-  assert.deepEqual((await call("session/resume", { sessionId: "gone", cwd: ".", mcpServers: [] })).result, { _meta: { historyLost: true, reason: "missing" } });
+  assert.deepEqual((await call("session/resume", { sessionId: "gone", cwd: ".", mcpServers: [] })).result._meta, { historyLost: true, reason: "missing" });
 });
 
 test("openai-acp keeps coherent turn pairs across stream errors, delayed cancel/close/reopen, max_tokens, and missing/corrupt/empty resume", async t => {
@@ -91,6 +93,7 @@ test("openai-acp keeps coherent turn pairs across stream errors, delayed cancel/
   const timers: NodeJS.Timeout[] = [];
   let streamStartedResolve: (() => void) | undefined;
   const server = createServer((req, res) => {
+    if (req.method === "GET") { res.writeHead(404); res.end(); return; } // no model list: the default model alone
     let raw = ""; req.on("data", c => (raw += c)); req.on("end", () => {
       const body = JSON.parse(raw); bodies.push(body);
       const last = body.messages.at(-1).content[0]?.text ?? "";
@@ -171,19 +174,19 @@ test("openai-acp keeps coherent turn pairs across stream errors, delayed cancel/
   const emptyId = (await call("session/new", { cwd: ".", mcpServers: [] })).result.sessionId;
   start();
   await call("initialize", { protocolVersion: 1 });
-  assert.deepEqual((await call("session/resume", { sessionId: emptyId, cwd: ".", mcpServers: [] })).result, {});
+  assert.deepEqual((await call("session/resume", { sessionId: emptyId, cwd: ".", mcpServers: [] })).result._meta, undefined);
 
   // Corrupt JSON and incoherent turn-pair files stay usable and signal reason: "corrupt".
   writeFileSync(join(dir, "bad-json.json"), "{broken");
-  assert.deepEqual((await call("session/resume", { sessionId: "bad-json", cwd: ".", mcpServers: [] })).result, { _meta: { historyLost: true, reason: "corrupt" } });
+  assert.deepEqual((await call("session/resume", { sessionId: "bad-json", cwd: ".", mcpServers: [] })).result._meta, { historyLost: true, reason: "corrupt" });
   assert.equal((await call("session/prompt", { sessionId: "bad-json", prompt: [{ type: "text", text: "recover" }] })).result.stopReason, "end_turn");
   assert.deepEqual(readSaved("bad-json").map((m: any) => m.role), ["user", "assistant"]);
   const orphanRaw = JSON.stringify([{ role: "user", content: "only-user" }]);
   writeFileSync(join(dir, "orphan.json"), orphanRaw);
-  assert.deepEqual((await call("session/resume", { sessionId: "orphan", cwd: ".", mcpServers: [] })).result, { _meta: { historyLost: true, reason: "corrupt" } });
+  assert.deepEqual((await call("session/resume", { sessionId: "orphan", cwd: ".", mcpServers: [] })).result._meta, { historyLost: true, reason: "corrupt" });
   assert.equal(readFileSync(join(dir, "orphan.json"), "utf8"), orphanRaw);
   writeFileSync(join(dir, "bad-pair.json"), JSON.stringify([{ role: "user", content: "u1" }, { role: "assistant", content: "a1" }, { role: "assistant", content: "orphan" }]));
-  assert.deepEqual((await call("session/resume", { sessionId: "bad-pair", cwd: ".", mcpServers: [] })).result, { _meta: { historyLost: true, reason: "corrupt" } });
+  assert.deepEqual((await call("session/resume", { sessionId: "bad-pair", cwd: ".", mcpServers: [] })).result._meta, { historyLost: true, reason: "corrupt" });
 
   // Verified turn 1 saved; stream error after first chunk keeps partial display separate and saves neither user nor assistant.
   const { sessionId } = (await call("session/new", { cwd: ".", mcpServers: [] })).result;
@@ -229,7 +232,7 @@ test("openai-acp keeps coherent turn pairs across stream errors, delayed cancel/
   await startedClose;
   await waitForChunk("halfway:stream-cancel:2");
   await call("session/close", { sessionId });
-  assert.deepEqual((await call("session/resume", { sessionId, cwd: ".", mcpServers: [] })).result, {});
+  assert.deepEqual((await call("session/resume", { sessionId, cwd: ".", mcpServers: [] })).result._meta, undefined);
   assert.equal((await closingPrompt).result.stopReason, "cancelled");
   await new Promise(r => setTimeout(r, 200));
   assert.deepEqual(readSaved(sessionId), verifiedBeforeClose);
@@ -248,6 +251,7 @@ test("openai-acp keeps coherent turn pairs across stream errors, delayed cancel/
 test("openai-acp with OpenRouter reasoning: requests reasoning, streams it as thoughts, hands reasoning_details back; text-only", async t => {
   const bodies: any[] = [];
   const server = createServer((req, res) => {
+    if (req.method === "GET") { res.writeHead(404); res.end(); return; } // no model list: the default model alone
     let raw = ""; req.on("data", c => (raw += c)); req.on("end", () => {
       bodies.push(JSON.parse(raw));
       res.writeHead(200, { "Content-Type": "text/event-stream" });
@@ -279,8 +283,8 @@ test("openai-acp with OpenRouter reasoning: requests reasoning, streams it as th
   // The Reasoning dial: offered as a select, default medium; a change reaches the next request.
   assert.equal(bodies[0].reasoning.effort, "medium");
   const set = await call("session/set_config_option", { sessionId, configId: "effort", value: "high" });
-  assert.deepEqual(set.result.configOptions[0].options.map((o: any) => o.value), ["low", "medium", "high"]);
-  assert.equal(set.result.configOptions[0].currentValue, "high");
+  assert.deepEqual(set.result.configOptions[1].options.map((o: any) => o.value), ["low", "medium", "high"]);
+  assert.equal(set.result.configOptions[1].currentValue, "high");
   await call("session/prompt", { sessionId, prompt: [{ type: "text", text: "Think harder" }] });
   assert.equal(bodies.at(-1).reasoning.effort, "high");
   assert.match((await call("session/set_config_option", { sessionId, configId: "effort", value: "max" })).error.message, /Unknown setting/);
@@ -289,6 +293,7 @@ test("openai-acp with OpenRouter reasoning: requests reasoning, streams it as th
 test("openai-acp keeps auto-image tags local only, prunes only when opted in, and loads legacy/rejects corrupt tagged history", async t => {
   const bodies: string[] = [];
   const server = createServer((req, res) => {
+    if (req.method === "GET") { res.writeHead(404); res.end(); return; } // no model list: the default model alone
     let raw = ""; req.on("data", c => (raw += c)); req.on("end", () => {
       bodies.push(raw);
       const parsed = JSON.parse(raw);
@@ -362,7 +367,7 @@ test("openai-acp keeps auto-image tags local only, prunes only when opted in, an
     { role: "user", content: [{ type: "text", text: "old" }, { type: "image_url", image_url: { url: "data:image/png;base64,LEGACY" } }] },
     { role: "assistant", content: "old reply" },
   ]));
-  assert.deepEqual((await callOn("session/resume", { sessionId: "legacy", cwd: ".", mcpServers: [] })).result, {});
+  assert.deepEqual((await callOn("session/resume", { sessionId: "legacy", cwd: ".", mcpServers: [] })).result._meta, undefined);
   await callOn("session/prompt", { sessionId: "legacy", prompt: [{ type: "text", text: "after legacy" }] });
   assert.deepEqual(JSON.parse(bodies.at(-1)!).messages[0].content[1], { type: "image_url", image_url: { url: "data:image/png;base64,LEGACY" } });
 
@@ -370,17 +375,89 @@ test("openai-acp keeps auto-image tags local only, prunes only when opted in, an
     messages: [{ role: "user", content: [{ type: "text", text: "x" }] }, { role: "assistant", content: "y" }],
     tags: [[{ auto: 123 }], null],
   }));
-  assert.deepEqual((await callOn("session/resume", { sessionId: "bad-tags", cwd: ".", mcpServers: [] })).result, { _meta: { historyLost: true, reason: "corrupt" } });
+  assert.deepEqual((await callOn("session/resume", { sessionId: "bad-tags", cwd: ".", mcpServers: [] })).result._meta, { historyLost: true, reason: "corrupt" });
 
   writeFileSync(join(dir, "bad-tags-len.json"), JSON.stringify({
     messages: [{ role: "user", content: [{ type: "text", text: "x" }] }, { role: "assistant", content: "y" }],
     tags: [null],
   }));
-  assert.deepEqual((await callOn("session/resume", { sessionId: "bad-tags-len", cwd: ".", mcpServers: [] })).result, { _meta: { historyLost: true, reason: "corrupt" } });
+  assert.deepEqual((await callOn("session/resume", { sessionId: "bad-tags-len", cwd: ".", mcpServers: [] })).result._meta, { historyLost: true, reason: "corrupt" });
 
   writeFileSync(join(dir, "bad-tags-str.json"), JSON.stringify({
     messages: [{ role: "user", content: "plain" }, { role: "assistant", content: "y" }],
     tags: [[{ auto: "tab:1" }], null],
   }));
-  assert.deepEqual((await callOn("session/resume", { sessionId: "bad-tags-str", cwd: ".", mcpServers: [] })).result, { _meta: { historyLost: true, reason: "corrupt" } });
+  assert.deepEqual((await callOn("session/resume", { sessionId: "bad-tags-str", cwd: ".", mcpServers: [] })).result._meta, { historyLost: true, reason: "corrupt" });
+});
+
+test("the service's list: only chat models, with what each one takes", () => {
+  const nim = (id: string, more = {}) => apiModel({ id, object: "model", owned_by: id.split("/")[0], ...more });
+  assert.deepEqual(nim("qwen/qwen4-35b-a3b", { context_window: 1048576, model_type: "vlm" }), { id: "qwen/qwen4-35b-a3b", name: "qwen: qwen4-35b-a3b", image: true, reasoning: false, maxTokens: 262144 });
+  assert.equal(nim("z-ai/glm-5.3-flash")?.image, false); // unknown: no pictures, which never fails
+  assert.equal(nim("nvidia/nemotron-3.5-super-vl-120b-a12b")?.image, true);
+  for (const id of ["nvidia/nemotron-3.5-embed-8b", "nvidia/llama-3.1-nemotron-safety-guard-8b-v3", "nvidia/nvclip", "bigcode/starcoder2-15b"]) assert.equal(nim(id), undefined, id);
+  assert.equal(nim("nvidia/nemotron-3.5-decision-8b", { supported_endpoints: ["/v1/decisions"] }), undefined);
+  const or = (id: string, more = {}) => apiModel({ id, name: "A: B", context_length: 8192, architecture: { input_modalities: ["text"], output_modalities: ["text"] }, top_provider: { max_completion_tokens: 4096 }, endpoints: ["/api/v1/chat/completions"], ...more });
+  assert.deepEqual(or("a/b"), { id: "a/b", name: "A: B", image: false, reasoning: false, maxTokens: 2048 });
+  assert.deepEqual(or("a/b", { reasoning: { supported_efforts: ["max", "high", "none"], default_effort: "high" } })?.efforts, ["none", "high", "max"]);
+  assert.equal(or("a/b:batch"), undefined);
+  assert.equal(or("a/b", { architecture: { input_modalities: ["text"], output_modalities: ["image"] } }), undefined);
+});
+
+test("another model of the service: chosen from its list, asked its own way, and still there when the list can't be loaded", async t => {
+  const bodies: any[] = []; let down = false;
+  const entry = (id: string, input: string[], reasoning?: object) => ({ id, name: `Maker: ${id}`, context_length: 1_000_000, architecture: { input_modalities: input, output_modalities: ["text"] }, top_provider: { max_completion_tokens: 8000 }, reasoning });
+  const server = createServer((req, res) => {
+    if (req.method === "GET") {
+      if (down) { res.writeHead(503); res.end(); return; }
+      const second = req.url!.includes("offset=1");
+      res.end(JSON.stringify(second ? { data: [entry("m/plain", ["text"])], links: { next: null } } : { data: [entry("m/sees", ["text", "image"], { supported_efforts: ["max", "low"], default_effort: "max" })], links: { next: "/v1/models?offset=1" } }));
+      return;
+    }
+    let raw = ""; req.on("data", c => (raw += c)); req.on("end", () => {
+      const body = JSON.parse(raw); bodies.push(body);
+      if (body.model === "m/plain" && body.max_tokens > 4096) { res.writeHead(400); res.end("max_tokens must be at most 4096"); return; }
+      res.writeHead(200, { "Content-Type": "text/event-stream" });
+      res.end(`data: ${JSON.stringify({ choices: [{ delta: { content: "ok", reasoning_details: [{ type: "x" }] } }] })}\n\n`);
+    });
+  });
+  await new Promise<void>(r => server.listen(0, "127.0.0.1", r));
+  const dir = mkdtempSync(join(tmpdir(), "models-")), agents: ChildProcess[] = [];
+  t.after(() => { for (const a of agents) a.kill(); server.close(); rmSync(dir, { recursive: true, force: true, maxRetries: 5 }); });
+  const start = () => {
+    const agent = spawn(process.execPath, [fileURLToPath(new URL("../src/openai-acp.js", import.meta.url)), `http://127.0.0.1:${(server.address() as { port: number }).port}/v1/chat/completions`, "d/default", "K", "reasoning"],
+      { env: { ...process.env, K: "k", AISP_NIM_DIR: dir, AISP_API_EXTRA: JSON.stringify({ provider: { only: ["relace"] } }) } });
+    agents.push(agent);
+    const mine: any[] = [], waiters: (() => void)[] = []; let id = 0;
+    createInterface({ input: agent.stdout! }).on("line", l => { mine.push(JSON.parse(l)); waiters.splice(0).forEach(w => w()); });
+    return async (method: string, params: any) => {
+      const my = ++id; agent.stdin!.write(JSON.stringify({ jsonrpc: "2.0", id: my, method, params }) + "\n");
+      for (;;) { const r = mine.find(l => l.id === my); if (r) return r; await new Promise<void>(w => waiters.push(w)); }
+    };
+  };
+  let call = start();
+  const made = (await call("session/new", { cwd: ".", mcpServers: [] })).result, sessionId = made.sessionId;
+  const [model, effort] = made.configOptions;
+  assert.equal(model.currentValue, "d/default");
+  assert.deepEqual(model.options.map((o: any) => o.value).sort(), ["d/default", "m/plain", "m/sees"]);
+  assert.deepEqual([model._meta.image, effort.currentValue], [false, "medium"]);
+  const ask = (prompt: object[]) => call("session/prompt", { sessionId, prompt });
+  await ask([{ type: "text", text: "one" }]);
+  assert.deepEqual(bodies[0].provider, { only: ["relace"] });
+  const sees = (await call("session/set_config_option", { sessionId, configId: "model", value: "m/sees" })).result.configOptions;
+  assert.deepEqual([sees[0].currentValue, sees[0]._meta.image, sees[1].currentValue, sees[1].options.map((o: any) => o.value)], ["m/sees", true, "max", ["low", "max"]]);
+  await ask([{ type: "text", text: "two" }, { type: "image", mimeType: "image/png", data: "AAA" }]);
+  assert.equal(bodies[1].model, "m/sees");
+  assert.equal(bodies[1].provider, undefined); // the pinned endpoint is the default model's
+  assert.equal(bodies[1].max_tokens, 8000);
+  assert.deepEqual(bodies[1].reasoning, { enabled: true, effort: "max" });
+  assert.equal(bodies[1].messages[1].reasoning_details, undefined); // another model's thoughts stay behind
+  assert.equal((await call("session/set_config_option", { sessionId, configId: "model", value: "m/plain" })).result.configOptions.length, 1); // no reasoning levels
+  assert.equal((await ask([{ type: "text", text: "three" }])).result.stopReason, "end_turn");
+  assert.deepEqual([bodies.at(-2).max_tokens, bodies.at(-1).max_tokens, bodies.at(-1).reasoning], [8000, 4096, undefined]);
+  assert.doesNotMatch(JSON.stringify(bodies.at(-1)), /image_url/); // the earlier picture is not sent to a model that takes none
+  assert.match((await call("session/set_config_option", { sessionId, configId: "model", value: "m/none" })).error.message, /Unknown setting/);
+  down = true; call = start();
+  const again = (await call("session/new", { cwd: ".", mcpServers: [] })).result.configOptions[0].options;
+  assert.equal(again.length, 3);
 });

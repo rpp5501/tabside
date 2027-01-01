@@ -8,8 +8,8 @@ const PROVIDERS = [
   { id: "claude", label: "Claude", ownKey: "claudeKey" }, // ownKey: used instead of the sign-in once saved in Settings
   { id: "codex", label: "ChatGPT", ownKey: "codexKey" },
   { id: "gemini", label: "Gemini", ownKey: "geminiKey" },
-  { id: "nvidia", label: "Step 5 (NIM)", key: "nvidiaKey" }, // key: shown only once this is saved in Settings
-  { id: "openrouter", label: "DeepSeek V4.1 Flash", key: "openrouterKey" },
+  { id: "nvidia", label: "NVIDIA", key: "nvidiaKey" }, // key: shown only once this is saved in Settings
+  { id: "openrouter", label: "OpenRouter", key: "openrouterKey" },
 ];
 const SIGN_IN_LABEL = { signed_in: "signed in", signed_out: "signed out", unknown: "sign-in unknown" };
 
@@ -74,6 +74,7 @@ const state = {
   sessionId: null,
   promptCapabilities: null,
   configOptions: [],
+  laterConfig: new Map(), // saved values the agent offers only once another saved value is in place
   pendingConfig: new Map(), // option id -> requested value, until the agent confirms it
   sessionConfigApplied: false,
   sessionPending: true, // "Connecting…": the first session is on its way
@@ -465,6 +466,9 @@ function getOptionLabel(opt) {
   return opt.name || opt.id;
 }
 
+// NVIDIA's and OpenRouter's lists name each model "Maker: Model" and are long: the menu groups them by maker.
+const makerOf = (choice) => (choice.value.includes("/") ? /^([^:]+): (.+)/.exec(choice.name) : null)?.slice(1);
+
 // ---- collapsible controls: collapsed, the top is one slim row "● Claude · Sonnet ⌄" + History + New chat ----
 const COLLAPSE_KEY = "controlsCollapsed";
 function setCollapsed(on, save = true) {
@@ -478,7 +482,8 @@ function renderSummary() {
   const text = $("controls-summary");
   if (!text) return;
   const model = state.configOptions?.find((o) => o.category === "model" || o.id === "model");
-  const modelName = model?.options?.find((c) => c.value === model.currentValue)?.name;
+  const current = model?.options?.find((c) => c.value === model.currentValue);
+  const modelName = current && (makerOf(current)?.[1] ?? current.name);
   const label = PROVIDERS.find((p) => p.id === state.provider)?.label ?? "";
   text.textContent = modelName ? `${label} · ${modelName}` : label;
   $("controls-dot").className = `dot ${state.status[state.provider]?.signIn ?? "unknown"}`;
@@ -587,10 +592,17 @@ function renderSettings() {
       select.id = selectId;
       select.setAttribute("aria-label", labelText);
 
+      const makers = new Map(); // maker -> its optgroup
       let older = null; // Claude's dated ids (claude-opus-4-8) are older models; the bare aliases are the current ones
       for (const choice of opt.options || []) {
-        const o = el("option", "", choice.name);
+        const [maker, model] = makerOf(choice) ?? [];
+        const o = el("option", "", model ?? choice.name);
         o.value = choice.value;
+        if (maker) {
+          if (!makers.has(maker)) { const group = el("optgroup"); group.label = maker; makers.set(maker, group); select.append(group); }
+          makers.get(maker).append(o);
+          continue;
+        }
         if (/^claude-.*\d/.test(choice.value) && getOptionRank(opt) === 1) {
           if (!older) { older = el("optgroup"); older.label = "Older models"; select.append(older); }
           older.append(o);
@@ -630,6 +642,7 @@ async function handleSessionConfig(m) {
     if (m.sessionId !== state.sessionId || provider !== state.provider) return;
     for (const opt of state.configOptions) {
       const saved = savedValues[`config:${provider}:${opt.id}`] ?? FIRST_RUN_CONFIG[provider]?.[opt.id];
+      if (saved && opt.options?.length && !opt.options.some((o) => o.value === saved)) state.laterConfig.set(opt.id, saved); // e.g. a reasoning level only the saved model has
       if (saved && saved !== opt.currentValue && opt.options?.some((o) => o.value === saved)) {
         state.pendingConfig.set(opt.id, saved);
         send({ type: "set_config", sessionId: state.sessionId, optionId: opt.id, value: saved });
@@ -638,11 +651,24 @@ async function handleSessionConfig(m) {
   } else {
     const confirmed = {};
     for (const opt of state.configOptions) {
+      const later = state.laterConfig.get(opt.id);
+      if (later && later !== opt.currentValue && opt.options?.some((o) => o.value === later)) {
+        state.pendingConfig.set(opt.id, later);
+        send({ type: "set_config", sessionId: state.sessionId, optionId: opt.id, value: later });
+      }
       if (state.pendingConfig.has(opt.id) && state.pendingConfig.get(opt.id) !== opt.currentValue) continue;
       state.pendingConfig.delete(opt.id);
       confirmed[opt.id] = opt.currentValue;
     }
+    state.laterConfig.clear();
     saveConfigs(provider, confirmed);
+  }
+  const image = state.configOptions.find((o) => typeof o.image === "boolean")?.image;
+  if (image !== undefined && !state.pendingConfig.size) { // the saved model is in place
+    state.promptCapabilities = { ...state.promptCapabilities, image };
+    dropPendingImages();
+    updateAttachCapabilities();
+    updateShareCapabilities();
   }
   stickyScroll(renderSettings); // the model bar coming back must not push a followed transcript off the bottom
   flushQueued();
@@ -940,6 +966,7 @@ function switchProvider(id, retryBoundary) {
   state.signInNote = "";
   state.configOptions = [];
   state.pendingConfig.clear();
+  state.laterConfig.clear();
   state.sessionConfigApplied = false;
   state.webSources = null;
   state.citationVersion++;
@@ -1983,6 +2010,7 @@ async function openChat(chat) {
   state.autoDismissed = false;
   state.configOptions = [];
   state.pendingConfig.clear();
+  state.laterConfig.clear();
   state.sessionConfigApplied = false;
   state.docUrl = safeSourceUrl(chat.docUrl) || null;
   state.docSources = normalizeDocSources(chat.docSources);
@@ -2184,6 +2212,7 @@ function newChat({ keepOpenChat = false } = {}) {
   state.autoTabId = null;
   state.configOptions = [];
   state.pendingConfig.clear();
+  state.laterConfig.clear();
   state.sessionConfigApplied = false;
   state.docUrl = null;
   state.docSources = {};
@@ -2322,7 +2351,7 @@ function onMessage(m) {
         state.currentChat.provider = m.provider;
         saveCurrentChat();
       }
-      dropPendingImages();
+      if (!PROVIDERS.find((p) => p.id === m.provider).key) dropPendingImages(); // for those it depends on the model, which session_config brings
       updateAttachCapabilities();
       updateShareCapabilities();
       if (!state.currentChat?.messages?.length && !messagesEl.querySelector(".doc-ready-chip")) {
@@ -2455,6 +2484,7 @@ function reconnectChat(helperLost) {
   if (state.sessionId && !helperLost) send({ type: "close_session", sessionId: state.sessionId }); // else the background still sees this chat as open
   state.sessionId = null;
   state.pendingConfig.clear();
+  state.laterConfig.clear();
   state.sessionConfigApplied = false;
   state.sessionPending = true;
   state.resuming = !!(chat.messages?.length && chat.remoteSessionId);
@@ -3009,7 +3039,7 @@ function updateAttachCapabilities() {
   }
   attachBtn.disabled = state.running;
   if (noImage) {
-    attachBtn.title = "Image attachments are disabled because this provider does not support images.";
+    attachBtn.title = "Image attachments are disabled because this model does not accept images.";
     fileInput.accept = ["pdf", ...TEXT_EXTS].map((ext) => `.${ext}`).join();
   } else {
     attachBtn.title = "Attach files or images";
@@ -3068,7 +3098,7 @@ async function addFiles(fileList) {
       return;
     }
     if (img && state.promptCapabilities?.image === false) {
-      showError("Image attachments are not supported by the current provider.");
+      showError("This model does not accept images.");
       return;
     }
   }
@@ -3420,7 +3450,7 @@ function updateShareCapabilities() {
   if (!shareBtn) return;
   const areaBtn = $("select-area-btn");
   areaBtn.disabled = state.isReadOnly || state.promptCapabilities?.image === false;
-  areaBtn.title = areaBtn.disabled && !state.isReadOnly ? "This provider does not accept images." : "Select an area of the page (no screen sharing needed)";
+  areaBtn.title = areaBtn.disabled && !state.isReadOnly ? "This model does not accept images." : "Select an area of the page (no screen sharing needed)";
   if (state.isReadOnly) {
     shareBtn.disabled = true;
     return;
@@ -3433,7 +3463,7 @@ function updateShareCapabilities() {
   }
   if (noImage) {
     shareBtn.disabled = true;
-    shareBtn.title = "Screen sharing is disabled because this provider does not support images.";
+    shareBtn.title = "Screen sharing is disabled because this model does not accept images.";
     if (isSharingScreen) stopScreenShare();
     return;
   }
@@ -3848,7 +3878,8 @@ function flushQueued() {
   state.queued = null;
 }
 
-const imagesLeftOut = (names) => showError(`${PROVIDERS.find((p) => p.id === state.provider).label} does not accept images, so ${names.join(", ")} will not be sent.`);
+const imageSubject = () => { const { label, key } = PROVIDERS.find((p) => p.id === state.provider); return key ? "This model" : label; };
+const imagesLeftOut = (names) => showError(`${imageSubject()} does not accept images, so ${names.join(", ")} will not be sent.`);
 // Attachments stay across a provider switch, until the new session says what it takes.
 function dropPendingImages() {
   if (state.promptCapabilities?.image !== false) return;

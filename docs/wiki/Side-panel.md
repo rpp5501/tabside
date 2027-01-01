@@ -24,9 +24,9 @@ History belongs to the extension's ID. A build with another ID starts empty. The
 
 ## AI tabs and Settings
 
-The Settings button in the header opens the Options page. Its first group, "AI providers", shows whether each AI is ready and holds the API keys and Gemini's program location (`extension/options-providers.js`). They are kept in `chrome.storage.local`, never in sync storage, and a saved key is not shown again. Content scripts cannot read that storage (`setAccessLevel` in `extension/background.js`).
+The Settings button in the header opens the Options page. Its first group, "AI providers", lists Anthropic, OpenAI, Google, NVIDIA and OpenRouter with the models each one offers. It shows whether its AI is ready and holds the API keys and Gemini's program location (`extension/options-providers.js`). They are kept in `chrome.storage.local`, never in sync storage, and a saved key is not shown again. Content scripts cannot read that storage (`setAccessLevel` in `extension/background.js`).
 
-Step 5 and DeepSeek have a tab only while their key is saved there. An open panel follows a change at once. A chat whose AI has lost its key stays readable and asks for a key.
+NVIDIA and OpenRouter have a tab only while their key is saved there. An open panel follows a change at once. A chat whose AI has lost its key stays readable and asks for a key.
 
 "Appearance" sets the color theme: Default, VS Code, Neon, Nord or Cyberpunk. Default follows the computer's light or dark mode; the others are always dark. `extension/theme.js` runs in the head of each extension page and sets `data-theme` on `<html>`, and `extension/theme.css` holds the colors. The choice is in `chrome.storage.sync`, with a copy in `localStorage` so a page opens in the right colors. A new theme needs a color block in `theme.css`, its name in `theme.js` and an option in `options.html`; `extension/test/theme.test.js` checks that the three agree and that the text is readable. Boxes drawn on web pages keep their own colors.
 

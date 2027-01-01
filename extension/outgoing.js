@@ -3,8 +3,8 @@ const PROVIDER_NAMES = {
   claude: "Anthropic (Claude)",
   codex: "OpenAI (ChatGPT)",
   gemini: "Google (Gemini)",
-  nvidia: "NVIDIA (Step 5)",
-  openrouter: "OpenRouter (DeepSeek)",
+  nvidia: "NVIDIA",
+  openrouter: "OpenRouter",
 };
 
 /**

@@ -541,10 +541,10 @@ test("a partial answer that failed offers at most three currently available alte
   h.turnDone({ stopReason: "error" });
   const providers = ["claude", "codex", "gemini", "nvidia", "openrouter"].map(id => ({ id, installed: true, signIn: "unknown" }));
   h.onMessage({ type: "providers", providers });
-  assert.deepEqual(retries(h).map(b => b.textContent), ["Try with ChatGPT", "Try with Gemini", "Try with Step 5 (NIM)"]);
+  assert.deepEqual(retries(h).map(b => b.textContent), ["Try with ChatGPT", "Try with Gemini", "Try with NVIDIA"]);
   providers[1].signIn = "signed_out";
   h.onMessage({ type: "providers", providers });
-  assert.deepEqual(retries(h).map(b => b.textContent), ["Try with Gemini", "Try with Step 5 (NIM)", "Try with DeepSeek V4.1 Flash"]);
+  assert.deepEqual(retries(h).map(b => b.textContent), ["Try with Gemini", "Try with NVIDIA", "Try with OpenRouter"]);
 });
 
 test("a retry reuploads large files and reports a file it can no longer read", async () => {
@@ -2004,16 +2004,16 @@ test("the finished run notice shows names as text, and Open answer and Dismiss c
 });
 
 const API_STATUSES = ["claude", "codex", "gemini", "nvidia", "openrouter"].map(id => ({ id, installed: true, signIn: "unknown" }));
-const tabNames = h => h.document.getElementById("providers").children.map(b => serialize(b).match(/Claude|ChatGPT|Gemini|Step 5|DeepSeek/)?.[0]);
+const tabNames = h => h.document.getElementById("providers").children.map(b => serialize(b).match(/Claude|ChatGPT|Gemini|NVIDIA|OpenRouter/)?.[0]);
 
-test("Step 5 and DeepSeek have a tab only while their key is saved, also in an open panel", async () => {
+test("NVIDIA and OpenRouter have a tab only while their key is saved, also in an open panel", async () => {
   const h = await harness({ saved: { lastProvider: "openrouter" } });
   await new Promise(r => setTimeout(r, 0));
   assert.equal(h.state.provider, "claude", "the last used AI is hidden, so the panel starts on another");
   h.onMessage({ type: "providers", providers: API_STATUSES }); // installed: the helper found a key in the environment
   assert.deepEqual(tabNames(h), ["Claude", "ChatGPT", "Gemini"]);
   h.emitLocal({ openrouterKey: { newValue: "sk-1" } });
-  assert.deepEqual(tabNames(h), ["Claude", "ChatGPT", "Gemini", "DeepSeek"]);
+  assert.deepEqual(tabNames(h), ["Claude", "ChatGPT", "Gemini", "OpenRouter"]);
   h.emitLocal({ openrouterKey: { oldValue: "sk-1" } });
   assert.deepEqual(tabNames(h), ["Claude", "ChatGPT", "Gemini"]);
 });
@@ -2027,7 +2027,7 @@ test("a chat whose key was removed waits for a new key, and an empty one moves t
   await h.openChat({ id: "c1", provider: "openrouter", remoteSessionId: "r1", messages: structuredClone(EXCHANGE) });
   assert.equal(opens(), 0);
   assert.equal(h.document.getElementById("signin").hidden, false);
-  assert.equal(h.document.getElementById("signin-text").textContent, "DeepSeek V4.1 Flash needs an API key.");
+  assert.equal(h.document.getElementById("signin-text").textContent, "OpenRouter needs an API key.");
   assert.equal(h.document.getElementById("signin-btn").textContent, "Open Settings");
   h.document.getElementById("input").value = "hello";
   await h.submit();

@@ -192,7 +192,7 @@ test.describe("select an area: other behaviour", () => {
       await expect(panel.selectArea).toBeDisabled();
       await expect(panel.selectArea).toHaveAttribute("title", /does not accept images/);
       await fileTo(panel, "paste", [{ name: "p.png", type: "image/png", b64: PNG.toString("base64") }]);
-      await expect(panel.banner).toContainText("not supported by the current provider");
+      await expect(panel.banner).toContainText("does not accept images");
       await expect(panel.page.locator("#attachment-chips .att-chip")).toHaveCount(0);
     });
   });
