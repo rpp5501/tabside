@@ -162,7 +162,7 @@ export async function initProviders(root, announce) {
         }
         if (!providers) {
           await store(before);
-          return showError("Not saved: the helper is not running, so the location could not be checked. Try again in a moment.");
+          return showError("Not saved: the helper could not check the location. Try again in a moment.");
         }
         const status = providers.find((p) => p.id === row.id);
         if (value && !(status?.installed && status.path)) {

@@ -106,7 +106,7 @@ The dot repeats what the words say and is hidden from screen readers.
 | Keep key, or Escape | The first buttons return and focus goes back to Remove key |
 | Save location, program found | Badge "Saved". The status updates |
 | Save location, nothing there | Row error: "No program at that location. Check the path and save again." The old location stays in use |
-| Save location, helper not running | What was typed stays. Row error: "Not saved: the helper is not running, so the location could not be checked. Try again in a moment." The old location stays in use |
+| Save location, helper not running | What was typed stays. Row error: "Not saved: the helper could not check the location. Try again in a moment." The old location stays in use |
 | Save location with an empty field | Not possible: Save is disabled |
 
 ## 3. AI tabs in the panel
