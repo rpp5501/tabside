@@ -60,6 +60,7 @@ import { createSiteNoteEditor, openRememberForm } from "./panel-site-memory.js";
 import { createExternalReadNotice } from "./external-notice.js";
 import { actChip } from "./act-ui.js";
 import { createRoutinesUi } from "./panel-routines.js";
+import { createPassagesUi, quoted, withPassages } from "./panel-passages.js";
 import { endTakeover } from "./act.js";
 import { CARRY_CHARS, buildTaskHandoff } from "./task-handoff.js";
 import { isTaskLike, updateTaskFromMessages, recordToolCall, recordSource, markInterrupted, markCompleted, setProgress, splitTaskProgress, formatTaskBrief, buildResumePrompt, TASK_BRIEF_MAX_CHARS } from "./task-state.js";
@@ -792,6 +793,12 @@ function setEmpty(text) {
   messagesEl.replaceChildren(text ? el("div", "empty", text) : "");
 }
 
+// The passages in a saved quote. quoteLengths is there when it has more than one.
+function quoteParts({ quote, quoteLengths }) {
+  if (!quote || !Array.isArray(quoteLengths)) return quote;
+  let at = 0;
+  return quoteLengths.map((length) => { const part = quote.slice(at, at + length); at += length + 2; return part; }).filter(Boolean);
+}
 function addUser(text, attachments, quote, index) {
   stickyScroll(() => {
     messagesEl.querySelector(".empty")?.remove();
@@ -819,9 +826,11 @@ function addUser(text, attachments, quote, index) {
       bubble.append(attsEl);
     }
     if (quote) { // the selected text it was sent with, as in Gemini in Chrome
-      const q = el("div", "msg-quote", `“${quote.replace(/\s+/g, " ")}”`);
-      q.title = quote.slice(0, 1000);
-      bubble.append(q);
+      for (const part of [quote].flat()) { // several passages are numbered, like the comments on them
+        const q = el("div", "msg-quote", `“${part.replace(/\s+/g, " ")}”`);
+        q.title = part.slice(0, 1000);
+        bubble.append(q);
+      }
     }
     if (text) {
       bubble.append(el("div", "msg-text", text));
@@ -857,11 +866,11 @@ function addMsgAction(bubble, label, aria, onclick) {
   btn.onclick = onclick;
   actionRow(bubble).append(btn);
 }
-// Text selected inside root, without the labels of the buttons under a message: user-select: none does not always keep them out.
+// Text selected inside root, without the labels of the buttons on a message: user-select: none does not always keep them out.
 function selectedIn(root) {
   const sel = getSelection();
   if (sel.isCollapsed || !root.contains(sel.anchorNode) || !root.contains(sel.focusNode)) return "";
-  const rows = [...root.querySelectorAll(".msg-actions")].filter((row) => sel.containsNode(row, true));
+  const rows = [...root.querySelectorAll(".msg-actions, .passage-mark")].filter((row) => sel.containsNode(row, true));
   for (const row of rows) row.style.display = "none";
   const text = sel.toString().trim().slice(0, 20_000);
   for (const row of rows) row.style.display = "";
@@ -870,7 +879,8 @@ function selectedIn(root) {
 // Reply: the message, or the part of it selected here, goes with the next question.
 function addReply(bubble, text) {
   addMsgAction(bubble, "Reply", "Quote this message in your next question", () => {
-    state.selection = { reply: true, text: selectedIn(bubble) || text.slice(0, 20_000) };
+    const part = selectedIn(bubble);
+    state.selection = { reply: true, text: part || text.slice(0, 20_000), bubble, range: part ? getSelection().getRangeAt(0).cloneRange() : null };
     renderSelection();
     input.focus();
   });
@@ -890,7 +900,7 @@ document.onselectionchange = () => {
     if (text === lastPicked) return;
     lastPicked = text;
     if (!text) return;
-    state.selection = { reply: true, picked: true, text };
+    state.selection = { reply: true, picked: true, text, range: sel.getRangeAt(0).cloneRange() };
     renderSelection();
   }, 250);
 };
@@ -900,6 +910,21 @@ messagesEl.addEventListener("click", (e) => {
   state.selection = null;
   renderSelection();
 });
+// Comment: the selected text becomes one of several passages for the next message, each with its own comment.
+const passagesUi = createPassagesUi({ $, el, messagesEl, input, onChange: () => updateSendEnabled() });
+function pinSelection(options) {
+  const s = state.selection;
+  let { range } = s;
+  if (s.bubble && !range) { // Reply to a whole message
+    range = document.createRange();
+    range.selectNodeContents(s.bubble);
+    range.setEndBefore(actionRow(s.bubble));
+  }
+  const from = s.reply ? "an earlier message in this chat" : `the page ${JSON.stringify(state.chips.get(s.tabId)?.title ?? "")} (tab ${s.tabId})`;
+  state.selection = null;
+  renderSelection();
+  passagesUi.add({ text: s.text, from, range }, options);
+}
 const rememberButtons = new Set();
 function updateRememberButtons() {
   for (const b of rememberButtons) b.hidden = !state.memoryEnabled;
@@ -1085,10 +1110,11 @@ const taskBriefOf = (chat) => (chat?.task ? formatTaskBrief(chat.task) : undefin
 const taskMessages = (chat) => (chat?.messages ?? []).filter((m) => !m.resume); // the resume message repeats the brief
 const RESUME_TEXT = "Resume the task from where it stopped.";
 function sendAs(text) { // sent like a typed message; the user's draft comes back after
-  const draft = input.value; // submit() takes the composer text synchronously
+  const draft = input.value, passages = passagesUi.take(); // submit() takes the composer text synchronously
   input.value = text;
   void submit();
   input.value = draft;
+  passagesUi.restore(passages);
   autosize();
 }
 
@@ -1493,7 +1519,7 @@ function updateSendEnabled() {
   const hasText = Boolean(input.value.trim().length > 0);
   const hasAttachments = state.attachments.length > 0;
   // A prompt may wait for a session that is starting, but not for one that will never come (signed out, failed).
-  $("send").disabled = keyMissing() || (!state.sessionId && !state.sessionPending) || (!hasText && !hasAttachments && !isSharingScreen);
+  $("send").disabled = keyMissing() || (!state.sessionId && !state.sessionPending) || (!hasText && !hasAttachments && !isSharingScreen && !passagesUi.hasComment());
   updateAttachCapabilities();
   updateShareCapabilities();
 }
@@ -2024,6 +2050,7 @@ async function openChat(chat) {
   renderProviders();
   renderSettings();
   state.selection = null; // a quote belongs to the chat being left
+  passagesUi.take();
   state.skippedSiteNotes.clear();
   rememberButtons.clear();
   siteNoteEditor?.close();
@@ -2075,7 +2102,7 @@ async function openChat(chat) {
 function renderMessages(messages) {
   messages.forEach((msg, i) => {
     if (msg.role === "user") {
-      addUser(msg.text, msg.attachments, msg.quote, i);
+      addUser(msg.text, msg.attachments, quoteParts(msg), i);
     } else if (msg.role === "assistant") {
       const bubble = el("div", "msg assistant");
       bubble.setAttribute("aria-label", "Assistant");
@@ -2225,6 +2252,7 @@ function newChat({ keepOpenChat = false } = {}) {
   clearAttachments();
   renderSettings();
   state.selection = null; // a quote belongs to the chat being left
+  passagesUi.take();
   state.skippedSiteNotes.clear();
   rememberButtons.clear();
   siteNoteEditor?.close();
@@ -2415,6 +2443,7 @@ function onMessage(m) {
         if (state.running || !last?.text) return;
         whole.disabled = true;
         state.wholeDocOnce = true;
+        if (last.quote) state.selection = { reply: true, text: last.quote };
         sendAs(last.text);
         state.wholeDocOnce = false;
       };
@@ -2887,7 +2916,11 @@ function renderSelection() {
     x.onclick = () => { state.selection = null; renderSelection(); };
     const quote = el("span", "", `${s.reply && !s.picked ? "Replying to" : "Selected"}: “${state.selection.text.replace(/\s+/g, " ")}”`);
     quote.title = state.selection.text.slice(0, 1000);
-    return el("li", "", quote, x);
+    const comment = el("button", "", "Comment");
+    comment.type = "button";
+    comment.title = "Add a comment, then select more text";
+    comment.onclick = () => pinSelection();
+    return el("li", "", quote, comment, x);
   })()] : []));
 }
 
@@ -3672,13 +3705,16 @@ async function prepareAndSend() {
   const watching = /^\/watch\s+(\S[\s\S]*)$/i.exec(input.value.trim()); // "/watch <condition>" starts a watch instead of asking
   if (watching) { input.value = ""; autosize(); closeMention(); return void watchUi().then((w) => w.start(watching[1])).catch(() => {}); }
   voice.stopSpeaking();
-  const text = input.value.trim();
+  const typed = input.value.trim();
   const resume = state.resumeBrief; // Resume task: the brief the user checked goes instead of the visible text
   const wholeDoc = state.wholeDocOnce; // "Use whole document": this question goes without section focus
   state.resumeBrief = null;
   state.wholeDocOnce = false;
   const hasAtts = state.attachments.length > 0;
-  if ((!text && !hasAtts && !isSharingScreen) || state.running || (!state.sessionId && !state.sessionPending)) return;
+  if ((!typed && !hasAtts && !isSharingScreen && !passagesUi.hasComment()) || state.running || (!state.sessionId && !state.sessionPending)) return;
+  if (passagesUi.count && state.selection) pinSelection({ editing: false }); // the last one selected goes with the others
+  const passages = passagesUi.take();
+  const { text, quotes: passageQuotes, before: passagesBefore } = withPassages(passages, typed);
 
   const rawAtts = [...state.attachments];
   clearRetry();
@@ -3700,8 +3736,9 @@ async function prepareAndSend() {
     } catch (e) {
       if (trace && activeTurnTrace === trace) finalizeTurnTrace("attachment_error");
       showError(`Failed to process attachment: ${e?.message || e}`);
+      if (!leftChat()) passagesUi.restore(passages);
       if (!leftChat() && !input.value && !state.attachments.length) { // nothing was sent: the question and its files go back
-        input.value = text;
+        input.value = typed;
         autosize();
         state.attachments = rawAtts.map((a) => (a.thumbUrl ? { ...a, thumbUrl: URL.createObjectURL(a.file) } : a));
         renderAttachmentChips();
@@ -3750,13 +3787,14 @@ async function prepareAndSend() {
   }
   if (leftChat()) return;
 
-  const quote = state.selection?.text;
+  const quotes = [...passageQuotes, state.selection?.text].filter(Boolean);
+  const quote = quotes.join("\n\n");
 
   // What this message takes with it, shown above the composer while the turn runs.
   const outgoingParts = [];
   if (text) outgoingParts.push("your message");
   if (state.chips.size) outgoingParts.push(tabTexts([...state.chips.values()]));
-  if (quote) outgoingParts.push("the quoted passage");
+  if (quote) outgoingParts.push(passages.length > 1 ? `${passages.length} quoted passages` : "the quoted passage");
   const files = fileKinds(fileAtts);
   if (files) outgoingParts.push(files);
   if (screenSent) outgoingParts.push("1 screen image");
@@ -3778,6 +3816,7 @@ async function prepareAndSend() {
       text,
       attachments: processed.map((a) => ({ name: a.name, kind: a.kind })),
       ...(quote ? { quote } : {}),
+      ...(quotes.length > 1 ? { quoteLengths: quotes.map((q) => q.length) } : {}),
       ...(resume ? { resume: true } : {}),
       time: Date.now(),
     });
@@ -3786,7 +3825,7 @@ async function prepareAndSend() {
     saveCurrentChat();
   }
 
-  addUser(text, processed, quote, state.currentChat ? state.currentChat.messages.length - 1 : undefined);
+  addUser(text, processed, quotes, state.currentChat ? state.currentChat.messages.length - 1 : undefined);
   showOutgoing(state.provider, outgoingParts);
   setRunning(true);
 
@@ -3796,11 +3835,15 @@ async function prepareAndSend() {
   if (uiHelp) msg.uiHelp = true; // helper.ts: docs first, then what the screenshot shows
   if (state.focusSections && !wholeDoc && text) msg.focusQuestion = text; // the user's words: msg.text also has the notes added here
   if (trace && activeTurnTrace === trace) msg.traceId = trace.traceId;
+  if (passagesBefore) {
+    msg.typed = text;
+    msg.text = `${passagesBefore}\n\n${msg.text}`;
+  }
   if (state.selection) { // used once, then cleared
     const tab = state.chips.get(state.selection.tabId);
     msg.typed = text; // what goes back into the composer if the prompt cannot be sent
     const from = state.selection.reply ? "The user is replying to this passage from an earlier message in this chat" : `The user selected this text on the page ${JSON.stringify(tab?.title ?? "")} (tab ${state.selection.tabId})`;
-    msg.text = `${from}:\n"""\n${state.selection.text}\n"""\n\n${msg.text}`;
+    msg.text = `${from}:\n${quoted(state.selection.text)}\n\n${msg.text}`;
     state.selection = null;
     renderSelection();
   }
@@ -3833,6 +3876,7 @@ async function prepareAndSend() {
     msg.text = withCarry(state.currentChat.carry, msg.text);
   }
   state.queued = msg;
+  unsent = passages.length ? { msg, typed, passages, chat: state.currentChat } : null;
   if (stagedFrame) stagePendingFrame({ ...stagedFrame, traceId: msg.traceId ?? null, queuedMsg: msg });
   flushQueued();
   if (trace && state.queued === msg) markTurnQueued(trace);
@@ -3889,11 +3933,15 @@ function dropPendingImages() {
   if (images.length) imagesLeftOut(images.map((a) => a.file.name));
 }
 
+let unsent = null; // what a waiting message was made of, when it has passages: it goes back the same way
 function dropQueued(reason = "dropped") {
   if (!state.queued) return;
   const dropped = state.queued;
   clearRetry();
-  if (!input.value) { input.value = dropped.typed ?? dropped.text; autosize(); }
+  const back = unsent?.msg === dropped && unsent.chat === state.currentChat ? unsent : null;
+  if (!input.value) { input.value = back ? back.typed : dropped.typed ?? dropped.text; autosize(); }
+  if (back) passagesUi.restore(back.passages);
+  unsent = null;
   state.queued = null;
   if (pendingFrame?.queuedMsg === dropped) clearPendingFrame();
   viewReuse.drop();

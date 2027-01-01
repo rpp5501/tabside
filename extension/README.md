@@ -23,6 +23,7 @@ The Chrome extension: plain JavaScript modules, no build step. How it works is i
 | `memory.js`, `site-notes.js`, `panel-site-memory.js` | Memory and notes per site |
 | `task-state.js`, `task-handoff.js` | Task record for Resume, and the summary given to a new provider |
 | `view-reuse.js`, `ui-help.js` | Skips unchanged screenshots; spots questions about where a control is |
+| `panel-passages.js` | Passages picked for the next message, each with a comment |
 | `export.js`, `outgoing.js`, `external-notice.js` | Table export, the "Sending to" line, the external-read notice |
 | `options*.js`, `external-mcp-options.js`, `options.html` | The Options page |
 | `mock-helper.js` | Fake helper for opening `panel.html?mock=1` without the extension |
