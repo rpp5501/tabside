@@ -126,7 +126,7 @@ Create a low-limit API key for the review, paste it into the reviewer notes only
 ## Open points
 
 - Anthropic's [terms for building on Claude Code](https://code.claude.com/docs/en/legal-and-compliance) allow a product that runs the unmodified program and lets each person sign in with their own plan or key. Another paragraph tells developers to use API keys. Ask Anthropic before relying on plan sign-ins.
-- The $20 message needs its prices checked before each release: [Claude](https://claude.com/pricing), [ChatGPT](https://learn.chatgpt.com/docs/pricing), [Google](https://antigravity.google/pricing). Last checked December 27, 2026. If Anthropic says no to plans, take Claude Pro out of it.
+- The $20 message needs its prices checked before each release: [Claude](https://claude.com/pricing), [ChatGPT](https://learn.chatgpt.com/docs/pricing), [Google](https://antigravity.google/pricing). Last checked January 1, 2027. If Anthropic says no to plans, take Claude Pro out of it.
 - OpenAI allows Codex sign-in in local or open-source apps, and [not in commercial or hosted ones](https://developers.openai.com/codex/app-server). Charging for Tabside would change this.
 - The name was searched in the store only. Trademarks were not checked.
 - The setup file is not signed, so Windows may warn about it.

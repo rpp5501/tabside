@@ -11,7 +11,7 @@
 ## Why use it
 
 - **One panel for three AIs.** Switch in the middle of a chat, and the next AI carries on from there.
-- **No new AI subscription.** Tabside is free and signs in with the Claude, ChatGPT or Google plan you have. Claude Pro and ChatGPT Plus cost $20 a month and Google AI Pro $19.99 (US prices, December 2026). Each company's own terms and limits apply.
+- **No new AI subscription.** Tabside is free and signs in with the Claude, ChatGPT or Google plan you have. Claude Pro and ChatGPT Plus cost $20 a month and Google AI Pro $19.99 (US prices, January 2027). Each company's own terms and limits apply.
 - **Answers you can check.** A page number in an answer opens the PDF there, and a comparison table names the source of each cell.
 - **You approve each action.** Clicking and typing are off at first. When you turn them on, each action waits for your Allow.
 - **Your chats stay on your computer.** There is no Tabside server. Your questions and the pages you share go to the AI you pick.
