@@ -268,7 +268,8 @@ export async function installedClis(provider: "claude" | "codex"): Promise<strin
     localAppData("Programs", "OpenAI", "Codex", "bin", exe)); // Codex's own installer
   if (process.platform === "win32") {
     const folders = await newPath();
-    paths.push(winget(provider), await onPath(exe, folders));
+    // nvm 2 starts a program through its own launcher, which refuses until the user trusts it in nvm. Do not go around that.
+    paths.push(winget(provider), await onPath(exe, folders), localAppData("Author Software", "nvm", ".shim", exe));
     const shim = await onPath(provider + ".cmd", folders);
     if (shim) paths.push(await behindShim(provider, shim));
     paths.push(...await Promise.all([
