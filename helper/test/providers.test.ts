@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync, existsSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
-import { chmod, mkdtemp, mkdir, readFile, writeFile, rename, rm } from "node:fs/promises";
+import { chmod, mkdtemp, mkdir, readFile, realpath, writeFile, rename, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { adapterEnvironment, codexServerNames, geminiModelEnv, geminiStartsPlain, installedClis, installedCliEnv, loadConfig, newerCli, newestCli, providerCommand, providerStatuses, saveGeminiModel, saveGeminiPlain, setProviderSetup } from "../src/providers.js";
 import { GUIDE } from "../src/guide.js";
@@ -266,7 +266,7 @@ test("an API key from Options replaces the sign-in of Claude, ChatGPT or Gemini,
 });
 
 test("the AI programs are found wherever their installers put them, without a setting", async t => {
-  const home = await mkdtemp(join(tmpdir(), "aisp Zoë 李-")), exe = process.platform === "win32" ? ".exe" : "";
+  const home = await realpath(await mkdtemp(join(tmpdir(), "aisp Zoë 李-"))), exe = process.platform === "win32" ? ".exe" : "";
   const saved = { ...process.env };
   t.after(async () => { for (const k of ["PATH", "LOCALAPPDATA", "APPDATA", "HOME", "USERPROFILE"]) if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k]; await rm(home, { recursive: true, force: true }); });
   Object.assign(process.env, { PATH: join(home, "bin"), HOME: home, USERPROFILE: home, LOCALAPPDATA: join(home, "local"), APPDATA: join(home, "roaming") });
