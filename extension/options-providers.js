@@ -60,8 +60,11 @@ export async function initProviders(root, announce) {
   let reply = null;
   const renders = [];
   const render = () => { for (const fn of renders) fn(); };
+  let asked = 0;
   const refresh = async () => {
-    reply = await chrome.runtime.sendMessage({ type: "get_providers" }).catch(() => null) ?? {};
+    const turn = ++asked, answer = await chrome.runtime.sendMessage({ type: "get_providers" }).catch(() => null) ?? {};
+    if (turn !== asked) return; // a later question is already out; this answer does not know what was saved since
+    reply = answer;
     render();
   };
 
