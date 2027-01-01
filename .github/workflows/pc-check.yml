@@ -14,7 +14,9 @@ jobs:
               "NVM vars:"; cmd /c "reg query HKCU\Environment & reg query `"HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Environment`"" | sls nvm
               $n="$env:LOCALAPPDATA\Author Software\nvm"
               $old=$env:Path
-              $env:Path=[Environment]::GetEnvironmentVariable("Path","User")+";"+$env:Path
+              $env:NVM_HOME=$n
+              [Environment]::GetEnvironmentVariable("Path","User")
+              $env:Path=[Environment]::ExpandEnvironmentVariables([Environment]::GetEnvironmentVariable("Path","User"))+";$n;$n\.shim;"+$env:Path
               nvm install 22 | select -Last 2; nvm use 22 | select -Last 1
               (Get-Command npm,node).Source
               npm i -g "@anthropic-ai/claude-code" "@openai/codex"
@@ -24,23 +26,6 @@ jobs:
               foreach ($c in "claude","codex") { $x=(Get-Command $c).Source; "$c => $x"; & $x --version; cmd /c "`"$n\.shim\$c.exe`" --version" }
               Get-Content "$n\settings.*","$n\*.json" -ErrorAction Ignore
               $env:Path=$old
-              exit 0
-          - name: antigravity-app
-            run: |
-              winget install --id Google.Antigravity -s winget --accept-source-agreements --accept-package-agreements --disable-interactivity | select -Last 1
-              winget install --id Google.AntigravityIDE -s winget --accept-source-agreements --accept-package-agreements --disable-interactivity | select -Last 1
-              $apps=Get-ChildItem "$env:LOCALAPPDATA\Programs","C:\Program Files" -Recurse -Filter "Antigravity*.exe" -ErrorAction Ignore | select -Expand FullName; $apps
-              foreach ($a in $apps) { Start-Process $a }
-              Start-Sleep 90
-              Get-ChildItem "$env:USERPROFILE","$env:ProgramData" -Recurse -Force -Include "agy*.exe","*antigravity*cli*.exe","cli_windows*.exe","language_server*.exe" -ErrorAction Ignore | select -Expand FullName
-              Get-ChildItem "$env:USERPROFILE\.gemini" -Recurse -Depth 2 -Force -ErrorAction Ignore | select -First 40 -Expand FullName
-              exit 0
-          - name: github-files
-            run: |
-              mkdir "D:\my apps" | Out-Null
-              gh release download -R openai/codex -p "codex-x86_64-pc-windows-msvc.exe.zip" -D "D:\my apps"
-              Expand-Archive "D:\my apps\*.zip" "D:\my apps"
-              node --input-type=module -e "const p=await import('file:///'+process.cwd().replaceAll('\\','/')+'/dist/helper/src/providers.js'); await p.setProviderSetup({codexPath:'D:\\my apps\\codex-x86_64-pc-windows-msvc.exe'}); console.log('settings:', JSON.stringify(await p.installedCliEnv('codex')))"
               exit 0
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os || 'windows-latest' }}
