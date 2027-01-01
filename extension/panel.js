@@ -60,7 +60,7 @@ import { createSiteNoteEditor, openRememberForm } from "./panel-site-memory.js";
 import { createExternalReadNotice } from "./external-notice.js";
 import { actChip } from "./act-ui.js";
 import { createRoutinesUi } from "./panel-routines.js";
-import { createPassagesUi, withPassages } from "./panel-passages.js";
+import { createPassagesUi, quoted, withPassages } from "./panel-passages.js";
 import { endTakeover } from "./act.js";
 import { CARRY_CHARS, buildTaskHandoff } from "./task-handoff.js";
 import { isTaskLike, updateTaskFromMessages, recordToolCall, recordSource, markInterrupted, markCompleted, setProgress, splitTaskProgress, formatTaskBrief, buildResumePrompt, TASK_BRIEF_MAX_CHARS } from "./task-state.js";
@@ -766,6 +766,12 @@ function setEmpty(text) {
   messagesEl.replaceChildren(text ? el("div", "empty", text) : "");
 }
 
+// The passages in a saved quote. quoteLengths is there when it has more than one.
+function quoteParts({ quote, quoteLengths }) {
+  if (!quote || !Array.isArray(quoteLengths)) return quote;
+  let at = 0;
+  return quoteLengths.map((length) => { const part = quote.slice(at, at + length); at += length + 2; return part; }).filter(Boolean);
+}
 function addUser(text, attachments, quote, index) {
   stickyScroll(() => {
     messagesEl.querySelector(".empty")?.remove();
@@ -793,7 +799,7 @@ function addUser(text, attachments, quote, index) {
       bubble.append(attsEl);
     }
     if (quote) { // the selected text it was sent with, as in Gemini in Chrome
-      for (const part of quote.split(/\n\n(?=\d+\. )/)) { // several passages are numbered, like the comments on them
+      for (const part of [quote].flat()) { // several passages are numbered, like the comments on them
         const q = el("div", "msg-quote", `“${part.replace(/\s+/g, " ")}”`);
         q.title = part.slice(0, 1000);
         bubble.append(q);
@@ -2067,7 +2073,7 @@ async function openChat(chat) {
 function renderMessages(messages) {
   messages.forEach((msg, i) => {
     if (msg.role === "user") {
-      addUser(msg.text, msg.attachments, msg.quote, i);
+      addUser(msg.text, msg.attachments, quoteParts(msg), i);
     } else if (msg.role === "assistant") {
       const bubble = el("div", "msg assistant");
       bubble.setAttribute("aria-label", "Assistant");
@@ -3677,7 +3683,7 @@ async function prepareAndSend() {
   if ((!typed && !hasAtts && !isSharingScreen && !passagesUi.hasComment()) || state.running || (!state.sessionId && !state.sessionPending)) return;
   if (passagesUi.count && state.selection) pinSelection({ editing: false }); // the last one selected goes with the others
   const passages = passagesUi.take();
-  const { text, quote: passagesQuote, before: passagesBefore } = withPassages(passages, typed);
+  const { text, quotes: passageQuotes, before: passagesBefore } = withPassages(passages, typed);
 
   const rawAtts = [...state.attachments];
   clearRetry();
@@ -3699,9 +3705,9 @@ async function prepareAndSend() {
     } catch (e) {
       if (trace && activeTurnTrace === trace) finalizeTurnTrace("attachment_error");
       showError(`Failed to process attachment: ${e?.message || e}`);
+      if (!leftChat()) passagesUi.restore(passages);
       if (!leftChat() && !input.value && !state.attachments.length) { // nothing was sent: the question and its files go back
         input.value = typed;
-        passagesUi.restore(passages);
         autosize();
         state.attachments = rawAtts.map((a) => (a.thumbUrl ? { ...a, thumbUrl: URL.createObjectURL(a.file) } : a));
         renderAttachmentChips();
@@ -3750,7 +3756,8 @@ async function prepareAndSend() {
   }
   if (leftChat()) return;
 
-  const quote = [passagesQuote, state.selection?.text].filter(Boolean).join("\n\n");
+  const quotes = [...passageQuotes, state.selection?.text].filter(Boolean);
+  const quote = quotes.join("\n\n");
 
   // What this message takes with it, shown above the composer while the turn runs.
   const outgoingParts = [];
@@ -3778,6 +3785,7 @@ async function prepareAndSend() {
       text,
       attachments: processed.map((a) => ({ name: a.name, kind: a.kind })),
       ...(quote ? { quote } : {}),
+      ...(quotes.length > 1 ? { quoteLengths: quotes.map((q) => q.length) } : {}),
       ...(resume ? { resume: true } : {}),
       time: Date.now(),
     });
@@ -3786,7 +3794,7 @@ async function prepareAndSend() {
     saveCurrentChat();
   }
 
-  addUser(text, processed, quote, state.currentChat ? state.currentChat.messages.length - 1 : undefined);
+  addUser(text, processed, quotes, state.currentChat ? state.currentChat.messages.length - 1 : undefined);
   showOutgoing(state.provider, outgoingParts);
   setRunning(true);
 
@@ -3804,7 +3812,7 @@ async function prepareAndSend() {
     const tab = state.chips.get(state.selection.tabId);
     msg.typed = text; // what goes back into the composer if the prompt cannot be sent
     const from = state.selection.reply ? "The user is replying to this passage from an earlier message in this chat" : `The user selected this text on the page ${JSON.stringify(tab?.title ?? "")} (tab ${state.selection.tabId})`;
-    msg.text = `${from}:\n"""\n${state.selection.text}\n"""\n\n${msg.text}`;
+    msg.text = `${from}:\n${quoted(state.selection.text)}\n\n${msg.text}`;
     state.selection = null;
     renderSelection();
   }
@@ -3898,12 +3906,9 @@ function dropQueued(reason = "dropped") {
   if (!state.queued) return;
   const dropped = state.queued;
   clearRetry();
-  if (!input.value) {
-    const back = unsent?.msg === dropped && unsent.chat === state.currentChat && !passagesUi.count ? unsent : null;
-    input.value = back ? back.typed : dropped.typed ?? dropped.text;
-    if (back) passagesUi.restore(back.passages);
-    autosize();
-  }
+  const back = unsent?.msg === dropped && unsent.chat === state.currentChat ? unsent : null;
+  if (!input.value) { input.value = back ? back.typed : dropped.typed ?? dropped.text; autosize(); }
+  if (back) passagesUi.restore(back.passages);
   unsent = null;
   state.queued = null;
   if (pendingFrame?.queuedMsg === dropped) clearPendingFrame();

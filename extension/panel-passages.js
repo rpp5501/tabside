@@ -1,15 +1,22 @@
 // Passages picked for the next message, each with an optional comment: the chip above the message box, its list, and the
 // numbered markers beside passages of this chat.
 
+/** Text between marks longer than any run of quotes in it, so that it cannot end its own quote. */
+export function quoted(text) {
+  let mark = '"""';
+  while (text.includes(mark)) mark += '"';
+  return `${mark}\n${text}\n${mark}`;
+}
+
 /** What goes with the message: comments join the person's own words, passages stay a quote (task-handoff.js trusts only the former). */
 export function withPassages(passages, typed) {
-  if (!passages.length) return { text: typed, quote: "", before: "" };
+  if (!passages.length) return { text: typed, quotes: [], before: "" };
   const num = (i) => (passages.length > 1 ? `${i + 1}. ` : "");
   const comments = passages.map((p, i) => (p.comment.trim() ? num(i) + p.comment.trim() : "")).filter(Boolean).join("\n");
-  const block = (p) => `${p.from}:\n"""\n${p.text}\n"""`;
+  const block = (p) => `${p.from}:\n${quoted(p.text)}`;
   return {
     text: [comments, typed].filter(Boolean).join("\n\n"),
-    quote: passages.map((p, i) => num(i) + p.text).join("\n\n"),
+    quotes: passages.map((p, i) => num(i) + p.text),
     before: passages.length === 1 ? `The user is replying to this passage from ${block(passages[0])}`
       : `The user is replying to these ${passages.length} passages. Below them, a line that starts with a passage's number is the user's comment on it.\n\n${
         passages.map((p, i) => `${i + 1}. From ${block(p)}`).join("\n\n")}`,
@@ -132,6 +139,6 @@ export function createPassagesUi({ $, el, messagesEl, input, onChange }) {
     get count() { return passages.length; },
     hasComment: () => passages.some((p) => p.comment.trim()),
     take() { const taken = passages; if (taken.length) set([]); close(); return taken; },
-    restore(taken) { if (taken.length && !passages.length) set(taken); },
+    restore(taken) { if (taken.length) set([...taken, ...passages]); }, // before any picked meanwhile
   };
 }

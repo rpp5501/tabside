@@ -11,7 +11,7 @@ import { createVoiceController } from "../voice.js";
 import { tableRows, toCsv, toIcs } from "../export.js";
 import { hostFromUrl, readSiteNotes, matchingSiteNotesForTabs, formatSiteNotesPromptPrefix, splitSiteLessons } from "../site-notes.js";
 import { createRoutinesUi } from "../panel-routines.js";
-import { createPassagesUi, withPassages } from "../panel-passages.js";
+import { createPassagesUi, quoted, withPassages } from "../panel-passages.js";
 import { isMemoryEnabled, readMemory, addRecentTask, formatMemoryBlock } from "../memory.js";
 import { createExternalReadNotice } from "../external-notice.js";
 import { CARRY_CHARS, buildTaskHandoff } from "../task-handoff.js";
@@ -93,7 +93,7 @@ async function harness({ session, saved = {}, sync, get, set, render = renderMar
       },
     },
   };
-  const api = await vm.runInNewContext(`(async () => { ${source}\nreturn { state, onMessage, appendDelta, renderDirty, turnDone, newChat, openChat, forkChat, prewarm, flushQueued, handleDocumentReady, importChats, saveCurrentChat, renameChat, deleteChat, renderHistoryList, restoreOrNew, tabActivated, saveConfigs, getSavedConfigs, setRunning, transcript, chatMarkdown, submit, flushConfig: () => configQueue, watchPdf, setSharingScreenActive, setLocalVideo: (v) => { localVideo = v; }, frameGate: () => lastFrameThumb, refreshSiteNotes, renderChips, routinesUi }; })()`, {
+  const api = await vm.runInNewContext(`(async () => { ${source}\nreturn { state, onMessage, appendDelta, renderDirty, turnDone, newChat, openChat, forkChat, prewarm, flushQueued, handleDocumentReady, importChats, saveCurrentChat, renameChat, deleteChat, renderHistoryList, restoreOrNew, tabActivated, saveConfigs, getSavedConfigs, setRunning, transcript, chatMarkdown, submit, flushConfig: () => configQueue, watchPdf, setSharingScreenActive, setLocalVideo: (v) => { localVideo = v; }, frameGate: () => lastFrameThumb, refreshSiteNotes, renderChips, routinesUi, passagesUi }; })()`, {
     chrome, document, console, renderMarkdown: render, tableRows, toCsv, toIcs, safeUrl, mathReady, copyFrom, CITATION_ALIAS_KEY, WEB_SOURCE_STATUSES, isValidWebSourceKey, safeWebSourceUrl, createVoiceController, createExternalReadNotice, tabShowsVisualMedia: async () => false, URL: TestURL, URLSearchParams, Blob,
     addChats, patchChat, putChat, readChat, readChats, removeChat, structuredClone,
     localStorage: { getItem: (key) => local[key] ?? (key === "dataConsent" ? "yes" : null), setItem: (key, value) => { local[key] = value; }, removeItem: (key) => { delete local[key]; } },
@@ -109,7 +109,7 @@ async function harness({ session, saved = {}, sync, get, set, render = renderMar
     readSiteNotes: () => readSiteNotes(chrome.storage.sync),
     matchingSiteNotesForTabs,
     formatSiteNotesPromptPrefix,
-    splitSiteLessons, createRoutinesUi, createPassagesUi, withPassages, executeTool: async (tool, args) => tools(tool, args), endTakeover: async () => {},
+    splitSiteLessons, createRoutinesUi, createPassagesUi, quoted, withPassages, executeTool: async (tool, args) => tools(tool, args), endTakeover: async () => {},
     isMemoryEnabled: () => isMemoryEnabled(chrome.storage.sync),
     readMemory: () => readMemory(chrome.storage.local),
     addRecentTask: (text, opts) => addRecentTask(text, { ...opts, local: chrome.storage.local, sync: chrome.storage.sync }),
@@ -1184,6 +1184,28 @@ test("Reply quotes a saved message, capped like a selection, and an unsent promp
   assert.equal(h.document.getElementById("selection").textContent, "");
   h.onMessage({ type: "sign_in_required", provider: "claude" });
   assert.equal(input.value, "what about this?");
+});
+
+test("passages and comments come back when the message can't be sent; a saved list stays one quote", async () => {
+  const h = await harness();
+  const list = "Steps:\n\n2. mix\n\n3. bake";
+  await h.openChat({ id: "c1", provider: "claude", remoteSessionId: "r1", messages: [
+    { role: "assistant", text: "first answer" },
+    { role: "user", text: "why?", quote: list },
+    { role: "user", text: "both", quote: "1. a\n\n2. b\n\n2. c", quoteLengths: [4, 10] },
+  ] });
+  const quotes = h.document.getElementById("messages").querySelectorAll(".msg-quote").map((q) => q.textContent);
+  assert.deepEqual(quotes, ["“Steps: 2. mix 3. bake”", "“1. a”", "“2. b 2. c”"]);
+  const add = (text, comment) => h.passagesUi.add({ text, comment, from: "an earlier message in this chat" }, { editing: false });
+  add("first", "q1"); add("answer", "q2");
+  const input = h.document.getElementById("input");
+  input.value = "thanks";
+  await h.submit();
+  assert.equal(h.state.queued.typed, "1. q1\n2. q2\n\nthanks");
+  add("later", "q3"); // picked while the first two wait
+  h.onMessage({ type: "sign_in_required", provider: "claude" });
+  assert.equal(input.value, "thanks");
+  assert.deepEqual([...h.passagesUi.take()].map((p) => p.comment), ["q1", "q2", "q3"]);
 });
 
 test("an answer that just finished streaming can be replied to", async () => {
