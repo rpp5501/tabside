@@ -21,10 +21,14 @@ jobs:
               (Get-Command npm,node).Source
               npm i -g "@anthropic-ai/claude-code" "@openai/codex"
               npm root -g
-              cmd /c "dir /a `"$n`" `"$n\.shim`" `"$n\installs`""
-              cmd /c "dir /s /b `"$n\claude*`" `"$n\codex*`"" | sls "\.exe$|\.cmd$"
-              foreach ($c in "claude","codex") { $x=(Get-Command $c).Source; "$c => $x"; & $x --version; cmd /c "`"$n\.shim\$c.exe`" --version" }
-              Get-Content "$n\settings.*","$n\*.json" -ErrorAction Ignore
+              "== BEFORE TRUST"; $env:Path=$old; node .github/pc-check/found.mjs "before trust"
+              $env:Path="$n;$n\.shim;"+$env:Path
+              foreach ($c in "claude","codex") { nvm firewall trust module $c }
+              nvm reshim
+              claude --version; codex --version
+              "== PIPES THROUGH THE LAUNCHER"
+              '{"id":1,"method":"initialize","params":{"clientInfo":{"name":"check","version":"1"}}}' | & "$n\.shim\codex.exe" app-server | select -First 1
+              '{"type":"control_request","request_id":"1","request":{"subtype":"initialize"}}' | & "$n\.shim\claude.exe" -p --input-format stream-json --output-format stream-json --verbose | select -First 1 | % { $_.Substring(0,[Math]::Min(200,$_.Length)) }
               $env:Path=$old
               exit 0
     name: ${{ matrix.name }}
