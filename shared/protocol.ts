@@ -17,7 +17,7 @@ export const AGENT_MODES: AgentMode[] = ["read", "guide", "dryrun", "act"];
 
 // What the user entered under Options > AI providers. It wins over the environment and config.json.
 // The first three are optional: without one, that AI uses the sign-in of its own program.
-export interface ProviderSetup { claudeKey?: string; codexKey?: string; geminiKey?: string; nvidiaKey?: string; openrouterKey?: string; geminiPath?: string }
+export interface ProviderSetup { claudeKey?: string; codexKey?: string; geminiKey?: string; nvidiaKey?: string; openrouterKey?: string; claudePath?: string; codexPath?: string; geminiPath?: string }
 
 export type SignInState = "signed_in" | "signed_out" | "unknown";
 

@@ -82,16 +82,16 @@ The dot repeats what the words say and is hidden from screen readers.
 
 | Row | Hint | Field label | Placeholder | Buttons |
 |---|---|---|---|---|
-| Claude | Uses your Claude Code sign-in. | None | None | None |
-| ChatGPT | Uses your ChatGPT sign-in. | None | None | None |
-| Gemini | Full path to agy_acp_server.exe. | Program location | None | Save location |
+| Claude | Uses your Claude Code sign-in. | Program location (optional) | Found automatically | Save location |
+| ChatGPT | Uses your ChatGPT sign-in. | Program location (optional) | Found automatically | Save location |
+| Gemini | Needs Google's Antigravity CLI. Set its location only if it isn't found. | Program location (optional) | Found automatically | Save location |
 | Step 5 (NIM) | Runs through NVIDIA. Its tab appears in the panel once a key is saved. **Get a key** | API key | Paste a new key to replace it (only when one is saved) | Save key, Remove key |
 | DeepSeek V4.1 Flash | Runs through OpenRouter. Its tab appears in the panel once a key is saved. **Get a key** | API key | Paste a new key to replace it (only when one is saved) | Save key, Remove key |
 
 - Under the DeepSeek and Step 5 rows, once: "Keys are saved in this browser on this computer and sent only to NVIDIA or OpenRouter. They are not synced."
 - Key fields: `type="password"`, `autocomplete="off"`, `spellcheck="false"`. Always empty on load. Never put a saved key, or part of one, back on the page.
 - The location field shows the location in use, including one already set in `config.json`.
-- Save is disabled while its field is empty after trimming spaces. Remove appears only when a key is saved.
+- Save is disabled while its field is empty after trimming spaces, except that saving an emptied location removes it. Remove appears only when a key is saved.
 - The generic autosave in `options.js` must not touch these fields. They save only on the button or Enter.
 - "Get a key" opens the provider's own key page in a new tab. Open each link once before merging.
 
@@ -106,7 +106,7 @@ The dot repeats what the words say and is hidden from screen readers.
 | Keep key, or Escape | The first buttons return and focus goes back to Remove key |
 | Save location, program found | Badge "Saved". The status updates |
 | Save location, nothing there | Row error: "No program at that location. Check the path and save again." The old location stays in use |
-| Save location, helper not running | What was typed stays. Row error: "Not saved: the helper is not running, so the location could not be checked. Try again in a moment." The old location stays in use |
+| Save location, helper not running | What was typed stays. Row error: "Not saved: the helper could not check the location. Try again in a moment." The old location stays in use |
 | Save location with an empty field | Not possible: Save is disabled |
 
 ## 3. AI tabs in the panel

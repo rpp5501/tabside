@@ -72,7 +72,7 @@ These are small tests on one PC, and the speeds compare the same AI model on bot
 
 ## Start
 
-You need Windows. The extension's setup page downloads `tabside-setup.cmd`, which installs the helper and, if it is missing, Node.js.
+You need Windows. The extension's setup page downloads `tabside-setup.cmd`, which installs the helper with its own copy of Node.js. It needs no administrator rights, `winget` or PowerShell, and runs on Intel, AMD and ARM PCs. For Gemini you also need Google's [Antigravity CLI](https://antigravity.google/download), which the setup offers to install.
 
 To run it from this repository instead, with Node 22 or newer:
 

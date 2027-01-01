@@ -11,7 +11,7 @@ async function target() {
   const config = await loadConfig();
   if (process.platform !== "win32" || config.pyiCache === false) return;
   const command = providerCommand("gemini", config);
-  const exe = await resolveCommand(command?.command ?? join(pyiCacheRoot(), "..", "agy-acp", "agy_acp_server.exe"));
+  const exe = command && await resolveCommand(command.command);
   if (!exe || !isPyInstallerOnefile(exe)) return;
   const key = cacheKey(exe), root = pyiCacheRoot();
   return { exe, key, root };

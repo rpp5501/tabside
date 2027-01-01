@@ -1,4 +1,4 @@
-import { access, mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { access, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { constants, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { delimiter, dirname, isAbsolute, join, resolve } from "node:path";
@@ -23,12 +23,14 @@ const DEFAULT_CONTEXT_CHARS: Record<ProviderId, number> = { claude: 400_000, cod
 export function contextBudget(config: Config, provider: ProviderId): number { return config.contextChars?.[provider] ?? DEFAULT_CONTEXT_CHARS[provider]; }
 
 let setup: ProviderSetup = {};
-const SETUP_OWNER: Record<keyof ProviderSetup, ProviderId> = { claudeKey: "claude", codexKey: "codex", geminiKey: "gemini", nvidiaKey: "nvidia", openrouterKey: "openrouter", geminiPath: "gemini" };
-/** Takes the Options page's keys and Gemini location. Returns the providers whose running adapter now has an old value. */
+const SETUP_OWNER: Record<keyof ProviderSetup, ProviderId> = { claudeKey: "claude", codexKey: "codex", geminiKey: "gemini", nvidiaKey: "nvidia", openrouterKey: "openrouter", claudePath: "claude", codexPath: "codex", geminiPath: "gemini" };
+/** Takes the Options page's keys and program locations. Returns the providers whose running adapter now has an old value. */
 export function setProviderSetup(next: ProviderSetup): ProviderId[] {
   const old = setup, fields = Object.keys(SETUP_OWNER) as (keyof ProviderSetup)[];
   setup = Object.fromEntries(fields.map(field => [field, next[field] || undefined]));
-  return [...new Set(fields.filter(field => old[field] !== setup[field]).map(field => SETUP_OWNER[field]))];
+  const changed = [...new Set(fields.filter(field => old[field] !== setup[field]).map(field => SETUP_OWNER[field]))];
+  for (const id of changed) bundledOnly.delete(id); // a program chosen now gets its own try
+  return changed;
 }
 
 /** The user's own API key for an AI that otherwise uses its sign-in. */
@@ -37,8 +39,51 @@ export const ownKey = (provider: ProviderId): string | undefined =>
 
 export async function loadConfig(): Promise<Config> {
   const config = await readConfig();
-  return setup.geminiPath ? { ...config, geminiAcpPath: setup.geminiPath } : config;
+  const geminiAcpPath = setup.geminiPath || config.geminiAcpPath || await installedGemini();
+  return geminiAcpPath ? { ...config, geminiAcpPath } : config;
 }
+
+const EXE = process.platform === "win32" ? ".exe" : "";
+const localAppData = (...path: string[]) => join(process.env.LOCALAPPDATA ?? "", ...path);
+// winget's folder for programs.
+const winget = (name: string) => localAppData("Microsoft", "WinGet", "Links", name + EXE);
+
+/** The folders on the PATH that a program started now would get. Chrome keeps the one it started with, which misses what was installed since. */
+async function newPath(): Promise<string[]> {
+  if (process.platform !== "win32") return [];
+  // Exported, because `reg query` garbles folders under a user name outside the PC's code page.
+  const variables = async (key: string): Promise<[string, string][]> => {
+    const folder = await mkdtemp(join(tmpdir(), "aisp-path-"));
+    try {
+      await run("reg", ["export", key, join(folder, "env.reg")]);
+      const text = (await readFile(join(folder, "env.reg"), "utf16le")).replace(/\\\r?\n\s*/g, "");
+      return [...text.matchAll(/^"([^"]+)"=(?:"(.*)"|hex\(2\):(.*?))\r?$/gm)].map(([, name, plain, hex]) =>
+        [name.toUpperCase(), hex === undefined ? plain.replace(/\\(.)/g, "$1") : Buffer.from(hex.replaceAll(",", ""), "hex").toString("utf16le").replace(/\0+$/, "")]);
+    } catch { return []; } finally { await rm(folder, { recursive: true, force: true }).catch(() => {}); }
+  };
+  const all = (await Promise.all(["HKLM\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment", "HKCU\\Environment"].map(variables))).flat();
+  const values = Object.fromEntries(all); // such as NVM_SYMLINK, which Path names and Chrome may not have either
+  return all.filter(([name]) => name === "PATH").flatMap(([, value]) => value.split(";")).filter(Boolean)
+    .map(folder => folder.replace(/%([^%]+)%/g, (whole, name) => process.env[name] ?? values[name.toUpperCase()] ?? whole));
+}
+async function onPath(file: string, folders: string[]): Promise<string | undefined> {
+  for (const path of [file, ...folders.map(folder => join(folder, file))]) { const found = await resolveCommand(path); if (found) return found; }
+  return undefined;
+}
+
+/** Google's program for Gemini where its installer, winget, the Antigravity IDE or the user's PATH has it. The first one is the older separate program. */
+async function installedGemini(): Promise<string | undefined> {
+  for (const path of [localAppData("ai-side-panel", "agy-acp", "agy_acp_server.exe"), "agy" + EXE, localAppData("agy", "bin", "agy" + EXE), winget("agy"), join(homedir(), ".gemini", "bin", "agy" + EXE)]) {
+    const found = await resolveCommand(path);
+    if (found) return found;
+  }
+  return onPath("agy" + EXE, await newPath());
+}
+
+/** The agent file (helper.ts lockDownFiles) that `agy acp` runs a chat with. A chat folder without it gets Gemini's usual agent. */
+export const GEMINI_AGENT = "tabside-panel";
+// Google's Antigravity CLI by its own names: from the installer, Scoop, the archive and the ACP registry. Anything else is an ACP program of its own.
+const geminiArgs = (path: string) => /(?:^|[\\/])(?:agy|antigravity(?:-cli)?|cli_windows_\w+)(?:\.exe)?$/i.test(path) ? ["acp", `--agent=${GEMINI_AGENT}`] : [];
 
 async function readConfig(): Promise<Config> {
   const path = join(process.env.LOCALAPPDATA ?? "", "ai-side-panel", "config.json");
@@ -95,7 +140,7 @@ async function readUserEnvironment(): Promise<void> {
 
 export function providerCommand(id: ProviderId, config: Config): Command | undefined {
   if (config.providers?.[id]) return config.providers[id];
-  if (id === "gemini") return config.geminiAcpPath ? { command: config.geminiAcpPath, args: [] } : undefined;
+  if (id === "gemini") return config.geminiAcpPath ? { command: config.geminiAcpPath, args: geminiArgs(config.geminiAcpPath) } : undefined;
   const api = API_PROVIDERS[id];
   if (api) return apiKey(api.key) ? { command: process.execPath, args: [fileURLToPath(new URL("./openai-acp.js", import.meta.url)), api.url, api.model, api.key, api.options] } : undefined;
   const name = id === "claude" ? "claude-agent-acp" : "codex-acp";
@@ -123,7 +168,8 @@ export async function providerStatuses(states: Map<ProviderId, SignInState>): Pr
   const [config] = await Promise.all([loadConfig(), readUserEnvironment()]);
   return Promise.all(PROVIDER_IDS.map(async id => {
     const cmd = providerCommand(id, config);
-    return { id, installed: !!cmd && !!await resolveCommand(cmd.command), signIn: states.get(id) ?? "unknown", ...(id === "gemini" && config.geminiAcpPath ? { path: config.geminiAcpPath } : {}) };
+    const path = id === "gemini" ? config.geminiAcpPath : (id === "claude" || id === "codex") && await chosenCli(id) ? chosenPath(id) : undefined;
+    return { id, installed: !!cmd && !!await resolveCommand(cmd.command), signIn: states.get(id) ?? "unknown", ...(path ? { path } : {}) };
   }));
 }
 
@@ -186,27 +232,70 @@ const run = async (file: string, args: string[]) => (await promisify(execFile)(f
 async function storeCodex(): Promise<string | undefined> {
   const packages = "HKCU\\Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\CurrentVersion\\AppModel\\Repository\\Packages";
   try {
-    const key = /^HKEY_.*\\OpenAI\.Codex_\S+/m.exec(await run("reg", ["query", packages, "/f", "OpenAI.Codex_", "/k"]))?.[0];
+    const key = /^HKEY_.*\\OpenAI\.Codex_\S+/m.exec(await run("reg", ["query", packages]))?.[0];
     const root = key && /PackageRootFolder\s+REG_SZ\s+(.+?)\s*$/m.exec(await run("reg", ["query", key, "/v", "PackageRootFolder"]))?.[1];
     return root ? join(root, "app", "resources", "codex.exe") : undefined;
   } catch { return undefined; } // reg exits 1 when the app is not installed
 }
 
-// Every copy of the provider's program on this computer.
-async function installedClis(provider: "claude" | "codex"): Promise<string[]> {
-  const windows = process.platform === "win32", suffix = windows ? ".exe" : "";
-  const paths = [await resolveCommand(provider + suffix)];
-  if (provider === "codex") {
-    // Codex's background service updates this copy itself.
-    paths.push(await resolveCommand(join(homedir(), ".codex/packages/app-server-daemon/current/bin/codex" + suffix)));
-    if (windows) {
-      // npm installs a codex.cmd shim; the program itself sits in the platform package below it.
-      const shim = await resolveCommand("codex.cmd");
-      if (shim) paths.push(await resolveCommand(join(dirname(shim), "node_modules/@openai/codex/node_modules/@openai/codex-win32-x64/vendor/x86_64-pc-windows-msvc/bin/codex.exe")));
-      paths.push(await storeCodex());
-    }
+const below = async (folder: string, name: RegExp, ...path: string[]) => (await readdir(folder).catch(() => [])).filter(entry => name.test(entry)).map(entry => join(folder, entry, ...path));
+
+const NPM = { claude: "@anthropic-ai/claude-code", codex: "@openai/codex" };
+/** The program in a node_modules folder. It is in a package of its own for each processor; the main package only finds it, or copies it if npm may run its install script. */
+async function packagedCli(provider: "claude" | "codex", modules: string): Promise<string | undefined> {
+  const name = NPM[provider];
+  for (const [cpu, target] of [["x64", "x86_64"], ["arm64", "aarch64"]]) {
+    try {
+      const own = createRequire(join(await realpath(join(modules, name)), "package.json")).resolve(`${name}-win32-${cpu}/package.json`);
+      return join(dirname(own), provider === "claude" ? "claude.exe" : `vendor/${target}-pc-windows-msvc/bin/codex.exe`);
+    } catch { /* not here, or for the other processor */ }
   }
-  return paths.filter((path): path is string => !!path);
+  return undefined;
+}
+/** The program that a .cmd file of npm, pnpm or Yarn starts. The file names the node_modules folder. */
+async function behindShim(provider: "claude" | "codex", shim: string): Promise<string | undefined> {
+  const modules = /"(?:%~?dp0%?\\|(?=[a-z]:))([^"]*?node_modules)\\(?:@|\.bin\\)/i.exec(await readFile(shim, "utf8").catch(() => ""))?.[1];
+  return modules && packagedCli(provider, resolve(dirname(shim), modules));
+}
+
+// Every copy of the provider's program on this computer.
+export async function installedClis(provider: "claude" | "codex"): Promise<string[]> {
+  const home = homedir(), exe = provider + EXE;
+  const paths: (string | undefined)[] = [exe];
+  if (provider === "claude") paths.push(join(home, ".local", "bin", exe)); // Claude Code's own installer
+  else paths.push(
+    join(home, ".codex/packages/app-server-daemon/current/bin", exe), // Codex's background service updates this copy itself
+    localAppData("Programs", "OpenAI", "Codex", "bin", exe)); // Codex's own installer
+  if (process.platform === "win32") {
+    const folders = await newPath();
+    // nvm 2 starts a program through its own launcher, which refuses until the user trusts it in nvm. Do not go around that.
+    paths.push(winget(provider), await onPath(exe, folders), localAppData("Author Software", "nvm", ".shim", exe));
+    const shim = await onPath(provider + ".cmd", folders);
+    if (shim) paths.push(await behindShim(provider, shim));
+    paths.push(...await Promise.all([
+      join(process.env.APPDATA ?? "", "npm", "node_modules"),
+      localAppData("Volta", "tools", "image", "packages", NPM[provider], "node_modules"),
+      join(process.env.APPDATA ?? "", "fnm", "aliases", "default", "node_modules"), // fnm changes PATH only inside a terminal
+      join(home, ".bun", "install", "global", "node_modules"),
+    ].map(modules => packagedCli(provider, modules))));
+    for (const editor of [".vscode", ".vscode-insiders", ".cursor", ".windsurf"]) {
+      const extensions = join(home, editor, "extensions");
+      if (provider === "claude") paths.push(...await below(extensions, /^anthropic\.claude-code-/, "resources", "native-binary", exe));
+      else for (const bin of await below(extensions, /^openai\.chatgpt-/, "bin")) paths.push(...await below(bin, /^windows-/, exe));
+    }
+    // The ChatGPT app. It runs a copy outside its own folder, because some PCs do not let other programs start the one inside.
+    if (provider === "codex") paths.push(await storeCodex(), localAppData("OpenAI", "Codex", "bin", exe), ...await below(localAppData("OpenAI", "Codex", "bin"), /^\w+$/, exe));
+  }
+  const found = await Promise.all(paths.map(path => path && resolveCommand(path)));
+  return [...new Set(found.filter((path): path is string => !!path))];
+}
+
+const chosenPath = (provider: "claude" | "codex") => provider === "claude" ? setup.claudePath : setup.codexPath;
+/** The program the user chose in Settings, if it is there and says its version. */
+async function chosenCli(provider: "claude" | "codex"): Promise<string | undefined> {
+  const setting = chosenPath(provider), file = setting && await resolveCommand(setting);
+  const path = file && /\.cmd$/i.test(file) ? await behindShim(provider, file) : file;
+  return path && versionParts(await run(path, ["--version"]).catch(() => "")) ? path : undefined;
 }
 
 /** Providers whose installed copy, or for Gemini its faster start, failed: they start the plain way until the helper restarts. */
@@ -216,6 +305,8 @@ export const bundledOnly = new Set<ProviderId>();
 // this package, so the adapter runs the newest one and new models appear without a panel update.
 export async function installedCliEnv(provider: ProviderId, find = installedClis, recheckMs = 15_000): Promise<NodeJS.ProcessEnv | undefined> {
   if (provider !== "claude" && provider !== "codex") return undefined;
+  const setting = provider === "claude" ? "CLAUDE_CODE_EXECUTABLE" : "CODEX_PATH", chosen = await chosenCli(provider);
+  if (chosen) return { [setting]: chosen };
   try {
     const require = createRequire(import.meta.url);
     const manifest = (name: string) => JSON.parse(readFileSync(join(dirname(require.resolve("@agentclientprotocol/claude-agent-acp/package.json")), "..", "..", name, "package.json"), "utf8"));
@@ -234,7 +325,7 @@ export async function installedCliEnv(provider: ProviderId, find = installedClis
       path = last.path;
       setTimeout(() => { void choose().catch(() => {}); }, recheckMs).unref();
     } else path = await choose();
-    return path ? { [provider === "claude" ? "CLAUDE_CODE_EXECUTABLE" : "CODEX_PATH"]: path } : undefined;
+    return path ? { [setting]: path } : undefined;
   } catch { return undefined; } // no usable copy: the bundled one runs
 }
 
@@ -263,7 +354,8 @@ const fileStamp = async (path: string) => { if (!path) return ""; try { const s 
 // Only runtime and OS paths are inherited; provider credentials belong to the adapters.
 export function adapterEnvironment(pcAccess = true, provider?: ProviderId, guide = true): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
-  for (const key of ["PATH", "PATHEXT", "SystemRoot", "WINDIR", "COMSPEC", "HOME", "USERPROFILE", "HOMEDRIVE", "HOMEPATH", "LOCALAPPDATA", "APPDATA", "TEMP", "TMP", "TMPDIR", "LANG"]) {
+  for (const key of ["PATH", "PATHEXT", "SystemRoot", "WINDIR", "COMSPEC", "HOME", "USERPROFILE", "HOMEDRIVE", "HOMEPATH", "LOCALAPPDATA", "APPDATA", "TEMP", "TMP", "TMPDIR", "LANG",
+    "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "NODE_EXTRA_CA_CERTS"]) {
     if (process.env[key] !== undefined) env[key] = process.env[key];
   }
   const key = provider && ownKey(provider); // from Settings only: a key in the environment must not replace a sign-in unasked

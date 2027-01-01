@@ -28,7 +28,7 @@ zip(store, `tabside-store-${manifest.version}.zip`);
 const helper = join(work, "helper");
 mkdirSync(join(helper, "scripts"), { recursive: true });
 for (const path of ["dist/shared", "dist/helper/src", "helper/host.cmd", "helper/gemini-engine.cmd", "package.json", "package-lock.json", "LICENSE",
-  "scripts/install-native-host.ps1", "scripts/uninstall-native-host.ps1", "scripts/outside-package.ps1"]) cpSync(join(root, path), join(helper, path), { recursive: true });
+  "scripts/register-host.mjs", "scripts/uninstall-native-host.ps1", "scripts/outside-package.ps1"]) cpSync(join(root, path), join(helper, path), { recursive: true });
 // cmd.exe can miss a label in a file with bare newlines.
 const cmd = (from, to) => writeFileSync(to, readFileSync(join(root, from), "utf8").replace(/\r?\n/g, "\r\n"));
 cmd("scripts/install.cmd", join(helper, "install.cmd"));

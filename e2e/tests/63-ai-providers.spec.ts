@@ -75,9 +75,28 @@ test("the Gemini location is checked before it replaces the old one", async ({ e
   await expect(path).toHaveValue(process.execPath);
   await path.fill("/nowhere/agy.exe");
   await path.press("Enter");
-  await expect(row.getByRole("alert")).toHaveText("No program at that location. Check the path and save again.");
+  await expect(row.getByRole("alert")).toHaveText("Google's program is not at that location. Check the path and save again.");
   await expect(row).toContainText("Installed");
   expect((await ext.sw.evaluate(() => chrome.storage.local.get("geminiPath"))).geminiPath).toBe(process.execPath);
+});
+
+test("a Claude Code program can be chosen, and an emptied location is found automatically again", async ({ ext }) => {
+  const options = await ext.context.newPage();
+  await options.goto(ext.url("options.html"));
+  const row = options.locator(".provider", { hasText: "Claude" }).first(), path = row.getByLabel("Program location");
+  await expect(path).toHaveAttribute("placeholder", "Found automatically");
+  await path.fill("/bin/sh"); // it is there, but says no version
+  await path.press("Enter");
+  await expect(row.getByRole("alert")).toHaveText("Claude Code is not at that location. Check the path and save again.");
+  await path.fill(process.execPath);
+  await path.press("Enter");
+  await expect.poll(() => ext.nm("settings", "in").at(-1)!.msg.claudePath).toBe(process.execPath);
+  await options.reload();
+  await expect(path).toHaveValue(process.execPath);
+  await path.fill("");
+  await path.press("Enter");
+  await expect.poll(() => ext.nm("settings", "in").at(-1)!.msg.claudePath).toBeUndefined();
+  await expect(path).toHaveValue("");
 });
 
 test("the header and the settings page fit narrow windows", async ({ ext }) => {
@@ -107,8 +126,8 @@ test.describe("an own API key", () => {
     await options.goto(ext.url("options.html"));
     const row = options.locator(".provider", { hasText: "ChatGPT" }).first();
     await expect(row).toContainText("Signed out");
-    await row.locator("input").fill("sk-test-1");
-    await row.locator("input").press("Enter");
+    await row.getByLabel("API key").fill("sk-test-1");
+    await row.getByLabel("API key").press("Enter");
     // The stub still refuses, as OpenAI does for a wrong key: the bar now talks about the key.
     await expect(bar).toHaveText("ChatGPT did not accept your API key.");
     await expect(button).toHaveText("Open Settings");

@@ -651,9 +651,11 @@ async function handleSessionConfig(m) {
     }
   } else {
     const confirmed = {};
+    for (const id of [...state.pendingConfig.keys()]) if (!state.configOptions.some((o) => o.id === id)) state.pendingConfig.delete(id); // the new model does not have this setting
     for (const opt of state.configOptions) {
       const later = state.laterConfig.get(opt.id);
       if (later && later !== opt.currentValue && opt.options?.some((o) => o.value === later)) {
+        state.laterConfig.delete(opt.id);
         state.pendingConfig.set(opt.id, later);
         send({ type: "set_config", sessionId: state.sessionId, optionId: opt.id, value: later });
       }
@@ -661,7 +663,7 @@ async function handleSessionConfig(m) {
       state.pendingConfig.delete(opt.id);
       confirmed[opt.id] = opt.currentValue;
     }
-    state.laterConfig.clear();
+    if (!state.pendingConfig.size) state.laterConfig.clear(); // until then, the setting it waits for may still be on its way
     saveConfigs(provider, confirmed);
   }
   const image = state.configOptions.find((o) => typeof o.image === "boolean")?.image;

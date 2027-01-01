@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ClientApp, ndJsonStream, type AgentCapabilities, type ClientConnection, type RequestPermissionRequest, type RequestPermissionResponse, type SessionNotification } from "@agentclientprotocol/sdk";
 import type { PromptCapabilities, ProviderId } from "../../shared/protocol.js";
-import { adapterEnvironment, bundledOnly, geminiModelEnv, geminiStartsPlain, installedCliEnv, loadConfig, ownKey, PROVIDER_LABELS, providerCommand, resolveCommand } from "./providers.js";
+import { adapterEnvironment, bundledOnly, GEMINI_AGENT, geminiModelEnv, geminiStartsPlain, installedCliEnv, loadConfig, ownKey, PROVIDER_LABELS, providerCommand, resolveCommand } from "./providers.js";
 import { since, timing } from "./timing.js";
 import { cacheKey, cachedHome, harvest, harvestSync, invalidateCache, isPyInstallerOnefile, makeStaging, pyiCacheRoot, pyiEnv, sweepStages } from "./pyi.js";
 
@@ -39,6 +39,7 @@ export class Adapter {
   idleMs = 60_000;
   /** config.json set idleSeconds, so the panel's "keep ready" choice does not stretch it. */
   idleFixed = false;
+  takesAgentFile = false; // the program takes its tools from the agent file helper.ts writes (lockDownFiles)
   private stderrLine = "";
   private seenUrls = new Set<string>();
   private urlTimer?: NodeJS.Timeout;
@@ -106,7 +107,7 @@ export class Adapter {
     const executable = command && await resolveCommand(command.command);
     signal.throwIfAborted();
     if (!command || !executable) throw new Error(provider === "gemini" ?
-      "Gemini was not found on this computer. Set its location in Settings." :
+      "Gemini was not found on this computer. Install Google's Antigravity CLI (antigravity.google/download), or set its location in Settings." :
       !command ? `${PROVIDER_LABELS[provider]} needs an API key. Add one in Settings.` :
       `${provider === "codex" ? "Codex" : provider === "claude" ? "Claude" : provider} adapter not found: install Node 22+ or configure a provider command.`);
     // Windows cannot execute .cmd files directly. Quote every argument and reject shell metacharacters.
@@ -120,6 +121,7 @@ export class Adapter {
     const baseEnv = adapterEnvironment(pcAccess, provider, config.assistantPrompt !== "off");
     const idleMs = idleSecondsFor(provider, config.idleSeconds) * 1000;
     const start = (child: ChildProcessWithoutNullStreams, initTimeout: number, attach?: (adapter: Adapter) => void) => Adapter.handshake(provider, pcAccess, child, hooks, signal, idleMs, initTimeout, started, adapter => {
+      adapter.takesAgentFile = command.args.includes(`--agent=${GEMINI_AGENT}`);
       adapter.idleFixed = config.idleSeconds !== undefined;
       attach?.(adapter);
     });

@@ -284,6 +284,21 @@ for (const remoteSessionId of ["remote-saved", null]) test(`history starts its $
     assert.ok(transcript.includes(evidence), `preserve ${evidence}`);
 });
 
+test("a saved reasoning level waits for its model when another setting is confirmed first", async () => {
+  const h = await harness({ saved: { "config:claude:model": "saved", "config:claude:mode": "plan", "config:claude:effort": "max" } });
+  const options = (model, mode, effort, efforts) => [["mode", mode, ["auto", "plan"]], ["model", model, ["other", "saved"]], ["effort", effort, efforts]]
+    .map(([id, currentValue, values]) => ({ id, name: id, currentValue, options: values.map(value => ({ value, name: value })) }));
+  const answer = async (...now) => { h.onMessage({ type: "session_config", sessionId: "s", options: options(...now) }); await h.flushConfig(); };
+  h.onMessage({ type: "session_started", provider: "claude", sessionId: "s", remoteSessionId: "r" });
+  await answer("other", "auto", "low", ["low"]);
+  await answer("other", "plan", "low", ["low"]); // the mode is in place, the model is not
+  await answer("saved", "plan", "low", ["low", "max"]);
+  assert.deepEqual(h.sent.filter(m => m.type === "set_config").map(m => [m.optionId, m.value]), [["mode", "plan"], ["model", "saved"], ["effort", "max"]]);
+  assert.equal(h.state.pendingConfig.size, 1);
+  h.onMessage({ type: "session_config", sessionId: "s", options: options("other", "plan", "", []).slice(0, 2) }); await h.flushConfig();
+  assert.equal(h.state.pendingConfig.size, 0, "a setting the model does not have holds up no message");
+});
+
 test("an immediately queued history follow-up waits for the saved model and reasoning confirmations", async () => {
   const h = await harness({ saved: { "config:claude:model": "saved", "config:claude:effort": "low" } });
   await h.openChat({ id: "saved", provider: "claude", remoteSessionId: "remote", messages: [{ role: "assistant", text: "Earlier evidence" }] });
