@@ -57,7 +57,8 @@ The list comes from the Claude Code or Codex program that the adapter runs, not 
 | ChatGPT desktop app (`OpenAI.Codex` package) | The folder Windows recorded for the package, on any drive, and the copy the app puts in `%LOCALAPPDATA%\OpenAI\Codex\bin` |
 | winget | Its `Links` folder |
 | Scoop, Chocolatey, a release file named `claude.exe` or `codex.exe` | `PATH` |
-| npm, pnpm, Yarn, nvm | The `.cmd` file on `PATH`, which names the `node_modules` folder; npm's usual folder is also checked without it |
+| npm, pnpm, Yarn, nvm 1 | The `.cmd` file on `PATH`, which names the `node_modules` folder; npm's usual folder is also checked without it |
+| nvm for Windows 2 | Its own launcher in `%LOCALAPPDATA%\Author Software\nvm\.shim`. nvm can refuse to start a program until you trust it there (`nvm firewall trust module claude`); until then the bundled one runs |
 | Bun, Volta, fnm | Their folders for global packages |
 | VS Code, Cursor and Windsurf | The Claude Code and ChatGPT extensions, which bring their own copy |
 
